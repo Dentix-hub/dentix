@@ -2,8 +2,8 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
-- Assistant redesign planning (2026-11-10): owner approved internal role-bounded team assistant, confirmed real actions for initial workflows, documentation/retrieval/summarization clinical scope, and web-first delivery with shared services for later mobile. No runtime implementation authorized yet.
-- Status: PARTIAL; Grill with Docs interview continues. Decisions/open branches: docs/product/AI_ASSISTANT_REDESIGN_PLAN.md; resolved vocabulary: GLOSSARY.md. Baseline is locally recorded origin/staging 04cfaf0c; prior review used 795993a0 and must be reconciled before implementation.
+- Assistant redesign planning (2026-11-10): D01–D08 owner-approved: internal role-bounded assistant, confirmed initial actions, documentation-only clinical scope, web first, minimized external processing, separate persisted user/patient conversations, reviewed push-to-talk, unchanged prices/caps pending measurement. No runtime implementation authorized yet.
+- Status: PARTIAL; Grill with Docs interview continues on confirmation, retention, clinical placement and response sources. Decisions/open branches: docs/product/AI_ASSISTANT_REDESIGN_PLAN.md; vocabulary: GLOSSARY.md. Baseline is locally recorded origin/staging 04cfaf0c; prior review used 795993a0 and must be reconciled before implementation.
 
 - Groq compatibility (2026-11-09): local shared fast/complex model defaults updated for current developer-tier support across chat/direct analysis/Scribe, with account overrides. Legacy cards/cost estimates, recorded costs, privacy, clinical semantics and quota accounting preserved; legacy offers unchanged per owner decision.
 - Follow-up: corrected static system/schema labels falsely rejected by the unchanged privacy confidence gate; dynamic messages/context still scanned. Verification: 44 focused tests PASS (18 new), real PostgreSQL egress/accounting coverage and Ruff/whitespace PASS.
