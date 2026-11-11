@@ -7,7 +7,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 
 ## ترتيب المهام
 
-التبعيات أدناه يجب أن تكون مقبولة. اختر مهمة مؤهلة واحدة؛ الترتيب الرقمي يساعد ولا يبرر تجاوز متطلب ناقص. T005 مقبولة كتقرير جدوى PARTIAL دون اعتماد الصوت؛ T006 مقبولة كجرد وتصميم مع بقاء حفظ المحادثات الحي وتطهير شواهد الحذف غير معتمدين حتى إثبات سياسة الاحتفاظ والفرض. T007 مقبولة على فرع التنفيذ `feat/ai-assistant-a02-contracts`؛ T008 وT009 وT010 مؤهلة، والمقترح التالي T008 على نفس فرع A02 دون بدء تلقائي. T004 تحتاج شهادة Free/privacy فعلية، وT034 تحتاج ASR مقبول الجودة والخصوصية؛ قبول تقارير النقص لا يفتح هاتين البوابتين.
+التبعيات أدناه يجب أن تكون مقبولة. اختر مهمة مؤهلة واحدة؛ الترتيب الرقمي يساعد ولا يبرر تجاوز متطلب ناقص. T005 مقبولة كتقرير جدوى PARTIAL دون اعتماد الصوت؛ T006 مقبولة كجرد وتصميم مع بقاء حفظ المحادثات الحي وتطهير شواهد الحذف غير معتمدين حتى إثبات سياسة الاحتفاظ والفرض. T007 مقبولة على فرع التنفيذ `feat/ai-assistant-a02-contracts`؛ T008 تحتاج تصحيح التفويض وحراس الإطلاق والرؤية والتأكيد ودقة الأدلة. T009 وT010 مؤهلتان بصورة مستقلة؛ الأولوية تصحيح T008 على نفس فرع A02 دون بدء تلقائي. T004 تحتاج شهادة Free/privacy فعلية، وT034 تحتاج ASR مقبول الجودة والخصوصية؛ قبول تقارير النقص لا يفتح هاتين البوابتين.
 
 | المهمة | الشريحة | النتيجة | التبعيات | بوابة إضافية | الحالة | Reviewed head / evidence |
 |---|---|---|---|---|---|---|
@@ -18,7 +18,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T005](T005.md) | A01 | اختبر جدوى ASR محلي على الموارد الموجودة | T003 | — | ACCEPTED | `cf5f9982edaacf4a715d4983a6cb6a0ad76faa25` / [قبول Codex للتقرير](results/T005_REVIEW_cf5f9982.md)؛ ASR PARTIAL وغير معتمد |
 | [T006](T006.md) | A01 | حدد دورة النسخ واستراتيجية منع عودة المحذوف | T001 | — | ACCEPTED | `7adba977fed90fc9beba1fb42805fa252ec9d79b` / [قبول Codex للتقرير](results/T006_REVIEW_7adba977.md)؛ W_infra/M_ops وlive persistence/tombstone purge: PENDING |
 | [T007](T007.md) | A02 | وحّد تعريف الأداة وschema والaliases | T001, T003 | — | ACCEPTED | `2a033ec97deaafe4c4384d95e52d4bed4c30c014` / [قبول Codex](results/T007_REVIEW_2a033ec9.md)؛ execution: feat/ai-assistant-a02-contracts، planning reconciliation: 3fca998e |
-| [T008](T008.md) | A02 | اربط RBAC والقدرات وسياسة التأكيد بالـcatalog | T007 | — | READY_FOR_REVIEW | [تقرير T008](results/T008.md)؛ execution: `feat/ai-assistant-a02-contracts` |
+| [T008](T008.md) | A02 | اربط RBAC والقدرات وسياسة التأكيد بالـcatalog | T007 | — | CHANGES_REQUIRED | `9c75545a9f99af4d6368ed352a2ce5ad95763e80` / [مراجعة Codex](results/T008_REVIEW.md)؛ execution: feat/ai-assistant-a02-contracts |
 | [T009](T009.md) | A02 | صحح ادعاءات النجاح في واتساب والتوثيق | T007 | — | NOT_STARTED | — |
 | [T010](T010.md) | A02 | صلح ظهور المساعد بمفاتيح الإتاحة الفعلية | T001 | — | NOT_STARTED | — |
 | [T011](T011.md) | A03 | أضف تخزين المحادثات والرسائل بعزل المالك | T008 | — | NOT_STARTED | — |
