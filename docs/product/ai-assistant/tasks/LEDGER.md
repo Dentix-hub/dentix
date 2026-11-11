@@ -12,7 +12,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | المهمة | الشريحة | النتيجة | التبعيات | بوابة إضافية | الحالة | Reviewed head / evidence |
 |---|---|---|---|---|---|---|
 | [T001](T001.md) | A01 | ثبّت نسخة البداية ومصفوفة المسارات الفعلية | — | — | ACCEPTED | `79bd8006d5688e9780d16a4aeba0a46f6b7a503f` / [مراجعة Codex](results/T001_REVIEW.md) |
-| [T002](T002.md) | A01 | أثبت أهلية حساب مجاني وسياسة بياناته دون inference | T001 | — | CHANGES_REQUIRED | `3af894ae1c976fc7059ebd3eed9889125375ea4f` / [مراجعة Codex](results/T002_REVIEW.md)؛ profile: PARTIAL |
+| [T002](T002.md) | A01 | أثبت أهلية حساب مجاني وسياسة بياناته دون inference | T001 | — | CHANGES_REQUIRED | `cdd4c28f6299de9db081e761e1b18494b1d4c82e` / [إعادة مراجعة Codex](results/T002_REVIEW_cdd4c28f.md)؛ profile: PARTIAL |
 | [T003](T003.md) | A01 | جمّد مجموعة التقييم ومقاطع الصوت المصطنعة | T001 | — | NOT_STARTED | — |
 | [T004](T004.md) | A01 | قِس الموديلين داخل الحصة المجانية المحدودة | T002, T003 | — | NOT_STARTED | — |
 | [T005](T005.md) | A01 | اختبر جدوى ASR محلي على الموارد الموجودة | T003 | — | NOT_STARTED | — |
