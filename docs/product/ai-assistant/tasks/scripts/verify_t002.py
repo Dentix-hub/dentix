@@ -19,7 +19,7 @@ PLAN_ROOT = "/home/ubuntu/dentix-ai-assistant-plan"
 DENTIX_ROOT = "/home/ubuntu/dentix"
 
 STAGING_BASE_SHA = "04cfaf0c3d60cb99a870f6d311c7db50c723b7ca"
-CODEX_REVIEW_BASE_SHA = "be324cc62420feef9eda37840b6d17b3ee145f77"
+CODEX_REVIEW_BASE_SHA = "794588ff1cf2a54c4c33ea6943fab764b10bea39"
 
 
 def run_cmd(cmd, cwd=None):
@@ -41,7 +41,7 @@ def main():
     # Check that CODEX_REVIEW_BASE_SHA is an ancestor of current HEAD (or equals HEAD)
     code, is_anc, err = run_cmd(f"git merge-base --is-ancestor {CODEX_REVIEW_BASE_SHA} {current_head}", cwd=PLAN_ROOT)
     assert code == 0, f"Current working HEAD is not derived from Codex review base {CODEX_REVIEW_BASE_SHA}: {err}"
-    print("  -> CONFIRMED: Lineage derived from Codex review base be324cc6.")
+    print("  -> CONFIRMED: Lineage derived from Codex review base 794588ff.")
 
     code, diff_out, err = run_cmd(f"git diff {STAGING_BASE_SHA[:8]}..{current_head} -- backend/ frontend/", cwd=DENTIX_ROOT)
     assert diff_out == "", f"Diff detected in code paths against staging baseline: {diff_out}"
