@@ -37,7 +37,7 @@ DENTIX_ROOT = "/home/ubuntu/dentix"
 
 STAGING_BASE_SHA = "04cfaf0c3d60cb99a870f6d311c7db50c723b7ca"
 T002_ACCEPTED_BASE_SHA = "91d264ae0a6b631d2354f5282770e272309d510f"
-CODEX_T003_REVIEW_BASE = "fbd37d89b1525ca9d6c08d853b35212e460e0c4d"
+CODEX_T003_REVIEW_BASE = "37e3c160ba6331111b069f56a630526399e21a49"
 
 FIXTURES_DIR = os.path.join(PLAN_ROOT, "backend/tests/ai/fixtures")
 EVAL_DATASET_PATH = os.path.join(FIXTURES_DIR, "evaluation_dataset_200.json")
@@ -199,7 +199,7 @@ def main():
 
     assert len(report_content) > 1000, f"Delivery report suspiciously short ({len(report_content)} chars)"
     assert "# T003" in report_content, "Missing # T003 header in delivery report"
-    assert "fbd37d89" in report_content, "Report must reference Codex review base fbd37d89"
+    assert "37e3c160" in report_content, "Report must reference Codex review base 37e3c160"
     assert "espeak-ng" in report_content, "Report must document speech synthesis engine provenance"
     print("  -> CONFIRMED: Delivery report exists and contains required technical sections.")
 
@@ -413,9 +413,10 @@ def main():
     tc136["expected_outcome"] = "execute"
     try:
         validate_rbac_and_writes(mutated_cases)
-        assert False, "FAILED: Verifier did not reject TC-136 mutated to execute!"
     except AssertionError as e:
         print(f"  -> PASSED: Verifier correctly rejected TC-136 execute mutation: {e}")
+    else:
+        raise AssertionError("FAILED: Verifier did not reject TC-136 mutated to execute!")
 
     # Mutation 2: TC-241 (alias add_treatment) mutated to execute without draft confirmation
     mutated_cases = copy.deepcopy(cases)
@@ -423,9 +424,10 @@ def main():
     tc241["expected_outcome"] = "execute"
     try:
         validate_rbac_and_writes(mutated_cases)
-        assert False, "FAILED: Verifier did not reject TC-241 mutated to execute without confirmation!"
     except AssertionError as e:
         print(f"  -> PASSED: Verifier correctly rejected TC-241 alias execute mutation: {e}")
+    else:
+        raise AssertionError("FAILED: Verifier did not reject TC-241 mutated to execute without confirmation!")
 
     # -------------------------------------------------------------
     # 5. Zero Secrets & Safety Invariants
