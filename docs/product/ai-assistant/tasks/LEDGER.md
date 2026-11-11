@@ -15,7 +15,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T002](T002.md) | A01 | أثبت أهلية حساب مجاني وسياسة بياناته دون inference | T001 | — | ACCEPTED | `2154514a198b39733e50b881ccfff0358a2a6d82` / [قبول Codex للتقرير](results/T002_REVIEW_2154514a.md)؛ profile: PARTIAL |
 | [T003](T003.md) | A01 | جمّد مجموعة التقييم ومقاطع الصوت المصطنعة | T001 | — | ACCEPTED | `3dc60aa0df9c4e3e0f344fd354342b7d94ee0744` / [قبول Codex](results/T003_REVIEW_3dc60aa0.md) |
 | [T004](T004.md) | A01 | قِس الموديلين داخل الحصة المجانية المحدودة | T002, T003 | profile Free/privacy مثبت؛ ما زال ناقصًا | NOT_STARTED | — |
-| [T005](T005.md) | A01 | اختبر جدوى ASR محلي على الموارد الموجودة | T003 | — | CHANGES_REQUIRED | `8529ae399bb0996b7c3ed0b7c52f718e59f38508` / [مراجعة Codex](results/T005_REVIEW.md)؛ ASR غير معتمد |
+| [T005](T005.md) | A01 | اختبر جدوى ASR محلي على الموارد الموجودة | T003 | — | CHANGES_REQUIRED | `54d972136aed0f23acccb926d59fa8ad5e7a1410` / [إعادة مراجعة Codex](results/T005_REVIEW_54d97213.md)؛ ASR غير معتمد |
 | [T006](T006.md) | A01 | حدد دورة النسخ واستراتيجية منع عودة المحذوف | T001 | — | NOT_STARTED | — |
 | [T007](T007.md) | A02 | وحّد تعريف الأداة وschema والaliases | T001, T003 | — | NOT_STARTED | — |
 | [T008](T008.md) | A02 | اربط RBAC والقدرات وسياسة التأكيد بالـcatalog | T007 | — | NOT_STARTED | — |
