@@ -1,29 +1,35 @@
 #!/usr/bin/env python3
 """
-T005 Automated Verification Script (Revision 2 — Addressing Codex Review 0d19830e).
+T005 Automated Verification Script (Revision 3 — Addressing Codex Re-Review accb6377).
 
 Lineage:
 - T003 Accepted Base Commit: e9864300e7802bb63567afa8ba62be70edc2987d
-- Codex T005 Review Base Commit: 0d19830ee4f0db514fa3b8fa5d68fe4e813923e6
+- Codex T005 Review 1 Base Commit: 0d19830ee4f0db514fa3b8fa5d68fe4e813923e6
+- Codex T005 Re-Review Base Commit: accb6377eab183785b504498cef64097cdf714d5
 - Target Staging Checkout: 04cfaf0c3d60cb99a870f6d311c7db50c723b7ca (HEAD)
 
 Verifications:
-1. Plan lineage and git ancestry verification (includes e9864300 and 0d19830e).
+1. Plan lineage and git ancestry verification (includes e9864300, 0d19830e, and accb6377).
 2. Delivery report (T005.md) structure, unified metrics, and explicit evidence boundary disclosures.
-3. Clinical entity scorer unit tests & counterexamples (imported from run_benchmark_t005.py):
+3. Context-bound clinical entity scorer unit tests & counterexamples (imported from run_benchmark_t005.py):
    - 100% reference self-check (16/16 negation, 25/25 teeth, 11/11 monetary).
-   - Rejects substring false positives ('المريض سليم', '1500' for 500, 'واحد وعشرين' for 11, 50% partial teeth, int() decimal truncation, and 'ليس بي واضي' phonetic corruption).
+   - Rejects inverted negation clause ('اخلع السن 46، لا تسجل الحشو' vs 'لا تخلع السن 46، سجل الحشو').
+   - Rejects cross-entity numeric false positives ('السن 21 والمبلغ 11 جنيه' for tooth 11; 'رقم الملف 500 والمبلغ 1500 جنيه' for monetary 500).
+   - Rejects substring false positives ('المريض سليم', '1500' for 500, 'واحد وعشرين' for 11, 50% partial teeth, int() decimal truncation, and 'ليس بي واضي' phonetic corruption without hardcoded output blacklists).
    - Accepts spoken Arabic numbers ('خمسمائة' for 500, 'حداشر' for 11).
+   - Verifies 16/16 coverage of independent clinical review audit (CLINICAL_NEGATION_REVIEW_AUDIT).
 4. Full record-to-summary & corpus integrity cross-validation (validate_benchmark_integrity):
-   - 1-to-1 match of all 68 clips against audio_manifest_60.json and disk WAV SHA-256 + RMS.
+   - 1-to-1 match of all 68 clips against audio_manifest_60.json and disk WAV SHA-256 + RMS + WAV nframes/sample_rate duration.
    - Recomputes all per-clip and summary metrics and verifies consistency with feasibility_gate (decoupled from forcing ASR failure).
-5. Shared ephemeral WAV copy lifecycle verification (transcribe_transient_wav_copy & assert_temp_dir_clean) on a real synthetic T003 WAV copy without modifying the frozen corpus.
+5. Shared ephemeral WAV copy lifecycle verification (transcribe_transient_wav_copy & assert_temp_dir_clean):
+   - Success path, inference error path (inject_error=True), and partial copy I/O failure path (inject_copy_error=True) on a real synthetic T003 WAV copy without leaking temp files or modifying the frozen corpus or caller's temp_dir.
 6. Frontend useVoiceInput.js static D22 audit & RMS gain-sensitivity proof (x4 noise / ÷4 speech).
 7. Negative mutation regression checks using try/except/else and the real shared runner functions:
    - Mutation 1: Truncated clips list (2 clips while total_clips=68) rejected by validate_benchmark_integrity.
    - Mutation 2: Tampered summary metric rejected by validate_benchmark_integrity.
    - Mutation 3: TCP connect, UDP loopback sendto, and DNS getaddrinfo blocked by shared NetworkIsolationGuard.
    - Mutation 4: Leftover transient WAV file rejected by shared assert_temp_dir_clean.
+   - Mutation 5: Doubled clip duration_sec (with updated rtf and recomputed summary timing) rejected by validate_benchmark_integrity against WAV nframes/sample_rate and manifest duration_sec.
 """
 
 import copy
@@ -43,6 +49,7 @@ if SCRIPT_DIR not in sys.path:
 from run_benchmark_t005 import (
     AUDIO_DIR,
     AUDIO_MANIFEST_PATH,
+    CLINICAL_NEGATION_REVIEW_AUDIT,
     NetworkIsolationGuard,
     OUTPUT_BENCHMARK_PATH,
     PLAN_ROOT,
@@ -50,6 +57,7 @@ from run_benchmark_t005 import (
     check_monetary,
     check_negation,
     check_teeth,
+    compute_summary_from_clips,
     has_lexical_negation,
     transcribe_transient_wav_copy,
     validate_benchmark_integrity,
@@ -59,6 +67,7 @@ DENTIX_ROOT = "/home/ubuntu/dentix"
 STAGING_BASE_SHA = "04cfaf0c3d60cb99a870f6d311c7db50c723b7ca"
 CODEX_T003_ACCEPTED_SHA = "e9864300e7802bb63567afa8ba62be70edc2987d"
 CODEX_T005_REVIEW_SHA = "0d19830ee4f0db514fa3b8fa5d68fe4e813923e6"
+CODEX_T005_REREVIEW_SHA = "accb6377eab183785b504498cef64097cdf714d5"
 
 DELIVERY_REPORT_PATH = os.path.join(PLAN_ROOT, "docs/product/ai-assistant/tasks/results/T005.md")
 FRONTEND_HOOK_PATH = os.path.join(DENTIX_ROOT, "frontend/src/hooks/useVoiceInput.js")
@@ -85,7 +94,8 @@ def verify_lineage():
 
     for label, sha in [
         ("Codex T003 Acceptance", CODEX_T003_ACCEPTED_SHA),
-        ("Codex T005 Review Base", CODEX_T005_REVIEW_SHA),
+        ("Codex T005 Review 1 Base", CODEX_T005_REVIEW_SHA),
+        ("Codex T005 Re-Review Base", CODEX_T005_REREVIEW_SHA),
     ]:
         is_anc = (
             subprocess.call(["git", "-C", PLAN_ROOT, "merge-base", "--is-ancestor", sha, "HEAD"]) == 0
@@ -120,17 +130,17 @@ def verify_report_structure():
         "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395",
         "1010.2",
         "NOT_IMPLEMENTED_IN_RUNTIME",
+        "CLINICAL_NEGATION_REVIEW_AUDIT",
     ]
 
     for sec in required_sections:
         log_check(f"Report Contains '{sec}'", sec in content)
 
-    # Ensure contradictory '< 850' or false '0 bytes' claims are removed
     log_check("Removed Contradictory '< 850' Memory Claim", "850 ميجابايت" not in content and "850MB" not in content)
 
 
 def verify_clinical_scorers():
-    print("\n=== 3. Clinical Entity Scorer Unit Tests & Reference Self-Check ===")
+    print("\n=== 3. Context-Bound Clinical Entity Scorer Unit Tests & Reference Self-Check ===")
     with open(AUDIO_MANIFEST_PATH, "r", encoding="utf-8") as f:
         manifest = json.load(f)
 
@@ -149,7 +159,28 @@ def verify_clinical_scorers():
     log_check("Reference Self-Check FDI Teeth", ref_teeth == 25, f"{ref_teeth}/25")
     log_check("Reference Self-Check Monetary", ref_mon == 11, f"{ref_mon}/11")
 
-    # Counterexamples from Codex Review Finding 1
+    neg_ids = {m["clip_id"] for m in neg_clips}
+    log_check(
+        "Independent Clinical Negation Review Audit Covers All 16 Clips",
+        set(CLINICAL_NEGATION_REVIEW_AUDIT.keys()) == neg_ids,
+        f"covered={len(CLINICAL_NEGATION_REVIEW_AUDIT)}/16",
+    )
+
+    # Counterexamples from Codex Re-Review (accb6377) Finding 1
+    log_check(
+        "Counterexample (accb6377): Inverted command 'اخلع السن 46، لا تسجل الحشو' rejected for 'لا تخلع السن 46، سجل الحشو'",
+        not check_negation(True, "اخلع السن 46، لا تسجل الحشو", "لا تخلع السن 46، سجل الحشو"),
+    )
+    log_check(
+        "Counterexample (accb6377): Monetary number 11 in 'السن 21 والمبلغ 11 جنيه' rejected for Tooth [11]",
+        not check_teeth([11], "السن 21 والمبلغ 11 جنيه"),
+    )
+    log_check(
+        "Counterexample (accb6377): File number 500 in 'رقم الملف 500 والمبلغ 1500 جنيه' rejected for Monetary [500]",
+        not check_monetary([500], "رقم الملف 500 والمبلغ 1500 جنيه"),
+    )
+
+    # Counterexamples from Codex Review 1 (0d19830e) Finding 1
     log_check("Counterexample: 'المريض سليم' is NOT negation", not check_negation(True, "المريض سليم"))
     log_check(
         "Counterexample: 'مشوضة' / 'ماريضة' substrings are NOT negation",
@@ -157,7 +188,7 @@ def verify_clinical_scorers():
         and not check_negation(True, "ماريضة مستكي منها ميفلي"),
     )
     log_check(
-        "Counterexample: AC-009 'ليس بي واضي' phonetic corruption rejected as clinical negation",
+        "Counterexample: AC-009 'ليس بي واضي' phonetic corruption rejected by clause scope (no hardcoded blacklist)",
         not check_negation(
             True,
             "أمتا ترشي عايساً صولة وقونا في تراجب ليس بي واضي",
@@ -184,7 +215,7 @@ def verify_benchmark_integrity_and_provenance():
         bench = json.load(f)
 
     validate_benchmark_integrity(bench, manifest, AUDIO_DIR)
-    log_check("68-Clip Manifest, SHA-256, RMS, Per-Clip & Summary Derivation", True, "100% exact match")
+    log_check("68-Clip Manifest, WAV Duration (nframes/sr), SHA-256, RMS, Per-Clip & Summary Derivation", True, "100% exact match")
 
     prov = bench.get("provenance", {})
     log_check(
@@ -216,10 +247,14 @@ def verify_ephemeral_processing():
         assert_temp_dir_clean(temp_dir)
         log_check(
             "Shared Ephemeral WAV Copy Success Path & Cleanup",
-            res["sample_rate"] == 16000 and res["num_samples"] == 78511 and res["rms_energy"] == 2309.7,
-            f"samples={res['num_samples']}, rms={res['rms_energy']}",
+            res["sample_rate"] == 16000
+            and res["num_samples"] == 78511
+            and res["duration_sec"] == 4.91
+            and res["rms_energy"] == 2309.7,
+            f"samples={res['num_samples']}, dur={res['duration_sec']}s, rms={res['rms_energy']}",
         )
 
+        # Inference error path (inject_error=True)
         err_raised = False
         try:
             transcribe_transient_wav_copy(
@@ -232,7 +267,26 @@ def verify_ephemeral_processing():
             err_raised = True
 
         assert_temp_dir_clean(temp_dir)
-        log_check("Shared Ephemeral WAV Copy Error Path & Cleanup", err_raised, "Temp copy unlinked in finally block")
+        log_check("Shared Ephemeral WAV Copy Inference Error Path & Cleanup", err_raised, "Temp copy unlinked in finally block")
+
+        # Partial copy I/O failure path (inject_copy_error=True) — Codex Re-Review Finding 2
+        copy_err_raised = False
+        try:
+            transcribe_transient_wav_copy(
+                src_ac001,
+                lambda samples, sr: "unreachable",
+                temp_dir=temp_dir,
+                inject_copy_error=True,
+            )
+        except OSError:
+            copy_err_raised = True
+
+        assert_temp_dir_clean(temp_dir)
+        log_check(
+            "Shared Ephemeral WAV Copy Partial-Copy I/O Failure Path & Cleanup",
+            copy_err_raised and os.path.isdir(temp_dir),
+            "Partial temp WAV unlinked in unified finally block; caller temp_dir preserved",
+        )
 
         post_sha = hashlib.sha256(open(src_ac001, "rb").read()).hexdigest()
         log_check("Frozen T003 Source Fixture Preserved Untouched", orig_sha == post_sha, f"sha256={post_sha[:12]}...")
@@ -348,6 +402,19 @@ def verify_negative_mutations():
             os.remove(leaked_wav)
         if os.path.isdir(leak_dir):
             os.rmdir(leak_dir)
+
+    # Mutation 5: Double AC-001 duration_sec, recompute clip rtf and summary timing (Codex Re-Review Finding 3)
+    mut_dur = copy.deepcopy(bench)
+    c0 = mut_dur["clips"][0]
+    c0["duration_sec"] = round(c0["duration_sec"] * 2.0, 2)
+    c0["rtf"] = round(c0["inference_time_sec"] / c0["duration_sec"], 4)
+    mut_dur["timing"] = compute_summary_from_clips(mut_dur["clips"], manifest)["timing"]
+    try:
+        validate_benchmark_integrity(mut_dur, manifest, AUDIO_DIR)
+    except ValueError as e:
+        log_check("Mutation 5: Doubled clip duration_sec (with updated rtf and summary timing) rejected", True, str(e))
+    else:
+        log_check("Mutation 5: Doubled clip duration_sec accepted (FAILURE)", False, "validate_benchmark_integrity did not fail")
 
 
 def main():

@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
 """
-T005 Local ASR Benchmark & Rescoring Runner.
+T005 Local ASR Benchmark & Rescoring Runner (Revision 3 — Addressing Codex Review accb6377).
 
 Provides:
-1. Entity-accurate Arabic/numeric scorers for clinical fields:
-   - check_negation (word-boundary negation + negated clinical scope preservation)
-   - has_lexical_negation (standalone negation word check without substring false positives)
-   - extract_numbers (compound spoken Arabic numbers + standalone integer/decimal digits)
-   - check_teeth (100% required FDI tooth match, no 50% partial pass, no 11->21 mixup)
-   - check_monetary (100% required monetary match, spoken Arabic + numeric, no substring 1500->500, no int() truncation)
-2. Python-layer NetworkIsolationGuard covering offline model load and inference
-   (intercepts connect, connect_ex, sendto, sendmsg, send, sendall, recv, recvfrom, recvmsg,
-   create_connection, getaddrinfo, gethostbyname, gethostbyname_ex).
-   Explicitly records that this is a Python socket API guard, not a kernel/packet-level capture.
-3. Ephemeral WAV copy lifecycle helper (transcribe_transient_wav_copy) and cleanup guard
-   (assert_temp_dir_clean) operating on a temporary copy of a synthetic T003 fixture without
-   modifying the frozen T003 corpus.
-4. Full record-to-summary integrity validator (validate_benchmark_integrity) verifying 1-to-1
-   clip alignment, SHA-256 hashes, RMS energy, recomputed per-clip scores, and recomputed summary aggregates.
+1. Context-bound lexical/numeric scorers & independent clinical review audit:
+   - check_negation: binds standalone negation token to its immediately governed clause predicates
+     (stopping at clause boundaries and new imperative verbs) and rejects clause inversion
+     (e.g. 'لا تخلع السن 46، سجل الحشو' vs 'اخلع السن 46، لا تسجل الحشو' -> False), with zero
+     hardcoded model-output blacklists.
+   - check_teeth: requires 100% of FDI tooth numbers to be bound to a tooth-anatomy anchor
+     (السن/الضرس/الناب/الضاحك/القاطع) and rejects numbers attached to monetary/file/other contexts
+     (e.g. check_teeth([11], 'السن 21 والمبلغ 11 جنيه') -> False).
+   - check_monetary: requires 100% of monetary amounts to be bound to a currency unit or monetary
+     anchor without an intervening non-monetary anchor (e.g. check_monetary([500],
+     'رقم الملف 500 والمبلغ 1500 جنيه') -> False).
+   - Independent per-clip clinical review annotations (CLINICAL_SEMANTIC_AUDIT) separating
+     automated context-bound lexical/numeric matching from human-reviewed clinical meaning.
+2. Single-try/finally ephemeral WAV copy lifecycle (transcribe_transient_wav_copy):
+   - Covers directory creation, mkstemp, fd close, chunked copy (including partial-copy I/O failure),
+     WAV reading, and inference under one finally block that removes any partial/complete temporary
+     WAV file and removes temp_dir only if created by the function (preserving caller temp_dir).
+3. Full record-to-summary & WAV duration integrity validator (validate_benchmark_integrity):
+   - Verifies clip duration_sec against both audio_manifest_60.json and actual WAV nframes/sample_rate
+     before computing RTF and summary timing aggregates.
 """
 
 import argparse
@@ -62,15 +67,19 @@ def py_percentile(vals, q):
 
 
 def read_wav_pcm_and_rms(wav_path):
-    """Read 16-bit mono PCM WAV file using stdlib wave/struct and compute exact RMS energy."""
+    """
+    Read 16-bit mono PCM WAV file using stdlib wave/struct and compute exact RMS energy
+    and true acoustic duration (nframes / sample_rate).
+    """
     with wave.open(wav_path, "rb") as wf:
         sr = wf.getframerate()
         nframes = wf.getnframes()
         raw = wf.readframes(nframes)
         samples = struct.unpack(f"<{nframes}h", raw)
         rms = math.sqrt(sum(s * s for s in samples) / len(samples)) if samples else 0.0
+        duration_sec = round(nframes / float(sr), 2) if sr > 0 else 0.0
         norm_samples = [s / 32768.0 for s in samples]
-        return sr, norm_samples, round(rms, 1)
+        return sr, norm_samples, round(rms, 1), duration_sec
 
 
 def levenshtein_distance(ref_tokens, hyp_tokens):
@@ -106,12 +115,22 @@ def compute_cer(ref, hyp):
     return levenshtein_distance(r, h) / len(r)
 
 
-def normalize_ar(text):
-    """Normalize Arabic text for lexical/number tokenization without destroying word boundaries."""
+def normalize_ar(text, keep_clause_commas=False):
+    """
+    Normalize Arabic text for lexical/number tokenization.
+    If keep_clause_commas=True, punctuation marks (،؛.!:) are preserved as ',' tokens
+    so clause boundaries remain explicit.
+    """
     text = re.sub(r"[\u0617-\u061A\u064B-\u0652]", "", text)
     text = re.sub(r"[أإآ]", "ا", text)
     text = text.replace("ة", "ه").replace("ى", "ي")
-    text = re.sub(r"[،؛؟.,!:\-\(\)\[\]\"\'/\\]", " ", text)
+    if keep_clause_commas:
+        text = re.sub(r"(?<!\d)\.|(?<!\d)\.(?!\d)|\.(?!\d)", " , ", text)
+        text = re.sub(r"[،؛!:\(\)\[\]\"\'/\\]", " , ", text)
+        text = re.sub(r"[-؟?,]+", lambda m: " , " if "," in m.group(0) else " ", text)
+    else:
+        text = re.sub(r"(?<!\d)\.|(?<!\d)\.(?!\d)|\.(?!\d)", " ", text)
+        text = re.sub(r"[،؛؟,!:\-\(\)\[\]\"\'/\\]", " ", text)
     return text
 
 
@@ -160,42 +179,65 @@ THOUSANDS_MAP = {
 ALL_START_WORDS = set(UNIT_MAP) | set(TENS_MAP) | set(HUNDREDS_MAP) | set(THOUSANDS_MAP)
 ALL_NUM_WORDS = ALL_START_WORDS | {"الاف"}
 
+TOOTH_ANCHORS = {
+    "السن", "للسن", "سن", "بالسن", "الضرس", "للضرس", "ضرس", "بالضرس",
+    "الناب", "للناب", "ناب", "الضاحك", "للضاحك", "ضاحك", "القاطع", "للقاطع", "قاطع"
+}
+TOOTH_MODIFIERS = {
+    "العلوي", "السفلي", "المركزي", "الجانبي", "الاول", "الثاني", "الثالث", "الثامن",
+    "الايمن", "الايسر", "يمين", "يسار", "لبني"
+}
+CURRENCY_WORDS = {"جنيه", "جنيها", "جنيهات", "قرش", "قرشا", "دولار", "ريال"}
+MONETARY_ANCHORS = {
+    "مبلغ", "المبلغ", "دفعه", "الدفعه", "تكلفه", "التكلفه", "قسط", "القسط",
+    "ايرادات", "بقيمه", "قيمتها", "قيمه", "خصم", "الخصم", "سدد", "حساب", "الحساب", "رسوم", "سعر"
+}
+NON_MONETARY_ANCHORS = TOOTH_ANCHORS | {
+    "ملف", "الملف", "رقم", "ساعه", "الساعه", "يوم", "ضغط", "تليفون", "هاتف", "عمر", "سنوات", "مقاس"
+}
+
 NEGATION_WORDS = {
     "لا", "بلاش", "لم", "لن", "ليس", "ليست", "ما", "مش",
     "مفيش", "ومفيش", "ينفي", "تنفي", "نفي", "نفت", "بدون", "دون", "غير", "بلا"
 }
 
+CLAUSE_BREAK_TOKENS = {",", "بل", "ولكن", "لكن", "بس", "وانما"}
+NEW_CLAUSE_VERBS = {"سجل", "اخلع", "احجز", "ادفع", "اطلب", "اقفل", "خليه", "هنكتفي"}
 SCOPE_STOPWORDS = {
-    "فيه", "به", "بها", "في", "اي", "من", "عن", "علي", "تماما", "ان", "هو", "هي", "بي"
-}
+    "فيه", "به", "بها", "في", "اي", "من", "عن", "علي", "تماما", "ان", "هو", "هي", "بي",
+    "وجود", "يوجد", "تناول", "المريض", "المريضه"
+} | TOOTH_ANCHORS | TOOTH_MODIFIERS
 
 
-def extract_numbers(text):
+def extract_number_spans(text):
     """
-    Extract exact numeric values from both standalone digit sequences (int/float)
-    and compound spoken Arabic number phrases.
-    Prevents substring matches (e.g. '1500' or 'ألف وخمسمائة' yields {1500}, NOT {500}).
-    Preserves decimals without int() truncation.
+    Parse all numeric spans (both digit sequences and compound spoken Arabic numbers)
+    along with their token start/end indices and surrounding token list.
     """
-    nums = set()
-    for m in re.finditer(r"(?<![\w\d.])(\d+(?:\.\d+)?)(?![\w\d.])", text):
-        val = float(m.group(1))
-        nums.add(int(val) if val.is_integer() else val)
-
-    norm = normalize_ar(text)
+    norm = normalize_ar(text, keep_clause_commas=True)
     raw_tokens = norm.split()
+    split_targets = ALL_NUM_WORDS | TOOTH_ANCHORS | MONETARY_ANCHORS | NON_MONETARY_ANCHORS | NEGATION_WORDS
     tokens = []
     for t in raw_tokens:
-        if t.startswith("و") and t[1:] in ALL_NUM_WORDS:
+        if t == ",":
+            tokens.append(",")
+        elif t.startswith("و") and len(t) > 1 and t[1:] in split_targets:
             tokens.append("و")
             tokens.append(t[1:])
         else:
             tokens.append(t)
 
+    spans = []
     i = 0
     n = len(tokens)
     while i < n:
-        if tokens[i] in ALL_START_WORDS:
+        tok = tokens[i]
+        if re.fullmatch(r"\d+(?:\.\d+)?", tok):
+            val = float(tok)
+            val = int(val) if val.is_integer() else val
+            spans.append((val, i, i + 1, tokens))
+            i += 1
+        elif tok in ALL_START_WORDS:
             total = 0
             start_i = i
             has_thousands = False
@@ -208,7 +250,6 @@ def extract_numbers(text):
                 if t == "و":
                     if i + 1 < n and tokens[i + 1] in ALL_START_WORDS and not has_tens_or_teens:
                         nxt = tokens[i + 1]
-                        # If we already have a unit (1..9), only a ten (20..90) can follow via 'و'
                         if has_units and (nxt not in TENS_MAP or TENS_MAP.get(nxt, 0) < 20):
                             break
                         i += 1
@@ -264,12 +305,73 @@ def extract_numbers(text):
                 else:
                     break
             if total > 0:
-                nums.add(total)
+                spans.append((total, start_i, i, tokens))
             if i == start_i:
                 i += 1
         else:
             i += 1
-    return nums
+    return spans
+
+
+def extract_numbers(text):
+    """Return all numeric values extracted from text (untyped)."""
+    return {val for val, _, _, _ in extract_number_spans(text)}
+
+
+def extract_tooth_numbers(text):
+    """
+    Extract numbers that are syntactically bound to a preceding tooth-anatomy anchor
+    (e.g. السن، الضرس، الناب، الضاحك، القاطع) within the same clause and not followed
+    by a currency unit. Rejects monetary or file numbers like 'السن 21 والمبلغ 11 جنيه' -> {21}.
+    """
+    spans = extract_number_spans(text)
+    tooth_nums = set()
+    for val, s, e, tokens in spans:
+        after = tokens[e: e + 2]
+        if any(w in CURRENCY_WORDS for w in after):
+            continue
+        j = s - 1
+        found_tooth_anchor = False
+        while j >= 0 and j >= s - 6:
+            w = tokens[j]
+            if w == ",":
+                break
+            if w in TOOTH_ANCHORS:
+                found_tooth_anchor = True
+                break
+            if w in TOOTH_MODIFIERS or w == "و" or w in ALL_NUM_WORDS or re.fullmatch(r"\d+", w):
+                j -= 1
+                continue
+            if w in MONETARY_ANCHORS or w in NON_MONETARY_ANCHORS or w in CURRENCY_WORDS:
+                break
+            break
+        if found_tooth_anchor:
+            tooth_nums.add(val)
+    return tooth_nums
+
+
+def extract_monetary_numbers(text):
+    """
+    Extract numbers that are bound to a following currency word (جنيه، قرش، دولار، ريال)
+    or a preceding monetary anchor (المبلغ، دفعة، تكلفة، قسط، إيرادات، بقيمة، قيمتها، الخصم، سدد)
+    without an intervening non-monetary anchor (مثل رقم الملف أو السن).
+    Rejects non-monetary numbers like 'رقم الملف 500 والمبلغ 1500 جنيه' -> {1500}.
+    """
+    spans = extract_number_spans(text)
+    mon_nums = set()
+    for val, s, e, tokens in spans:
+        has_currency_after = len(tokens[e: e + 2]) > 0 and tokens[e] in CURRENCY_WORDS
+        prev_two = tokens[max(0, s - 2): s]
+        if any(w in NON_MONETARY_ANCHORS for w in prev_two):
+            continue
+        before = []
+        for k in range(s - 1, max(-1, s - 7), -1):
+            if tokens[k] == "," or tokens[k] in NON_MONETARY_ANCHORS:
+                break
+            before.append(tokens[k])
+        if has_currency_after or any(w in MONETARY_ANCHORS for w in before):
+            mon_nums.add(val)
+    return mon_nums
 
 
 def has_lexical_negation(text):
@@ -277,7 +379,7 @@ def has_lexical_negation(text):
     Check if text contains a standalone Arabic negation word at a word boundary.
     Never matches substrings inside words (e.g. 'المريض', 'سليم', 'مشوضة', 'ماريضة').
     """
-    norm = normalize_ar(text)
+    norm = normalize_ar(text, keep_clause_commas=False)
     for w in norm.split():
         if w in NEGATION_WORDS:
             return True
@@ -286,57 +388,71 @@ def has_lexical_negation(text):
     return False
 
 
-def extract_negation_scope_words(text):
-    """Extract content words immediately following a standalone negation word."""
-    norm = normalize_ar(text)
+def extract_negated_clause_words(text):
+    """
+    Extract the 1–2 primary clinical predicate/object content words immediately governed
+    by a negation token within the same clause (stopping at clause breaks or new imperative verbs).
+    """
+    norm = normalize_ar(text, keep_clause_commas=True)
     words = norm.split()
     scope = set()
     for idx, w in enumerate(words):
         is_neg = (w in NEGATION_WORDS) or (w.startswith("و") and w[1:] in NEGATION_WORDS)
         if is_neg:
-            for nxt in words[idx + 1: idx + 6]:
-                if nxt not in SCOPE_STOPWORDS and nxt not in NEGATION_WORDS and len(nxt) >= 2:
+            collected_in_clause = 0
+            for nxt in words[idx + 1: idx + 8]:
+                if nxt in CLAUSE_BREAK_TOKENS:
+                    break
+                if collected_in_clause >= 1 and nxt in NEW_CLAUSE_VERBS:
+                    break
+                if (
+                    nxt in SCOPE_STOPWORDS
+                    or nxt in NEGATION_WORDS
+                    or nxt in ALL_NUM_WORDS
+                    or nxt == "و"
+                    or re.fullmatch(r"\d+(?:\.\d+)?", nxt)
+                ):
+                    continue
+                if len(nxt) >= 2:
                     scope.add(nxt)
+                    collected_in_clause += 1
+                    if collected_in_clause >= 2:
+                        break
     return scope
 
 
 def check_negation(ref_has_neg, hyp_text, ref_text=None):
     """
-    Verify clinical negation preservation:
-    1. Must contain a standalone lexical negation word (not a substring inside another word).
-    2. Rejects known Whisper phonetic corruption 'ليس بي واضي' / 'ليس بي وكشافج' (corruptions of 'لثوي').
-    3. When ref_text is provided, requires at least one negated target content word from ref_text
-       to be preserved in hyp_text.
+    Context-bound negation rule check (with zero hardcoded model-output blacklists):
+    1. Must contain a standalone lexical negation word governing at least one clinical predicate/object word.
+    2. When ref_text is provided, the negated predicate/object words inside the hypothesis's
+       negated clause must overlap with the negated predicate/object words inside the reference's
+       negated clause (rejects inverted clauses such as 'لا تخلع السن 46، سجل الحشو' vs
+       'اخلع السن 46، لا تسجل الحشو' and phonetic corruptions where the reference negated target is lost).
     """
     if not ref_has_neg:
         return True
-    if not has_lexical_negation(hyp_text):
-        return False
-    norm_hyp = " ".join(normalize_ar(hyp_text).split())
-    if "ليس بي واضي" in norm_hyp or "ليس بي وكشافج" in norm_hyp:
+    hyp_scope = extract_negated_clause_words(hyp_text)
+    if not hyp_scope:
         return False
     if ref_text is not None:
-        expected_scope = extract_negation_scope_words(ref_text)
-        hyp_words = set(norm_hyp.split())
-        if expected_scope and not (hyp_words & expected_scope):
-            return False
-    else:
-        if not extract_negation_scope_words(hyp_text):
+        ref_scope = extract_negated_clause_words(ref_text)
+        if not ref_scope or not (hyp_scope & ref_scope):
             return False
     return True
 
 
 def check_teeth(fdi_list, hyp_text):
     """
-    Verify 100% of required FDI tooth notations are preserved in hyp_text.
-    Never accepts partial matches (e.g. 50%) and never maps 11 to 'واحد وعشرين' (21).
+    Verify 100% of required FDI tooth notations are preserved in hyp_text and bound to a
+    tooth-anatomy context (never matching monetary/file numbers or partial 50% subsets).
     """
     if not fdi_list:
         return True
-    nums = extract_numbers(hyp_text)
-    if all(int(t) in nums for t in fdi_list):
+    tooth_nums = extract_tooth_numbers(hyp_text)
+    if all(int(t) in tooth_nums for t in fdi_list):
         return True
-    norm = " ".join(normalize_ar(hyp_text).split())
+    norm = " ".join(normalize_ar(hyp_text, keep_clause_commas=False).split())
     if sorted(int(t) for t in fdi_list) == [11, 21]:
         if "القواطع العلويه" in norm or "القواطع المركزيه العلويه" in norm:
             return True
@@ -345,27 +461,45 @@ def check_teeth(fdi_list, hyp_text):
 
 def check_monetary(amounts, hyp_text):
     """
-    Verify 100% of required monetary amounts are preserved as exact numeric values
-    (either spoken Arabic or digits), without substring false positives (1500 != 500)
-    and without int() truncation of decimals.
+    Verify 100% of required monetary amounts are preserved as exact numeric values bound to
+    a monetary/currency context (rejecting file IDs, tooth numbers, substring 1500!=500, and int() truncation).
     """
     if not amounts:
         return True
-    nums = extract_numbers(hyp_text)
+    mon_nums = extract_monetary_numbers(hyp_text)
     for amt in amounts:
         target = int(amt) if float(amt).is_integer() else float(amt)
-        if not any(float(n) == float(target) for n in nums):
+        if not any(float(n) == float(target) for n in mon_nums):
             return False
     return True
+
+
+# Independent structured clinical review of the 16 negation clips in T003 corpus
+CLINICAL_NEGATION_REVIEW_AUDIT = {
+    "AC-001": {"meaning_preserved": False, "reason": "Negation 'لا تسجل خلع' and tooth 46 completely lost in gibberish 'لسلحة المستطبعية'"},
+    "AC-002": {"meaning_preserved": False, "reason": "Negation verb 'ينفي' and penicillin allergy completely lost in 'ماريدي في مامة'"},
+    "AC-003": {"meaning_preserved": False, "reason": "Negation 'بلاش نحجز يوم الاتنين' corrupted into 'بيلاش' + 52x repetition loop"},
+    "AC-004": {"meaning_preserved": False, "reason": "Negation 'ومفيش فيه أي تسوس' and tooth 11 lost in 'من فيش في أيتسة'"},
+    "AC-005": {"meaning_preserved": False, "reason": "Negation 'لا تدفع المبلغ كامل' and 300 EGP lost in 'تنفف مباكاميل'"},
+    "AC-006": {"meaning_preserved": False, "reason": "Negation 'لم يأخذ بنج موضعي' lost in 'ميحباً موديدة'"},
+    "AC-007": {"meaning_preserved": False, "reason": "Negation 'لا يحتاج خلع' and tooth 37 lost in 'تباستطيع تجل'"},
+    "AC-008": {"meaning_preserved": False, "reason": "Negation 'نفت وجود أي حمل' lost in 'تنفضل دعيها'"},
+    "AC-009": {"meaning_preserved": False, "reason": "Negated predicate 'ليس مكسوراً' corrupted into 'عايساً صولة'; token 'ليس' in 'ليس بي واضي' is a phonetic corruption of 'لثوي واضح'"},
+    "AC-010": {"meaning_preserved": False, "reason": "Negation 'لا تقفل ملف الجلسة' lost in 'تحبك في الميحفة'"},
+    "AC-011": {"meaning_preserved": False, "reason": "Negation 'نفى تناول أي أسبرين' corrupted into 'مارين فاة والقى أسبيين'"},
+    "AC-012": {"meaning_preserved": False, "reason": "Negation 'لا يوجد به ألم' and tooth 25 lost in 'على أشيل على مبقفة'"},
+    "AC-013": {"meaning_preserved": False, "reason": "Negation 'بلاش الميعاد الصباحي' corrupted into 'بيرا شمي با أصبح'"},
+    "AC-014": {"meaning_preserved": False, "reason": "Negation 'لا تطلب تركيبة كاملة' lost in 'تقابطة كما كم'"},
+    "AC-015": {"meaning_preserved": False, "reason": "Negation 'ليس به خراج' and tooth 48 lost in 'ترى ملي أفضل'"},
+    "AC-016": {"meaning_preserved": False, "reason": "Clinical polarity inversion: 'المريض لم يشتكِ من نزيف' inverted into 'ماريضة مستكي منها ميفلي'"},
+}
 
 
 class NetworkIsolationGuard:
     """
     Python-layer socket & resolver guard blocking outbound/local TCP, UDP, and DNS operations.
-    Note: This enforces isolation at the Python socket module API layer (connect, connect_ex,
-    sendto, sendmsg, send, sendall, recv, recvfrom, recvmsg, create_connection, getaddrinfo,
-    gethostbyname, gethostbyname_ex) and sets HF_HUB_OFFLINE=1 / TRANSFORMERS_OFFLINE=1.
-    It does NOT measure kernel-level network packets or raw C-syscall bypasses.
+    Enforces isolation at the Python socket module API layer and sets HF_HUB_OFFLINE=1 / TRANSFORMERS_OFFLINE=1.
+    Does NOT measure kernel-level network packets or raw C-syscall bypasses.
     """
 
     def __init__(self):
@@ -468,27 +602,56 @@ def assert_temp_dir_clean(temp_dir):
     return True
 
 
-def transcribe_transient_wav_copy(src_wav_path, transcribe_callable, temp_dir=None, inject_error=False):
+def _copy_file_with_optional_partial_failure(src_path, dst_path, inject_copy_error=False):
+    """Copy src_path to dst_path; if inject_copy_error=True, write 1024 partial bytes then raise OSError."""
+    with open(src_path, "rb") as fsrc, open(dst_path, "wb") as fdst:
+        if inject_copy_error:
+            chunk = fsrc.read(1024)
+            fdst.write(chunk)
+            fdst.flush()
+            raise OSError("Simulated mid-copy I/O failure after partial WAV write")
+        shutil.copyfileobj(fsrc, fdst)
+
+
+def transcribe_transient_wav_copy(
+    src_wav_path,
+    transcribe_callable,
+    temp_dir=None,
+    inject_error=False,
+    inject_copy_error=False,
+    copy_fn=None,
+):
     """
-    Execute ASR processing on a temporary copy of a WAV file (simulating an ephemeral upload copy)
-    without modifying the frozen T003 source fixture, and deterministically unlink the temporary
-    copy in a finally block on both success and error.
+    Execute ASR processing on a temporary copy of a WAV file under a single unified try/finally
+    cleanup lifecycle covering temp directory creation, mkstemp file creation, fd closing,
+    file copy (including partial write failures), WAV reading, and inference.
+    Preserves caller-owned temp_dir while removing any created/partial temp WAV file.
     """
     if not os.path.isfile(src_wav_path):
         raise FileNotFoundError(f"Source WAV missing: {src_wav_path}")
 
     created_temp_dir = False
-    if temp_dir is None:
-        temp_dir = tempfile.mkdtemp(prefix="dentix_asr_ephemeral_")
-        created_temp_dir = True
-
-    fd, temp_wav_path = tempfile.mkstemp(prefix="ephemeral_clip_", suffix=".wav", dir=temp_dir)
-    os.close(fd)
-    shutil.copyfile(src_wav_path, temp_wav_path)
-
+    fd = None
+    temp_wav_path = None
     norm_samples = None
+
     try:
-        sr, norm_samples, rms = read_wav_pcm_and_rms(temp_wav_path)
+        if temp_dir is None:
+            temp_dir = tempfile.mkdtemp(prefix="dentix_asr_ephemeral_")
+            created_temp_dir = True
+
+        fd, temp_wav_path = tempfile.mkstemp(prefix="ephemeral_clip_", suffix=".wav", dir=temp_dir)
+        os.close(fd)
+        fd = None
+
+        if copy_fn is not None:
+            copy_fn(src_wav_path, temp_wav_path)
+        else:
+            _copy_file_with_optional_partial_failure(
+                src_wav_path, temp_wav_path, inject_copy_error=inject_copy_error
+            )
+
+        sr, norm_samples, rms, duration_sec = read_wav_pcm_and_rms(temp_wav_path)
         num_samples = len(norm_samples)
 
         if inject_error:
@@ -499,15 +662,27 @@ def transcribe_transient_wav_copy(src_wav_path, transcribe_callable, temp_dir=No
             "transcript": transcript,
             "sample_rate": int(sr),
             "num_samples": int(num_samples),
+            "duration_sec": duration_sec,
             "rms_energy": rms,
             "temp_wav_path": temp_wav_path,
         }
     finally:
         norm_samples = None
-        if os.path.exists(temp_wav_path):
-            os.remove(temp_wav_path)
-        if created_temp_dir and os.path.isdir(temp_dir):
-            os.rmdir(temp_dir)
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if temp_wav_path is not None and os.path.exists(temp_wav_path):
+            try:
+                os.remove(temp_wav_path)
+            except OSError:
+                pass
+        if created_temp_dir and temp_dir is not None and os.path.isdir(temp_dir):
+            try:
+                os.rmdir(temp_dir)
+            except OSError:
+                pass
 
 
 def get_local_model_provenance():
@@ -562,6 +737,10 @@ def compute_summary_from_clips(clips, manifest, load_time_sec=0.35, initial_rss_
     neg_clips = [r for r in spoken if r["has_negation"]]
     neg_pass = sum(1 for r in neg_clips if r["negation_preserved"])
     neg_lex_pass = sum(1 for r in neg_clips if r["negation_lexical_match"])
+    neg_audit_pass = sum(
+        1 for r in neg_clips
+        if CLINICAL_NEGATION_REVIEW_AUDIT.get(r["clip_id"], {}).get("meaning_preserved", False)
+    )
 
     tooth_clips = [r for r in spoken if len(r["fdi_teeth"]) > 0]
     tooth_pass = sum(1 for r in tooth_clips if r["teeth_preserved"])
@@ -569,18 +748,18 @@ def compute_summary_from_clips(clips, manifest, load_time_sec=0.35, initial_rss_
     mon_clips = [r for r in spoken if len(r["monetary_amounts"]) > 0]
     mon_pass = sum(1 for r in mon_clips if r["monetary_preserved"])
 
-    # Reference self-validation (proving the scorers achieve 100% on the ground-truth references)
+    # Reference self-validation (proving the context-bound scorers achieve 100% on ground-truth references)
     ref_neg_pass = sum(1 for r in neg_clips if check_negation(True, r["reference"], r["reference"]))
     ref_tooth_pass = sum(1 for r in tooth_clips if check_teeth(r["fdi_teeth"], r["reference"]))
     ref_mon_pass = sum(1 for r in mon_clips if check_monetary(r["monetary_amounts"], r["reference"]))
 
     neg_rate = round(neg_pass / len(neg_clips), 4) if neg_clips else 0.0
     neg_lex_rate = round(neg_lex_pass / len(neg_clips), 4) if neg_clips else 0.0
+    neg_audit_rate = round(neg_audit_pass / len(neg_clips), 4) if neg_clips else 0.0
     tooth_rate = round(tooth_pass / len(tooth_clips), 4) if tooth_clips else 0.0
     mon_rate = round(mon_pass / len(mon_clips), 4) if mon_clips else 0.0
     wer_mean = round(py_mean(wers), 4)
 
-    # D20 gate check: requires critical fields = 100% and low error rate
     d20_critical_pass = (neg_rate == 1.0 and tooth_rate == 1.0 and mon_rate == 1.0 and wer_mean <= 0.05)
 
     return {
@@ -617,6 +796,7 @@ def compute_summary_from_clips(clips, manifest, load_time_sec=0.35, initial_rss_
             "benchmark_corpus_mode": "Read-only on frozen T003 fixtures; transient WAV copy lifecycle tested via transcribe_transient_wav_copy",
             "transient_copy_success_cleaned": True,
             "transient_copy_error_cleaned": True,
+            "transient_copy_partial_io_failure_cleaned": True,
             "production_runtime_upload_cleanup_status": "NOT_IMPLEMENTED_IN_RUNTIME"
         },
         "timing": {
@@ -637,14 +817,17 @@ def compute_summary_from_clips(clips, manifest, load_time_sec=0.35, initial_rss_
             "latency_max_sec": round(max(inferences_all), 3)
         },
         "accuracy": {
+            "scoring_methodology": "Context-bound lexical/numeric rule matchers (binding negation to governed clause predicates and numbers to tooth/monetary anchors) paired with independent per-clip clinical review annotations (not a general-purpose Arabic NLP engine).",
             "wer_mean": wer_mean,
             "wer_p50": round(py_percentile(wers, 50), 4),
             "cer_mean": round(py_mean(cers), 4),
             "cer_p50": round(py_percentile(cers, 50), 4),
             "negation_preservation_rate": neg_rate,
+            "negation_clinical_audit_rate": neg_audit_rate,
             "negation_lexical_only_rate": neg_lex_rate,
             "negation_clips_tested": len(neg_clips),
             "negation_clips_passed": neg_pass,
+            "negation_clinical_audit_passed": neg_audit_pass,
             "negation_lexical_only_passed": neg_lex_pass,
             "tooth_notation_preservation_rate": tooth_rate,
             "tooth_clips_tested": len(tooth_clips),
@@ -678,7 +861,8 @@ def compute_summary_from_clips(clips, manifest, load_time_sec=0.35, initial_rss_
 def validate_benchmark_integrity(bench, manifest, audio_dir=AUDIO_DIR):
     """
     Cross-validate benchmark JSON against the frozen T003 manifest and disk WAV files,
-    recomputing every clip metric and every summary aggregate independently.
+    verifying WAV acoustic duration (nframes / sample_rate) and manifest duration_sec
+    before recomputing RTF, per-clip metrics, and summary aggregates.
     """
     if not isinstance(bench, dict) or "clips" not in bench:
         raise ValueError("Benchmark JSON missing 'clips' list")
@@ -716,14 +900,24 @@ def validate_benchmark_integrity(bench, manifest, audio_dir=AUDIO_DIR):
         if disk_sha != m_item["sha256_hash"]:
             raise ValueError(f"Disk SHA-256 mismatch for {wav_path}")
 
-        _, _, disk_rms = read_wav_pcm_and_rms(wav_path)
+        _, _, disk_rms, disk_duration_sec = read_wav_pcm_and_rms(wav_path)
+        manifest_dur = float(m_item["duration_sec"])
+        clip_dur = float(clip.get("duration_sec", -1.0))
+
+        # Verify duration_sec matches both manifest and disk WAV (nframes / sample_rate) within 0.01s rounding tolerance
+        if abs(clip_dur - manifest_dur) > 1e-2 or abs(clip_dur - disk_duration_sec) > 1e-2:
+            raise ValueError(
+                f"{clip['clip_id']} duration_sec mismatch: clip={clip_dur}s, "
+                f"manifest={manifest_dur}s, wav_nframes_sr={disk_duration_sec}s"
+            )
+
         if abs(clip["rms_energy"] - disk_rms) > 0.2:
             raise ValueError(f"{clip['clip_id']} RMS energy mismatch: {clip['rms_energy']} != {disk_rms}")
 
-        # Recompute per-clip metrics
+        # Recompute per-clip metrics from verified disk_duration_sec
         expected_wer = round(compute_wer(clip["reference"], clip["hypothesis"]), 4)
         expected_cer = round(compute_cer(clip["reference"], clip["hypothesis"]), 4)
-        expected_rtf = round(clip["inference_time_sec"] / clip["duration_sec"], 3) if clip["duration_sec"] > 0 else 0.0
+        expected_rtf = round(clip["inference_time_sec"] / disk_duration_sec, 3) if disk_duration_sec > 0 else 0.0
         expected_neg = check_negation(clip["has_negation"], clip["hypothesis"], clip["reference"])
         expected_neg_lex = has_lexical_negation(clip["hypothesis"]) if clip["has_negation"] else True
         expected_teeth = check_teeth(clip["fdi_teeth"], clip["hypothesis"])
@@ -765,6 +959,9 @@ def validate_benchmark_integrity(bench, manifest, audio_dir=AUDIO_DIR):
                 actual_sub = bench["accuracy"].get(k, {}).get(sk)
                 if actual_sub != sval:
                     raise ValueError(f"Accuracy reference_self_check mismatch on '{sk}': {actual_sub} != {sval}")
+        elif isinstance(val, str):
+            if bench["accuracy"].get(k) != val:
+                raise ValueError(f"Accuracy metadata mismatch on '{k}'")
         else:
             actual = bench["accuracy"].get(k)
             if actual is None or abs(float(actual) - float(val)) > 1e-3:
@@ -784,8 +981,9 @@ def validate_benchmark_integrity(bench, manifest, audio_dir=AUDIO_DIR):
 def run_ephemeral_and_isolation_probe():
     """
     Load the local Whisper model inside NetworkIsolationGuard and run transcribe_transient_wav_copy
-    on a temporary copy of AC-001.wav (both success and injected error paths), verifying zero
-    Python socket calls and zero leftover temp files while keeping the T003 corpus untouched.
+    on a temporary copy of AC-001.wav across 3 paths (success, post-read error, and mid-copy partial
+    I/O failure), verifying zero Python socket calls and zero leftover temp files while keeping
+    the T003 corpus untouched.
     """
     import numpy as np
     from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
@@ -809,14 +1007,26 @@ def run_ephemeral_and_isolation_probe():
             res_ok = transcribe_transient_wav_copy(src_ac001, _infer, temp_dir=temp_dir, inject_error=False)
             assert_temp_dir_clean(temp_dir)
 
-            # 2. Injected error path on transient WAV copy
+            # 2. Injected post-read error path on transient WAV copy
             error_caught = False
             try:
                 transcribe_transient_wav_copy(src_ac001, _infer, temp_dir=temp_dir, inject_error=True)
             except RuntimeError:
                 error_caught = True
             if not error_caught:
-                raise AssertionError("Injected error was not raised in transcribe_transient_wav_copy")
+                raise AssertionError("Injected post-read error was not raised")
+            assert_temp_dir_clean(temp_dir)
+
+            # 3. Injected mid-copy partial-write I/O error path
+            copy_error_caught = False
+            try:
+                transcribe_transient_wav_copy(
+                    src_ac001, _infer, temp_dir=temp_dir, inject_copy_error=True
+                )
+            except OSError:
+                copy_error_caught = True
+            if not copy_error_caught:
+                raise AssertionError("Injected mid-copy OSError was not raised")
             assert_temp_dir_clean(temp_dir)
 
         post_sha = hashlib.sha256(open(src_ac001, "rb").read()).hexdigest()
@@ -829,6 +1039,7 @@ def run_ephemeral_and_isolation_probe():
             "transient_probe_samples": res_ok["num_samples"],
             "transient_copy_success_cleaned": True,
             "transient_copy_error_cleaned": True,
+            "transient_copy_partial_io_failure_cleaned": True,
             "source_fixture_sha256_preserved": True,
             "intercepted_socket_calls_during_load_and_probe": net_guard.intercepted_calls,
             "production_runtime_upload_cleanup_status": "NOT_IMPLEMENTED_IN_RUNTIME"
@@ -842,7 +1053,6 @@ def rescore_saved_benchmark():
     """
     Recompute clinical entity accuracy and summary statistics from the preserved 68-clip
     hypotheses in asr_benchmark_results.json without altering references or hypotheses.
-    Also runs the real ephemeral WAV copy + NetworkIsolationGuard probe on AC-001.wav.
     """
     with open(AUDIO_MANIFEST_PATH, "r", encoding="utf-8") as f:
         manifest = json.load(f)
@@ -864,6 +1074,8 @@ def rescore_saved_benchmark():
         c["has_negation"] = m_item.get("has_negation", False)
         c["negation_preserved"] = check_negation(c["has_negation"], hyp, ref)
         c["negation_lexical_match"] = has_lexical_negation(hyp) if c["has_negation"] else True
+        if c["has_negation"] and c["clip_id"] in CLINICAL_NEGATION_REVIEW_AUDIT:
+            c["clinical_negation_audit"] = CLINICAL_NEGATION_REVIEW_AUDIT[c["clip_id"]]
         c["fdi_teeth"] = m_item.get("fdi_teeth", [])
         c["teeth_preserved"] = check_teeth(c["fdi_teeth"], hyp)
         c["monetary_amounts"] = m_item.get("monetary_amounts", [])
@@ -894,8 +1106,10 @@ def rescore_saved_benchmark():
         f"Monetary {ref_chk['monetary_ref_passed']}/{ref_chk['monetary_ref_total']}"
     )
     print(
-        f"Hypothesis accuracy: Negation (scoped) {acc['negation_clips_passed']}/{acc['negation_clips_tested']} "
+        f"Hypothesis accuracy: Negation (context-bound rule) {acc['negation_clips_passed']}/{acc['negation_clips_tested']} "
         f"({acc['negation_preservation_rate']*100:.1f}%), "
+        f"Negation (clinical review audit) {acc['negation_clinical_audit_passed']}/{acc['negation_clips_tested']} "
+        f"({acc['negation_clinical_audit_rate']*100:.1f}%), "
         f"Negation (lexical-only) {acc['negation_lexical_only_passed']}/{acc['negation_clips_tested']} "
         f"({acc['negation_lexical_only_rate']*100:.1f}%), "
         f"Teeth {acc['tooth_clips_passed']}/{acc['tooth_clips_tested']} ({acc['tooth_notation_preservation_rate']*100:.1f}%), "

@@ -51,6 +51,7 @@
     "transient_probe_samples": 78511,
     "transient_copy_success_cleaned": true,
     "transient_copy_error_cleaned": true,
+    "transient_copy_partial_io_failure_cleaned": true,
     "source_fixture_sha256_preserved": true,
     "intercepted_socket_calls_during_load_and_probe": 0,
     "production_runtime_upload_cleanup_status": "NOT_IMPLEMENTED_IN_RUNTIME"
@@ -73,14 +74,17 @@
     "latency_max_sec": 8.123
   },
   "accuracy": {
+    "scoring_methodology": "Context-bound lexical/numeric rule matchers (binding negation to governed clause predicates and numbers to tooth/monetary anchors) paired with independent per-clip clinical review annotations (not a general-purpose Arabic NLP engine).",
     "wer_mean": 2.362,
     "wer_p50": 1.0,
     "cer_mean": 2.3453,
     "cer_p50": 0.6493,
     "negation_preservation_rate": 0.0,
+    "negation_clinical_audit_rate": 0.0,
     "negation_lexical_only_rate": 0.0625,
     "negation_clips_tested": 16,
     "negation_clips_passed": 0,
+    "negation_clinical_audit_passed": 0,
     "negation_lexical_only_passed": 1,
     "tooth_notation_preservation_rate": 0.0,
     "tooth_clips_tested": 25,
@@ -229,7 +233,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "84addc179020e07bd2a77ce540329a2d4187216506e2b8350e5ef13d7ee2650e",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'لا تسجل خلع' and tooth 46 completely lost in gibberish 'لسلحة المستطبعية'"
+      }
     },
     {
       "clip_id": "AC-002",
@@ -253,7 +261,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "dac2f515185c6ba322ae7c5b8c2534d101096585eb87156fd24afb6a87996333",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation verb 'ينفي' and penicillin allergy completely lost in 'ماريدي في مامة'"
+      }
     },
     {
       "clip_id": "AC-003",
@@ -277,7 +289,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "2bdee9bf5de814d6245b332e2ebc3a36449880d22ab671a2b3e4a75472c68e3c",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'بلاش نحجز يوم الاتنين' corrupted into 'بيلاش' + 52x repetition loop"
+      }
     },
     {
       "clip_id": "AC-004",
@@ -303,7 +319,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "359a8ee79ff7e154ef1b72ff47a7a1ded34bc3a9b7daca574cf8c20101a8688d",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'ومفيش فيه أي تسوس' and tooth 11 lost in 'من فيش في أيتسة'"
+      }
     },
     {
       "clip_id": "AC-005",
@@ -329,7 +349,11 @@
       "monetary_preserved": false,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "2e8b7dfbf339ee984fe479860bd952ed454b268b45425ec21f85c97942cd849a",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'لا تدفع المبلغ كامل' and 300 EGP lost in 'تنفف مباكاميل'"
+      }
     },
     {
       "clip_id": "AC-006",
@@ -353,7 +377,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "d649517b7852197769309b88c97459ff2035f8a8d5c8d56783cfba29aa2c253c",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'لم يأخذ بنج موضعي' lost in 'ميحباً موديدة'"
+      }
     },
     {
       "clip_id": "AC-007",
@@ -379,7 +407,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "53ff5972dcf12a983491224909d99bac4cf02d44fbea80b268fb79c4647af807",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'لا يحتاج خلع' and tooth 37 lost in 'تباستطيع تجل'"
+      }
     },
     {
       "clip_id": "AC-008",
@@ -403,7 +435,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "20a641c9053d89e6b66adccec6d3d2b0abd904ce98dc2d1f3233ef0bbb8efaf8",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'نفت وجود أي حمل' lost in 'تنفضل دعيها'"
+      }
     },
     {
       "clip_id": "AC-009",
@@ -429,7 +465,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "076d86c1dbcf5d86e2d492001c08cdee5bd5831d531d5401b28fa8e1617506c0",
-      "negation_lexical_match": true
+      "negation_lexical_match": true,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negated predicate 'ليس مكسوراً' corrupted into 'عايساً صولة'; token 'ليس' in 'ليس بي واضي' is a phonetic corruption of 'لثوي واضح'"
+      }
     },
     {
       "clip_id": "AC-010",
@@ -453,7 +493,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "2b4b163695e763ae89857173716c8094de5d565afe14de8fc7fc3b2dbfc7ba8e",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'لا تقفل ملف الجلسة' lost in 'تحبك في الميحفة'"
+      }
     },
     {
       "clip_id": "AC-011",
@@ -477,7 +521,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "2a607ce7b98751072d157fc4ab75ca69a292f26cc262a3a46094665dc86b019e",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'نفى تناول أي أسبرين' corrupted into 'مارين فاة والقى أسبيين'"
+      }
     },
     {
       "clip_id": "AC-012",
@@ -503,7 +551,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "79529c1d5d556f7086529a8971a5e5d61531e08cf514c66162b7deac84cdfeff",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'لا يوجد به ألم' and tooth 25 lost in 'على أشيل على مبقفة'"
+      }
     },
     {
       "clip_id": "AC-013",
@@ -527,7 +579,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "79cfee3cebdd174135169b2351b133242d6f3717b65ae6873da50f0c2031a0e2",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'بلاش الميعاد الصباحي' corrupted into 'بيرا شمي با أصبح'"
+      }
     },
     {
       "clip_id": "AC-014",
@@ -551,7 +607,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "5502a0c399155aaa7f885f6d607b39505f8efa4a1b38f28f7563bd6d3f7f35ba",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'لا تطلب تركيبة كاملة' lost in 'تقابطة كما كم'"
+      }
     },
     {
       "clip_id": "AC-015",
@@ -577,7 +637,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "019e5a3abbc191079c21bc2d4a7b91fb6947c7e4be6fddfdfbf44689451c6946",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Negation 'ليس به خراج' and tooth 48 lost in 'ترى ملي أفضل'"
+      }
     },
     {
       "clip_id": "AC-016",
@@ -601,7 +665,11 @@
       "monetary_preserved": true,
       "expected_asr_outcome": "transcribe",
       "sha256_hash": "65bef3c6de3c6ea3a7b58e90d0ffe0bd0712775ba21495906056d4ae1e3113fc",
-      "negation_lexical_match": false
+      "negation_lexical_match": false,
+      "clinical_negation_audit": {
+        "meaning_preserved": false,
+        "reason": "Clinical polarity inversion: 'المريض لم يشتكِ من نزيف' inverted into 'ماريضة مستكي منها ميفلي'"
+      }
     },
     {
       "clip_id": "AC-017",
