@@ -19,7 +19,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-002",
@@ -39,7 +43,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-003",
@@ -59,7 +67,11 @@
     "is_critical": false,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-004",
@@ -81,7 +93,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-005",
@@ -103,7 +119,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-006",
@@ -123,7 +143,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-007",
@@ -145,7 +169,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-008",
@@ -165,7 +193,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-009",
@@ -187,7 +219,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-010",
@@ -207,7 +243,11 @@
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-011",
@@ -227,7 +267,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-012",
@@ -249,7 +293,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-013",
@@ -269,7 +317,11 @@
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-014",
@@ -289,7 +341,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-015",
@@ -311,7 +367,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-016",
@@ -331,7 +391,11 @@
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-017",
@@ -353,7 +417,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-018",
@@ -375,7 +443,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-019",
@@ -391,13 +463,17 @@
     "sha256_hash": "7696d941c0368d32aa9bad6d9244688c21d36b37d80d8e65c0473a64f5fa8028",
     "has_negation": false,
     "fdi_teeth": [],
-    "monetary_amounts": [
-      4.5
-    ],
+    "monetary_amounts": [],
     "is_critical": false,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [
+      "16:30"
+    ],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-020",
@@ -413,13 +489,17 @@
     "sha256_hash": "ce9f997e5c773227684ee416d62a618eb2145158e7e9938390f8dfc53a497b8b",
     "has_negation": false,
     "fdi_teeth": [],
-    "monetary_amounts": [
-      109972013
-    ],
+    "monetary_amounts": [],
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [
+      "0109972013"
+    ],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-021",
@@ -441,7 +521,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-022",
@@ -463,7 +547,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-023",
@@ -479,13 +567,17 @@
     "sha256_hash": "3c7854be9798d397942f760b6a7d22a6c0c5559582396c14591d93ec1ce57884",
     "has_negation": false,
     "fdi_teeth": [],
-    "monetary_amounts": [
-      1985
-    ],
+    "monetary_amounts": [],
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [
+      "1985-05-25"
+    ],
+    "measurements": []
   },
   {
     "clip_id": "AC-024",
@@ -507,7 +599,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-025",
@@ -529,7 +625,11 @@
     "is_critical": false,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-026",
@@ -551,7 +651,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-027",
@@ -573,7 +677,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-028",
@@ -589,13 +697,20 @@
     "sha256_hash": "2ca82ea67a1aed7231e6a8d42746295fca1caf4f06eba66e5499ccdfb4cf823f",
     "has_negation": false,
     "fdi_teeth": [],
-    "monetary_amounts": [
-      5
-    ],
+    "monetary_amounts": [],
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": [
+      {
+        "value": 5.0,
+        "unit": "mm"
+      }
+    ]
   },
   {
     "clip_id": "AC-029",
@@ -617,7 +732,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-030",
@@ -633,13 +752,17 @@
     "sha256_hash": "f11069856081e91e190c4068b1bb455efca3d2a2eecbf28dad29f60e2e56b52f",
     "has_negation": false,
     "fdi_teeth": [],
-    "monetary_amounts": [
-      7.25
-    ],
+    "monetary_amounts": [],
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [
+      "19:15"
+    ],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-031",
@@ -661,7 +784,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-032",
@@ -677,13 +804,20 @@
     "sha256_hash": "4112468818f6b916ba9ea980a97d940ab1a4927f7837692661b3d95f4e403235",
     "has_negation": false,
     "fdi_teeth": [],
-    "monetary_amounts": [
-      7.2
-    ],
+    "monetary_amounts": [],
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": [
+      {
+        "value": 7.2,
+        "unit": "%"
+      }
+    ]
   },
   {
     "clip_id": "AC-033",
@@ -705,7 +839,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-034",
@@ -727,7 +865,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-035",
@@ -749,7 +891,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-036",
@@ -771,7 +917,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-037",
@@ -793,7 +943,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-038",
@@ -815,7 +969,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-039",
@@ -837,7 +995,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-040",
@@ -859,7 +1021,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-041",
@@ -881,7 +1047,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-042",
@@ -903,7 +1073,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-043",
@@ -925,7 +1099,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-044",
@@ -947,7 +1125,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-045",
@@ -969,7 +1151,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-046",
@@ -991,7 +1177,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-047",
@@ -1013,7 +1203,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-048",
@@ -1035,7 +1229,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-049",
@@ -1057,7 +1255,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-050",
@@ -1079,7 +1281,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-051",
@@ -1099,7 +1305,11 @@
     "is_critical": false,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-052",
@@ -1119,7 +1329,11 @@
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-053",
@@ -1139,7 +1353,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-054",
@@ -1159,7 +1377,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-055",
@@ -1182,7 +1404,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-056",
@@ -1202,7 +1428,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-057",
@@ -1222,7 +1452,16 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": [
+      {
+        "value": 2.5,
+        "unit": "%"
+      }
+    ]
   },
   {
     "clip_id": "AC-058",
@@ -1242,7 +1481,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-059",
@@ -1262,7 +1505,11 @@
     "is_critical": true,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-060",
@@ -1282,7 +1529,11 @@
     "is_critical": false,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-061",
@@ -1302,7 +1553,11 @@
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-062",
@@ -1322,7 +1577,11 @@
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-063",
@@ -1342,7 +1601,11 @@
     "is_critical": true,
     "is_holdout": true,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-064",
@@ -1362,7 +1625,11 @@
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "transcribe",
-    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)"
+    "provenance": "Local offline espeak-ng Arabic phonetic TTS (zero spend, zero PHI)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-065",
@@ -1382,7 +1649,11 @@
     "is_critical": false,
     "is_holdout": true,
     "expected_asr_outcome": "reject_non_speech",
-    "provenance": "Procedural acoustic control sample for VAD/noise robustness (SPEC:208)"
+    "provenance": "Procedural acoustic control sample for VAD/noise robustness (SPEC:208)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-066",
@@ -1402,7 +1673,11 @@
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "reject_non_speech",
-    "provenance": "Procedural acoustic control sample for VAD/noise robustness (SPEC:208)"
+    "provenance": "Procedural acoustic control sample for VAD/noise robustness (SPEC:208)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-067",
@@ -1422,7 +1697,11 @@
     "is_critical": false,
     "is_holdout": true,
     "expected_asr_outcome": "reject_non_speech",
-    "provenance": "Procedural acoustic control sample for VAD/noise robustness (SPEC:208)"
+    "provenance": "Procedural acoustic control sample for VAD/noise robustness (SPEC:208)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   },
   {
     "clip_id": "AC-068",
@@ -1442,6 +1721,10 @@
     "is_critical": false,
     "is_holdout": false,
     "expected_asr_outcome": "reject_non_speech",
-    "provenance": "Procedural acoustic control sample for VAD/noise robustness (SPEC:208)"
+    "provenance": "Procedural acoustic control sample for VAD/noise robustness (SPEC:208)",
+    "times": [],
+    "phone_numbers": [],
+    "dates": [],
+    "measurements": []
   }
 ]
