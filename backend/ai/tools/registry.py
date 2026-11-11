@@ -201,6 +201,14 @@ class ToolRegistry:
             if t.capability is not None
         }
 
+    def input_schema_map(self) -> Dict[str, type]:
+        """Return `{tool_or_alias_name: input_schema}` derived from the unified catalog."""
+        return {t.name: t.input_schema for t in self._tools.values()}
+
+    def output_schema_map(self) -> Dict[str, type]:
+        """Return `{tool_or_alias_name: output_schema}` derived from the unified catalog."""
+        return {t.name: t.output_schema for t in self._tools.values()}
+
 
 # Global unified registry instance
 tool_registry = ToolRegistry()

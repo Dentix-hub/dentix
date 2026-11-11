@@ -10,6 +10,7 @@ contract unifying:
 - Explicit handler dispatch reference (`handler_key`) and availability status (`availability_status`)
 """
 
+import copy
 from typing import (
     Any,
     Callable,
@@ -19,9 +20,6 @@ from typing import (
     Optional,
     Tuple,
     Type,
-    Union,
-    get_args,
-    get_origin,
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -86,26 +84,6 @@ class UnavailableToolRecord(BaseModel):
     is_executable: Literal[False] = False
     handler_key: None = None
     reason: str = Field(..., min_length=1)
-
-
-def _pydantic_field_json_type(annotation: Any) -> str:
-    """Resolve Python/Pydantic field annotation into JSON Schema primitive type."""
-    origin = get_origin(annotation)
-    if origin is not None:
-        args = [a for a in get_args(annotation) if a is not type(None)]
-        if args:
-            return _pydantic_field_json_type(args[0])
-    if annotation is int:
-        return "integer"
-    if annotation is float:
-        return "number"
-    if annotation is bool:
-        return "boolean"
-    if annotation is list or origin is list:
-        return "array"
-    if annotation is dict or origin is dict:
-        return "object"
-    return "string"
 
 
 class ToolDefinition(BaseModel):
@@ -323,32 +301,35 @@ class ToolDefinition(BaseModel):
         ]
 
     def to_schema(self) -> Dict[str, Any]:
-        """Convert to OpenAI/Groq function schema format derived from `input_schema`."""
-        properties: Dict[str, Dict[str, Any]] = {}
-        for field_name, field_info in self.input_schema.model_fields.items():
+        """
+        Convert to OpenAI/Groq function schema format derived directly from
+        `input_schema.model_json_schema()`, preserving enums, numeric bounds
+        (minimum/exclusiveMinimum), unions/nullability (`anyOf`), and defaults.
+        """
+        raw_schema = copy.deepcopy(self.input_schema.model_json_schema())
+        properties: Dict[str, Dict[str, Any]] = raw_schema.get("properties", {})
+        for field_name, prop_entry in properties.items():
             desc = (
                 self.parameters.get(field_name)
-                or field_info.description
+                or prop_entry.get("description")
                 or field_name
             )
-            prop_entry: Dict[str, Any] = {
-                "type": _pydantic_field_json_type(field_info.annotation),
-                "description": desc,
-            }
-            if not field_info.is_required() and field_info.default is not None:
-                prop_entry["default"] = field_info.default
-            properties[field_name] = prop_entry
+            prop_entry["description"] = desc
+
+        parameters_block: Dict[str, Any] = {
+            "type": "object",
+            "properties": properties,
+            "required": self.required_parameter_names(),
+        }
+        if "$defs" in raw_schema:
+            parameters_block["$defs"] = raw_schema["$defs"]
 
         return {
             "type": "function",
             "function": {
                 "name": self.name,
                 "description": self.description,
-                "parameters": {
-                    "type": "object",
-                    "properties": properties,
-                    "required": self.required_parameter_names(),
-                },
+                "parameters": parameters_block,
             },
         }
 

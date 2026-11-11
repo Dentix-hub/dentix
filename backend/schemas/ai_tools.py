@@ -47,6 +47,7 @@ def parse_float_safely(v: Any) -> Optional[float]:
 
 
 FlexibleFloat = Annotated[Optional[float], BeforeValidator(parse_float_safely)]
+RequiredFlexibleFloat = Annotated[float, BeforeValidator(parse_float_safely)]
 
 
 # ============================================================
@@ -153,7 +154,7 @@ class GetClinicInfoInput(BaseModel):
 
 class CreatePaymentInput(BaseModel):
     patient_name: str = Field(..., description="اسم المريض")
-    amount: FlexibleFloat = Field(..., gt=0, description="المبلغ المدفوع")
+    amount: RequiredFlexibleFloat = Field(..., gt=0, description="المبلغ المدفوع")
 
 
 # ============================================================
@@ -349,94 +350,17 @@ class ConversationalToolOutput(ToolExecutionOutput):
     text: Optional[str] = None
 
 
-# Tool Name to Input Schema Mapping (32 canonical + 3 aliases + 2 extra + 2 conversational = 39)
-TOOL_SCHEMA_MAP = {
-    "get_patient_file": GetPatientFileInput,
-    "get_financial_record": GetFinancialRecordInput,
-    "search_patients": SearchPatientsInput,
-    "get_patients_with_balance": GetPatientsWithBalanceInput,
-    "create_patient": CreatePatientInput,
-    "get_appointments": GetAppointmentsInput,
-    "find_available_slots": FindAvailableSlotsInput,
-    "smart_book_appointment": SmartBookAppointmentInput,
-    "create_appointment": CreateAppointmentInput,
-    "record_medical_note": RecordMedicalNoteInput,
-    "add_treatment_voice": AddTreatmentVoiceInput,
-    "parse_medical_dictation": ParseMedicalDictationInput,
-    "get_procedure_price": GetProcedurePriceInput,
-    "get_dashboard_stats": GetDashboardStatsInput,
-    "get_today_payments": GetTodayPaymentsInput,
-    "get_clinic_info": GetClinicInfoInput,
-    "create_payment": CreatePaymentInput,
-    "learn_clinic_info": LearnClinicInfoInput,
-    "list_my_knowledge": ListMyKnowledgeInput,
-    "forget_info": ForgetInfoInput,
-    "get_doctor_ranking": GetDoctorRankingInput,
-    "compare_periods": ComparePeriodsInput,
-    "get_top_procedures": GetTopProceduresInput,
-    "get_revenue_trend": GetRevenueTrendInput,
-    "send_appointment_reminders": SendAppointmentRemindersInput,
-    "send_whatsapp_message": SendWhatsappMessageInput,
-    "get_users_list": GetUsersListInput,
-    "get_expenses": GetExpensesInput,
-    "get_lab_orders": GetLabOrdersInput,
-    "get_recent_treatments": GetRecentTreatmentsInput,
-    "get_ai_stats": GetAiStatsInput,
-    "summarize_patient": SummarizePatientInput,
-    # Aliases
-    "add_treatment": AddTreatmentVoiceInput,
-    "analyze_medical_dictation": ParseMedicalDictationInput,
-    "get_procedures_list": GetProceduresListInput,
-    # Extra executable tools
-    "update_tooth_status": UpdateToothStatusInput,
-    "get_subscription_info": GetSubscriptionInfoInput,
-    # Conversational pseudo-tools
-    "greeting": ConversationalOutputInput,
-    "response": ConversationalOutputInput,
-}
+def __getattr__(name: str) -> Any:
+    """
+    Derive legacy schema maps directly from the single ToolCatalog (T007)
+    without maintaining independent dictionary literals or causing circular imports.
+    """
+    if name == "TOOL_SCHEMA_MAP":
+        from backend.ai.tools.registry import tool_registry
 
-# Tool Name to Output Schema Mapping (39 executable names)
-TOOL_OUTPUT_SCHEMA_MAP = {
-    "get_patient_file": PatientReadOutput,
-    "get_financial_record": FinanceReadOutput,
-    "search_patients": PatientReadOutput,
-    "get_patients_with_balance": FinanceReadOutput,
-    "create_patient": PatientWriteOutput,
-    "get_appointments": AppointmentReadOutput,
-    "find_available_slots": AppointmentReadOutput,
-    "smart_book_appointment": AppointmentWriteOutput,
-    "create_appointment": AppointmentWriteOutput,
-    "record_medical_note": ClinicalWriteOutput,
-    "add_treatment_voice": ClinicalWriteOutput,
-    "parse_medical_dictation": ClinicalWriteOutput,
-    "get_procedure_price": FinanceReadOutput,
-    "get_dashboard_stats": AdminReadOutput,
-    "get_today_payments": FinanceReadOutput,
-    "get_clinic_info": AdminReadOutput,
-    "create_payment": FinanceWriteOutput,
-    "learn_clinic_info": AdminWriteOutput,
-    "list_my_knowledge": AdminReadOutput,
-    "forget_info": AdminWriteOutput,
-    "get_doctor_ranking": FinanceReadOutput,
-    "compare_periods": FinanceReadOutput,
-    "get_top_procedures": FinanceReadOutput,
-    "get_revenue_trend": FinanceReadOutput,
-    "send_appointment_reminders": ExternalIntegrationUnavailableOutput,
-    "send_whatsapp_message": ExternalIntegrationUnavailableOutput,
-    "get_users_list": AdminReadOutput,
-    "get_expenses": FinanceReadOutput,
-    "get_lab_orders": ClinicalReadOutput,
-    "get_recent_treatments": ClinicalReadOutput,
-    "get_ai_stats": AdminReadOutput,
-    "summarize_patient": PatientReadOutput,
-    # Aliases
-    "add_treatment": ClinicalWriteOutput,
-    "analyze_medical_dictation": ClinicalWriteOutput,
-    "get_procedures_list": FinanceReadOutput,
-    # Extra executable tools
-    "update_tooth_status": ClinicalWriteOutput,
-    "get_subscription_info": AdminReadOutput,
-    # Conversational pseudo-tools
-    "greeting": ConversationalToolOutput,
-    "response": ConversationalToolOutput,
-}
+        return tool_registry.input_schema_map()
+    if name == "TOOL_OUTPUT_SCHEMA_MAP":
+        from backend.ai.tools.registry import tool_registry
+
+        return tool_registry.output_schema_map()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
