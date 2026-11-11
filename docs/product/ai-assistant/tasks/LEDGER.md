@@ -17,7 +17,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T004](T004.md) | A01 | قِس الموديلين داخل الحصة المجانية المحدودة | T002, T003 | profile Free/privacy مثبت؛ ما زال ناقصًا | NOT_STARTED | — |
 | [T005](T005.md) | A01 | اختبر جدوى ASR محلي على الموارد الموجودة | T003 | — | ACCEPTED | `cf5f9982edaacf4a715d4983a6cb6a0ad76faa25` / [قبول Codex للتقرير](results/T005_REVIEW_cf5f9982.md)؛ ASR PARTIAL وغير معتمد |
 | [T006](T006.md) | A01 | حدد دورة النسخ واستراتيجية منع عودة المحذوف | T001 | — | ACCEPTED | `7adba977fed90fc9beba1fb42805fa252ec9d79b` / [قبول Codex للتقرير](results/T006_REVIEW_7adba977.md)؛ W_infra/M_ops وlive persistence/tombstone purge: PENDING |
-| [T007](T007.md) | A02 | وحّد تعريف الأداة وschema والaliases | T001, T003 | — | NOT_STARTED | — |
+| [T007](T007.md) | A02 | وحّد تعريف الأداة وschema والaliases | T001, T003 | — | READY_FOR_REVIEW | [تقرير التسليم](results/T007.md) / [سكربت التحقق](scripts/verify_t007.py) |
 | [T008](T008.md) | A02 | اربط RBAC والقدرات وسياسة التأكيد بالـcatalog | T007 | — | NOT_STARTED | — |
 | [T009](T009.md) | A02 | صحح ادعاءات النجاح في واتساب والتوثيق | T007 | — | NOT_STARTED | — |
 | [T010](T010.md) | A02 | صلح ظهور المساعد بمفاتيح الإتاحة الفعلية | T001 | — | NOT_STARTED | — |

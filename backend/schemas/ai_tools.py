@@ -1,5 +1,5 @@
-from typing import Optional, Literal, Annotated, Any
-from pydantic import BaseModel, Field, BeforeValidator
+from typing import Optional, Literal, Annotated, Any, Dict, List
+from pydantic import BaseModel, ConfigDict, Field, BeforeValidator
 import re
 
 
@@ -103,7 +103,7 @@ class CreateAppointmentInput(BaseModel):
     patient_name: str = Field(..., description="اسم المريض")
     date: str = Field(..., description="YYYY-MM-DD")
     time: str = Field(..., description="HH:MM")
-    duration: int = Field(..., description="المدة بالدقائق")
+    duration: int = Field(30, description="المدة بالدقائق")
     notes: Optional[str] = Field(None, description="ملاحظات")
 
 
@@ -233,7 +233,123 @@ class SummarizePatientInput(BaseModel):
     patient_name: str = Field(..., description="اسم المريض")
 
 
-# Tool Name to Schema Mapping
+# ============================================================
+# 9. EXTRA EXECUTOR TOOLS, ALIASES & CONVERSATIONAL INPUTS
+# ============================================================
+class GetProceduresListInput(BaseModel):
+    procedure_name: Optional[str] = Field(
+        None, description="اسم الإجراء المطلوب (اختياري عند عرض القائمة)"
+    )
+    patient_name: Optional[str] = Field(
+        None, description="اسم المريض لحساب الخصم التأميني (اختياري)"
+    )
+
+
+class UpdateToothStatusInput(BaseModel):
+    patient_name: str = Field(..., description="اسم المريض")
+    tooth_number: str = Field(..., description="رقم السن (FDI أو نصي)")
+    condition: Optional[str] = Field("Healthy", description="حالة السن الجديدة")
+    notes: Optional[str] = Field(None, description="ملاحظات إضافية")
+
+
+class GetSubscriptionInfoInput(BaseModel):
+    pass
+
+
+class ConversationalOutputInput(BaseModel):
+    text: Optional[str] = Field(None, description="النص الحواري الموجه للمستخدم")
+    message: Optional[str] = Field(None, description="رسالة الرد المباشر")
+
+
+# ============================================================
+# 10. TYPED TOOL OUTPUT SCHEMAS
+# ============================================================
+class ToolExecutionOutput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    message: str = Field(..., description="الرسالة النصية الموجهة للمستخدم")
+    success: Optional[bool] = Field(None, description="حالة نجاح التنفيذ")
+    error: Optional[str] = Field(None, description="رسالة الخطأ إن وجدت")
+    error_code: Optional[str] = Field(None, description="كود الخطأ المعياري")
+
+
+class PatientReadOutput(ToolExecutionOutput):
+    patients: Optional[List[Dict[str, Any]]] = None
+    patient: Optional[Dict[str, Any]] = None
+    summary: Optional[str] = None
+
+
+class PatientWriteOutput(ToolExecutionOutput):
+    patient_id: Optional[int] = None
+    name: Optional[str] = None
+    requires_confirmation: Optional[bool] = None
+
+
+class AppointmentReadOutput(ToolExecutionOutput):
+    appointments: Optional[List[Dict[str, Any]]] = None
+    available_slots: Optional[List[Any]] = None
+    date: Optional[str] = None
+
+
+class AppointmentWriteOutput(ToolExecutionOutput):
+    appointment_id: Optional[int] = None
+    requires_confirmation: Optional[bool] = None
+
+
+class ClinicalReadOutput(ToolExecutionOutput):
+    treatments: Optional[List[Dict[str, Any]]] = None
+    orders: Optional[List[Dict[str, Any]]] = None
+
+
+class ClinicalWriteOutput(ToolExecutionOutput):
+    treatment_id: Optional[int] = None
+    note_id: Optional[int] = None
+    tooth_number: Optional[str] = None
+    parsed_dictation: Optional[Dict[str, Any]] = None
+    requires_confirmation: Optional[bool] = None
+
+
+class FinanceReadOutput(ToolExecutionOutput):
+    balance: Optional[float] = None
+    total_cost: Optional[float] = None
+    total_paid: Optional[float] = None
+    payments: Optional[List[Dict[str, Any]]] = None
+    expenses: Optional[List[Dict[str, Any]]] = None
+    procedures: Optional[List[Dict[str, Any]]] = None
+    price: Optional[float] = None
+
+
+class FinanceWriteOutput(ToolExecutionOutput):
+    payment_id: Optional[int] = None
+    remaining_balance: Optional[float] = None
+    requires_confirmation: Optional[bool] = None
+
+
+class AdminReadOutput(ToolExecutionOutput):
+    stats: Optional[Dict[str, Any]] = None
+    knowledge: Optional[List[Dict[str, Any]]] = None
+    users: Optional[List[Dict[str, Any]]] = None
+    subscription: Optional[Dict[str, Any]] = None
+
+
+class AdminWriteOutput(ToolExecutionOutput):
+    knowledge_id: Optional[int] = None
+    deleted_count: Optional[int] = None
+    requires_confirmation: Optional[bool] = None
+
+
+class ExternalIntegrationUnavailableOutput(ToolExecutionOutput):
+    integration_status: str = Field(
+        "not_configured", description="حالة التكامل الخارجي (غير مفعل)"
+    )
+    sent: bool = Field(False, description="لم يتم الإرسال الفعلي")
+
+
+class ConversationalToolOutput(ToolExecutionOutput):
+    text: Optional[str] = None
+
+
+# Tool Name to Input Schema Mapping (32 canonical + 3 aliases + 2 extra + 2 conversational = 39)
 TOOL_SCHEMA_MAP = {
     "get_patient_file": GetPatientFileInput,
     "get_financial_record": GetFinancialRecordInput,
@@ -267,4 +383,60 @@ TOOL_SCHEMA_MAP = {
     "get_recent_treatments": GetRecentTreatmentsInput,
     "get_ai_stats": GetAiStatsInput,
     "summarize_patient": SummarizePatientInput,
+    # Aliases
+    "add_treatment": AddTreatmentVoiceInput,
+    "analyze_medical_dictation": ParseMedicalDictationInput,
+    "get_procedures_list": GetProceduresListInput,
+    # Extra executable tools
+    "update_tooth_status": UpdateToothStatusInput,
+    "get_subscription_info": GetSubscriptionInfoInput,
+    # Conversational pseudo-tools
+    "greeting": ConversationalOutputInput,
+    "response": ConversationalOutputInput,
+}
+
+# Tool Name to Output Schema Mapping (39 executable names)
+TOOL_OUTPUT_SCHEMA_MAP = {
+    "get_patient_file": PatientReadOutput,
+    "get_financial_record": FinanceReadOutput,
+    "search_patients": PatientReadOutput,
+    "get_patients_with_balance": FinanceReadOutput,
+    "create_patient": PatientWriteOutput,
+    "get_appointments": AppointmentReadOutput,
+    "find_available_slots": AppointmentReadOutput,
+    "smart_book_appointment": AppointmentWriteOutput,
+    "create_appointment": AppointmentWriteOutput,
+    "record_medical_note": ClinicalWriteOutput,
+    "add_treatment_voice": ClinicalWriteOutput,
+    "parse_medical_dictation": ClinicalWriteOutput,
+    "get_procedure_price": FinanceReadOutput,
+    "get_dashboard_stats": AdminReadOutput,
+    "get_today_payments": FinanceReadOutput,
+    "get_clinic_info": AdminReadOutput,
+    "create_payment": FinanceWriteOutput,
+    "learn_clinic_info": AdminWriteOutput,
+    "list_my_knowledge": AdminReadOutput,
+    "forget_info": AdminWriteOutput,
+    "get_doctor_ranking": FinanceReadOutput,
+    "compare_periods": FinanceReadOutput,
+    "get_top_procedures": FinanceReadOutput,
+    "get_revenue_trend": FinanceReadOutput,
+    "send_appointment_reminders": ExternalIntegrationUnavailableOutput,
+    "send_whatsapp_message": ExternalIntegrationUnavailableOutput,
+    "get_users_list": AdminReadOutput,
+    "get_expenses": FinanceReadOutput,
+    "get_lab_orders": ClinicalReadOutput,
+    "get_recent_treatments": ClinicalReadOutput,
+    "get_ai_stats": AdminReadOutput,
+    "summarize_patient": PatientReadOutput,
+    # Aliases
+    "add_treatment": ClinicalWriteOutput,
+    "analyze_medical_dictation": ClinicalWriteOutput,
+    "get_procedures_list": FinanceReadOutput,
+    # Extra executable tools
+    "update_tooth_status": ClinicalWriteOutput,
+    "get_subscription_info": AdminReadOutput,
+    # Conversational pseudo-tools
+    "greeting": ConversationalToolOutput,
+    "response": ConversationalToolOutput,
 }

@@ -306,17 +306,16 @@ class AIAgent:
         return None  # Tool is allowed
 
     def _validate_tool_call(self, result: Dict[str, Any]):
-        """Validate tool parameters against Pydantic schema."""
+        """Validate tool parameters against the unified ToolCatalog Pydantic schema."""
+        from backend.ai.tools.registry import tool_registry
         from backend.schemas.ai_tools import TOOL_SCHEMA_MAP
         from pydantic import ValidationError
 
         tool_name = result.get("tool")
         params = result.get("parameters", {})
 
-        if tool_name not in TOOL_SCHEMA_MAP:
-            # Allow unknown tools? Maybe generic ones.
-            # For strict mode, we might warn.
-            return
+        if not tool_name or tool_name not in TOOL_SCHEMA_MAP or tool_registry.get_definition(tool_name) is None:
+            raise ValueError(f"Unknown or untyped tool '{tool_name}' is not registered in ToolCatalog.")
 
         schema_model = TOOL_SCHEMA_MAP[tool_name]
         try:
