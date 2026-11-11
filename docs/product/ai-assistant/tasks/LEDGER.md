@@ -13,7 +13,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 |---|---|---|---|---|---|---|
 | [T001](T001.md) | A01 | ثبّت نسخة البداية ومصفوفة المسارات الفعلية | — | — | ACCEPTED | `79bd8006d5688e9780d16a4aeba0a46f6b7a503f` / [مراجعة Codex](results/T001_REVIEW.md) |
 | [T002](T002.md) | A01 | أثبت أهلية حساب مجاني وسياسة بياناته دون inference | T001 | — | ACCEPTED | `2154514a198b39733e50b881ccfff0358a2a6d82` / [قبول Codex للتقرير](results/T002_REVIEW_2154514a.md)؛ profile: PARTIAL |
-| [T003](T003.md) | A01 | جمّد مجموعة التقييم ومقاطع الصوت المصطنعة | T001 | — | CHANGES_REQUIRED | `6db3520bf9f27c31bf9a310368ba3e4f883fc337` / [إعادة مراجعة Codex](results/T003_REVIEW_6db3520b.md) |
+| [T003](T003.md) | A01 | جمّد مجموعة التقييم ومقاطع الصوت المصطنعة | T001 | — | CHANGES_REQUIRED | `f0bdfc3cd8abad9a0edb883c99d9cece319615ca` / [إعادة مراجعة Codex](results/T003_REVIEW_f0bdfc3c.md)؛ عيب واحد في الاختبارين السلبيين |
 | [T004](T004.md) | A01 | قِس الموديلين داخل الحصة المجانية المحدودة | T002, T003 | profile Free/privacy مثبت؛ ما زال ناقصًا | NOT_STARTED | — |
 | [T005](T005.md) | A01 | اختبر جدوى ASR محلي على الموارد الموجودة | T003 | — | NOT_STARTED | — |
 | [T006](T006.md) | A01 | حدد دورة النسخ واستراتيجية منع عودة المحذوف | T001 | — | NOT_STARTED | — |
