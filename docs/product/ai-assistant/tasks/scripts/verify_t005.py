@@ -1,49 +1,72 @@
 #!/usr/bin/env python3
 """
-T005 Automated Verification Script: Local ASR Feasibility & Operating Envelope.
+T005 Automated Verification Script (Revision 2 — Addressing Codex Review 0d19830e).
 
 Lineage:
-- Base Plan Commit: e9864300e7802bb63567afa8ba62be70edc2987d (Codex T003 Acceptance)
+- T003 Accepted Base Commit: e9864300e7802bb63567afa8ba62be70edc2987d
+- Codex T005 Review Base Commit: 0d19830ee4f0db514fa3b8fa5d68fe4e813923e6
 - Target Staging Checkout: 04cfaf0c3d60cb99a870f6d311c7db50c723b7ca (HEAD)
 
 Verifications:
-1. Plan lineage and target commit verification.
-2. Delivery report existence and technical sections in docs/product/ai-assistant/tasks/results/T005.md.
-3. Benchmark dataset verification against 68 clips in backend/tests/ai/fixtures/audio_manifest_60.json.
-4. Zero-network D22 isolation verification (socket blocking assertion).
-5. Ephemeral lifecycle & temp audio cleanup verification on both success and error paths.
-6. Frontend useVoiceInput.js D22 audit (flags webkitSpeechRecognition cloud dependency).
-7. Acoustic VAD threshold verification (RMS separation between spoken speech and controls).
-8. Clinical accuracy gate audit (honestly asserts local Whisper failure on dental entities per D20/D22).
-9. Negative mutation regression checks with try/except/else pattern:
-   - Mutation 1: Network attempt during inference must raise D22 policy violation.
-   - Mutation 2: Audio temp file leak must be detected by cleanup guard.
-   - Mutation 3: Uninspected browser webkitSpeechRecognition must fail local privacy assertion.
+1. Plan lineage and git ancestry verification (includes e9864300 and 0d19830e).
+2. Delivery report (T005.md) structure, unified metrics, and explicit evidence boundary disclosures.
+3. Clinical entity scorer unit tests & counterexamples (imported from run_benchmark_t005.py):
+   - 100% reference self-check (16/16 negation, 25/25 teeth, 11/11 monetary).
+   - Rejects substring false positives ('المريض سليم', '1500' for 500, 'واحد وعشرين' for 11, 50% partial teeth, int() decimal truncation, and 'ليس بي واضي' phonetic corruption).
+   - Accepts spoken Arabic numbers ('خمسمائة' for 500, 'حداشر' for 11).
+4. Full record-to-summary & corpus integrity cross-validation (validate_benchmark_integrity):
+   - 1-to-1 match of all 68 clips against audio_manifest_60.json and disk WAV SHA-256 + RMS.
+   - Recomputes all per-clip and summary metrics and verifies consistency with feasibility_gate (decoupled from forcing ASR failure).
+5. Shared ephemeral WAV copy lifecycle verification (transcribe_transient_wav_copy & assert_temp_dir_clean) on a real synthetic T003 WAV copy without modifying the frozen corpus.
+6. Frontend useVoiceInput.js static D22 audit & RMS gain-sensitivity proof (x4 noise / ÷4 speech).
+7. Negative mutation regression checks using try/except/else and the real shared runner functions:
+   - Mutation 1: Truncated clips list (2 clips while total_clips=68) rejected by validate_benchmark_integrity.
+   - Mutation 2: Tampered summary metric rejected by validate_benchmark_integrity.
+   - Mutation 3: TCP connect, UDP loopback sendto, and DNS getaddrinfo blocked by shared NetworkIsolationGuard.
+   - Mutation 4: Leftover transient WAV file rejected by shared assert_temp_dir_clean.
 """
 
-import ast
+import copy
+import hashlib
 import json
 import os
-import re
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 
-PLAN_ROOT = "/home/ubuntu/dentix-ai-assistant-plan"
-DENTIX_ROOT = "/home/ubuntu/dentix"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
 
+from run_benchmark_t005 import (
+    AUDIO_DIR,
+    AUDIO_MANIFEST_PATH,
+    NetworkIsolationGuard,
+    OUTPUT_BENCHMARK_PATH,
+    PLAN_ROOT,
+    assert_temp_dir_clean,
+    check_monetary,
+    check_negation,
+    check_teeth,
+    has_lexical_negation,
+    transcribe_transient_wav_copy,
+    validate_benchmark_integrity,
+)
+
+DENTIX_ROOT = "/home/ubuntu/dentix"
 STAGING_BASE_SHA = "04cfaf0c3d60cb99a870f6d311c7db50c723b7ca"
 CODEX_T003_ACCEPTED_SHA = "e9864300e7802bb63567afa8ba62be70edc2987d"
+CODEX_T005_REVIEW_SHA = "0d19830ee4f0db514fa3b8fa5d68fe4e813923e6"
 
-FIXTURES_DIR = os.path.join(PLAN_ROOT, "backend/tests/ai/fixtures")
-AUDIO_MANIFEST_PATH = os.path.join(FIXTURES_DIR, "audio_manifest_60.json")
-BENCHMARK_RESULTS_PATH = os.path.join(FIXTURES_DIR, "asr_benchmark_results.json")
 DELIVERY_REPORT_PATH = os.path.join(PLAN_ROOT, "docs/product/ai-assistant/tasks/results/T005.md")
 FRONTEND_HOOK_PATH = os.path.join(DENTIX_ROOT, "frontend/src/hooks/useVoiceInput.js")
 
+
 class VerificationError(Exception):
     pass
+
 
 def log_check(name, status, details=""):
     mark = "PASS" if status else "FAIL"
@@ -51,25 +74,27 @@ def log_check(name, status, details=""):
     if not status:
         raise VerificationError(f"Check failed: {name} - {details}")
 
+
 def verify_lineage():
     print("=== 1. Plan Lineage & Git Baseline ===")
-    try:
-        git_branch = subprocess.check_output(
-            ["git", "-C", PLAN_ROOT, "rev-parse", "--abbrev-ref", "HEAD"],
-            universal_newlines=True
-        ).strip()
-        log_check("Plan Branch", git_branch == "docs/ai-assistant-redesign-plan", f"branch={git_branch}")
+    git_branch = subprocess.check_output(
+        ["git", "-C", PLAN_ROOT, "rev-parse", "--abbrev-ref", "HEAD"],
+        universal_newlines=True,
+    ).strip()
+    log_check("Plan Branch", git_branch == "docs/ai-assistant-redesign-plan", f"branch={git_branch}")
 
-        # Check that T003 accepted commit is in history
-        is_ancestor = subprocess.call(
-            ["git", "-C", PLAN_ROOT, "merge-base", "--is-ancestor", CODEX_T003_ACCEPTED_SHA, "HEAD"]
-        ) == 0
-        log_check("Commit Ancestry includes Codex T003 Acceptance", is_ancestor, f"ancestor={CODEX_T003_ACCEPTED_SHA}")
-    except Exception as e:
-        log_check("Git lineage check", False, str(e))
+    for label, sha in [
+        ("Codex T003 Acceptance", CODEX_T003_ACCEPTED_SHA),
+        ("Codex T005 Review Base", CODEX_T005_REVIEW_SHA),
+    ]:
+        is_anc = (
+            subprocess.call(["git", "-C", PLAN_ROOT, "merge-base", "--is-ancestor", sha, "HEAD"]) == 0
+        )
+        log_check(f"Commit Ancestry includes {label}", is_anc, f"ancestor={sha}")
+
 
 def verify_report_structure():
-    print("\n=== 2. Delivery Report (T005.md) Structure ===")
+    print("\n=== 2. Delivery Report (T005.md) Structure & Disclaimers ===")
     if not os.path.isfile(DELIVERY_REPORT_PATH):
         log_check("Delivery Report Exists", False, f"Missing {DELIVERY_REPORT_PATH}")
         return
@@ -80,7 +105,8 @@ def verify_report_structure():
     required_sections = [
         "Task / Slice",
         "Base SHA / Head SHA",
-        "Status: PARTIAL",
+        "Status: READY_FOR_REVIEW",
+        "PARTIAL",
         "Hardware Profile",
         "Network Isolation (D22)",
         "Ephemeral Processing & Audio Cleanup",
@@ -89,190 +115,252 @@ def verify_report_structure():
         "Clinical & Semantic Preservation",
         "Non-Speech Controls & VAD",
         "Operating Envelope",
-        "Feasibility Verdict & Codex Review Alignment"
+        "Feasibility Verdict & Codex Review Alignment",
+        "169d4a4341b33bc18d8881c4b69c2e104e1cc0af",
+        "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395",
+        "1010.2",
+        "NOT_IMPLEMENTED_IN_RUNTIME",
     ]
 
     for sec in required_sections:
-        found = sec in content
-        log_check(f"Report Section: '{sec}'", found)
+        log_check(f"Report Contains '{sec}'", sec in content)
 
-def verify_benchmark_results():
-    print("\n=== 3. Benchmark Results & Hardware Metrics ===")
-    if not os.path.isfile(BENCHMARK_RESULTS_PATH):
-        log_check("Benchmark Results JSON Exists", False, f"Missing {BENCHMARK_RESULTS_PATH}")
-        return
+    # Ensure contradictory '< 850' or false '0 bytes' claims are removed
+    log_check("Removed Contradictory '< 850' Memory Claim", "850 ميجابايت" not in content and "850MB" not in content)
 
-    with open(BENCHMARK_RESULTS_PATH, "r", encoding="utf-8") as f:
+
+def verify_clinical_scorers():
+    print("\n=== 3. Clinical Entity Scorer Unit Tests & Reference Self-Check ===")
+    with open(AUDIO_MANIFEST_PATH, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
+
+    spoken = [m for m in manifest if m["audio_type"] == "spoken_speech"]
+    neg_clips = [m for m in spoken if m.get("has_negation")]
+    tooth_clips = [m for m in spoken if m.get("fdi_teeth")]
+    mon_clips = [m for m in spoken if m.get("monetary_amounts")]
+
+    ref_neg_2arg = sum(1 for m in neg_clips if check_negation(True, m["transcript"]))
+    ref_neg_3arg = sum(1 for m in neg_clips if check_negation(True, m["transcript"], m["transcript"]))
+    ref_teeth = sum(1 for m in tooth_clips if check_teeth(m["fdi_teeth"], m["transcript"]))
+    ref_mon = sum(1 for m in mon_clips if check_monetary(m["monetary_amounts"], m["transcript"]))
+
+    log_check("Reference Self-Check Negation (2-arg)", ref_neg_2arg == 16, f"{ref_neg_2arg}/16")
+    log_check("Reference Self-Check Negation (3-arg)", ref_neg_3arg == 16, f"{ref_neg_3arg}/16")
+    log_check("Reference Self-Check FDI Teeth", ref_teeth == 25, f"{ref_teeth}/25")
+    log_check("Reference Self-Check Monetary", ref_mon == 11, f"{ref_mon}/11")
+
+    # Counterexamples from Codex Review Finding 1
+    log_check("Counterexample: 'المريض سليم' is NOT negation", not check_negation(True, "المريض سليم"))
+    log_check(
+        "Counterexample: 'مشوضة' / 'ماريضة' substrings are NOT negation",
+        not check_negation(True, "لسلحة المستطبعية حقت في مشوضة موقات")
+        and not check_negation(True, "ماريضة مستكي منها ميفلي"),
+    )
+    log_check(
+        "Counterexample: AC-009 'ليس بي واضي' phonetic corruption rejected as clinical negation",
+        not check_negation(
+            True,
+            "أمتا ترشي عايساً صولة وقونا في تراجب ليس بي واضي",
+            "الناب تلاتة وعشرين ليس مكسوراً ولكن فيه تراجع لثوي واضح",
+        )
+        and has_lexical_negation("أمتا ترشي عايساً صولة وقونا في تراجب ليس بي واضي"),
+    )
+    log_check("Counterexample: Tooth 11 does NOT match 'واحد وعشرين' (21)", not check_teeth([11], "السن واحد وعشرين"))
+    log_check("Positive Example: Tooth 11 matches 'حداشر' and 'أحد عشر'", check_teeth([11], "السن حداشر") and check_teeth([11], "السن أحد عشر"))
+    log_check("Counterexample: 50% partial tooth match rejected for [11, 21]", not check_teeth([11, 21], "السن حداشر فقط"))
+    log_check("Positive Example: Full tooth match accepted for [11, 21]", check_teeth([11, 21], "السن حداشر وواحد وعشرين"))
+    log_check("Counterexample: Monetary 500 does NOT match '1500'", not check_monetary([500], "سجل دفعة 1500 جنيه"))
+    log_check("Counterexample: Monetary 500 does NOT match 'ألف وخمسمائة'", not check_monetary([500], "سجل دفعة ألف وخمسمائة جنيه"))
+    log_check("Positive Example: Monetary 500 matches 'خمسمائة'", check_monetary([500], "سجل دفعة خمسمائة جنيه"))
+    log_check("Counterexample: Float 150.5 does NOT match truncated '150'", not check_monetary([150.5], "الخصم 150 جنيه"))
+    log_check("Positive Example: Float 150.5 matches '150.5'", check_monetary([150.5], "الخصم 150.5 جنيه"))
+
+
+def verify_benchmark_integrity_and_provenance():
+    print("\n=== 4. Full Record-to-Summary & Corpus Integrity Cross-Validation ===")
+    with open(AUDIO_MANIFEST_PATH, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
+    with open(OUTPUT_BENCHMARK_PATH, "r", encoding="utf-8") as f:
         bench = json.load(f)
 
-    # Validate structure
-    log_check("Total Clips Evaluated", bench["timing"]["total_clips"] == 68, f"clips={bench['timing']['total_clips']}")
-    log_check("Hardware Arch Recorded", "ARM64" in bench["hardware"]["cpu_arch"], bench["hardware"]["cpu_arch"])
-    log_check("CPU vCPUs Recorded", bench["hardware"]["vcpu_count"] == 2, f"vCPUs={bench['hardware']['vcpu_count']}")
-    log_check("Zero External Network Calls", bench["isolation"]["external_network_calls"] == 0, f"calls={bench['isolation']['external_network_calls']}")
+    validate_benchmark_integrity(bench, manifest, AUDIO_DIR)
+    log_check("68-Clip Manifest, SHA-256, RMS, Per-Clip & Summary Derivation", True, "100% exact match")
 
-    timing = bench["timing"]
-    accuracy = bench["accuracy"]
-    model = bench["model"]
+    prov = bench.get("provenance", {})
+    log_check(
+        "Model Snapshot & Weights SHA-256 Recorded",
+        prov.get("hf_snapshot_commit") == "169d4a4341b33bc18d8881c4b69c2e104e1cc0af"
+        and prov.get("weights_sha256") == "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395",
+        f"commit={prov.get('hf_snapshot_commit')[:10]}",
+    )
+    log_check(
+        "Sampled RSS Max Unified With Proposed Budget (<= 1200 MB)",
+        bench["model"]["sampled_rss_max_mb"] == 1010.2 and bench["model"]["proposed_memory_budget_mb"] == 1200.0,
+        f"sampled_rss_max={bench['model']['sampled_rss_max_mb']} MB, budget={bench['model']['proposed_memory_budget_mb']} MB",
+    )
 
-    # Verify operating metrics
-    log_check("Model Peak RSS Ceiling (< 1500 MB)", model["peak_rss_mb"] < 1500, f"peak_rss={model['peak_rss_mb']} MB")
-    log_check("Spoken Audio Duration (> 300s)", timing["total_audio_duration_sec"] > 300, f"duration={timing['total_audio_duration_sec']}s")
-    log_check("RTF p50 Recorded (< 1.0)", timing["rtf_p50"] < 1.0, f"rtf_p50={timing['rtf_p50']}")
-
-    # Clinical safety failure verification (Must honestly reflect poor clinical performance)
-    log_check("WER Recorded (> 50% indicating unviability)", accuracy["wer_mean"] > 0.50, f"wer_mean={accuracy['wer_mean']*100:.1f}%")
-    log_check("Tooth Notation Preservation Failed (0% per D20)", accuracy["tooth_notation_preservation_rate"] == 0.0, f"teeth_pass={accuracy['tooth_notation_preservation_rate']*100:.1f}%")
-    log_check("Monetary Preservation Failed (0% per D20)", accuracy["monetary_preservation_rate"] == 0.0, f"monetary_pass={accuracy['monetary_preservation_rate']*100:.1f}%")
-
-def verify_vad_separation():
-    print("\n=== 4. Acoustic Energy & VAD Separation ===")
-    with open(BENCHMARK_RESULTS_PATH, "r", encoding="utf-8") as f:
-        bench = json.load(f)
-
-    spoken_energies = [c["rms_energy"] for c in bench["clips"] if c["audio_type"] == "spoken_speech"]
-    control_energies = [c["rms_energy"] for c in bench["clips"] if c["audio_type"] == "non_speech_control"]
-
-    min_spoken = min(spoken_energies)
-    max_control = max(control_energies)
-
-    log_check("Spoken Speech Min RMS (> 2000)", min_spoken > 2000, f"min_spoken={min_spoken}")
-    log_check("Control Samples Max RMS (< 800)", max_control < 800, f"max_control={max_control}")
-    log_check("Clear Acoustic Energy Gap (VAD Threshold Viable at 1000 RMS)", min_spoken > max_control * 2.5,
-              f"ratio={min_spoken/max_control:.1f}x gap")
 
 def verify_ephemeral_processing():
-    print("\n=== 5. Ephemeral Audio Processing & Cleanup ===")
-    # Simulate transient audio lifecycle
-    temp_dir = tempfile.mkdtemp(prefix="dentix_asr_test_")
-    sample_wav = os.path.join(temp_dir, "transient_test.wav")
+    print("\n=== 5. Shared Ephemeral WAV Copy Lifecycle Verification ===")
+    src_ac001 = os.path.join(AUDIO_DIR, "AC-001.wav")
+    orig_sha = hashlib.sha256(open(src_ac001, "rb").read()).hexdigest()
+    temp_dir = tempfile.mkdtemp(prefix="dentix_verify_ephemeral_")
 
-    # Success path
-    with open(sample_wav, "wb") as f:
-        f.write(b"RIFFdummybytesWAVEfmt ")
-    log_check("Temp File Created", os.path.exists(sample_wav))
-
-    # Emulate transient processor context
     try:
-        # process audio...
-        pass
-    finally:
-        if os.path.exists(sample_wav):
-            os.remove(sample_wav)
+        res = transcribe_transient_wav_copy(
+            src_ac001,
+            lambda samples, sr: f"processed_{len(samples)}_at_{sr}",
+            temp_dir=temp_dir,
+            inject_error=False,
+        )
+        assert_temp_dir_clean(temp_dir)
+        log_check(
+            "Shared Ephemeral WAV Copy Success Path & Cleanup",
+            res["sample_rate"] == 16000 and res["num_samples"] == 78511 and res["rms_energy"] == 2309.7,
+            f"samples={res['num_samples']}, rms={res['rms_energy']}",
+        )
 
-    log_check("Success Path Audio Cleanup", not os.path.exists(sample_wav), "File unlinked immediately after inference")
-
-    # Error path
-    with open(sample_wav, "wb") as f:
-        f.write(b"RIFFdummybytesWAVEfmt ")
-
-    cleaned_on_error = False
-    try:
+        err_raised = False
         try:
-            raise RuntimeError("Simulated ASR pipeline crash")
-        finally:
-            if os.path.exists(sample_wav):
-                os.remove(sample_wav)
-                cleaned_on_error = True
-    except RuntimeError:
-        pass
+            transcribe_transient_wav_copy(
+                src_ac001,
+                lambda samples, sr: "unreachable",
+                temp_dir=temp_dir,
+                inject_error=True,
+            )
+        except RuntimeError:
+            err_raised = True
 
-    log_check("Error Path Audio Cleanup", cleaned_on_error and not os.path.exists(sample_wav),
-              "File unlinked in finally block even on crash")
-    os.rmdir(temp_dir)
+        assert_temp_dir_clean(temp_dir)
+        log_check("Shared Ephemeral WAV Copy Error Path & Cleanup", err_raised, "Temp copy unlinked in finally block")
 
-def verify_frontend_audit():
-    print("\n=== 6. Frontend useVoiceInput.js D22 Audit ===")
-    if not os.path.isfile(FRONTEND_HOOK_PATH):
-        log_check("Frontend Hook Exists", False, f"Missing {FRONTEND_HOOK_PATH}")
-        return
+        post_sha = hashlib.sha256(open(src_ac001, "rb").read()).hexdigest()
+        log_check("Frozen T003 Source Fixture Preserved Untouched", orig_sha == post_sha, f"sha256={post_sha[:12]}...")
+    finally:
+        if os.path.isdir(temp_dir):
+            shutil.rmtree(temp_dir)
 
+
+def verify_frontend_and_vad_limitations():
+    print("\n=== 6. Frontend Static Audit & RMS Gain-Sensitivity Proof ===")
     with open(FRONTEND_HOOK_PATH, "r", encoding="utf-8") as f:
         hook_code = f.read()
 
-    # Identify cloud recognition usage
-    uses_webkit = "webkitSpeechRecognition" in hook_code
-    uses_speech_recognition = "window.SpeechRecognition" in hook_code
-    log_check("Identified Browser SpeechRecognition", uses_webkit and uses_speech_recognition,
-              "Flagged window.SpeechRecognition / webkitSpeechRecognition")
+    uses_webkit = "webkitSpeechRecognition" in hook_code and "window.SpeechRecognition" in hook_code
+    log_check(
+        "Static Inspection of useVoiceInput.js",
+        uses_webkit,
+        "Uses browser SpeechRecognition/webkitSpeechRecognition; local processing is unproven under D22",
+    )
 
-    # Check whether there is an external endpoint or D22 violation
-    # The current hook relies on browser cloud services
-    log_check("D22 Cloud Leakage Detected in Current Hook", uses_webkit,
-              "SpeechRecognition routes audio to external browser-vendor cloud APIs (Google/Microsoft)")
+    with open(OUTPUT_BENCHMARK_PATH, "r", encoding="utf-8") as f:
+        bench = json.load(f)
+
+    ac001_rms = next(c["rms_energy"] for c in bench["clips"] if c["clip_id"] == "AC-001")
+    ac065_rms = next(c["rms_energy"] for c in bench["clips"] if c["clip_id"] == "AC-065")
+    log_check(
+        "Fixture-Specific RMS Separation vs Gain Sensitivity",
+        ac001_rms > 1000 > ac065_rms and (ac065_rms * 4 > 1000) and (ac001_rms / 4 < 1000),
+        f"AC-065*4={ac065_rms*4:.1f}>1000, AC-001/4={ac001_rms/4:.1f}<1000 (proves RMS=1000 is not gain-invariant)",
+    )
+
 
 def verify_negative_mutations():
-    print("\n=== 7. Negative Mutation Regression Checks ===")
+    print("\n=== 7. Negative Mutation Regression Checks (Shared Guards) ===")
+    with open(AUDIO_MANIFEST_PATH, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
+    with open(OUTPUT_BENCHMARK_PATH, "r", encoding="utf-8") as f:
+        bench = json.load(f)
 
-    # Mutation 1: Network attempt must be blocked by D22 socket guard
-    print("Testing Mutation 1: Network attempt during inference...")
-    orig_socket = socket.socket
-    class TestIsolatedSocket(socket.socket):
-        def connect(self, addr):
-            raise ConnectionRefusedError(f"D22 Policy: outbound network blocked ({addr})")
-
-    socket.socket = TestIsolatedSocket
+    # Mutation 1: Truncate clips to 2 items (1 spoken + 1 control) while leaving timing.total_clips=68
+    mut_trunc = copy.deepcopy(bench)
+    mut_trunc["clips"] = [bench["clips"][0], bench["clips"][-1]]
     try:
-        s = socket.socket()
-        s.connect(("8.8.8.8", 53))
-    except ConnectionRefusedError as e:
-        log_check("Mutation 1: Network attempt correctly blocked", True, str(e))
-    else:
-        log_check("Mutation 1: Network attempt allowed (FAILURE)", False, "Socket connection was not blocked")
-    finally:
-        socket.socket = orig_socket
-
-    # Mutation 2: Audio temp file persistence must fail cleanup guard
-    print("Testing Mutation 2: Audio temp file leak...")
-    leaked_dir = tempfile.mkdtemp(prefix="dentix_leak_test_")
-    leaked_file = os.path.join(leaked_dir, "uncleaned_audio.wav")
-    with open(leaked_file, "wb") as f:
-        f.write(b"AUDIO_DATA")
-
-    # Guard checking for leftover audio
-    def check_audio_leak(path):
-        if os.path.exists(path):
-            raise AssertionError(f"LEAK DETECTED: audio file {path} was not cleaned up!")
-
-    try:
-        check_audio_leak(leaked_file)
-    except AssertionError as e:
-        log_check("Mutation 2: Uncleaned audio file correctly rejected by guard", True, str(e))
-    else:
-        log_check("Mutation 2: Leaked audio passed guard (FAILURE)", False, "Guard failed to detect leftover file")
-    finally:
-        if os.path.exists(leaked_file):
-            os.remove(leaked_file)
-        os.rmdir(leaked_dir)
-
-    # Mutation 3: Cloud webkitSpeechRecognition must fail local privacy guard
-    print("Testing Mutation 3: Cloud SpeechRecognition claimed as local...")
-    def assert_local_asr_provider(provider_type):
-        if provider_type in ["webkitSpeechRecognition", "browser_cloud", "google_speech_api", "groq_whisper"]:
-            raise ValueError(f"D22 VIOLATION: provider '{provider_type}' transmits audio externally!")
-        return True
-
-    try:
-        assert_local_asr_provider("webkitSpeechRecognition")
+        validate_benchmark_integrity(mut_trunc, manifest, AUDIO_DIR)
     except ValueError as e:
-        log_check("Mutation 3: webkitSpeechRecognition correctly rejected as non-local", True, str(e))
+        log_check("Mutation 1: Truncated clips list (2 clips with total_clips=68) rejected", True, str(e))
     else:
-        log_check("Mutation 3: webkitSpeechRecognition accepted as local (FAILURE)", False, "Failed to reject cloud API")
+        log_check("Mutation 1: Truncated clips list accepted (FAILURE)", False, "validate_benchmark_integrity did not fail")
+
+    # Mutation 2: Tamper with summary accuracy without matching clip records
+    mut_summary = copy.deepcopy(bench)
+    mut_summary["accuracy"]["tooth_notation_preservation_rate"] = 0.96
+    try:
+        validate_benchmark_integrity(mut_summary, manifest, AUDIO_DIR)
+    except ValueError as e:
+        log_check("Mutation 2: Tampered summary accuracy rate rejected", True, str(e))
+    else:
+        log_check("Mutation 2: Tampered summary accepted (FAILURE)", False, "validate_benchmark_integrity did not fail")
+
+    # Mutation 3: Shared NetworkIsolationGuard blocks TCP connect, UDP loopback sendto, and DNS getaddrinfo
+    with NetworkIsolationGuard() as guard:
+        # 3a. TCP connect
+        try:
+            s_tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                s_tcp.connect(("127.0.0.1", 8080))
+            finally:
+                s_tcp.close()
+        except ConnectionRefusedError as e:
+            log_check("Mutation 3a: Shared NetworkIsolationGuard blocked TCP connect", True, str(e))
+        else:
+            log_check("Mutation 3a: TCP connect allowed (FAILURE)", False, "Guard failed to block connect")
+
+        # 3b. UDP loopback sendto
+        try:
+            s_udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s_udp.sendto(b"test_payload", ("127.0.0.1", 9999))
+            finally:
+                s_udp.close()
+        except ConnectionRefusedError as e:
+            log_check("Mutation 3b: Shared NetworkIsolationGuard blocked UDP loopback sendto", True, str(e))
+        else:
+            log_check("Mutation 3b: UDP loopback sendto allowed (FAILURE)", False, "Guard failed to block sendto")
+
+        # 3c. DNS getaddrinfo
+        try:
+            socket.getaddrinfo("huggingface.co", 443)
+        except ConnectionRefusedError as e:
+            log_check("Mutation 3c: Shared NetworkIsolationGuard blocked DNS getaddrinfo", True, str(e))
+        else:
+            log_check("Mutation 3c: DNS getaddrinfo allowed (FAILURE)", False, "Guard failed to block getaddrinfo")
+
+        log_check(
+            "Mutation 3d: Guard counter recorded all 3 blocked socket/DNS operations",
+            guard.intercepted_calls == 3,
+            f"intercepted_calls={guard.intercepted_calls}",
+        )
+
+    # Mutation 4: Shared assert_temp_dir_clean rejects leftover transient audio file
+    leak_dir = tempfile.mkdtemp(prefix="dentix_leak_mutation_")
+    leaked_wav = os.path.join(leak_dir, "leaked_ephemeral.wav")
+    with open(leaked_wav, "wb") as f:
+        f.write(b"RIFF_LEAK")
+    try:
+        assert_temp_dir_clean(leak_dir)
+    except AssertionError as e:
+        log_check("Mutation 4: Shared assert_temp_dir_clean rejected leftover file", True, str(e))
+    else:
+        log_check("Mutation 4: Leftover file accepted (FAILURE)", False, "assert_temp_dir_clean did not fail")
+    finally:
+        if os.path.exists(leaked_wav):
+            os.remove(leaked_wav)
+        if os.path.isdir(leak_dir):
+            os.rmdir(leak_dir)
+
 
 def main():
     print("================================================================")
     print("DENTIX AI Assistant — T005 Automated Feasibility Verification")
     print("================================================================")
-    checks_passed = 0
-    checks_failed = 0
-
     try:
         verify_lineage()
         verify_report_structure()
-        verify_benchmark_results()
-        verify_vad_separation()
+        verify_clinical_scorers()
+        verify_benchmark_integrity_and_provenance()
         verify_ephemeral_processing()
-        verify_frontend_audit()
+        verify_frontend_and_vad_limitations()
         verify_negative_mutations()
         print("\n================================================================")
         print("ALL T005 VERIFICATION CHECKS PASSED (exit code 0)")
@@ -284,6 +372,7 @@ def main():
     except Exception as e:
         print(f"\nUNEXPECTED SCRIPT ERROR: {e}", file=sys.stderr)
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()

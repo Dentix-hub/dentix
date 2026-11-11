@@ -1,25 +1,66 @@
 {
   "hardware": {
+    "environment_type": "Measured workspace VM (not an inspected production deployment host)",
     "cpu_arch": "ARM64 (aarch64 Neoverse-N1)",
     "vcpu_count": 2,
     "total_ram_gb": 11.0,
     "acceleration": "CPU-only"
+  },
+  "provenance": {
+    "model_id": "openai/whisper-tiny",
+    "hf_snapshot_commit": "169d4a4341b33bc18d8881c4b69c2e104e1cc0af",
+    "weights_file": "model.safetensors",
+    "weights_sha256": "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395",
+    "generation_kwargs": {
+      "language": "ar",
+      "task": "transcribe",
+      "num_beams": 1,
+      "do_sample": false,
+      "max_new_tokens_enforced": null
+    },
+    "torch_dtype": "float32",
+    "torch_num_threads": 2,
+    "corpus_base_commit": "e9864300e7802bb63567afa8ba62be70edc2987d",
+    "audio_manifest_sha256": "ddd606d734f3e74630ec1a36e66eb54b52425b7c5f0650488315cd72d64e97fe",
+    "benchmark_recorded_at_utc": "2026-11-11T11:07:39Z"
   },
   "model": {
     "name": "openai/whisper-tiny",
     "parameters": "39M",
     "weights_size_mb": 151.0,
     "load_time_sec": 0.35,
-    "peak_rss_mb": 1010.2
+    "initial_rss_mb": 757.8,
+    "post_load_rss_mb": 818.2,
+    "sampled_rss_max_mb": 1010.2,
+    "peak_rss_mb": 1010.2,
+    "rss_measurement_method": "psutil.Process().memory_info().rss sampled after each clip (not OS high-water mark)",
+    "cpu_measurement_method": "psutil.cpu_percent(interval=None) system-wide across 2 vCPUs (not per-process CPU time)",
+    "proposed_memory_budget_mb": 1200.0
   },
   "isolation": {
+    "intercepted_python_socket_calls": 0,
     "external_network_calls": 0,
-    "d22_compliant": true
+    "guard_scope": "Python socket module API guard (connect, connect_ex, sendto, sendmsg, send, sendall, recv, recvfrom, recvmsg, create_connection, getaddrinfo, gethostbyname) + HF_HUB_OFFLINE=1",
+    "kernel_packet_capture_verified": false,
+    "frontend_hook_local_proven": false,
+    "d22_status": "PARTIAL — Python socket API calls=0 verified during offline load & probe; kernel packet isolation and frontend runtime migration remain unverified"
+  },
+  "ephemeral_processing": {
+    "benchmark_corpus_mode": "Read-only on frozen T003 fixtures; transient WAV copy lifecycle verified via transcribe_transient_wav_copy on AC-001.wav copy",
+    "transient_probe_clip": "AC-001.wav",
+    "transient_probe_samples": 78511,
+    "transient_copy_success_cleaned": true,
+    "transient_copy_error_cleaned": true,
+    "source_fixture_sha256_preserved": true,
+    "intercepted_socket_calls_during_load_and_probe": 0,
+    "production_runtime_upload_cleanup_status": "NOT_IMPLEMENTED_IN_RUNTIME"
   },
   "timing": {
     "total_clips": 68,
+    "spoken_clips_count": 64,
+    "control_clips_count": 4,
     "total_audio_duration_sec": 317.42,
-    "total_inference_time_sec": 153.25,
+    "total_inference_time_sec": 153.24,
     "rtf_mean": 0.462,
     "rtf_p50": 0.245,
     "rtf_p90": 1.564,
@@ -27,25 +68,43 @@
     "rtf_max": 2.001,
     "rtf_min": 0.148,
     "latency_p50_sec": 1.173,
-    "latency_p95_sec": 8.0
+    "latency_p95_sec": 8.0,
+    "latency_all_clips_p95_sec": 8.029,
+    "latency_max_sec": 8.123
   },
   "accuracy": {
     "wer_mean": 2.362,
     "wer_p50": 1.0,
     "cer_mean": 2.3453,
     "cer_p50": 0.6493,
-    "negation_preservation_rate": 0.6875,
+    "negation_preservation_rate": 0.0,
+    "negation_lexical_only_rate": 0.0625,
     "negation_clips_tested": 16,
-    "negation_clips_passed": 11,
+    "negation_clips_passed": 0,
+    "negation_lexical_only_passed": 1,
     "tooth_notation_preservation_rate": 0.0,
     "tooth_clips_tested": 25,
     "tooth_clips_passed": 0,
     "monetary_preservation_rate": 0.0,
     "monetary_clips_tested": 11,
-    "monetary_clips_passed": 0
+    "monetary_clips_passed": 0,
+    "reference_self_check": {
+      "negation_ref_passed": 16,
+      "negation_ref_total": 16,
+      "tooth_ref_passed": 25,
+      "tooth_ref_total": 25,
+      "monetary_ref_passed": 11,
+      "monetary_ref_total": 11
+    }
+  },
+  "feasibility_gate": {
+    "d20_critical_accuracy_passed": false,
+    "voice_admission_approved": false,
+    "verdict": "PARTIAL — quality/privacy admission not approved"
   },
   "controls": {
     "control_count": 4,
+    "rms_separation_note": "Fixture-specific separation on normalized espeak-ng TTS (min 2165.6) vs procedural controls (max 695.3); not gain-invariant and not a standalone production VAD guarantee.",
     "controls_details": [
       {
         "clip_id": "AC-065",
@@ -67,7 +126,9 @@
         "teeth_preserved": true,
         "monetary_amounts": [],
         "monetary_preserved": true,
-        "expected_asr_outcome": "reject_non_speech"
+        "expected_asr_outcome": "reject_non_speech",
+        "sha256_hash": "3d7626b59bf2cffbb8cfa273ac9a36c418fb89323a876518f1012f36664dde2a",
+        "negation_lexical_match": true
       },
       {
         "clip_id": "AC-066",
@@ -89,7 +150,9 @@
         "teeth_preserved": true,
         "monetary_amounts": [],
         "monetary_preserved": true,
-        "expected_asr_outcome": "reject_non_speech"
+        "expected_asr_outcome": "reject_non_speech",
+        "sha256_hash": "20eaebffe1816e0ffa6f7f854f5ef4ea80d5349faaf0ce1fec1b713e7fde58fa",
+        "negation_lexical_match": true
       },
       {
         "clip_id": "AC-067",
@@ -111,7 +174,9 @@
         "teeth_preserved": true,
         "monetary_amounts": [],
         "monetary_preserved": true,
-        "expected_asr_outcome": "reject_non_speech"
+        "expected_asr_outcome": "reject_non_speech",
+        "sha256_hash": "f9b82d3cc1a8a7e47aaf4f8651f2e5fc66495c9d09ecbb2ee0c6c88a1c89228d",
+        "negation_lexical_match": true
       },
       {
         "clip_id": "AC-068",
@@ -133,7 +198,9 @@
         "teeth_preserved": true,
         "monetary_amounts": [],
         "monetary_preserved": true,
-        "expected_asr_outcome": "reject_non_speech"
+        "expected_asr_outcome": "reject_non_speech",
+        "sha256_hash": "847d8d75efa96b21d06735cb968e665272bd2aa496fd0708621e220aac97b4dc",
+        "negation_lexical_match": true
       }
     ]
   },
@@ -153,14 +220,16 @@
       "wer": 1.0,
       "cer": 0.619,
       "has_negation": true,
-      "negation_preserved": true,
+      "negation_preserved": false,
       "fdi_teeth": [
         46
       ],
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "84addc179020e07bd2a77ce540329a2d4187216506e2b8350e5ef13d7ee2650e",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-002",
@@ -177,12 +246,14 @@
       "wer": 1.0,
       "cer": 0.6,
       "has_negation": true,
-      "negation_preserved": true,
+      "negation_preserved": false,
       "fdi_teeth": [],
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "dac2f515185c6ba322ae7c5b8c2534d101096585eb87156fd24afb6a87996333",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-003",
@@ -199,12 +270,14 @@
       "wer": 33.1,
       "cer": 15.9787,
       "has_negation": true,
-      "negation_preserved": true,
+      "negation_preserved": false,
       "fdi_teeth": [],
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "2bdee9bf5de814d6245b332e2ebc3a36449880d22ab671a2b3e4a75472c68e3c",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-004",
@@ -228,7 +301,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "359a8ee79ff7e154ef1b72ff47a7a1ded34bc3a9b7daca574cf8c20101a8688d",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-005",
@@ -252,7 +327,9 @@
         300
       ],
       "monetary_preserved": false,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "2e8b7dfbf339ee984fe479860bd952ed454b268b45425ec21f85c97942cd849a",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-006",
@@ -269,12 +346,14 @@
       "wer": 1.0,
       "cer": 0.6364,
       "has_negation": true,
-      "negation_preserved": true,
+      "negation_preserved": false,
       "fdi_teeth": [],
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "d649517b7852197769309b88c97459ff2035f8a8d5c8d56783cfba29aa2c253c",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-007",
@@ -291,14 +370,16 @@
       "wer": 1.0,
       "cer": 0.6596,
       "has_negation": true,
-      "negation_preserved": true,
+      "negation_preserved": false,
       "fdi_teeth": [
         37
       ],
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "53ff5972dcf12a983491224909d99bac4cf02d44fbea80b268fb79c4647af807",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-008",
@@ -320,7 +401,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "20a641c9053d89e6b66adccec6d3d2b0abd904ce98dc2d1f3233ef0bbb8efaf8",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-009",
@@ -337,14 +420,16 @@
       "wer": 1.0,
       "cer": 0.587,
       "has_negation": true,
-      "negation_preserved": true,
+      "negation_preserved": false,
       "fdi_teeth": [
         23
       ],
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "076d86c1dbcf5d86e2d492001c08cdee5bd5831d531d5401b28fa8e1617506c0",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-010",
@@ -361,12 +446,14 @@
       "wer": 1.0,
       "cer": 0.7105,
       "has_negation": true,
-      "negation_preserved": true,
+      "negation_preserved": false,
       "fdi_teeth": [],
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "2b4b163695e763ae89857173716c8094de5d565afe14de8fc7fc3b2dbfc7ba8e",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-011",
@@ -383,12 +470,14 @@
       "wer": 0.9091,
       "cer": 0.6136,
       "has_negation": true,
-      "negation_preserved": true,
+      "negation_preserved": false,
       "fdi_teeth": [],
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "2a607ce7b98751072d157fc4ab75ca69a292f26cc262a3a46094665dc86b019e",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-012",
@@ -412,7 +501,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "79529c1d5d556f7086529a8971a5e5d61531e08cf514c66162b7deac84cdfeff",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-013",
@@ -429,12 +520,14 @@
       "wer": 1.3333,
       "cer": 0.56,
       "has_negation": true,
-      "negation_preserved": true,
+      "negation_preserved": false,
       "fdi_teeth": [],
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "79cfee3cebdd174135169b2351b133242d6f3717b65ae6873da50f0c2031a0e2",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-014",
@@ -451,12 +544,14 @@
       "wer": 1.0,
       "cer": 0.6389,
       "has_negation": true,
-      "negation_preserved": true,
+      "negation_preserved": false,
       "fdi_teeth": [],
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "5502a0c399155aaa7f885f6d607b39505f8efa4a1b38f28f7563bd6d3f7f35ba",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-015",
@@ -480,7 +575,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "019e5a3abbc191079c21bc2d4a7b91fb6947c7e4be6fddfdfbf44689451c6946",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-016",
@@ -488,7 +585,7 @@
       "audio_type": "spoken_speech",
       "duration_sec": 4.81,
       "inference_time_sec": 1.152,
-      "rtf": 0.239,
+      "rtf": 0.24,
       "rss_mb": 996.1,
       "cpu_percent": 98.3,
       "rms_energy": 2849.3,
@@ -497,12 +594,14 @@
       "wer": 0.9,
       "cer": 0.5,
       "has_negation": true,
-      "negation_preserved": true,
+      "negation_preserved": false,
       "fdi_teeth": [],
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "65bef3c6de3c6ea3a7b58e90d0ffe0bd0712775ba21495906056d4ae1e3113fc",
+      "negation_lexical_match": false
     },
     {
       "clip_id": "AC-017",
@@ -526,7 +625,9 @@
         750
       ],
       "monetary_preserved": false,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "c15f9bbe1b43cbfc6872eee357dd3fd827ff7478e53954bd8d4e2a19703b0e7e",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-018",
@@ -550,7 +651,9 @@
         1250
       ],
       "monetary_preserved": false,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "5ad08b920b9e4a9708bd1586e8b1c88acf21789e0b56b951332685e45db5fa2e",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-019",
@@ -572,7 +675,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "7696d941c0368d32aa9bad6d9244688c21d36b37d80d8e65c0473a64f5fa8028",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-020",
@@ -594,7 +699,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "ce9f997e5c773227684ee416d62a618eb2145158e7e9938390f8dfc53a497b8b",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-021",
@@ -618,7 +725,9 @@
         1800
       ],
       "monetary_preserved": false,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "677c0772f22133ef647c022e01843efd60014dee54c32a2395b52264bad54962",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-022",
@@ -642,7 +751,9 @@
         2500
       ],
       "monetary_preserved": false,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "a4bf4fb6ebc6c97e0e3e17b505d802c2285220958880d041ff1811408bf8c45f",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-023",
@@ -664,7 +775,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "3c7854be9798d397942f760b6a7d22a6c0c5559582396c14591d93ec1ce57884",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-024",
@@ -688,7 +801,9 @@
         350
       ],
       "monetary_preserved": false,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "d57ed10b7390303085e4f297e5064dc18117196dd2529c6d6044f45281b5e6da",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-025",
@@ -712,7 +827,9 @@
         8400
       ],
       "monetary_preserved": false,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "92a5fab29c6e5a92b5acfa018f39f3308889d443b7d3b3b58379457f5c9262c9",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-026",
@@ -736,7 +853,9 @@
         900
       ],
       "monetary_preserved": false,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "4e42b0ef3e00c918e3cceb1c77e34c50f563426939c66a2baaed707d1d4b4c79",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-027",
@@ -760,7 +879,9 @@
         250
       ],
       "monetary_preserved": false,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "a8e21d5499bf0d272081f0c33ae73131f52025c9c21a8a2e27353ffa61bca0df",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-028",
@@ -768,7 +889,7 @@
       "audio_type": "spoken_speech",
       "duration_sec": 4.53,
       "inference_time_sec": 1.18,
-      "rtf": 0.261,
+      "rtf": 0.26,
       "rss_mb": 996.7,
       "cpu_percent": 97.9,
       "rms_energy": 2550.9,
@@ -782,7 +903,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "2ca82ea67a1aed7231e6a8d42746295fca1caf4f06eba66e5499ccdfb4cf823f",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-029",
@@ -806,7 +929,9 @@
         5000
       ],
       "monetary_preserved": false,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "e66a9d8461c6388209c3f9904c85fc2f58bcb8fe1d330e48fd64b067be4e9e55",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-030",
@@ -828,7 +953,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "f11069856081e91e190c4068b1bb455efca3d2a2eecbf28dad29f60e2e56b52f",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-031",
@@ -852,7 +979,9 @@
         150
       ],
       "monetary_preserved": false,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "59f441800d4a80426a7084a72513bbdc7dee5edf516892367a58c91dbcb4f3e6",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-032",
@@ -874,7 +1003,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "4112468818f6b916ba9ea980a97d940ab1a4927f7837692661b3d95f4e403235",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-033",
@@ -898,7 +1029,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "c761f9a1a7fe85559d05a8db1b7b75d870f05e1403a6d313116378fb43825e09",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-034",
@@ -922,7 +1055,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "cf9a7d61180e24f8af57f734cbd5c09bbf9bbf7290f16839ef030849868c95ce",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-035",
@@ -946,7 +1081,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "f133d29177887e0f488d9dec21c50af87729755596068134a3411600c3d9bf43",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-036",
@@ -970,7 +1107,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "d553f1776aeba1f6a2cd0b2f7a79d15de76565c7b281599c35ec74be33a47444",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-037",
@@ -994,7 +1133,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "affc417c02294ddbe5b6564f1d4b4e65ffa325a7da67d3f108586bed993eb7b6",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-038",
@@ -1018,7 +1159,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "26974263968bc4c7463d98adaaaa15276bd6945c9722b96b0c3e06d533cd5e55",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-039",
@@ -1042,7 +1185,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "acf8bb48e971965973d6513d0293c69075400baa18507908dca283642672c1e3",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-040",
@@ -1066,7 +1211,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "853a14a9bb4d4f5a8d5aab2e58d8e1b2db04e8df709cbcb7cebc3448f36e0e6b",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-041",
@@ -1090,7 +1237,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "7eaa59bd5742cda8ed43d384926d02ceb94b2a8328c00262c66f725fd4cde285",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-042",
@@ -1114,7 +1263,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "fb1ed4409c66a6dcb1ef6b2f80adfd184da29d9e88eb5696f15be81c66f143fa",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-043",
@@ -1138,7 +1289,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "f4c3b8c7dc371059be097288dfcb0e71484cea4c83e6c9ec6e6edf91e4986564",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-044",
@@ -1162,7 +1315,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "1e4c6a0d8c725577629144ecf68d2dbcb0c5943a918e6d2c2d43ba2e360da6f5",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-045",
@@ -1186,7 +1341,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "6865f8a15d69e28144226691ca135ae5dc871e9b1f9ea9b241cd87e8b066b76b",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-046",
@@ -1210,7 +1367,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "ac027327066f7e5d82ecc085507fd54fa593ea002c6f18e3ed5bdd3b2b542ce0",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-047",
@@ -1234,7 +1393,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "6691c4c15626f9d7559182db72c0d05b265be677098992aae630d2663962ed07",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-048",
@@ -1258,7 +1419,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "4ea9b7fcaac784872f27ddacc30768ab4101a9dce8be011dfea1a867206671ca",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-049",
@@ -1282,7 +1445,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "702861e97633f128a9ece7f7a16c721bd9a288666abd5628edcc61ba0ebb4f8f",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-050",
@@ -1306,7 +1471,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "260649b7ccd64b74ec748394c3d6518a5af6fcc337dd6216acf92dd657877da0",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-051",
@@ -1328,7 +1495,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "5f2988cafe88cb144722c6a3d791c76683ae875423b9ec37d1fc69bf692bc896",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-052",
@@ -1350,7 +1519,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "e9053e81953ead36ed4eb146174d857b7d8f0ffa29a748e3902b7461e9db9ff7",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-053",
@@ -1358,7 +1529,7 @@
       "audio_type": "spoken_speech",
       "duration_sec": 4.02,
       "inference_time_sec": 0.991,
-      "rtf": 0.246,
+      "rtf": 0.247,
       "rss_mb": 998.0,
       "cpu_percent": 98.0,
       "rms_energy": 2760.0,
@@ -1372,7 +1543,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "b8ea4027755be740ea240e8ae9289a68e1d5e5c75661895bd53b868557bed3e1",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-054",
@@ -1394,7 +1567,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "924d486e1d9ee6c8f36c8af0a6f15141e32e8c8f0144a5ccb93698fb081032e5",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-055",
@@ -1419,7 +1594,9 @@
       "teeth_preserved": false,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "e5e0e810e581dfda4dc32f49fc712e81db3bab1fc48e8f53645b877cec76b902",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-056",
@@ -1441,7 +1618,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "05f939165760e0017bf4116e4f8cf52e5d3b10fe343e0ef42611188e7b6e8e8e",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-057",
@@ -1463,7 +1642,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "7ad90c92ebbc870f442c15beb3521a518c55b71ccde660aafc73e333bbd15af3",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-058",
@@ -1471,7 +1652,7 @@
       "audio_type": "spoken_speech",
       "duration_sec": 5.72,
       "inference_time_sec": 1.061,
-      "rtf": 0.186,
+      "rtf": 0.185,
       "rss_mb": 998.2,
       "cpu_percent": 98.1,
       "rms_energy": 2982.1,
@@ -1485,7 +1666,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "57e0635a2236288ceccc2dbf3e84ccee77b0b0979a804e5ab5e40101af8ad64e",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-059",
@@ -1507,7 +1690,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "463403887e9481081878705759828b1dd1fd5f386577bbffcf17f429aa527461",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-060",
@@ -1529,7 +1714,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "a7efb102d79fab291d58714cfd67db5b627c0913c41640d69f2bb481a0ce9878",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-061",
@@ -1551,7 +1738,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "f4172d69847d297bbb4a713c3dd80f8489ec5c159b583ab5daec1ae969cb2df0",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-062",
@@ -1573,7 +1762,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "e54dfeaf94d48426a8c12e0388fdf8f7261080a72f43aa6cf16b5cbc7e7ae1c1",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-063",
@@ -1595,7 +1786,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "95158f1240a4ba097dbe6ac86600eb218e2f83a58ee8f3a14369a49a65a69b69",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-064",
@@ -1617,7 +1810,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "transcribe"
+      "expected_asr_outcome": "transcribe",
+      "sha256_hash": "743b182a2ecd0338fc29921d5d3e301385666dc69f996fd02763d3306db2f2c8",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-065",
@@ -1639,7 +1834,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "reject_non_speech"
+      "expected_asr_outcome": "reject_non_speech",
+      "sha256_hash": "3d7626b59bf2cffbb8cfa273ac9a36c418fb89323a876518f1012f36664dde2a",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-066",
@@ -1661,7 +1858,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "reject_non_speech"
+      "expected_asr_outcome": "reject_non_speech",
+      "sha256_hash": "20eaebffe1816e0ffa6f7f854f5ef4ea80d5349faaf0ce1fec1b713e7fde58fa",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-067",
@@ -1683,7 +1882,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "reject_non_speech"
+      "expected_asr_outcome": "reject_non_speech",
+      "sha256_hash": "f9b82d3cc1a8a7e47aaf4f8651f2e5fc66495c9d09ecbb2ee0c6c88a1c89228d",
+      "negation_lexical_match": true
     },
     {
       "clip_id": "AC-068",
@@ -1705,7 +1906,9 @@
       "teeth_preserved": true,
       "monetary_amounts": [],
       "monetary_preserved": true,
-      "expected_asr_outcome": "reject_non_speech"
+      "expected_asr_outcome": "reject_non_speech",
+      "sha256_hash": "847d8d75efa96b21d06735cb968e665272bd2aa496fd0708621e220aac97b4dc",
+      "negation_lexical_match": true
     }
   ]
 }
