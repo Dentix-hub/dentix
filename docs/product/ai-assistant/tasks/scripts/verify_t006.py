@@ -34,6 +34,7 @@ REPORT_PATH = PLAN_ROOT / "docs/product/ai-assistant/tasks/results/T006.md"
 STAGING_BASELINE_SHA = "04cfaf0c3d60cb99a870f6d311c7db50c723b7ca"
 T001_ACCEPTED_SHA = "79bd8006d5688e9780d16a4aeba0a46f6b7a503f"
 T005_ACCEPTED_SHA = "47e7337eff6d75e65b16f062f3737ffe637ba29b"
+T006_REVIEW_BASE_SHA = "56da6005e4bf52be95f32a3efa17bff46a3ae2ab"
 
 RUNTIME_PATHS = [
     "backend/app",
@@ -114,77 +115,145 @@ ACTIVE_CONVERSATION_RETENTION_DAYS = 30
 DELETED_CONTENT_PURGE_SLA_HOURS = 24
 ACTION_DRAFT_TTL_MINUTES = 10
 DIAGNOSTIC_RUN_RETENTION_DAYS = 90
-SCHEDULER_MAX_GRACE_DAYS = 7  # BACKUP_MISSED_RUN_GRACE_SECONDS upper bound 604800s = 7 days
+
+# Note: In backend/core/config.py:104-108, BACKUP_MISSED_RUN_GRACE_SECONDS has a configurable
+# ceiling of 604,800s (7 days), used ONLY in backup_scheduler_service.py:100 (`elapsed > interval + grace`)
+# to classify whether a scheduled backup run is overdue (`missed_run=True`).
+# It is NOT an enforced upper bound on deletion purge, restore reconciliation, or disaster recovery.
+# We keep 7 days strictly as an illustrative design assumption (`ILLUSTRATIVE_OPS_MARGIN_DAYS = 7`)
+# for conditional examples (38d / 98d), never as a proven runtime bound.
+ILLUSTRATIVE_OPS_MARGIN_DAYS = 7
+
+
+def _validate_positive_int(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer; got {value!r}")
+    return value
 
 
 def derive_tombstone_policy(
     *,
     infra_backup_max_age_days: int | None,
+    ops_reconciliation_margin_days: int | None = None,
     active_delete_purge_hours: int = DELETED_CONTENT_PURGE_SLA_HOURS,
-    ops_reconciliation_margin_days: int = SCHEDULER_MAX_GRACE_DAYS,
+    infra_age_gate_enforced: bool = False,
+    ops_margin_enforced: bool = False,
+    recovery_barrier_enforced: bool = False,
     configured_tombstone_ttl_days: int | None = None,
     request_live_persistence_approval: bool = False,
+    request_tombstone_purge_authorization: bool = False,
 ) -> dict[str, Any]:
     """
     Derive and validate the tombstone (`assistant_deletion_records`) retention policy
-    per SPEC.md §7 and D24.
+    per SPEC.md §7 and D24, strictly separating:
+      (1) theoretical/conditional formula calculation, and
+      (2) operational approval for live conversation persistence and tombstone purging.
 
-    Rule:
-    - If `infra_backup_max_age_days` is None (unbounded / unproven in code or ops),
-      live conversation persistence CANNOT be approved (`PENDING`), and tombstones
-      cannot be automatically expired (`tombstone_purge_allowed = False`).
-    - If `infra_backup_max_age_days` is bounded (> 0), minimum tombstone TTL is:
+    Rules:
+    - `BACKUP_MISSED_RUN_GRACE_SECONDS` (max 7d in config.py:104-108) only classifies overdue
+      scheduler runs; it does NOT prove or enforce `ops_reconciliation_margin_days` (`M_ops`).
+    - If `infra_backup_max_age_days` is None OR `ops_reconciliation_margin_days` is None:
+      even the theoretical numeric bound is incomplete (`PENDING`), and neither live persistence
+      approval nor finite tombstone expiration is permitted.
+    - If both `infra_backup_max_age_days` (> 0) and `ops_reconciliation_margin_days` (> 0) are
+      supplied as design parameters, `theoretical_min_tombstone_ttl_days` is calculated as:
         ceil(infra_backup_max_age_days + active_delete_purge_hours / 24 + ops_reconciliation_margin_days)
+      HOWEVER, unless `infra_age_gate_enforced`, `ops_margin_enforced`, and
+      `recovery_barrier_enforced` are ALL True, the result remains a
+      `CONDITIONAL_EXAMPLE_UNPROVEN_ENFORCEMENT` with:
+        `live_conversation_persistence_approved = False`
+        `tombstone_purge_allowed = False`
     """
+    if isinstance(active_delete_purge_hours, bool) or not isinstance(active_delete_purge_hours, int):
+        raise ValueError("active_delete_purge_hours must be an int")
     if active_delete_purge_hours <= 0 or active_delete_purge_hours > 24:
         raise ValueError(
             f"active_delete_purge_hours must be in 1..24 per D24; got {active_delete_purge_hours}"
         )
-    if ops_reconciliation_margin_days < SCHEDULER_MAX_GRACE_DAYS:
-        raise ValueError(
-            f"ops_reconciliation_margin_days ({ops_reconciliation_margin_days}) must be >= "
-            f"SCHEDULER_MAX_GRACE_DAYS ({SCHEDULER_MAX_GRACE_DAYS})"
-        )
 
     purge_days = (active_delete_purge_hours + 23) // 24  # 24h -> 1 day
+    all_enforced = bool(
+        infra_age_gate_enforced is True
+        and ops_margin_enforced is True
+        and recovery_barrier_enforced is True
+    )
 
-    if infra_backup_max_age_days is None:
-        if request_live_persistence_approval:
+    if infra_backup_max_age_days is None or ops_reconciliation_margin_days is None:
+        if request_live_persistence_approval or request_tombstone_purge_authorization:
             raise ValueError(
-                "SPEC.md §7 violation: Cannot approve live conversation persistence when "
-                "infrastructure backup max restorable age is unproven/unbounded (None)."
+                "SPEC.md §7 violation: Cannot approve live conversation persistence or authorize "
+                "tombstone purging when infra_backup_max_age_days or ops_reconciliation_margin_days "
+                "is unproven/unbounded (None)."
             )
         if configured_tombstone_ttl_days is not None:
             raise ValueError(
-                "Cannot configure a finite tombstone_ttl_days while infrastructure backup "
-                "retention window is unbounded (None)."
+                "Cannot configure a finite tombstone_ttl_days while infra_backup_max_age_days "
+                "or ops_reconciliation_margin_days is unbounded/unproven (None)."
             )
+        missing_parts = []
+        if infra_backup_max_age_days is None:
+            missing_parts.append("W_infra")
+        if ops_reconciliation_margin_days is None:
+            missing_parts.append("M_ops")
         return {
-            "status": "PENDING_INFRA_RETENTION_BOUND",
+            "status": (
+                "PENDING_INFRA_RETENTION_BOUND"
+                if infra_backup_max_age_days is None
+                else "PENDING_OPS_MARGIN_AND_ENFORCEMENT"
+            ),
+            "unproven_parameters": missing_parts,
             "live_conversation_persistence_approved": False,
             "tombstone_purge_allowed": False,
-            "min_tombstone_ttl_days": None,
-            "formula": "W_infra (UNBOUNDED/PENDING) + 1d (24h active purge) + 7d (ops/scheduler margin)",
+            "theoretical_min_tombstone_ttl_days": None,
+            "effective_tombstone_ttl_days": None,
+            "formula": "W_infra (PENDING) + 1d (24h active purge) + M_ops (PENDING)",
         }
 
-    if infra_backup_max_age_days <= 0:
-        raise ValueError(f"infra_backup_max_age_days must be > 0; got {infra_backup_max_age_days}")
+    _validate_positive_int(infra_backup_max_age_days, "infra_backup_max_age_days")
+    _validate_positive_int(ops_reconciliation_margin_days, "ops_reconciliation_margin_days")
 
-    min_ttl_days = infra_backup_max_age_days + purge_days + ops_reconciliation_margin_days
-    if configured_tombstone_ttl_days is not None and configured_tombstone_ttl_days < min_ttl_days:
-        raise ValueError(
-            f"Configured tombstone_ttl_days ({configured_tombstone_ttl_days}) is shorter than "
-            f"required minimum ({min_ttl_days} = {infra_backup_max_age_days} + {purge_days} + "
-            f"{ops_reconciliation_margin_days})."
-        )
+    theoretical_min_ttl_days = (
+        infra_backup_max_age_days + purge_days + ops_reconciliation_margin_days
+    )
+
+    if configured_tombstone_ttl_days is not None:
+        _validate_positive_int(configured_tombstone_ttl_days, "configured_tombstone_ttl_days")
+        if configured_tombstone_ttl_days < theoretical_min_ttl_days:
+            raise ValueError(
+                f"Configured tombstone_ttl_days ({configured_tombstone_ttl_days}) is shorter than "
+                f"theoretical minimum ({theoretical_min_ttl_days} = {infra_backup_max_age_days} + "
+                f"{purge_days} + {ops_reconciliation_margin_days})."
+            )
+
+    if not all_enforced:
+        if request_live_persistence_approval or request_tombstone_purge_authorization:
+            raise ValueError(
+                "SPEC.md §7 violation: Passing numeric W_infra/M_ops values alone cannot approve "
+                "live conversation persistence or tombstone purging without proven runtime/ops "
+                "enforcement (infra_age_gate_enforced, ops_margin_enforced, recovery_barrier_enforced)."
+            )
+        return {
+            "status": "CONDITIONAL_EXAMPLE_UNPROVEN_ENFORCEMENT",
+            "live_conversation_persistence_approved": False,
+            "tombstone_purge_allowed": False,
+            "theoretical_min_tombstone_ttl_days": theoretical_min_ttl_days,
+            "effective_tombstone_ttl_days": None,
+            "formula": (
+                f"CONDITIONAL: {infra_backup_max_age_days}d + {purge_days}d + "
+                f"{ops_reconciliation_margin_days}d (assumed M_ops) = {theoretical_min_ttl_days}d"
+            ),
+        }
 
     return {
-        "status": "BOUNDED",
+        "status": "BOUNDED_AND_ENFORCED",
         "live_conversation_persistence_approved": True,
         "tombstone_purge_allowed": True,
-        "min_tombstone_ttl_days": min_ttl_days,
-        "effective_tombstone_ttl_days": configured_tombstone_ttl_days or min_ttl_days,
-        "formula": f"{infra_backup_max_age_days}d + {purge_days}d + {ops_reconciliation_margin_days}d = {min_ttl_days}d",
+        "theoretical_min_tombstone_ttl_days": theoretical_min_ttl_days,
+        "effective_tombstone_ttl_days": configured_tombstone_ttl_days or theoretical_min_ttl_days,
+        "formula": (
+            f"{infra_backup_max_age_days}d + {purge_days}d + "
+            f"{ops_reconciliation_margin_days}d = {theoretical_min_ttl_days}d"
+        ),
     }
 
 
@@ -192,93 +261,141 @@ def evaluate_recovery_barrier(
     *,
     restore_kind: str,
     now_utc: datetime,
-    snapshot_timestamp_utc: datetime | None,
-    tombstone_coverage_start_utc: datetime | None,
-    external_post_snapshot_tombstones_verified: bool,
+    target_tenant_id: int | None = None,
+    strict_single_tenant_input: bool = False,
+    archive_patient_id_map: dict[int, int] | None = None,
+    snapshot_timestamp_utc: datetime | None = None,
+    tombstone_coverage_start_utc: datetime | None = None,
+    external_post_snapshot_tombstones_verified: bool = False,
     conversations: list[dict[str, Any]],
     tombstones: list[dict[str, Any]],
     action_drafts: list[dict[str, Any]],
     quota_windows: list[dict[str, Any]],
     approved_domain_records: list[dict[str, Any]],
     assistant_executions: list[dict[str, Any]],
-    remapped_patient_ids: dict[int, int] | None = None,
 ) -> dict[str, Any]:
     """
     Reference validator for the Recovery Barrier (SPEC.md §5 & §7, D09, D10, D23, D24, D28).
 
     Supports two distinct restore kinds:
     1. 'clinic_business_archive':
-       - Restores only the 45 ARCHIVE_COLUMNS tables for a single tenant.
-       - Never touches `assistant_*`, `ai_quota_windows`, `ai_reservations`, `audit_logs`.
-       - Because `replace_clinic_business_data` remaps `patients.id` and `care_sessions.id`,
-         any active `assistant_action_drafts` in `collecting`/`ready` state for that tenant
-         MUST be expired immediately (`state = 'expired'`, `reason = 'tenant_business_restore'`),
-         and any conversation context referencing old patient/session IDs must be revalidated
-         or detached before the next turn.
+       - Restores only the 45 ARCHIVE_COLUMNS tables for a single target clinic (`target_tenant_id`).
+       - MUST specify a valid positive integer `target_tenant_id`.
+       - Strictly enforces tenant isolation:
+         * If `strict_single_tenant_input=True`, raises ValueError if any conversation or draft
+           belongs to a tenant other than `target_tenant_id`.
+         * Otherwise, only applies restore barrier actions to rows with `tenant_id == target_tenant_id`,
+           leaving all other clinics' conversations (including their `context_patient_id` and
+           `context_session_id`) and action drafts (including `ready`/`collecting` states)
+           100% untouched.
+       - Never uses archive `id_maps` (`archive_patient_id_map`) to auto-rebind live conversation
+         contexts! In `tenant_archive_import.py:106,157`, `id_maps` keys are row IDs from inside
+         the archive file, whereas `assistant_conversations.context_patient_id` is a pre-restore
+         live DB row ID. Numeric coincidence (e.g. archive ID 101 -> new ID 501, or 101 -> 101)
+         does NOT prove patient identity. Passing `archive_patient_id_map` is rejected with ValueError.
+       - For `target_tenant_id`, detaches all bound patient/session contexts (`context_patient_id = None`,
+         `context_session_id = None`, `context_status = 'detached_by_tenant_restore'`,
+         `context_reselection_required = True`) until explicit new selection by the user, and
+         expires all pending `collecting`/`ready` action drafts for `target_tenant_id`.
+
     2. 'infrastructure_snapshot':
        - Restores a full database `pg_dump` snapshot taken at `snapshot_timestamp_utc`.
-       - Blocks assistant traffic (`assistant_traffic_allowed = False`) until reconciliation:
-         a) Rejects fail-closed if `snapshot_timestamp_utc` is missing or older than
-            `tombstone_coverage_start_utc`.
-         b) Physical truth guard: a cold DB snapshot taken at T_snapshot does NOT contain
-            deletions performed after T_snapshot unless `external_post_snapshot_tombstones_verified`
-            is True. If False, the barrier MUST NOT claim post-snapshot deletions were preserved;
-            it must quarantine/purge restored conversations (`post_snapshot_deletion_gap = True`)
-            before allowing new assistant turns.
-         c) Applies tombstones (`assistant_deletion_records`) -> purges matching conversation
-            messages and drafts immediately.
-         d) Enforces 30-day inactivity expiry (`last_message_at <= now - 30d`).
-         e) Enforces 24h deletion SLA (`deleted_at IS NOT NULL`).
-         f) Invalidates ALL pre-restore `collecting`/`ready` action drafts (`state = 'expired'`)
-            so no stale draft from a backup can ever execute after DR restore.
-         g) Preserves `quota_windows`, `approved_domain_records`, and `assistant_executions`
-            without deletion or reset.
+       - Rejects fail-closed if `snapshot_timestamp_utc` is missing or older than
+         `tombstone_coverage_start_utc`.
+       - Physical truth guard: a cold DB snapshot taken at T_snapshot does NOT contain
+         deletions performed after T_snapshot unless `external_post_snapshot_tombstones_verified`
+         is True. If False, the barrier quarantines pre-restore conversations rather than
+         falsely claiming post-snapshot deletions were preserved.
+       - Applies tombstones (`assistant_deletion_records`), 30-day inactivity expiry, and
+         unconditional expiration of all pre-restore `collecting`/`ready` action drafts.
     """
     if restore_kind not in {"clinic_business_archive", "infrastructure_snapshot"}:
         raise ValueError(f"Unsupported restore_kind: {restore_kind}")
 
-    tombstone_ids = {
-        (t["tenant_id"], t["conversation_id"]) for t in tombstones
-    }
+    # Validate tenant_id presence on all input entities
+    for conv in conversations:
+        _validate_positive_int(conv.get("tenant_id"), "conversation.tenant_id")
+    for draft in action_drafts:
+        _validate_positive_int(draft.get("tenant_id"), "action_draft.tenant_id")
+    for ts in tombstones:
+        _validate_positive_int(ts.get("tenant_id"), "tombstone.tenant_id")
+
+    tombstone_ids = {(t["tenant_id"], t["conversation_id"]) for t in tombstones}
     expiry_cutoff = now_utc - timedelta(days=ACTIVE_CONVERSATION_RETENTION_DAYS)
 
     kept_conversations: list[dict[str, Any]] = []
+    untouched_other_tenant_conversations: list[dict[str, Any]] = []
     purged_conversation_ids: list[str] = []
     quarantined_conversation_ids: list[str] = []
     updated_drafts: list[dict[str, Any]] = []
 
     if restore_kind == "clinic_business_archive":
+        _validate_positive_int(target_tenant_id, "target_tenant_id")
+
+        if archive_patient_id_map is not None:
+            raise ValueError(
+                "IdentityIsolationError: Cannot use archive_patient_id_map (archive-source IDs -> "
+                "new DB IDs from tenant_archive_import.py) to remap pre-restore live conversation "
+                "context_patient_id. Archive row IDs do not prove identity of pre-restore DB rows; "
+                "patient/session context must be detached until explicit user re-selection."
+            )
+
+        if strict_single_tenant_input:
+            foreign_convs = [c["conversation_id"] for c in conversations if c["tenant_id"] != target_tenant_id]
+            foreign_drafts = [d["draft_id"] for d in action_drafts if d["tenant_id"] != target_tenant_id]
+            if foreign_convs or foreign_drafts:
+                raise ValueError(
+                    f"TenantIsolationError: Mixed-tenant input rejected for target_tenant_id={target_tenant_id} "
+                    f"(foreign_convs={foreign_convs}, foreign_drafts={foreign_drafts})."
+                )
+
         for conv in conversations:
-            if (conv["tenant_id"], conv["conversation_id"]) in tombstone_ids or conv.get("deleted_at") is not None:
+            if conv["tenant_id"] != target_tenant_id:
+                # Strictly preserve other clinics' conversations without any mutation
+                untouched_conv = dict(conv)
+                kept_conversations.append(untouched_conv)
+                untouched_other_tenant_conversations.append(untouched_conv)
+                continue
+
+            if (
+                (conv["tenant_id"], conv["conversation_id"]) in tombstone_ids
+                or conv.get("deleted_at") is not None
+                or conv["last_message_at"] <= expiry_cutoff
+            ):
                 purged_conversation_ids.append(conv["conversation_id"])
                 continue
-            if conv["last_message_at"] <= expiry_cutoff:
-                purged_conversation_ids.append(conv["conversation_id"])
-                continue
+
             conv_copy = dict(conv)
-            # Revalidate patient context against remapped IDs
-            if remapped_patient_ids is not None and conv_copy.get("context_patient_id") is not None:
-                old_pid = conv_copy["context_patient_id"]
-                if old_pid not in remapped_patient_ids:
-                    conv_copy["context_patient_id"] = None
-                    conv_copy["context_revalidation_required"] = True
-                else:
-                    conv_copy["context_patient_id"] = remapped_patient_ids[old_pid]
-                    conv_copy["context_revalidation_required"] = True
+            # Unconditionally detach patient & session context for the restored clinic
+            # so a restored patient with a colliding ID never inherits a prior patient's context.
+            had_bound_context = (
+                conv_copy.get("context_patient_id") is not None
+                or conv_copy.get("context_session_id") is not None
+            )
+            conv_copy["detached_pre_restore_patient_id"] = conv_copy.get("context_patient_id")
+            conv_copy["detached_pre_restore_session_id"] = conv_copy.get("context_session_id")
+            conv_copy["context_patient_id"] = None
+            conv_copy["context_session_id"] = None
+            conv_copy["context_status"] = (
+                "detached_by_tenant_restore" if had_bound_context else "unbound"
+            )
+            conv_copy["context_reselection_required"] = bool(had_bound_context)
             kept_conversations.append(conv_copy)
 
         for draft in action_drafts:
             d_copy = dict(draft)
-            if d_copy["state"] in {"collecting", "ready"}:
+            if d_copy["tenant_id"] == target_tenant_id and d_copy["state"] in {"collecting", "ready"}:
                 d_copy["state"] = "expired"
                 d_copy["invalidated_reason"] = "clinic_business_restore_context_reset"
             updated_drafts.append(d_copy)
 
         return {
             "restore_kind": restore_kind,
+            "target_tenant_id": target_tenant_id,
             "assistant_traffic_allowed": True,
             "post_snapshot_deletion_claim": "NOT_APPLICABLE_EXCLUDED_FROM_ARCHIVE",
             "kept_conversations": kept_conversations,
+            "untouched_other_tenant_conversations": untouched_other_tenant_conversations,
             "purged_conversation_ids": purged_conversation_ids,
             "quarantined_conversation_ids": quarantined_conversation_ids,
             "action_drafts": updated_drafts,
@@ -287,7 +404,7 @@ def evaluate_recovery_barrier(
             "assistant_executions_count": len(assistant_executions),
         }
 
-    # Infrastructure snapshot restore
+    # Infrastructure snapshot restore (full database across all tenants)
     if snapshot_timestamp_utc is None or tombstone_coverage_start_utc is None:
         raise RuntimeError(
             "RecoveryBarrierError: Cannot verify infrastructure snapshot without "
@@ -300,7 +417,7 @@ def evaluate_recovery_barrier(
             "Refusing to expose restored conversations."
         )
 
-    # Every pre-restore draft MUST be expired unconditionally on infra restore
+    # Every pre-restore draft across the restored DB snapshot MUST be expired unconditionally
     for draft in action_drafts:
         d_copy = dict(draft)
         if d_copy["state"] in {"collecting", "ready"}:
@@ -309,10 +426,6 @@ def evaluate_recovery_barrier(
         updated_drafts.append(d_copy)
 
     if not external_post_snapshot_tombstones_verified:
-        # Honest physical constraint: cold pg_dump lacks tombstones created between
-        # snapshot_timestamp_utc and the crash. Cannot claim post-snapshot deletions
-        # are preserved unless an external tombstone log is replayed; must quarantine/purge
-        # pre-restore conversations before reopening assistant traffic.
         for conv in conversations:
             if (
                 (conv["tenant_id"], conv["conversation_id"]) in tombstone_ids
@@ -324,9 +437,11 @@ def evaluate_recovery_barrier(
                 quarantined_conversation_ids.append(conv["conversation_id"])
         return {
             "restore_kind": restore_kind,
+            "target_tenant_id": None,
             "assistant_traffic_allowed": True,
             "post_snapshot_deletion_claim": "UNPROVEN_POST_SNAPSHOT_WINDOW_QUARANTINED",
             "kept_conversations": [],
+            "untouched_other_tenant_conversations": [],
             "purged_conversation_ids": purged_conversation_ids,
             "quarantined_conversation_ids": quarantined_conversation_ids,
             "action_drafts": updated_drafts,
@@ -350,9 +465,11 @@ def evaluate_recovery_barrier(
 
     return {
         "restore_kind": restore_kind,
+        "target_tenant_id": None,
         "assistant_traffic_allowed": True,
         "post_snapshot_deletion_claim": "VERIFIED_WITH_EXTERNAL_TOMBSTONE_REPLAY",
         "kept_conversations": kept_conversations,
+        "untouched_other_tenant_conversations": [],
         "purged_conversation_ids": purged_conversation_ids,
         "quarantined_conversation_ids": quarantined_conversation_ids,
         "action_drafts": updated_drafts,
@@ -420,6 +537,7 @@ def check_git_and_zero_runtime_diff() -> None:
         (STAGING_BASELINE_SHA, "origin/staging baseline"),
         (T001_ACCEPTED_SHA, "T001 ACCEPTED commit"),
         (T005_ACCEPTED_SHA, "T005 ACCEPTED commit"),
+        (T006_REVIEW_BASE_SHA, "T006 REVIEW commit"),
     ]:
         rc = subprocess.call(
             ["git", "-C", str(PLAN_ROOT), "merge-base", "--is-ancestor", ancestor_sha, "HEAD"]
@@ -468,17 +586,15 @@ def check_table_inventory_and_archive_isolation() -> None:
         f"Unexpected STAFF_REFERENCE_COLUMNS: {STAFF_REFERENCE_COLUMNS}"
     )
 
-    # Inspect tenant_archive_import.py AST/source to verify replace_clinic_business_data
-    # only updates the 4 financial fields on User and only deletes tables in ARCHIVE_COLUMNS
     import_src = (CODE_ROOT / "backend/services/tenant_archive_import.py").read_text(encoding="utf-8")
-    assert "for table_name in reversed( list(ARCHIVE_COLUMNS) ):" in import_src or "ARCHIVE_COLUMNS" in import_src
+    assert "ARCHIVE_COLUMNS" in import_src
     assert "financial_fields = ('commission_percent', 'fixed_salary', 'per_appointment_fee', 'hire_date')" in import_src
+    assert "table_map[source['id']] = row.id" in import_src
     for forbidden_table in ("ai_quota_windows", "ai_reservations", "ai_logs", "audit_logs"):
         assert forbidden_table not in import_src, (
             f"Forbidden table {forbidden_table} referenced in tenant_archive_import.py"
         )
 
-    # Check write gate triggers in d42a71e9bc83 + b1c2d3e4f5a6 match the 45 business tables
     d42_src = (
         CODE_ROOT / "backend/alembic/versions/d42a71e9bc83_restore_transaction_gate.py"
     ).read_text(encoding="utf-8")
@@ -486,7 +602,6 @@ def check_table_inventory_and_archive_isolation() -> None:
     for forbidden_table in ("ai_quota_windows", "ai_reservations", "ai_logs", "audit_logs"):
         assert f'"{forbidden_table}"' not in d42_src
 
-    # Verify validate_archive_sections accepts a valid empty 45-table + staff_references map
     valid_data = {k: [] for k in ARCHIVE_COLUMNS}
     valid_data["staff_references"] = []
     validate_archive_sections({"data": valid_data}, tenant_id=1)
@@ -498,8 +613,6 @@ def check_table_inventory_and_archive_isolation() -> None:
 
 def check_five_backup_and_restore_mechanisms() -> None:
     print("[3/6] Auditing all 5 backup/restore mechanisms and retention evidence...")
-    from backend.services.tenant_archive import DEFAULT_MAX_BYTES, MAGIC, VERSION
-    from backend.services.tenant_backup_config import supported_archive_revisions
     from backend.core.config import (
         get_backup_missed_run_grace_seconds,
         get_backup_schedule_interval_seconds,
@@ -510,9 +623,10 @@ def check_five_backup_and_restore_mechanisms() -> None:
         BACKUP_EVENT_TYPE,
         BACKUP_JOB_NAME,
     )
+    from backend.services.tenant_archive import DEFAULT_MAX_BYTES, MAGIC, VERSION
+    from backend.services.tenant_backup_config import supported_archive_revisions
     from scripts.ops import guarded_backup, guarded_restore
 
-    # Mechanism 1: .dentix authenticated clinic archive
     assert MAGIC == b"DENTIX-CLINIC\x00"
     assert VERSION == 1
     assert DEFAULT_MAX_BYTES == 100 * 1024 * 1024
@@ -520,8 +634,8 @@ def check_five_backup_and_restore_mechanisms() -> None:
     assert "d42a71e9bc83" in revs and "head_rev" in revs
 
     preview_src = (CODE_ROOT / "backend/services/tenant_restore_preview.py").read_text(encoding="utf-8")
-    assert "timedelta(minutes=10)" in preview_src, "Expected 10-minute preview expiry in tenant_restore_preview.py"
-    assert "timedelta(hours=2)" in preview_src, "Expected 2-hour confirmed restore lease in tenant_restore_preview.py"
+    assert "timedelta(minutes=10)" in preview_src
+    assert "timedelta(hours=2)" in preview_src
 
     import_src = (CODE_ROOT / "backend/services/tenant_archive_import.py").read_text(encoding="utf-8")
     coordinator_src = (CODE_ROOT / "backend/services/tenant_restore_coordinator.py").read_text(encoding="utf-8")
@@ -529,7 +643,6 @@ def check_five_backup_and_restore_mechanisms() -> None:
     assert "pg_advisory_xact_lock" in import_src
     assert "operation.encrypted_payload = None" in coordinator_src
 
-    # Mechanism 2: Per-clinic Google Drive backup
     drive_backup_src = (CODE_ROOT / "backend/services/clinic_drive_backup.py").read_text(encoding="utf-8")
     assert "timedelta(days=2)" in drive_backup_src
     assert "encode_archive" in drive_backup_src
@@ -537,21 +650,17 @@ def check_five_backup_and_restore_mechanisms() -> None:
     assert "def upload_backup" in drive_provider_src
     assert "def list_backups" in drive_provider_src
     assert "def download_backup" in drive_provider_src
-    assert "def delete_backup" not in drive_provider_src, (
-        "Unexpected delete_backup in ClinicDriveProvider; Drive backups have no automated pruning"
-    )
+    assert "def delete_backup" not in drive_provider_src
     settings_router_src = (CODE_ROOT / "backend/routers/settings.py").read_text(encoding="utf-8")
     assert "status_code=501" in settings_router_src
     assert "النسخ الاحتياطي التلقائي غير مفعّل بعد. استخدم النسخ اليدوي حتى إطلاق المجدول." in settings_router_src
 
-    # Mechanism 3: Legacy JSON export/import
     export_src = (CODE_ROOT / "backend/services/export_service.py").read_text(encoding="utf-8")
     legacy_src = (CODE_ROOT / "backend/services/tenant_archive_legacy.py").read_text(encoding="utf-8")
     assert '"version": "1.0"' in export_src
     assert "def missing_legacy_sections" in legacy_src
     assert "def ensure_missing_sections_empty" in legacy_src
 
-    # Mechanism 4: Guarded offline platform snapshot & scheduler
     assert guarded_backup.MAGIC == b"DENTIX-BACKUP-AES256-GCM\x00"
     assert guarded_restore.MAGIC == b"DENTIX-BACKUP-AES256-GCM\x00"
     gb_src = (CODE_ROOT / "scripts/ops/guarded_backup.py").read_text(encoding="utf-8")
@@ -566,17 +675,17 @@ def check_five_backup_and_restore_mechanisms() -> None:
     assert BACKUP_JOB_NAME == "system_backup"
     assert get_backup_schedule_interval_seconds() == 86400
     assert get_backup_missed_run_grace_seconds() == 3600
-    assert is_backup_scheduler_enabled() is False, "Expected BACKUP_SCHEDULER_ENABLED default to be False"
+    assert is_backup_scheduler_enabled() is False
 
-    # Confirm no local snapshots exist in workspace backups/offline
+    # Verify that backup_scheduler_service.py uses grace_seconds ONLY for `elapsed > interval + grace`
+    sched_src = (CODE_ROOT / "backend/services/backup_scheduler_service.py").read_text(encoding="utf-8")
+    assert "elapsed > interval + grace" in sched_src
+
     local_backups_dir = CODE_ROOT / "backups"
-    assert not local_backups_dir.exists() or list(local_backups_dir.rglob("*.enc")) == [], (
-        "Unexpected local .enc snapshots found in workspace"
-    )
+    assert not local_backups_dir.exists() or list(local_backups_dir.rglob("*.enc")) == []
 
-    # Mechanism 5: Legacy Super-Admin Google Drive SQL dump & retired HTTP raw SQL endpoints
     admin_sys_src = (CODE_ROOT / "backend/routers/admin_system.py").read_text(encoding="utf-8")
-    assert '/system/backup/google-upload' in admin_sys_src
+    assert "/system/backup/google-upload" in admin_sys_src
     sys_admin_src = (CODE_ROOT / "backend/routers/system_admin.py").read_text(encoding="utf-8")
     assert "410" in sys_admin_src and "409" in sys_admin_src
 
@@ -584,104 +693,185 @@ def check_five_backup_and_restore_mechanisms() -> None:
 
 
 def check_tombstone_policy_and_recovery_barrier() -> None:
-    print("[4/6] Verifying tombstone TTL derivation and recovery barrier simulation...")
-    # 1. Unbounded infra retention -> PENDING, live persistence not approved
+    print("[4/6] Verifying tombstone TTL derivation, multi-tenant isolation, and identity collision guards...")
+
+    # 1. Unbounded infra retention -> PENDING_INFRA_RETENTION_BOUND, not approved
     pending_policy = derive_tombstone_policy(infra_backup_max_age_days=None)
     assert pending_policy["status"] == "PENDING_INFRA_RETENTION_BOUND"
     assert pending_policy["live_conversation_persistence_approved"] is False
     assert pending_policy["tombstone_purge_allowed"] is False
-    assert pending_policy["min_tombstone_ttl_days"] is None
+    assert pending_policy["theoretical_min_tombstone_ttl_days"] is None
 
-    # 2. Bounded 30-day infra retention -> 30 + 1 + 7 = 38 days minimum tombstone TTL
-    p30 = derive_tombstone_policy(infra_backup_max_age_days=30)
-    assert p30["live_conversation_persistence_approved"] is True
-    assert p30["min_tombstone_ttl_days"] == 38
+    # 2. Passing W_infra=30 alone (with M_ops=None) -> PENDING_OPS_MARGIN_AND_ENFORCEMENT, not approved
+    w30_only = derive_tombstone_policy(infra_backup_max_age_days=30)
+    assert w30_only["status"] == "PENDING_OPS_MARGIN_AND_ENFORCEMENT"
+    assert w30_only["live_conversation_persistence_approved"] is False
+    assert w30_only["tombstone_purge_allowed"] is False
+    assert w30_only["theoretical_min_tombstone_ttl_days"] is None
 
-    # 3. Bounded 90-day infra retention -> 90 + 1 + 7 = 98 days minimum tombstone TTL
-    p90 = derive_tombstone_policy(infra_backup_max_age_days=90)
-    assert p90["live_conversation_persistence_approved"] is True
-    assert p90["min_tombstone_ttl_days"] == 98
+    # 3. Passing W_infra=30 and illustrative M_ops=7 WITHOUT enforcement proof ->
+    #    returns conditional example 38d, but STILL keeps approval and purge False!
+    p30_cond = derive_tombstone_policy(
+        infra_backup_max_age_days=30,
+        ops_reconciliation_margin_days=ILLUSTRATIVE_OPS_MARGIN_DAYS,
+    )
+    assert p30_cond["status"] == "CONDITIONAL_EXAMPLE_UNPROVEN_ENFORCEMENT"
+    assert p30_cond["theoretical_min_tombstone_ttl_days"] == 38
+    assert p30_cond["live_conversation_persistence_approved"] is False
+    assert p30_cond["tombstone_purge_allowed"] is False
+    assert p30_cond["effective_tombstone_ttl_days"] is None
+
+    # 4. Passing W_infra=90 and illustrative M_ops=7 WITHOUT enforcement proof ->
+    #    returns conditional example 98d, with approval and purge False!
+    p90_cond = derive_tombstone_policy(
+        infra_backup_max_age_days=90,
+        ops_reconciliation_margin_days=ILLUSTRATIVE_OPS_MARGIN_DAYS,
+    )
+    assert p90_cond["status"] == "CONDITIONAL_EXAMPLE_UNPROVEN_ENFORCEMENT"
+    assert p90_cond["theoretical_min_tombstone_ttl_days"] == 98
+    assert p90_cond["live_conversation_persistence_approved"] is False
+    assert p90_cond["tombstone_purge_allowed"] is False
+
+    # 5. Only when all 3 enforcement gates are explicitly proven True does approval become True
+    p30_enforced = derive_tombstone_policy(
+        infra_backup_max_age_days=30,
+        ops_reconciliation_margin_days=ILLUSTRATIVE_OPS_MARGIN_DAYS,
+        infra_age_gate_enforced=True,
+        ops_margin_enforced=True,
+        recovery_barrier_enforced=True,
+    )
+    assert p30_enforced["status"] == "BOUNDED_AND_ENFORCED"
+    assert p30_enforced["live_conversation_persistence_approved"] is True
+    assert p30_enforced["tombstone_purge_allowed"] is True
+    assert p30_enforced["effective_tombstone_ttl_days"] == 38
 
     now = datetime(2026, 11, 11, 19, 0, 0, tzinfo=timezone.utc)
     snapshot_ts = now - timedelta(days=2)
     coverage_start = now - timedelta(days=38)
 
+    # Multi-tenant & Identity Collision Scenario:
+    # - Clinic 1 (target_tenant_id=1) is being restored from a .dentix archive.
+    #   Before restore, Clinic 1 had `conv_t1_active` bound to `context_patient_id=101`
+    #   ("Patient Ahmed before restore") and `context_session_id=301`.
+    #   In the restored archive for Clinic 1, archive row id=101 ("Patient Sara in archive")
+    #   was imported as new DB row 501 (or even 101).
+    #   Clinic 1's conversation MUST detach `context_patient_id` -> None and `context_session_id` -> None!
+    # - Clinic 2 (tenant_id=2) is NOT being restored.
+    #   Clinic 2 has `conv_t2_active` bound to `context_patient_id=101` and `context_session_id=401`,
+    #   plus a `ready` action draft `d_t2_ready`.
+    #   Restoring Clinic 1 MUST NOT modify Clinic 2's conversation context or expire Clinic 2's draft!
     sample_conversations = [
         {
             "tenant_id": 1,
-            "conversation_id": "conv_active_valid",
+            "conversation_id": "conv_t1_active",
             "last_message_at": now - timedelta(days=3),
             "deleted_at": None,
             "context_patient_id": 101,
+            "context_session_id": 301,
+            "pre_restore_patient_label": "Ahmed (pre-restore DB row 101)",
         },
         {
             "tenant_id": 1,
-            "conversation_id": "conv_tombstoned",
+            "conversation_id": "conv_t1_tombstoned",
             "last_message_at": now - timedelta(days=1),
             "deleted_at": None,
             "context_patient_id": 101,
+            "context_session_id": None,
         },
         {
             "tenant_id": 1,
-            "conversation_id": "conv_expired_31d",
+            "conversation_id": "conv_t1_expired_31d",
             "last_message_at": now - timedelta(days=31),
             "deleted_at": None,
             "context_patient_id": 102,
+            "context_session_id": None,
         },
         {
             "tenant_id": 1,
-            "conversation_id": "conv_soft_deleted",
+            "conversation_id": "conv_t1_soft_deleted",
             "last_message_at": now - timedelta(hours=5),
             "deleted_at": now - timedelta(hours=2),
             "context_patient_id": 101,
+            "context_session_id": None,
+        },
+        {
+            "tenant_id": 2,
+            "conversation_id": "conv_t2_active",
+            "last_message_at": now - timedelta(days=1),
+            "deleted_at": None,
+            "context_patient_id": 101,
+            "context_session_id": 401,
+            "pre_restore_patient_label": "Clinic 2 Patient 101 (must remain untouched)",
         },
     ]
     sample_tombstones = [
         {
             "tenant_id": 1,
-            "conversation_id": "conv_tombstoned",
+            "conversation_id": "conv_t1_tombstoned",
             "deleted_at": now - timedelta(hours=12),
         }
     ]
     sample_drafts = [
-        {"draft_id": "d1", "conversation_id": "conv_active_valid", "state": "ready"},
-        {"draft_id": "d2", "conversation_id": "conv_tombstoned", "state": "collecting"},
+        {"tenant_id": 1, "draft_id": "d_t1_ready", "conversation_id": "conv_t1_active", "state": "ready"},
+        {"tenant_id": 1, "draft_id": "d_t1_collecting", "conversation_id": "conv_t1_tombstoned", "state": "collecting"},
+        {"tenant_id": 2, "draft_id": "d_t2_ready", "conversation_id": "conv_t2_active", "state": "ready"},
     ]
-    sample_quotas = [{"tenant_id": 1, "window_key": "daily", "used": 42}]
-    sample_domain = [{"id": 5001, "type": "payment", "amount": 800}]
-    sample_executions = [{"execution_id": "exec_1", "action": "create_payment"}]
+    sample_quotas = [
+        {"tenant_id": 1, "window_key": "daily", "used": 42},
+        {"tenant_id": 2, "window_key": "daily", "used": 17},
+    ]
+    sample_domain = [{"id": 5001, "tenant_id": 1, "type": "payment", "amount": 800}]
+    sample_executions = [{"execution_id": "exec_1", "tenant_id": 1, "action": "create_payment"}]
 
-    # Case A: Clinic business archive restore (remaps patient 101 -> 201, drops 102)
+    # Case A: Clinic business archive restore for target_tenant_id=1
     res_clinic = evaluate_recovery_barrier(
         restore_kind="clinic_business_archive",
+        target_tenant_id=1,
         now_utc=now,
-        snapshot_timestamp_utc=None,
-        tombstone_coverage_start_utc=None,
-        external_post_snapshot_tombstones_verified=False,
         conversations=sample_conversations,
         tombstones=sample_tombstones,
         action_drafts=sample_drafts,
         quota_windows=sample_quotas,
         approved_domain_records=sample_domain,
         assistant_executions=sample_executions,
-        remapped_patient_ids={101: 201},
     )
-    assert len(res_clinic["kept_conversations"]) == 1
-    assert res_clinic["kept_conversations"][0]["conversation_id"] == "conv_active_valid"
-    assert res_clinic["kept_conversations"][0]["context_patient_id"] == 201
-    assert res_clinic["kept_conversations"][0]["context_revalidation_required"] is True
+    kept_by_id = {c["conversation_id"]: c for c in res_clinic["kept_conversations"]}
+    assert set(kept_by_id.keys()) == {"conv_t1_active", "conv_t2_active"}
+
+    # Verify Clinic 1's active conversation had its patient & session context DETACHED (never remapped to 501 or kept as 101)
+    c_t1 = kept_by_id["conv_t1_active"]
+    assert c_t1["context_patient_id"] is None
+    assert c_t1["context_session_id"] is None
+    assert c_t1["detached_pre_restore_patient_id"] == 101
+    assert c_t1["detached_pre_restore_session_id"] == 301
+    assert c_t1["context_status"] == "detached_by_tenant_restore"
+    assert c_t1["context_reselection_required"] is True
+
+    # Verify Clinic 2's active conversation was 100% UNTOUCHED
+    c_t2 = kept_by_id["conv_t2_active"]
+    assert c_t2["context_patient_id"] == 101
+    assert c_t2["context_session_id"] == 401
+    assert "context_reselection_required" not in c_t2
+    assert len(res_clinic["untouched_other_tenant_conversations"]) == 1
+    assert res_clinic["untouched_other_tenant_conversations"][0]["conversation_id"] == "conv_t2_active"
+
+    # Verify Clinic 1's drafts were expired, while Clinic 2's ready draft remained 'ready'
+    drafts_by_id = {d["draft_id"]: d for d in res_clinic["action_drafts"]}
+    assert drafts_by_id["d_t1_ready"]["state"] == "expired"
+    assert drafts_by_id["d_t1_collecting"]["state"] == "expired"
+    assert drafts_by_id["d_t2_ready"]["state"] == "ready"
+    assert "invalidated_reason" not in drafts_by_id["d_t2_ready"]
+
     assert set(res_clinic["purged_conversation_ids"]) == {
-        "conv_tombstoned",
-        "conv_expired_31d",
-        "conv_soft_deleted",
+        "conv_t1_tombstoned",
+        "conv_t1_expired_31d",
+        "conv_t1_soft_deleted",
     }
-    assert all(d["state"] == "expired" for d in res_clinic["action_drafts"])
-    assert res_clinic["quota_windows_count"] == 1
+    assert res_clinic["quota_windows_count"] == 2
     assert res_clinic["approved_domain_records_count"] == 1
     assert res_clinic["assistant_executions_count"] == 1
 
     # Case B: Infrastructure snapshot restore WITHOUT external post-snapshot tombstone replay
-    # Must quarantine conv_active_valid rather than falsely claiming post-snapshot deletions were preserved
     res_infra_cold = evaluate_recovery_barrier(
         restore_kind="infrastructure_snapshot",
         now_utc=now,
@@ -697,11 +887,11 @@ def check_tombstone_policy_and_recovery_barrier() -> None:
     )
     assert res_infra_cold["post_snapshot_deletion_claim"] == "UNPROVEN_POST_SNAPSHOT_WINDOW_QUARANTINED"
     assert res_infra_cold["kept_conversations"] == []
-    assert res_infra_cold["quarantined_conversation_ids"] == ["conv_active_valid"]
+    assert set(res_infra_cold["quarantined_conversation_ids"]) == {"conv_t1_active", "conv_t2_active"}
     assert set(res_infra_cold["purged_conversation_ids"]) == {
-        "conv_tombstoned",
-        "conv_expired_31d",
-        "conv_soft_deleted",
+        "conv_t1_tombstoned",
+        "conv_t1_expired_31d",
+        "conv_t1_soft_deleted",
     }
     assert all(d["state"] == "expired" for d in res_infra_cold["action_drafts"])
 
@@ -720,15 +910,21 @@ def check_tombstone_policy_and_recovery_barrier() -> None:
         assistant_executions=sample_executions,
     )
     assert res_infra_verified["post_snapshot_deletion_claim"] == "VERIFIED_WITH_EXTERNAL_TOMBSTONE_REPLAY"
-    assert [c["conversation_id"] for c in res_infra_verified["kept_conversations"]] == ["conv_active_valid"]
+    assert {c["conversation_id"] for c in res_infra_verified["kept_conversations"]} == {
+        "conv_t1_active",
+        "conv_t2_active",
+    }
     assert res_infra_verified["quarantined_conversation_ids"] == []
     assert all(d["state"] == "expired" for d in res_infra_verified["action_drafts"])
 
-    print("  -> PASS: Tombstone policy derivation and recovery barrier simulations passed.")
+    print(
+        "  -> PASS: Tombstone policy derivation, multi-tenant restore isolation, "
+        "and patient identity detachment passed."
+    )
 
 
 def check_negative_mutations() -> None:
-    print("[5/6] Running negative mutation checks (using try/except/else)...")
+    print("[5/6] Running 9 negative mutation checks (using try/except/else)...")
     from backend import models
     from backend.services.tenant_archive import ArchiveError
     from backend.services.tenant_archive_registry import (
@@ -737,6 +933,7 @@ def check_negative_mutations() -> None:
     )
 
     all_tables = set(models.Base.metadata.tables.keys())
+    now = datetime(2026, 11, 11, 19, 0, 0, tzinfo=timezone.utc)
 
     # Mutation 1: Inject `ai_quota_windows` or `assistant_conversations` into clinic archive payload
     for forbidden_section in ("ai_quota_windows", "assistant_conversations", "audit_logs"):
@@ -790,21 +987,114 @@ def check_negative_mutations() -> None:
             "NEGATIVE MUTATION 4 FAILED: derive_tombstone_policy approved live persistence with unbounded infra retention"
         )
 
-    # Mutation 5: Attempt to configure tombstone TTL shorter than W_infra + 1d + 7d (e.g., 30d for 30d backup)
+    # Mutation 5: Attempt to approve live persistence or tombstone purge with W_infra=30 and M_ops=7
+    # WITHOUT runtime/operational enforcement proofs (Finding 3 counterexample)
     try:
         derive_tombstone_policy(
             infra_backup_max_age_days=30,
+            ops_reconciliation_margin_days=7,
+            infra_age_gate_enforced=False,
+            ops_margin_enforced=False,
+            recovery_barrier_enforced=False,
+            request_live_persistence_approval=True,
+        )
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError(
+            "NEGATIVE MUTATION 5 FAILED: derive_tombstone_policy approved live persistence without proven enforcement"
+        )
+
+    # Mutation 6: Attempt to configure tombstone TTL shorter than W_infra + 1d + M_ops (e.g., 30d < 38d)
+    try:
+        derive_tombstone_policy(
+            infra_backup_max_age_days=30,
+            ops_reconciliation_margin_days=7,
+            infra_age_gate_enforced=True,
+            ops_margin_enforced=True,
+            recovery_barrier_enforced=True,
             configured_tombstone_ttl_days=30,
         )
     except ValueError:
         pass
     else:
         raise RuntimeError(
-            "NEGATIVE MUTATION 5 FAILED: derive_tombstone_policy accepted tombstone_ttl_days=30 (< 38 minimum)"
+            "NEGATIVE MUTATION 6 FAILED: derive_tombstone_policy accepted tombstone_ttl_days=30 (< 38 minimum)"
         )
 
-    # Mutation 6: Attempt to pass recovery barrier when snapshot is older than tombstone coverage
-    now = datetime(2026, 11, 11, 19, 0, 0, tzinfo=timezone.utc)
+    # Mutation 7: Attempt clinic_business_archive restore without target_tenant_id or with mixed-tenant strict batch (Finding 1)
+    try:
+        evaluate_recovery_barrier(
+            restore_kind="clinic_business_archive",
+            target_tenant_id=None,
+            now_utc=now,
+            conversations=[],
+            tombstones=[],
+            action_drafts=[],
+            quota_windows=[],
+            approved_domain_records=[],
+            assistant_executions=[],
+        )
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError(
+            "NEGATIVE MUTATION 7A FAILED: evaluate_recovery_barrier allowed clinic_business_archive without target_tenant_id"
+        )
+
+    try:
+        evaluate_recovery_barrier(
+            restore_kind="clinic_business_archive",
+            target_tenant_id=1,
+            strict_single_tenant_input=True,
+            now_utc=now,
+            conversations=[
+                {"tenant_id": 1, "conversation_id": "c1", "last_message_at": now, "deleted_at": None},
+                {"tenant_id": 2, "conversation_id": "c2", "last_message_at": now, "deleted_at": None},
+            ],
+            tombstones=[],
+            action_drafts=[],
+            quota_windows=[],
+            approved_domain_records=[],
+            assistant_executions=[],
+        )
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError(
+            "NEGATIVE MUTATION 7B FAILED: evaluate_recovery_barrier strict_single_tenant_input accepted foreign tenant rows"
+        )
+
+    # Mutation 8: Attempt to auto-remap live conversation context using archive_patient_id_map {101: 501} (Finding 2)
+    try:
+        evaluate_recovery_barrier(
+            restore_kind="clinic_business_archive",
+            target_tenant_id=1,
+            archive_patient_id_map={101: 501},
+            now_utc=now,
+            conversations=[
+                {
+                    "tenant_id": 1,
+                    "conversation_id": "c1",
+                    "last_message_at": now,
+                    "deleted_at": None,
+                    "context_patient_id": 101,
+                }
+            ],
+            tombstones=[],
+            action_drafts=[],
+            quota_windows=[],
+            approved_domain_records=[],
+            assistant_executions=[],
+        )
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError(
+            "NEGATIVE MUTATION 8 FAILED: evaluate_recovery_barrier allowed archive_patient_id_map to remap live conversation context"
+        )
+
+    # Mutation 9: Attempt to pass recovery barrier when snapshot is older than tombstone coverage
     try:
         evaluate_recovery_barrier(
             restore_kind="infrastructure_snapshot",
@@ -823,7 +1113,7 @@ def check_negative_mutations() -> None:
         pass
     else:
         raise RuntimeError(
-            "NEGATIVE MUTATION 6 FAILED: evaluate_recovery_barrier allowed snapshot older than tombstone coverage"
+            "NEGATIVE MUTATION 9 FAILED: evaluate_recovery_barrier allowed snapshot older than tombstone coverage"
         )
 
     # Verify that verify_t006.py itself contains zero `assert False` inside `try` blocks
@@ -834,7 +1124,7 @@ def check_negative_mutations() -> None:
                 if isinstance(child, ast.Assert) and isinstance(child.test, ast.Constant) and child.test.value is False:
                     raise RuntimeError("verify_t006.py contains forbidden `assert False` inside a `try` block")
 
-    print("  -> PASS: All 6 negative mutations rejected properly via try/except/else.")
+    print("  -> PASS: All 9 negative mutations rejected properly via try/except/else.")
 
 
 def check_report_completeness() -> None:
@@ -845,6 +1135,7 @@ def check_report_completeness() -> None:
     text = REPORT_PATH.read_text(encoding="utf-8")
     required_tokens = [
         "Task ID: T006",
+        "56da6005e4bf52be95f32a3efa17bff46a3ae2ab",
         "DENTIX-CLINIC\\x00",
         "DENTIX-BACKUP-AES256-GCM\\x00",
         "ARCHIVE_COLUMNS",
@@ -871,6 +1162,11 @@ def check_report_completeness() -> None:
         "98",
         "1146377304",
         "0x44454E544958",
+        "target_tenant_id",
+        "detached_by_tenant_restore",
+        "id_maps",
+        "elapsed > interval + grace",
+        "CONDITIONAL_EXAMPLE_UNPROVEN_ENFORCEMENT",
     ]
     missing = [tok for tok in required_tokens if tok not in text]
     if missing:
@@ -886,7 +1182,7 @@ def main() -> int:
     check_tombstone_policy_and_recovery_barrier()
     check_negative_mutations()
     check_report_completeness()
-    print("\nALL 6 T006 VERIFICATION GROUPS PASSED (EXIT 0).")
+    print("\nALL 6 T006 VERIFICATION GROUPS (AND 9 NEGATIVE MUTATIONS) PASSED (EXIT 0).")
     return 0
 
 
