@@ -491,7 +491,7 @@ class AIService:
                                 "error": tool_result.get("error_code", "execution_error"),
                                 "message": tool_result.get("message", "فشل تنفيذ الأمر"),
                                 "tool": tool_name,
-                                "data": tool_result.get("debug_info"),
+                                "data": tool_result,
                             }
                         else:
                             ai_result.update(tool_result)

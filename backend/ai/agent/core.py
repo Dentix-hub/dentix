@@ -297,10 +297,17 @@ class AIAgent:
 
             return {
                 "tool": "response",
-                "message": f"📝 **وضع التوثيق:** تم تسجيل الملاحظة\n{note_text}\n\n💡 لتنفيذ العملية فعلياً، اخرج من وضع التوثيق أولاً.",
+                "message": (
+                    f"📝 **وضع التوثيق (مسودة غير محفوظة):**\n{note_text}\n\n"
+                    "⚠️ هذه مسودة مقترحة فقط ولم يتم حفظها في ملف المريض. "
+                    "لتنفيذ الإجراء أو حفظه في السجل، اخرج من وضع التوثيق أولاً."
+                ),
+                "action": "draft_created",
+                "status": "unsaved_draft",
+                "saved": False,
                 "_scribe_blocked": True,
                 "_original_tool": tool_name,
-                "_note_recorded": note_text,
+                "_draft_note": note_text,
             }
 
         return None  # Tool is allowed

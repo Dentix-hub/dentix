@@ -1,5 +1,5 @@
 from typing import Dict, Optional, Set
-from sqlalchemy import or_
+from sqlalchemy import or_, select
 from ... import models
 from .base import BaseHandler
 
@@ -57,40 +57,76 @@ class ClinicalHandler(BaseHandler):
 
     @risk_level(RiskLevel.WRITE)
     async def record_medical_note(self, params: Dict) -> Dict:
-        """Record note from voice."""
+        """Record note from voice or text (T009 truthful outcomes)."""
         patient_name = params.get("patient_name", "")
-        # ... implementation ...
+        patient_id = params.get("patient_id")
         spoken_note = params.get("content") or params.get("spoken_note", "")
         note_type = params.get("note_type", "general")
 
         if not spoken_note:
-            return {"error": "missing_note", "message": "الملاحظة فارغة"}
+            return {
+                "success": False,
+                "error": "missing_note",
+                "error_code": "missing_note",
+                "message": "الملاحظة فارغة",
+                "status": "failed",
+                "saved": False,
+            }
 
-        patient = (
-            await self._find_single_patient(patient_name) if patient_name else None
-        )
+        patient = None
+        if patient_id is not None and self.db is not None and hasattr(self.db, "execute"):
+            try:
+                pid = int(patient_id)
+                stmt = select(models.Patient).where(
+                    models.Patient.id == pid,
+                    models.Patient.tenant_id == self.tenant_id,
+                    models.Patient.is_deleted.is_(False),
+                )
+                res = await self.db.execute(stmt)
+                patient = res.scalar_one_or_none()
+            except (ValueError, TypeError):
+                pass
+        elif patient_name:
+            patient = await self._find_single_patient(patient_name)
 
         if isinstance(patient, dict):  # Returned specific error or list
-            return patient
+            merged = dict(patient)
+            merged["success"] = False
+            merged["saved"] = False
+            merged["status"] = "unsaved_draft"
+            return merged
 
         if patient:
             await self.clinical.record_medical_note(patient, spoken_note, note_type)
             return {
+                "success": True,
                 "message": f"✅ تم تسجيل الملاحظة لـ {patient.name}",
                 "action": "note_recorded",
+                "status": "saved",
+                "saved": True,
                 "patient_name": patient.name,
             }
 
         if patient_name:
             return {
+                "success": False,
                 "error": "not_found",
-                "message": f"لم يتم العثور على مريض باسم '{patient_name}'",
+                "error_code": "patient_not_found",
+                "message": f"لم يتم العثور على مريض باسم '{patient_name}'. لم يتم حفظ الملاحظة.",
+                "action": "unsaved_draft",
+                "status": "unsaved_draft",
+                "saved": False,
                 "requires_patient": True,
             }
 
         return {
-            "message": f"📝 ملاحظة (غير مرتبطة):\n{spoken_note}",
-            "action": "note_pending",
+            "success": False,
+            "error": "patient_required",
+            "error_code": "patient_required",
+            "message": f"📝 مسودة ملاحظة غير محفوظة (غير مرتبطة بمريض):\n{spoken_note}\n\n⚠️ لم يتم حفظ الملاحظة لعدم تحديد مريض. يرجى تحديد اسم المريض لحفظها في ملفه الطبي.",
+            "action": "draft_created",
+            "status": "unsaved_draft",
+            "saved": False,
             "requires_patient": True,
         }
 

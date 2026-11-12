@@ -577,13 +577,18 @@ class ToolExecutor:
         try:
             result = await handler(exec_params)
             if isinstance(result, dict):
-                if "error" in result:
-                    return {
-                        "success": False,
-                        "error_code": result.get("error"),
-                        "message": result.get("message", "حدث خطأ"),
-                        "debug_info": result.get("debug"),
-                    }
+                if "error" in result or result.get("success") is False:
+                    merged = dict(result)
+                    merged["success"] = False
+                    merged["error_code"] = (
+                        result.get("error_code")
+                        or result.get("error")
+                        or "execution_failed"
+                    )
+                    merged["message"] = result.get("message", "حدث خطأ")
+                    if "debug" in result and "debug_info" not in merged:
+                        merged["debug_info"] = result.get("debug")
+                    return merged
                 if "success" not in result:
                     result["success"] = True
             return result

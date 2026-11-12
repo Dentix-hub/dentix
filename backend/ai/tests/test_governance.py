@@ -43,9 +43,12 @@ def test_read_only_config():
     print("Default -> False (OK)")
 
     # Set True
-    os.environ["AI_READ_ONLY"] = "true"
-    assert is_ai_read_only() is True
-    print("Env 'true' -> True (OK)")
+    try:
+        os.environ["AI_READ_ONLY"] = "true"
+        assert is_ai_read_only() is True
+        print("Env 'true' -> True (OK)")
+    finally:
+        os.environ.pop("AI_READ_ONLY", None)
 
 
 if __name__ == "__main__":

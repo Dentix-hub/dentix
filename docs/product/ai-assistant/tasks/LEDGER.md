@@ -19,7 +19,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T006](T006.md) | A01 | حدد دورة النسخ واستراتيجية منع عودة المحذوف | T001 | — | ACCEPTED | `7adba977fed90fc9beba1fb42805fa252ec9d79b` / [قبول Codex للتقرير](results/T006_REVIEW_7adba977.md)؛ W_infra/M_ops وlive persistence/tombstone purge: PENDING |
 | [T007](T007.md) | A02 | وحّد تعريف الأداة وschema والaliases | T001, T003 | — | ACCEPTED | `2a033ec97deaafe4c4384d95e52d4bed4c30c014` / [قبول Codex](results/T007_REVIEW_2a033ec9.md)؛ execution: feat/ai-assistant-a02-contracts، planning reconciliation: 3fca998e |
 | [T008](T008.md) | A02 | اربط RBAC والقدرات وسياسة التأكيد بالـcatalog | T007 | — | ACCEPTED | `a1b67e62446a797e72d82219d287321dce3c15e3` / [قبول Codex](results/T008_REVIEW_a1b67e62.md)؛ execution: feat/ai-assistant-a02-contracts |
-| [T009](T009.md) | A02 | صحح ادعاءات النجاح في واتساب والتوثيق | T007 | — | NOT_STARTED | — |
+| [T009](T009.md) | A02 | صحح ادعاءات النجاح في واتساب والتوثيق | T007 | — | READY_FOR_REVIEW | [نتائج T009](results/T009.md)؛ execution: feat/ai-assistant-a02-contracts |
 | [T010](T010.md) | A02 | صلح ظهور المساعد بمفاتيح الإتاحة الفعلية | T001 | — | NOT_STARTED | — |
 | [T011](T011.md) | A03 | أضف تخزين المحادثات والرسائل بعزل المالك | T008 | — | NOT_STARTED | — |
 | [T012](T012.md) | A03 | أضف مخزن المسودات وإيصالات التنفيذ | T011 | — | NOT_STARTED | — |

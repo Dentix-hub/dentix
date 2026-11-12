@@ -217,22 +217,42 @@ class AdminHandler(BaseHandler):
         return {"message": message, **data}
 
     async def send_appointment_reminders(self, params: Dict) -> Dict:
-        """Mock: Send WhatsApp reminders for appointments."""
-        date_str = params.get("date", "tomorrow")
+        """Return truthful unavailability status for WhatsApp reminders (T009)."""
         return {
-            "message": f"✅ تم جدولة إرسال تذكيرات المواعيد ليوم {date_str} عبر واتساب.",
-            "status": "queued",
+            "success": False,
+            "error": "unavailable_external_integration",
+            "error_code": "unavailable_external_integration",
+            "message": "خدمة إرسال تذكيرات المواعيد عبر واتساب غير متاحة حالياً لعدم توفر تكامل خارجي معتمد. لم يتم إرسال أو جدولة أي رسائل.",
+            "status": "unavailable",
+            "action": "unavailable",
+            "integration_status": "not_configured",
+            "sent": False,
+            "requires_whatsapp_api": True,
         }
 
     async def send_whatsapp_message(self, params: Dict) -> Dict:
-        """Mock: Send a single WhatsApp message."""
+        """Return truthful unavailability status for WhatsApp single message (T009)."""
         patient_name = params.get("patient_name")
-        message_body = params.get("message")
 
         if not patient_name:
-            return {"error": "missing_name", "message": "اسم المريض مطلوب"}
+            return {
+                "success": False,
+                "error": "missing_name",
+                "error_code": "missing_name",
+                "message": "اسم المريض مطلوب",
+                "status": "failed",
+                "action": "failed",
+                "sent": False,
+            }
 
         return {
-            "message": f'✅ تم إرسال الرسالة إلى {patient_name}:\n"{message_body}"',
-            "status": "sent",
+            "success": False,
+            "error": "unavailable_external_integration",
+            "error_code": "unavailable_external_integration",
+            "message": f"خدمة إرسال رسائل واتساب غير متاحة حالياً لعدم توفر تكامل خارجي معتمد. لم يتم إرسال الرسالة إلى {patient_name}.",
+            "status": "unavailable",
+            "action": "unavailable",
+            "integration_status": "not_configured",
+            "sent": False,
+            "requires_whatsapp_api": True,
         }

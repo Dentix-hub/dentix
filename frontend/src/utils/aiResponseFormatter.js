@@ -20,6 +20,17 @@ export const formatAIResponse = (data) => {
 
         // Error Mapping
         switch (errorCode) {
+            case 'unavailable_external_integration':
+                type = 'warning';
+                content = `⚠️ **الخدمة غير مفعلة**\n\n${data.message}`;
+                break;
+
+            case 'patient_required':
+                type = 'warning';
+                content = `📝 **مسودة غير محفوظة**\n\n${data.message}`;
+                suggestions = ['إضافة مريض جديد', 'البحث عن مريض'];
+                break;
+
             case 'plan_restricted':
             case 'limit_exceeded':
                 type = 'warning';
@@ -386,20 +397,22 @@ export const formatAIResponse = (data) => {
 
     // WhatsApp - Reminders
     if (tool === 'send_appointment_reminders') {
+        const isSent = result.sent === true && result.status === 'sent';
         return {
             role: 'assistant',
             content: result.message,
-            type: result.requires_whatsapp_api ? 'warning' : 'success',
+            type: isSent ? 'success' : 'warning',
             data: result
         };
     }
 
     // WhatsApp - Message
     if (tool === 'send_whatsapp_message') {
+        const isSent = result.sent === true && result.status === 'sent';
         return {
             role: 'assistant',
             content: result.message,
-            type: result.requires_whatsapp_api ? 'warning' : 'success',
+            type: isSent ? 'success' : 'warning',
             data: result
         };
     }
@@ -417,10 +430,11 @@ export const formatAIResponse = (data) => {
 
     // Medical Scribe - Record Note
     if (tool === 'record_medical_note') {
+        const isSaved = data.success === true && (result.saved === true || result.action === 'note_recorded');
         return {
             role: 'assistant',
             content: result.message,
-            type: result.action === 'note_recorded' ? 'success' : 'warning',
+            type: isSaved ? 'success' : 'warning',
             data: result,
             suggestions: result.suggestions
         };
