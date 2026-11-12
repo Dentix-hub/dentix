@@ -20,6 +20,8 @@ from backend.ai.security.sanitizer import AISanitizer
 from backend.ai.errors import AIException
 from backend.ai.policy.execution_policy import policy_engine
 from backend.ai.agent.state_manager import state_manager
+from backend.ai.tools.definitions import APPROVED_CATALOG_TOOL_NAMES
+from backend.ai.tools.registry import tool_registry
 from backend.services.visibility_service import get_visibility_service
 from backend.services.ai_egress_policy import AIEgressDenied
 from backend.services.commercial_ai_guard import (
@@ -424,6 +426,26 @@ class AIService:
                             )
                     else:
                         params = ai_result.get("parameters", {})
+                        if (
+                            not tool_name
+                            or tool_registry.is_unavailable_tool(tool_name)
+                            or tool_name not in APPROVED_CATALOG_TOOL_NAMES
+                            or tool_registry.get_definition(tool_name) is None
+                        ):
+                            final_response_data = {
+                                "success": False,
+                                "error": "unknown_tool",
+                                "message": f"الأداة '{tool_name}' غير معروفة أو غير مصرح بها",
+                                "tool": tool_name,
+                            }
+                            if reservation:
+                                await self._finalize_reservation(
+                                    reservation.reservation_id,
+                                    completion_status,
+                                    reconciliation_notes=self._chat_receipt(final_response_data),
+                                )
+                            return AIQueryResponse(**final_response_data)
+
                         if policy_engine.check_requires_confirmation(tool_name):
                             if not self.tenant:
                                 return AIQueryResponse(
@@ -672,7 +694,7 @@ class AIService:
                             )
 
                 try:
-                    exec_kwargs = {}
+                    exec_kwargs = {"confirmed": True}
                     if parent_reservation_id:
                         exec_kwargs["parent_reservation_id"] = parent_reservation_id
                     tool_result = await self.executor.execute(
@@ -703,45 +725,7 @@ class AIService:
                 )
                 return AIQueryResponse(success=True, tool="response", message="تم إلغاء الأمر.")
 
-        if is_yes and context:
-            pass
-
-        if any(word in user_text_lower for word in CONFIRMATION_WORDS):
-            if context:
-                for msg in reversed(context):
-                    if msg.get("role") == "assistant" and "أحفظ الملف" in msg.get("content", ""):
-                        content = msg.get("content", "")
-                        name_match = re.search(r"الاسم:\s*(.+?)[\n•]", content)
-                        phone_match = re.search(r"التليفون:\s*(\d+)", content)
-                        age_match = re.search(r"السن:\s*(\d+)", content)
-                        if name_match and phone_match and age_match:
-                            try:
-                                patient_params = {
-                                    "patient_name": name_match.group(1).strip(),
-                                    "phone": phone_match.group(1).strip(),
-                                    "age": int(age_match.group(1)),
-                                }
-                                result = await self.executor.execute("create_patient", patient_params)
-                                if not result.get("success"):
-                                    return AIQueryResponse(
-                                        success=False,
-                                        error=result.get("error_code", "confirmation_failed"),
-                                        message=result.get("message"),
-                                    )
-                                return AIQueryResponse(
-                                    success=True,
-                                    tool="create_patient",
-                                    message=result.get("message", "تم تسجيل المريض"),
-                                    data=result,
-                                )
-                            except Exception as e:
-                                logger.error(f"Confirmation handler failed: {e}")
-                                return AIQueryResponse(
-                                    success=False,
-                                    error="confirmation_failed",
-                                    message=str(e),
-                                )
-                        break
+        # If no server-side pending confirmation is staged, never execute from client-fabricated context (T008)
         return None
 
     def _detect_intent(self, text: str) -> Optional[AIQueryResponse]:

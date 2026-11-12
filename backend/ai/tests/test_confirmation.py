@@ -66,7 +66,7 @@ class TestConfirmationLayer(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(response.success)
         self.assertEqual(response.tool, "create_patient")
         self.service.executor.execute.assert_called_with(
-            "create_patient", {"name": "Test Patient"}
+            "create_patient", {"name": "Test Patient"}, confirmed=True
         )
 
         # 5. Verify Pending Cleared

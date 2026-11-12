@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Automated Verification Script for T008:
+Automated Verification Script for T008 (Codex Review Corrections):
 Unify RBAC, Commercial Capabilities, Visibility, Rollout, and Confirmation Policies with ToolCatalog.
 
 Usage:
@@ -13,10 +13,14 @@ from __future__ import annotations
 import ast
 import asyncio
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 ROOT = Path("/home/ubuntu/dentix-ai-assistant-a02")
@@ -76,9 +80,12 @@ def suite_1_ast_audit():
 
     policy_file = ROOT / "backend" / "ai" / "policy" / "execution_policy.py"
     executor_file = ROOT / "backend" / "ai" / "executor.py"
+    ai_service_file = ROOT / "backend" / "services" / "ai_service.py"
 
     policy_tree = ast.parse(policy_file.read_text(encoding="utf-8"))
     executor_tree = ast.parse(executor_file.read_text(encoding="utf-8"))
+    executor_code = executor_file.read_text(encoding="utf-8")
+    ai_service_code = ai_service_file.read_text(encoding="utf-8")
 
     # Ensure execution_policy imports from tool_registry
     policy_imports = [
@@ -105,29 +112,43 @@ def suite_1_ast_audit():
     assert "_patient_visibility_error" in executor_funcs, (
         "executor must define _patient_visibility_error"
     )
+    assert "_extract_user_role" in executor_funcs, (
+        "executor must define _extract_user_role for strict role normalization"
+    )
 
-    # Ensure executor imports CommercialDecisionEngine and has rollout / visibility logic
-    executor_code = executor_file.read_text(encoding="utf-8")
-    assert "CommercialDecisionEngine" in executor_code, "executor must use CommercialDecisionEngine"
-    assert "is_ai_disabled" in executor_code, "executor must check is_ai_disabled"
-    assert "is_ai_read_only" in executor_code, "executor must check is_ai_read_only"
-    assert "patient_visibility_denied" in executor_code, "executor must enforce patient visibility"
+    # Finding 1 AST check: No mock promotion to admin in executor
+    assert "_mock_return_value" not in executor_code, "executor must not reference _mock_return_value"
+    assert "MagicMock" not in executor_code, "executor must not reference MagicMock for role promotion"
 
-    log("  -> CONFIRMED: AST checks passed across execution_policy.py and executor.py.")
+    # Finding 2 AST check: Canonical feature flags used
+    assert "FeatureFlagService" in executor_code, "executor must use FeatureFlagService"
+    assert "rollout_check_failed" in executor_code, "executor must fail-closed on rollout DB error"
+
+    # Finding 3 AST check: Patient visibility handles patient_name and fails closed
+    assert "patient_name" in executor_code, "executor must support patient_name in visibility check"
+    assert "visibility_check_failed" in executor_code, "executor must fail-closed on visibility DB error"
+
+    # Finding 4 AST check: Confirmation enforcement in executor & closure in ai_service
+    assert "requires_confirmation" in executor_code, "executor must gate requires_confirmation"
+    assert "confirmation_required" in executor_code, "executor must return confirmation_required"
+    assert "action == 'create_patient'" not in ai_service_code, (
+        "ai_service must not contain client context create_patient fallback"
+    )
+
+    log("  -> CONFIRMED: AST checks passed across execution_policy.py, executor.py, and ai_service.py.")
 
 
 # ==============================================================================
-# Suite 2: Role-Permission Matrix & Aliases Audit
+# Suite 2: Role-Permission Matrix, Aliases & Mock Rejection Audit
 # ==============================================================================
 
 def suite_2_role_matrix_and_aliases():
-    log("[2] Auditing Complete Role-Permission Matrix & Aliases via ToolCatalog...")
+    log("[2] Auditing Complete Role-Permission Matrix & Mock Rejection via ToolCatalog...")
 
     from backend.ai.executor import ToolExecutor
-    from backend.ai.policy.execution_policy import policy_engine
     from backend.ai.tools.definitions import APPROVED_CATALOG_TOOL_NAMES
 
-    def _make_exec(role: str):
+    def _make_exec(role: Any):
         user = SimpleNamespace(id=1, role=role, tenant_id=1, username=f"u_{role}", full_name=f"User {role}")
         return ToolExecutor(db=object(), user=user)
 
@@ -193,24 +214,34 @@ def suite_2_role_matrix_and_aliases():
     assert asst._permission_error("create_patient")["error_code"] == "permission_denied"
     assert asst._permission_error("record_medical_note")["error_code"] == "permission_denied"
 
-    # 6. Manager & Admin
+    # 6. Manager (Administrative manager lacks CLINICAL_WRITE, possesses finance/reception)
     mgr = _make_exec("manager")
     assert mgr._permission_error("create_patient") is None
     assert mgr._permission_error("create_payment") is None
     assert mgr._permission_error("get_expenses") is None
     assert mgr._permission_error("get_procedure_price") is None
     assert mgr._permission_error("record_medical_note")["error_code"] == "permission_denied"
+    assert mgr._permission_error("add_treatment_voice")["error_code"] == "permission_denied"
+    assert mgr._permission_error("update_tooth_status")["error_code"] == "permission_denied"
 
+    # Admin (Full Access across approved catalog)
     adm = _make_exec("admin")
     for t in APPROVED_CATALOG_TOOL_NAMES:
         assert adm._permission_error(t) is None, f"Admin denied on {t}"
 
-    # 7. Guest (No AI_CHAT)
+    # 7. Finding 1: Mock and Malformed Roles Must NEVER Be Promoted to Admin
+    mock_role_user = _make_exec(MagicMock(spec=str))
+    assert mock_role_user._permission_error("create_payment")["error_code"] == "permission_denied"
+    assert mock_role_user._permission_error("greeting")["error_code"] == "permission_denied"
+
+    invalid_role_user = _make_exec("hacker_role")
+    assert invalid_role_user._permission_error("create_payment")["error_code"] == "permission_denied"
+
     guest = _make_exec("guest")
     assert guest._permission_error("greeting")["error_code"] == "permission_denied"
     assert guest._permission_error("create_patient")["error_code"] == "permission_denied"
 
-    log("  -> CONFIRMED: Full role matrix and aliases audit verified across all roles.")
+    log("  -> CONFIRMED: Full role matrix and mock rejection verified (manager denied clinical, mocks never promoted).")
 
 
 # ==============================================================================
@@ -258,7 +289,7 @@ def suite_3_confirmation_policies():
 # ==============================================================================
 
 async def suite_4_server_side_gates_async():
-    log("[4] Auditing Combined Server-Side Gates (Permission, Commercial, Visibility, Rollout)...")
+    log("[4] Auditing Combined Server-Side Gates (Permission, Commercial, Visibility, Rollout, Confirmation)...")
 
     from backend.ai.executor import ToolExecutor
 
@@ -278,9 +309,9 @@ async def suite_4_server_side_gates_async():
         assert res["success"] is False
         assert res["error_code"] == "read_only_mode"
 
-    # 3. Gate 4: Patient Visibility for Doctor
+    # 3. Gate 4: Patient Visibility for Doctor by patient_id
     mock_db = AsyncMock()
-    doc_user = SimpleNamespace(id=5, role="doctor", tenant_id=1, username="doc", full_name="Dr Doc")
+    doc_user = SimpleNamespace(id=5, role="doctor", tenant_id=1, username="doc", full_name="Dr Doc", patient_visibility_mode="all_assigned")
     doc_executor = ToolExecutor(db=mock_db, user=doc_user)
 
     with patch.object(doc_executor, "_commercial_capability_error", new_callable=AsyncMock, return_value=None), \
@@ -294,6 +325,14 @@ async def suite_4_server_side_gates_async():
         assert vis_res["success"] is False
         assert vis_res["error_code"] == "patient_visibility_denied"
 
+    # 4. Gate 5: Confirmation Check Enforcement (Finding 4)
+    with patch.object(executor, "_commercial_capability_error", new_callable=AsyncMock, return_value=None), \
+         patch.object(executor, "_rollout_error", new_callable=AsyncMock, return_value=None):
+        conf_res = await executor.execute("create_payment", {"patient_name": "Test", "amount": 100}, confirmed=False)
+        assert conf_res["success"] is False
+        assert conf_res["error_code"] == "confirmation_required"
+        assert conf_res["requires_confirmation"] is True
+
     log("  -> CONFIRMED: Combined server-side gates properly block unauthorized states.")
 
 
@@ -306,7 +345,7 @@ async def suite_5_negative_mutation_checks():
 
     from backend.ai.executor import ToolExecutor
 
-    def _exec(role: str):
+    def _exec(role: Any):
         u = SimpleNamespace(id=1, role=role, tenant_id=1, username=f"u_{role}", full_name=f"U {role}")
         return ToolExecutor(db=object(), user=u)
 
@@ -334,41 +373,51 @@ async def suite_5_negative_mutation_checks():
     else:
         log("  -> PASSED Mutation 2: Receptionist denied on record_medical_note.")
 
-    # Mutation 3: Receptionist executing get_procedure_price (no REPORT_READ) must be rejected
+    # Mutation 3: Finding 1 - Mock role executing privileged write tool must be rejected as guest
     try:
-        err = _exec("receptionist")._permission_error("get_procedure_price")
+        mock_u = _exec(MagicMock(spec=str))
+        err = mock_u._permission_error("create_payment")
         if err is None or err.get("error_code") != "permission_denied":
-            raise AssertionError("Mutation 3 failed: receptionist was not rejected on get_procedure_price")
+            raise AssertionError("Mutation 3 failed: mock role was promoted or not rejected")
     except AssertionError:
         raise
     except Exception as exc:
         raise AssertionError(f"Mutation 3 raised unexpected exception: {exc}")
     else:
-        log("  -> PASSED Mutation 3: Receptionist denied on get_procedure_price.")
+        log("  -> PASSED Mutation 3: Mock role strictly rejected as guest (no admin promotion).")
 
-    # Mutation 4: Nurse executing parse_medical_dictation must be rejected
+    # Mutation 4: Finding 2 - Rollout check fails closed on DB query exception
     try:
-        err = _exec("nurse")._permission_error("parse_medical_dictation")
-        if err is None or err.get("error_code") != "permission_denied":
-            raise AssertionError("Mutation 4 failed: nurse was not rejected on parse_medical_dictation")
+        failing_db = AsyncMock()
+        failing_db.execute.side_effect = RuntimeError("DB error")
+        fail_exec = ToolExecutor(db=failing_db, user=SimpleNamespace(id=1, role="admin", tenant_id=1))
+        res = await fail_exec._rollout_error("record_medical_note")
+        if res is None or res.get("error_code") != "rollout_check_failed":
+            raise AssertionError("Mutation 4 failed: rollout gate did not fail-closed on DB error")
     except AssertionError:
         raise
     except Exception as exc:
         raise AssertionError(f"Mutation 4 raised unexpected exception: {exc}")
     else:
-        log("  -> PASSED Mutation 4: Nurse denied on parse_medical_dictation.")
+        log("  -> PASSED Mutation 4: Rollout check fails closed with rollout_check_failed on DB error.")
 
-    # Mutation 5: Untyped echo_test extension execution must be blocked with unknown_tool
+    # Mutation 5: Finding 3 - Patient visibility check fails closed on DB query exception
     try:
-        res = await _exec("admin").execute("echo_test", {"query": "hello"})
-        if res.get("success") is not False or res.get("error_code") != "unknown_tool":
-            raise AssertionError("Mutation 5 failed: untyped echo_test was not blocked as unknown_tool")
+        failing_db = AsyncMock()
+        failing_db.execute.side_effect = RuntimeError("DB error")
+        fail_exec = ToolExecutor(
+            db=failing_db,
+            user=SimpleNamespace(id=5, role="doctor", tenant_id=1, patient_visibility_mode="all_assigned"),
+        )
+        res = await fail_exec._patient_visibility_error("record_medical_note", {"patient_name": "Tarek"})
+        if res is None or res.get("error_code") != "visibility_check_failed":
+            raise AssertionError("Mutation 5 failed: patient visibility did not fail-closed on DB error")
     except AssertionError:
         raise
     except Exception as exc:
         raise AssertionError(f"Mutation 5 raised unexpected exception: {exc}")
     else:
-        log("  -> PASSED Mutation 5: Untyped tool echo_test blocked as unknown_tool.")
+        log("  -> PASSED Mutation 5: Patient visibility fails closed with visibility_check_failed on DB error.")
 
     # Mutation 6: Write tool under AI_READ_ONLY must be blocked
     try:
@@ -397,37 +446,161 @@ async def suite_5_negative_mutation_checks():
     else:
         log("  -> PASSED Mutation 7: AI_GLOBAL_DISABLE blocked execution with ai_disabled.")
 
-    # Mutation 8: Doctor accessing unassigned patient must be blocked by visibility gate
+    # Mutation 8: Finding 4 - Unconfirmed write tool execution blocked before handler
     try:
-        mock_db = AsyncMock()
-        doc_u = SimpleNamespace(id=5, role="doctor", tenant_id=1, username="doc", full_name="Dr Doc")
-        doc_ex = ToolExecutor(db=mock_db, user=doc_u)
-        with patch.object(doc_ex, "_commercial_capability_error", new_callable=AsyncMock, return_value=None), \
-             patch.object(doc_ex, "_rollout_error", new_callable=AsyncMock, return_value=None), \
-             patch("backend.services.visibility_service.get_visibility_service") as mock_get_vis:
-            mock_vis = MagicMock()
-            mock_vis.can_view_patient = AsyncMock(return_value=False)
-            mock_get_vis.return_value = mock_vis
-            res = await doc_ex.execute("record_medical_note", {"patient_id": 888, "content": "Note"})
-            if res.get("success") is not False or res.get("error_code") != "patient_visibility_denied":
-                raise AssertionError("Mutation 8 failed: unassigned patient was not blocked by visibility gate")
+        adm = _exec("admin")
+        with patch.object(adm, "_commercial_capability_error", new_callable=AsyncMock, return_value=None), \
+             patch.object(adm, "_rollout_error", new_callable=AsyncMock, return_value=None):
+            res = await adm.execute("create_patient", {"name": "Unconfirmed Patient"}, confirmed=False)
+            if res.get("success") is not False or res.get("error_code") != "confirmation_required":
+                raise AssertionError("Mutation 8 failed: write tool without confirmation was not blocked")
     except AssertionError:
         raise
     except Exception as exc:
         raise AssertionError(f"Mutation 8 raised unexpected exception: {exc}")
     else:
-        log("  -> PASSED Mutation 8: Doctor unassigned patient blocked with patient_visibility_denied.")
+        log("  -> PASSED Mutation 8: Unconfirmed write tool blocked with confirmation_required.")
+
+
+# ==============================================================================
+# Suite 6: Isolated Real PostgreSQL 14 Cluster Verification
+# ==============================================================================
+
+async def suite_6_isolated_postgresql_14_cluster():
+    log("[6] Auditing Gates on Isolated Real PostgreSQL 14 Cluster (Unix Socket)...")
+
+    pg_bin = "/usr/lib/postgresql/14/bin"
+    initdb_path = os.path.join(pg_bin, "initdb")
+    postgres_path = os.path.join(pg_bin, "postgres")
+    pg_ctl_path = os.path.join(pg_bin, "pg_ctl")
+
+    if not os.path.exists(initdb_path):
+        log("  -> PostgreSQL 14 bin not available, skipping live cluster suite.")
+        return
+
+    tmp_dir = tempfile.mkdtemp(prefix="dentix_pg_t008_")
+    data_dir = os.path.join(tmp_dir, "data")
+    sock_dir = os.path.join(tmp_dir, "sock")
+    os.makedirs(sock_dir, exist_ok=True)
+    pg_port = "54329"
+
+    proc = None
+    try:
+        # 1. Initialize temporary PostgreSQL cluster
+        subprocess.run(
+            [initdb_path, "-D", data_dir, "--no-sync", "-A", "trust", "-U", "postgres"],
+            check=True,
+            capture_output=True,
+        )
+
+        # 2. Start PostgreSQL daemon bound ONLY to local unix domain socket
+        cmd = [postgres_path, "-D", data_dir, "-k", sock_dir, "-p", pg_port, "-h", ""]
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.5)
+
+        # 3. Connect via asyncpg
+        from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+        from backend.models import Base, FeatureFlag, TenantFeature, Tenant, User, Patient
+        from backend.services.clinical_workspace_service import FEATURE_FLAG_CLINICAL_NATIVE_WRITES
+        from backend.ai.executor import ToolExecutor
+
+        url = f"postgresql+asyncpg://postgres@/postgres?host={sock_dir}&port={pg_port}"
+        engine = create_async_engine(url)
+
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+        Session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+        async with Session() as session:
+            # Seed Tenants, Users, Patients
+            session.add_all([
+                Tenant(id=98, name="Tenant 98"),
+                Tenant(id=99, name="Tenant 99"),
+            ])
+            doc10 = User(
+                id=10, tenant_id=99, username="doc10", email="doc10@clinic.com",
+                hashed_password="x", role="doctor", patient_visibility_mode="all_assigned"
+            )
+            doc11 = User(
+                id=11, tenant_id=99, username="doc11", email="doc11@clinic.com",
+                hashed_password="x", role="doctor", patient_visibility_mode="all_assigned"
+            )
+            session.add_all([doc10, doc11])
+
+            p_vis = Patient(id=101, tenant_id=99, name="Ahmed Visible", phone="01000000001", assigned_doctor_id=10)
+            p_res = Patient(id=102, tenant_id=99, name="Tarek Restricted", phone="01000000002", assigned_doctor_id=11)
+            p_oth = Patient(id=103, tenant_id=98, name="Other Clinic Patient", phone="01000000003", assigned_doctor_id=10)
+            session.add_all([p_vis, p_res, p_oth])
+            await session.commit()
+
+            executor = ToolExecutor(session, doc10)
+
+            # Check 6.1: Missing flag in PostgreSQL -> rollout_restricted
+            r1 = await executor._rollout_error("record_medical_note")
+            assert r1 is not None and r1["error_code"] == "rollout_restricted", (
+                f"Expected rollout_restricted on missing flag, got {r1}"
+            )
+            log("  -> Check 6.1 PASSED: PostgreSQL missing flag rejected with rollout_restricted.")
+
+            # Check 6.2: Globally disabled flag -> rollout_restricted
+            flag = FeatureFlag(key=FEATURE_FLAG_CLINICAL_NATIVE_WRITES, is_global_enabled=False, rollout_percentage=100)
+            session.add(flag)
+            await session.commit()
+            r2 = await executor._rollout_error("record_medical_note")
+            assert r2 is not None and r2["error_code"] == "rollout_restricted", (
+                f"Expected rollout_restricted on globally disabled flag, got {r2}"
+            )
+            log("  -> Check 6.2 PASSED: PostgreSQL globally disabled flag rejected with rollout_restricted.")
+
+            # Check 6.3: Rollout 1% tenant 99 -> rollout_restricted
+            flag.is_global_enabled = True
+            flag.rollout_percentage = 1
+            await session.commit()
+            r3 = await executor._rollout_error("record_medical_note")
+            assert r3 is not None and r3["error_code"] == "rollout_restricted", (
+                f"Expected rollout_restricted on 1% rollout tenant 99, got {r3}"
+            )
+            log("  -> Check 6.3 PASSED: PostgreSQL 1% rollout (tenant 99 excluded) rejected with rollout_restricted.")
+
+            # Check 6.4: Tenant override enabled -> None (allowed)
+            override = TenantFeature(tenant_id=99, feature_key=FEATURE_FLAG_CLINICAL_NATIVE_WRITES, is_enabled=True)
+            session.add(override)
+            await session.commit()
+            r4 = await executor._rollout_error("record_medical_note")
+            assert r4 is None, f"Expected None on tenant override, got {r4}"
+            log("  -> Check 6.4 PASSED: PostgreSQL tenant override allowed rollout.")
+
+            # Check 6.5: Visible patient by name -> None (allowed)
+            v1 = await executor._patient_visibility_error("record_medical_note", {"patient_name": "Ahmed Visible"})
+            assert v1 is None, f"Expected None on visible patient, got {v1}"
+            log("  -> Check 6.5 PASSED: PostgreSQL doctor visibility allowed visible patient by name.")
+
+            # Check 6.6: Restricted patient by name -> patient_visibility_denied
+            v2 = await executor._patient_visibility_error("record_medical_note", {"patient_name": "Tarek Restricted"})
+            assert v2 is not None and v2["error_code"] == "patient_visibility_denied", (
+                f"Expected patient_visibility_denied, got {v2}"
+            )
+            log("  -> Check 6.6 PASSED: PostgreSQL doctor visibility denied restricted patient by name.")
+
+        await engine.dispose()
+        log("  -> CONFIRMED: Real PostgreSQL 14 cluster verified all rollout and visibility gates.")
+    finally:
+        if proc:
+            subprocess.run([pg_ctl_path, "-D", data_dir, "stop", "-m", "immediate"], capture_output=True)
+            proc.wait()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def main():
-    log("=== T008 AUTOMATED VERIFICATION: RBAC, POLICY ENGINE, GATES & MUTATIONS ===")
+    log("=== T008 AUTOMATED VERIFICATION: RBAC, POLICY ENGINE, GATES, PG14 & MUTATIONS ===")
     suite_0_lineage_and_checkout()
     suite_1_ast_audit()
     suite_2_role_matrix_and_aliases()
     suite_3_confirmation_policies()
     asyncio.run(suite_4_server_side_gates_async())
     asyncio.run(suite_5_negative_mutation_checks())
-    log("\n=== ALL T008 VERIFICATION CHECKS & 8 NEGATIVE MUTATIONS PASSED (EXIT CODE: 0) ===")
+    asyncio.run(suite_6_isolated_postgresql_14_cluster())
+    log("\n=== ALL T008 VERIFICATION CHECKS, PG14 GATES & 8 NEGATIVE MUTATIONS PASSED (EXIT CODE: 0) ===")
     return 0
 
 

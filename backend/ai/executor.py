@@ -5,7 +5,7 @@ boundaries, commercial capabilities, rollout gates, and visibility via the singl
 unified ToolCatalog (T007, T008).
 """
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Dict, Any, Optional, Callable
@@ -20,7 +20,7 @@ from backend.ai.tools.definitions import (
     TOOL_CATALOG_BY_NAME,
 )
 from backend.ai.tools.registry import tool_registry
-from backend.core.permissions import Permission, has_permission
+from backend.core.permissions import Role, Permission, has_permission
 from backend.core.commercial_registry import CapabilityKey, OperationClass
 from backend.services.commercial_decision import CommercialDecisionEngine, CommercialReasonCode
 
@@ -36,6 +36,33 @@ logger = logging.getLogger(__name__)
 # Derived directly from the unified ToolCatalog (zero secondary independent tables)
 _TOOL_REQUIRED_PERMISSION: Dict[str, Permission] = tool_registry.permission_map()
 _TOOL_CAPABILITY_MAP: Dict[str, str] = tool_registry.capability_map()
+
+# Standalone native clinical write tools gated by FEATURE_FLAG_CLINICAL_NATIVE_WRITES
+CLINICAL_NATIVE_WRITE_TOOLS = frozenset(
+    {"record_medical_note", "add_treatment_voice", "add_treatment", "update_tooth_status"}
+)
+
+
+def _extract_user_role(user: Any) -> str:
+    """
+    Extract and normalize the user's role strictly.
+    Returns the canonical lowercase role string if valid, otherwise 'guest'.
+    Never promotes unconfigured, mock, or invalid objects to privileged roles (T008).
+    """
+    if user is None:
+        return "guest"
+    raw_role = getattr(user, "role", None)
+    if raw_role is None:
+        return "guest"
+    if isinstance(raw_role, Role):
+        return raw_role.value
+    if isinstance(raw_role, str):
+        cleaned = raw_role.strip().lower()
+        try:
+            return Role(cleaned).value
+        except ValueError:
+            return "guest"
+    return "guest"
 
 
 class ToolExecutor:
@@ -112,12 +139,7 @@ class ToolExecutor:
                 "risk_level": "BLOCKED",
             }
 
-        raw_role = getattr(self.user, "role", "guest") if self.user else "guest"
-        # Support unittest mock harnesses (e.g. MagicMock(spec=User)) gracefully
-        if hasattr(raw_role, "_mock_return_value") or type(raw_role).__name__ in ("MagicMock", "AsyncMock"):
-            user_role = "admin"
-        else:
-            user_role = str(raw_role).lower() if raw_role else "guest"
+        user_role = _extract_user_role(self.user)
 
         # Gate 1: AI_CHAT permission is mandatory for using AI assistant tools
         if not has_permission(user_role, Permission.AI_CHAT):
@@ -297,52 +319,96 @@ class ToolExecutor:
                 "risk_level": "BLOCKED",
             }
 
-        # Clinical Rollout check for clinical write tools
-        if defn.capability == CapabilityKey.CLINICAL.value and defn.is_write:
-            if self.tenant_id and self.db is not None and hasattr(self.db, "execute"):
-                try:
-                    from backend.services.clinical_workspace_service import (
-                        FEATURE_FLAG_CLINICAL_NATIVE_WRITES,
-                    )
-                    stmt = select(models.TenantFeature).where(
-                        models.TenantFeature.tenant_id == self.tenant_id,
-                        models.TenantFeature.feature_key == FEATURE_FLAG_CLINICAL_NATIVE_WRITES,
-                    )
-                    override = (await self.db.execute(stmt)).scalar_one_or_none()
-                    if override is not None and not override.is_enabled:
-                        return {
-                            "success": False,
-                            "error_code": "rollout_restricted",
-                            "message": "الميزة السريرية غير مفعلة في مرحلة الإطلاق الحالية للعيادة.",
-                            "risk_level": "BLOCKED",
-                        }
-                except Exception:
-                    pass
+        # Clinical Rollout check for standalone native clinical write tools
+        if tool_name in CLINICAL_NATIVE_WRITE_TOOLS:
+            if self.db is None or not hasattr(self.db, "execute"):
+                return {
+                    "success": False,
+                    "error_code": "rollout_check_failed",
+                    "message": "تعذر التحقق من حالة ميزة الإطلاق السريري لعدم توفر قاعدة البيانات.",
+                    "risk_level": "BLOCKED",
+                }
+
+            from backend.services.feature_service import FeatureFlagService
+            from backend.services.clinical_workspace_service import (
+                FEATURE_FLAG_CLINICAL_NATIVE_WRITES,
+            )
+
+            try:
+                is_enabled = await FeatureFlagService.is_feature_enabled(
+                    self.db, FEATURE_FLAG_CLINICAL_NATIVE_WRITES, self.tenant_id
+                )
+            except Exception as e:
+                logger.exception(
+                    "Rollout feature flag check failed for tool=%s tenant=%s: %s",
+                    tool_name,
+                    self.tenant_id,
+                    e,
+                )
+                return {
+                    "success": False,
+                    "error_code": "rollout_check_failed",
+                    "message": "تعذر التحقق من حالة ميزة الإطلاق السريري للعيادة.",
+                    "risk_level": "BLOCKED",
+                }
+
+            if not is_enabled:
+                return {
+                    "success": False,
+                    "error_code": "rollout_restricted",
+                    "message": "الميزة السريرية غير مفعلة في مرحلة الإطلاق الحالية للعيادة.",
+                    "risk_level": "BLOCKED",
+                }
 
         return None
 
     async def _patient_visibility_error(
         self, tool_name: str, parameters: Dict[str, Any]
     ) -> Dict[str, Any] | None:
-        """Enforce patient visibility check when explicit patient_id is provided (T008)."""
-        raw_role = getattr(self.user, "role", "guest") if self.user else "guest"
-        if hasattr(raw_role, "_mock_return_value") or type(raw_role).__name__ in ("MagicMock", "AsyncMock"):
-            user_role = "admin"
-        else:
-            user_role = str(raw_role).lower() if raw_role else "guest"
+        """
+        Enforce patient visibility check for doctors across both patient_id
+        and patient_name input contracts, failing closed on inspection error (T008).
+        """
+        user_role = _extract_user_role(self.user)
+        if user_role != "doctor":
+            return None
 
-        if (
-            user_role == "doctor"
-            and isinstance(parameters, dict)
-            and parameters.get("patient_id")
-            and self.tenant_id
-            and self.db is not None
-            and hasattr(self.db, "execute")
-        ):
+        if not isinstance(parameters, dict):
+            return None
+
+        param_patient_id = parameters.get("patient_id")
+        param_patient_name = parameters.get("patient_name")
+
+        # If neither identifier is supplied, handler/domain handles unlinked clinical notes
+        if param_patient_id is None and not param_patient_name:
+            return None
+
+        if self.db is None or not hasattr(self.db, "execute") or not self.tenant_id:
+            return {
+                "success": False,
+                "error_code": "visibility_check_failed",
+                "message": "تعذر التحقق من صلاحية الوصول لبيانات المريض لعدم توفر جلسة قاعدة البيانات.",
+                "risk_level": "BLOCKED",
+            }
+
+        from backend.services.visibility_service import get_visibility_service
+
+        try:
+            vis = get_visibility_service(self.db, self.user, self.tenant_id)
+        except Exception as e:
+            logger.exception("Failed to initialize visibility service: %s", e)
+            return {
+                "success": False,
+                "error_code": "visibility_check_failed",
+                "message": "تعذر التحقق من صلاحية الوصول لبيانات المريض.",
+                "risk_level": "BLOCKED",
+            }
+
+        # Case 1: Check by patient_id
+        if param_patient_id is not None:
             try:
-                from backend.services.visibility_service import get_visibility_service
-                vis = get_visibility_service(self.db, self.user, self.tenant_id)
-                can_view = await vis.can_view_patient(int(parameters["patient_id"]))
+                pid = int(param_patient_id)
+                can_view = await vis.can_view_patient(pid)
                 if not can_view:
                     return {
                         "success": False,
@@ -350,8 +416,66 @@ class ToolExecutor:
                         "message": "ليس لديك صلاحية للوصول إلى بيانات هذا المريض.",
                         "risk_level": "BLOCKED",
                     }
-            except Exception:
-                pass
+            except ValueError:
+                return {
+                    "success": False,
+                    "error_code": "patient_visibility_denied",
+                    "message": "معرف المريض غير صالح.",
+                    "risk_level": "BLOCKED",
+                }
+            except Exception as e:
+                logger.exception("Error checking can_view_patient for pid=%s: %s", param_patient_id, e)
+                return {
+                    "success": False,
+                    "error_code": "visibility_check_failed",
+                    "message": "تعذر التحقق من صلاحية الوصول لبيانات المريض.",
+                    "risk_level": "BLOCKED",
+                }
+
+        # Case 2: Check by patient_name
+        if param_patient_name and isinstance(param_patient_name, str):
+            name_str = param_patient_name.strip()
+            if name_str:
+                from backend.utils.patient_search_normalization import (
+                    escaped_like_pattern,
+                    normalize_patient_name_for_search,
+                )
+
+                try:
+                    normalized = normalize_patient_name_for_search(name_str)
+                    pattern = escaped_like_pattern(normalized)
+                    stmt = select(models.Patient.id).where(
+                        models.Patient.tenant_id == self.tenant_id,
+                        models.Patient.is_deleted.is_(False),
+                        or_(
+                            models.Patient.name_search_normalized.ilike(pattern, escape="\\"),
+                            (
+                                models.Patient.name_search_normalized.is_(None)
+                                & models.Patient.name.ilike(f"%{name_str}%")
+                            ),
+                        ),
+                    )
+                    matching_ids = (await self.db.execute(stmt)).scalars().all()
+                    if matching_ids:
+                        # Patients with this name exist in this clinic.
+                        # Verify whether doctor is permitted to see ANY of them.
+                        visible_ids = await vis.get_visible_patient_ids()
+                        if not any(mid in visible_ids for mid in matching_ids):
+                            return {
+                                "success": False,
+                                "error_code": "patient_visibility_denied",
+                                "message": "ليس لديك صلاحية للوصول إلى بيانات هذا المريض.",
+                                "risk_level": "BLOCKED",
+                            }
+                except Exception as e:
+                    logger.exception("Error evaluating visibility for patient_name=%s: %s", name_str, e)
+                    return {
+                        "success": False,
+                        "error_code": "visibility_check_failed",
+                        "message": "تعذر التحقق من صلاحية الوصول لبيانات المريض.",
+                        "risk_level": "BLOCKED",
+                    }
+
         return None
 
     async def execute(
@@ -359,10 +483,16 @@ class ToolExecutor:
         tool_name: str,
         parameters: Dict[str, Any],
         parent_reservation_id: Optional[str] = None,
+        confirmed: bool = False,
     ) -> Dict[str, Any]:
         """
-        Execute an AI tool after strictly enforcing the 4 server-side gates:
-        domain permission AND commercial capability AND visibility AND rollout (T008).
+        Execute an AI tool after strictly enforcing the 5 server-side gates:
+        0. Kill switch
+        1. Domain permission & RBAC
+        2. Commercial capability
+        3. Rollout switches
+        4. Patient visibility
+        5. Confirmation requirement for write operations (T008).
         """
         from backend.core.config import is_ai_disabled
 
@@ -423,16 +553,29 @@ class ToolExecutor:
         if rollout_error:
             return rollout_error
 
-        # Gate 4: Patient Visibility check when explicit patient_id is provided
+        # Gate 4: Patient Visibility check across patient_id and patient_name
         visibility_error = await self._patient_visibility_error(tool_name, parameters)
         if visibility_error:
             return visibility_error
 
-        if parent_reservation_id and isinstance(parameters, dict):
-            parameters["_parent_reservation_id"] = parent_reservation_id
+        # Gate 5: Confirmation Check for Write Tools (T008)
+        is_confirmed = confirmed or (isinstance(parameters, dict) and bool(parameters.get("_confirmed")))
+        if defn.requires_confirmation and not is_confirmed:
+            return {
+                "success": False,
+                "error_code": "confirmation_required",
+                "message": f"الأداة '{tool_name}' تتطلب تأكيداً مسبقاً قبل التنفيذ.",
+                "requires_confirmation": True,
+                "risk_level": "CONFIRMATION_REQUIRED",
+            }
+
+        exec_params = dict(parameters) if isinstance(parameters, dict) else {}
+        exec_params.pop("_confirmed", None)
+        if parent_reservation_id:
+            exec_params["_parent_reservation_id"] = parent_reservation_id
 
         try:
-            result = await handler(parameters)
+            result = await handler(exec_params)
             if isinstance(result, dict):
                 if "error" in result:
                     return {
