@@ -531,12 +531,100 @@ async def test_server_side_confirmation_enforcement_and_client_context_bypass_cl
         assert unconfirmed_pat["error_code"] == "confirmation_required"
         exec_rec._handlers["patient"].create_patient.assert_not_called()
 
-        # 2. Execution with confirmed=True -> SUCCEEDS
+        # 2. Parameters payload bypass attempts (_confirmed=True, 1, 'false', 'true') MUST FAIL
+        for bypass_val in (True, 1, "false", "true", "True"):
+            # Canonical write tool for receptionist
+            res_pay = await exec_rec.execute(
+                "create_payment",
+                {"patient_name": "Test", "amount": 100, "_confirmed": bypass_val},
+                confirmed=False,
+            )
+            assert res_pay["success"] is False, f"_confirmed={bypass_val} bypassed create_payment"
+            assert res_pay["error_code"] == "confirmation_required"
+
+            res_pat = await exec_rec.execute(
+                "create_patient",
+                {"name": "Test Patient", "_confirmed": bypass_val},
+                confirmed=False,
+            )
+            assert res_pat["success"] is False, f"_confirmed={bypass_val} bypassed create_patient"
+            assert res_pat["error_code"] == "confirmation_required"
+
+        # Alias tool (add_treatment) and canonical clinical tool tested with authorized doctor
+        user_doc = SimpleNamespace(
+            id=88,
+            role="doctor",
+            tenant_id=1,
+            username="doc_test",
+            full_name="Dr Test",
+            patient_visibility_mode="all_assigned",
+        )
+        exec_doc = ToolExecutor(db=mock_db, user=user_doc)
+        with patch.object(exec_doc, "_commercial_capability_error", new_callable=AsyncMock, return_value=None), \
+             patch.object(exec_doc, "_rollout_error", new_callable=AsyncMock, return_value=None), \
+             patch.object(exec_doc, "_patient_visibility_error", new_callable=AsyncMock, return_value=None):
+
+            for bypass_val in (True, 1, "false", "true", "True"):
+                # Alias tool
+                res_alias = await exec_doc.execute(
+                    "add_treatment",
+                    {"patient_name": "Test", "procedure": "Filling", "cost": 100, "_confirmed": bypass_val},
+                    confirmed=False,
+                )
+                assert res_alias["success"] is False, f"_confirmed={bypass_val} bypassed alias add_treatment"
+                assert res_alias["error_code"] == "confirmation_required"
+
+                # Canonical tool
+                res_voice = await exec_doc.execute(
+                    "add_treatment_voice",
+                    {"patient_name": "Test", "procedure": "Filling", "cost": 100, "_confirmed": bypass_val},
+                    confirmed=False,
+                )
+                assert res_voice["success"] is False, f"_confirmed={bypass_val} bypassed add_treatment_voice"
+                assert res_voice["error_code"] == "confirmation_required"
+
+        # 3. Truthiness checks on confirmed argument (must be strict boolean True)
+        for non_bool_val in (1, "true", "True", [True], object()):
+            res_tb = await exec_rec.execute(
+                "create_payment",
+                {"patient_name": "Test", "amount": 100},
+                confirmed=non_bool_val,
+            )
+            assert res_tb["success"] is False, f"confirmed={non_bool_val} bypassed confirmation"
+            assert res_tb["error_code"] == "confirmation_required"
+
+        # 4. Execution with strict confirmed=True -> SUCCEEDS
         confirmed_pay = await exec_rec.execute("create_payment", {"patient_name": "Test", "amount": 100}, confirmed=True)
         assert confirmed_pay["success"] is True
         exec_rec._handlers["finance"].create_payment.assert_called_once()
 
-    # 3. AIService client context bypass closure test
+    # 5. Gate re-evaluation under confirmed=True: earlier gates CANNOT be bypassed by confirmed=True
+    # 5a. Gate 1 (RBAC): Receptionist lacks CLINICAL_WRITE; add_treatment must fail with permission_denied even with confirmed=True
+    blocked_rbac = await exec_rec.execute("add_treatment", {"patient_name": "Test", "procedure": "Filling"}, confirmed=True)
+    assert blocked_rbac["success"] is False
+    assert blocked_rbac["error_code"] == "permission_denied"
+
+    # 5b. Gate 3 (Read-Only): read_only_mode blocks writes even with confirmed=True
+    with patch("backend.core.config.is_ai_read_only", return_value=True), \
+         patch.object(exec_rec, "_commercial_capability_error", new_callable=AsyncMock, return_value=None):
+        blocked_ro = await exec_rec.execute("create_payment", {"patient_name": "Test", "amount": 100}, confirmed=True)
+        assert blocked_ro["success"] is False
+        assert blocked_ro["error_code"] == "read_only_mode"
+
+    # 5c. Gate 4 (Visibility): Doctor restricted patient visibility blocks write even with confirmed=True
+    doc_user = SimpleNamespace(id=5, role="doctor", tenant_id=1, username="doc", full_name="Dr Doc", patient_visibility_mode="all_assigned")
+    doc_exec = ToolExecutor(db=mock_db, user=doc_user)
+    with patch.object(doc_exec, "_commercial_capability_error", new_callable=AsyncMock, return_value=None), \
+         patch.object(doc_exec, "_rollout_error", new_callable=AsyncMock, return_value=None), \
+         patch("backend.services.visibility_service.get_visibility_service") as mock_get_vis:
+        m_vis = MagicMock()
+        m_vis.can_view_patient = AsyncMock(return_value=False)
+        mock_get_vis.return_value = m_vis
+        blocked_vis = await doc_exec.execute("record_medical_note", {"patient_id": 999, "content": "Note"}, confirmed=True)
+        assert blocked_vis["success"] is False
+        assert blocked_vis["error_code"] == "patient_visibility_denied"
+
+    # 6. AIService client context bypass closure test
     ai_service = AIService(db=mock_db, user=user_rec)
     ai_service.executor = exec_rec
 

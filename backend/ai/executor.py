@@ -559,8 +559,9 @@ class ToolExecutor:
             return visibility_error
 
         # Gate 5: Confirmation Check for Write Tools (T008)
-        is_confirmed = confirmed or (isinstance(parameters, dict) and bool(parameters.get("_confirmed")))
-        if defn.requires_confirmation and not is_confirmed:
+        # Strictly enforce internal server-side confirmation signal (confirmed is True).
+        # Tool parameters, client context, or model output can NEVER authorize execution.
+        if defn.requires_confirmation and confirmed is not True:
             return {
                 "success": False,
                 "error_code": "confirmation_required",
@@ -570,7 +571,6 @@ class ToolExecutor:
             }
 
         exec_params = dict(parameters) if isinstance(parameters, dict) else {}
-        exec_params.pop("_confirmed", None)
         if parent_reservation_id:
             exec_params["_parent_reservation_id"] = parent_reservation_id
 

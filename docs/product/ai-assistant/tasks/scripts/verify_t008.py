@@ -131,6 +131,10 @@ def suite_1_ast_audit():
     # Finding 4 AST check: Confirmation enforcement in executor & closure in ai_service
     assert "requires_confirmation" in executor_code, "executor must gate requires_confirmation"
     assert "confirmation_required" in executor_code, "executor must return confirmation_required"
+    assert "_confirmed" not in executor_code, "executor must not reference _confirmed for confirmation decisions"
+    assert "confirmed is not True" in executor_code or "confirmed is True" in executor_code, (
+        "executor must strictly check boolean True on confirmed"
+    )
     assert "action == 'create_patient'" not in ai_service_code, (
         "ai_service must not contain client context create_patient fallback"
     )
@@ -325,13 +329,42 @@ async def suite_4_server_side_gates_async():
         assert vis_res["success"] is False
         assert vis_res["error_code"] == "patient_visibility_denied"
 
-    # 4. Gate 5: Confirmation Check Enforcement (Finding 4)
+    # 4. Gate 5: Confirmation Check Enforcement (Finding 1 Correction)
     with patch.object(executor, "_commercial_capability_error", new_callable=AsyncMock, return_value=None), \
          patch.object(executor, "_rollout_error", new_callable=AsyncMock, return_value=None):
+        # 4a. confirmed=False -> confirmation_required
         conf_res = await executor.execute("create_payment", {"patient_name": "Test", "amount": 100}, confirmed=False)
         assert conf_res["success"] is False
         assert conf_res["error_code"] == "confirmation_required"
         assert conf_res["requires_confirmation"] is True
+
+        # 4b. Parameter payload bypass attempts (_confirmed=True, 1, 'false', 'true') must NOT bypass Gate 5
+        for bp_val in (True, 1, "false", "true", "True"):
+            bp_res = await executor.execute(
+                "create_payment",
+                {"patient_name": "Test", "amount": 100, "_confirmed": bp_val},
+                confirmed=False,
+            )
+            assert bp_res["success"] is False
+            assert bp_res["error_code"] == "confirmation_required"
+
+            bp_alias = await executor.execute(
+                "add_treatment",
+                {"patient_name": "Test", "procedure": "Filling", "cost": 100, "_confirmed": bp_val},
+                confirmed=False,
+            )
+            assert bp_alias["success"] is False
+            assert bp_alias["error_code"] == "confirmation_required"
+
+        # 4c. Non-boolean truthiness values on confirmed argument must NOT bypass Gate 5
+        for non_bool in (1, "true", "True", [True], object()):
+            nb_res = await executor.execute(
+                "create_payment",
+                {"patient_name": "Test", "amount": 100},
+                confirmed=non_bool,
+            )
+            assert nb_res["success"] is False
+            assert nb_res["error_code"] == "confirmation_required"
 
     log("  -> CONFIRMED: Combined server-side gates properly block unauthorized states.")
 
@@ -446,20 +479,36 @@ async def suite_5_negative_mutation_checks():
     else:
         log("  -> PASSED Mutation 7: AI_GLOBAL_DISABLE blocked execution with ai_disabled.")
 
-    # Mutation 8: Finding 4 - Unconfirmed write tool execution blocked before handler
+    # Mutation 8: Finding 4 - Unconfirmed write tool execution blocked before handler even with _confirmed payload
     try:
         adm = _exec("admin")
         with patch.object(adm, "_commercial_capability_error", new_callable=AsyncMock, return_value=None), \
              patch.object(adm, "_rollout_error", new_callable=AsyncMock, return_value=None):
-            res = await adm.execute("create_patient", {"name": "Unconfirmed Patient"}, confirmed=False)
-            if res.get("success") is not False or res.get("error_code") != "confirmation_required":
+            # Normal unconfirmed
+            res1 = await adm.execute("create_patient", {"name": "Unconfirmed Patient"}, confirmed=False)
+            if res1.get("success") is not False or res1.get("error_code") != "confirmation_required":
                 raise AssertionError("Mutation 8 failed: write tool without confirmation was not blocked")
+
+            # Payload bypass attempt _confirmed=True
+            res2 = await adm.execute("create_patient", {"name": "Unconfirmed Patient", "_confirmed": True}, confirmed=False)
+            if res2.get("success") is not False or res2.get("error_code") != "confirmation_required":
+                raise AssertionError("Mutation 8 failed: _confirmed=True bypassed confirmation")
+
+            # Payload bypass attempt _confirmed=1
+            res3 = await adm.execute("create_patient", {"name": "Unconfirmed Patient", "_confirmed": 1}, confirmed=False)
+            if res3.get("success") is not False or res3.get("error_code") != "confirmation_required":
+                raise AssertionError("Mutation 8 failed: _confirmed=1 bypassed confirmation")
+
+            # Payload bypass attempt _confirmed='false'
+            res4 = await adm.execute("create_patient", {"name": "Unconfirmed Patient", "_confirmed": "false"}, confirmed=False)
+            if res4.get("success") is not False or res4.get("error_code") != "confirmation_required":
+                raise AssertionError("Mutation 8 failed: _confirmed='false' bypassed confirmation")
     except AssertionError:
         raise
     except Exception as exc:
         raise AssertionError(f"Mutation 8 raised unexpected exception: {exc}")
     else:
-        log("  -> PASSED Mutation 8: Unconfirmed write tool blocked with confirmation_required.")
+        log("  -> PASSED Mutation 8: Unconfirmed write tools and _confirmed bypass attempts strictly blocked with confirmation_required.")
 
 
 # ==============================================================================
@@ -474,9 +523,12 @@ async def suite_6_isolated_postgresql_14_cluster():
     postgres_path = os.path.join(pg_bin, "postgres")
     pg_ctl_path = os.path.join(pg_bin, "pg_ctl")
 
+    # Mandatory Check: if PostgreSQL 14 binary is missing, fail execution with non-zero exit code
     if not os.path.exists(initdb_path):
-        log("  -> PostgreSQL 14 bin not available, skipping live cluster suite.")
-        return
+        raise RuntimeError(
+            f"MANDATORY AUDIT FAILED: PostgreSQL 14 binary 'initdb' not found at {initdb_path}. "
+            "Isolated PostgreSQL 14 cluster verification is mandatory and cannot be skipped."
+        )
 
     tmp_dir = tempfile.mkdtemp(prefix="dentix_pg_t008_")
     data_dir = os.path.join(tmp_dir, "data")
@@ -499,8 +551,9 @@ async def suite_6_isolated_postgresql_14_cluster():
         time.sleep(1.5)
 
         # 3. Connect via asyncpg
+        from sqlalchemy import select
         from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
-        from backend.models import Base, FeatureFlag, TenantFeature, Tenant, User, Patient
+        from backend.models import Base, FeatureFlag, TenantFeature, Tenant, User, Patient, Treatment
         from backend.services.clinical_workspace_service import FEATURE_FLAG_CLINICAL_NATIVE_WRITES
         from backend.ai.executor import ToolExecutor
 
@@ -575,15 +628,51 @@ async def suite_6_isolated_postgresql_14_cluster():
             assert v1 is None, f"Expected None on visible patient, got {v1}"
             log("  -> Check 6.5 PASSED: PostgreSQL doctor visibility allowed visible patient by name.")
 
-            # Check 6.6: Restricted patient by name -> patient_visibility_denied
+            # Check 6.6: Restricted patient by name (within same clinic 99) -> patient_visibility_denied
             v2 = await executor._patient_visibility_error("record_medical_note", {"patient_name": "Tarek Restricted"})
             assert v2 is not None and v2["error_code"] == "patient_visibility_denied", (
                 f"Expected patient_visibility_denied, got {v2}"
             )
             log("  -> Check 6.6 PASSED: PostgreSQL doctor visibility denied restricted patient by name.")
 
+            # Check 6.7: Other clinic patient by ID (cross-tenant 98 vs 99) -> patient_visibility_denied
+            v3 = await executor._patient_visibility_error("record_medical_note", {"patient_id": 103})
+            assert v3 is not None and v3["error_code"] == "patient_visibility_denied", (
+                f"Expected patient_visibility_denied on other clinic patient ID, got {v3}"
+            )
+            v3_exec = await executor.execute("record_medical_note", {"patient_id": 103, "content": "Leak attempt"}, confirmed=True)
+            assert v3_exec["success"] is False and v3_exec["error_code"] == "patient_visibility_denied"
+            log("  -> Check 6.7 PASSED: PostgreSQL cross-tenant patient access by ID blocked with patient_visibility_denied.")
+
+            # Check 6.8: Other clinic patient by name via canonical tool execution (record_medical_note)
+            v4_exec = await executor.execute("record_medical_note", {"patient_name": "Other Clinic Patient", "content": "Cross-clinic note"}, confirmed=True)
+            assert v4_exec.get("action") != "note_recorded", "record_medical_note leaked cross-tenant patient"
+            assert v4_exec.get("error_code") == "not_found" or v4_exec.get("requires_patient") is True
+            log("  -> Check 6.8 PASSED: PostgreSQL canonical tool execution on other clinic patient by name rejected without data mutation.")
+
+            # Check 6.9: Other clinic patient by name via alias execution (add_treatment)
+            v5_alias = await executor.execute("add_treatment", {"patient_name": "Other Clinic Patient", "procedure": "Extraction", "cost": 500}, confirmed=True)
+            assert v5_alias.get("action") != "treatment_added", "add_treatment leaked cross-tenant patient"
+            assert v5_alias.get("requires_patient") is True or v5_alias.get("error_code") == "not_found"
+            log("  -> Check 6.9 PASSED: PostgreSQL alias tool execution on other clinic patient by name rejected without treatment addition.")
+
+            # Check 6.10: Database verification confirming patient 103 data is pristine
+            reloaded_p_oth = await session.get(Patient, 103)
+            assert reloaded_p_oth.notes is None or "Cross-clinic note" not in reloaded_p_oth.notes
+            t_stmt = select(Treatment).where(Treatment.patient_id == 103)
+            t_rows = (await session.execute(t_stmt)).scalars().all()
+            assert len(t_rows) == 0, f"Found {len(t_rows)} unauthorized treatments on other clinic patient"
+            log("  -> Check 6.10 PASSED: Database confirmed zero cross-tenant data leakage or mutations on patient 103.")
+
+            # Check 6.11: Positive permitted case on PostgreSQL: authorized patient (Ahmed Visible) succeeds with confirmed=True
+            v6_ok = await executor.execute("record_medical_note", {"patient_name": "Ahmed Visible", "content": "Authorized Note"}, confirmed=True)
+            assert v6_ok.get("action") == "note_recorded"
+            v7_alias_ok = await executor.execute("add_treatment", {"patient_name": "Ahmed Visible", "procedure": "Authorized Scaling", "cost": 150}, confirmed=True)
+            assert v7_alias_ok.get("action") == "treatment_added"
+            log("  -> Check 6.11 PASSED: PostgreSQL permitted canonical and alias writes succeed for authorized visible patient.")
+
         await engine.dispose()
-        log("  -> CONFIRMED: Real PostgreSQL 14 cluster verified all rollout and visibility gates.")
+        log("  -> CONFIRMED: Real PostgreSQL 14 cluster verified all rollout, visibility, and cross-tenant isolation gates.")
     finally:
         if proc:
             subprocess.run([pg_ctl_path, "-D", data_dir, "stop", "-m", "immediate"], capture_output=True)
