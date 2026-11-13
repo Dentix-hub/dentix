@@ -131,6 +131,8 @@ RLS_TABLES = (
     "commercial_tenant_overrides",
     "ai_quota_windows",
     "ai_reservations",
+    "assistant_conversations",
+    "assistant_messages",
 )
 
 CHILD_TENANT_RELATIONSHIPS = (
@@ -200,6 +202,9 @@ CHILD_TENANT_RELATIONSHIPS = (
     # AI Reservation Ledger Window and User Links (PR-07)
     ("ai_reservations", "window_id", "ai_quota_windows", False),
     ("ai_reservations", "user_id", "users", True),
+    # AI Assistant Conversations User & Patient Links (T011 / A03)
+    ("assistant_conversations", "owner_user_id", "users", False),
+    ("assistant_conversations", "patient_id", "patients", True),
 )
 
 # Phase G14 / S32: direct parent-patient checks for clinical_charges (kept separate from
@@ -529,6 +534,57 @@ def _child_tenant_trigger_name(table: str, child_key: str) -> str:
     return f"trg_{table}_{child_key}_parent_tenant"
 
 
+def _install_postgresql_assistant_owner_policies(connection) -> None:
+    """Install fail-closed AS RESTRICTIVE owner policies for assistant conversation tables."""
+    if connection.dialect.name != "postgresql":
+        return
+
+    existing_tables = set(inspect(connection).get_table_names())
+    conv_owner_expr = (
+        "owner_user_id = NULLIF(current_setting('rls.user_id', true), '')::integer"
+    )
+    msg_owner_expr = (
+        "EXISTS ("
+        "SELECT 1 FROM assistant_conversations c "
+        "WHERE c.id = assistant_messages.conversation_id "
+        "AND c.tenant_id = assistant_messages.tenant_id "
+        "AND c.owner_user_id = NULLIF(current_setting('rls.user_id', true), '')::integer"
+        ")"
+    )
+    if "assistant_conversations" in existing_tables:
+        connection.execute(
+            text(
+                'DROP POLICY IF EXISTS "assistant_conversations_owner_policy" ON "assistant_conversations"'
+            )
+        )
+        connection.execute(
+            text(
+                f'''CREATE POLICY "assistant_conversations_owner_policy"
+                    ON "assistant_conversations"
+                    AS RESTRICTIVE
+                    FOR ALL
+                    USING ({conv_owner_expr})
+                    WITH CHECK ({conv_owner_expr})'''
+            )
+        )
+    if "assistant_messages" in existing_tables:
+        connection.execute(
+            text(
+                'DROP POLICY IF EXISTS "assistant_messages_owner_policy" ON "assistant_messages"'
+            )
+        )
+        connection.execute(
+            text(
+                f'''CREATE POLICY "assistant_messages_owner_policy"
+                    ON "assistant_messages"
+                    AS RESTRICTIVE
+                    FOR ALL
+                    USING ({msg_owner_expr})
+                    WITH CHECK ({msg_owner_expr})'''
+            )
+        )
+
+
 def _install_postgresql_rls(connection) -> None:
     """Install the same strict RLS contract used by the historical migration."""
     if connection.dialect.name != "postgresql":
@@ -577,6 +633,8 @@ def _install_postgresql_rls(connection) -> None:
                 WITH CHECK ({notif_expr})'''
         )
     )
+
+    _install_postgresql_assistant_owner_policies(connection)
 
     connection.execute(
         text(
@@ -1520,6 +1578,20 @@ def run_alembic_upgrade():
                     _repair_postgresql_rls_policies(connection)
                 _sync_postgresql_runtime_privileges(engine, db_url)
 
+            missing_owner_policies = _verify_postgresql_assistant_owner_policies(engine)
+            if missing_owner_policies:
+                logger.warning(
+                    "[PREFLIGHT] Missing assistant owner RLS policies detected (%s); repairing.",
+                    len(missing_owner_policies),
+                )
+                _prepare_postgresql_migration_privileges(engine, db_url)
+                with engine.begin() as connection:
+                    set_role = os.getenv("DENTIX_MIGRATION_SET_ROLE")
+                    if set_role:
+                        connection.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
+                    _install_postgresql_assistant_owner_policies(connection)
+                _sync_postgresql_runtime_privileges(engine, db_url)
+
             missing_gates = _verify_postgresql_restore_write_gates(engine)
             if missing_gates:
                 logger.warning(
@@ -1617,6 +1689,45 @@ def _verify_postgresql_rls(engine, tables: Iterable[str]) -> list[str]:
                     f"{table}:enabled={bool(row[0])},forced={bool(row[1])},"
                     f"policy={bool(row[2])},no_application_bypass={bool(row[3])}"
                 )
+    return failures
+
+
+def _verify_postgresql_assistant_owner_policies(engine) -> list[str]:
+    """Verify AS RESTRICTIVE owner policies exist on assistant conversation tables."""
+    if engine.name != "postgresql":
+        return []
+
+    expected = (
+        ("assistant_conversations", "assistant_conversations_owner_policy"),
+        ("assistant_messages", "assistant_messages_owner_policy"),
+    )
+    failures: list[str] = []
+    with engine.connect() as connection:
+        existing_tables = set(inspect(connection).get_table_names())
+        for table, policy_name in expected:
+            if table not in existing_tables:
+                failures.append(f"{table}:table_missing")
+                continue
+            row = connection.execute(
+                text(
+                    """
+                    SELECT permissive, qual, with_check
+                    FROM pg_policies
+                    WHERE schemaname = current_schema()
+                      AND tablename = :table
+                      AND policyname = :policy
+                    """
+                ),
+                {"table": table, "policy": policy_name},
+            ).first()
+            if not row:
+                failures.append(f"{table}:{policy_name}:missing")
+            elif str(row[0]).upper() != "RESTRICTIVE":
+                failures.append(f"{table}:{policy_name}:not_restrictive:{row[0]}")
+            elif "rls.user_id" not in (row[1] or "") or "rls.user_id" not in (row[2] or ""):
+                failures.append(f"{table}:{policy_name}:missing_user_id_predicate")
+            elif "rls.bypass_rls" in (row[1] or "") or "rls.bypass_rls" in (row[2] or ""):
+                failures.append(f"{table}:{policy_name}:forbidden_bypass")
     return failures
 
 
@@ -1800,6 +1911,14 @@ def run_migration_health_check():
         )
         if rls_failures:
             logger.error("[PREFLIGHT] CRITICAL: RLS invariant failures: %s", rls_failures)
+            return False
+
+        owner_policy_failures = _verify_postgresql_assistant_owner_policies(engine)
+        if owner_policy_failures:
+            logger.error(
+                "[PREFLIGHT] CRITICAL: assistant owner RLS policy failures: %s",
+                owner_policy_failures,
+            )
             return False
 
         trigger_failures = _verify_postgresql_child_tenant_triggers(engine)
