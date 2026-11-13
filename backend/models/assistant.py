@@ -143,6 +143,7 @@ class AssistantConversation(Base):
         primaryjoin="and_(AssistantConversation.id == AssistantMessage.conversation_id, "
         "AssistantConversation.tenant_id == AssistantMessage.tenant_id)",
         foreign_keys="[AssistantMessage.conversation_id, AssistantMessage.tenant_id]",
+        cascade="all, delete-orphan",
         passive_deletes=True,
         overlaps="tenant",
     )

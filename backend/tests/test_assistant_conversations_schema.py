@@ -14,7 +14,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.util import CommandError
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.exc import IntegrityError, InternalError, ProgrammingError
 from sqlalchemy.orm import Session
 
@@ -150,6 +150,35 @@ def _seed_synthetic_clinic_data(
             )
         )
         session.flush()
+
+
+def _provision_restricted_pg_role(conn) -> None:
+    """Create and grant the non-owner, NOBYPASSRLS role used for PostgreSQL RLS tests."""
+    conn.execute(
+        text(
+            "DO $$ BEGIN "
+            "IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dentix_t011_restricted') THEN "
+            "CREATE ROLE dentix_t011_restricted NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE; "
+            "END IF; END $$;"
+        )
+    )
+    conn.execute(text("GRANT USAGE ON SCHEMA public TO dentix_t011_restricted"))
+    conn.execute(
+        text(
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON "
+            "assistant_conversations, assistant_messages TO dentix_t011_restricted"
+        )
+    )
+    conn.execute(
+        text("GRANT SELECT ON tenants, users, patients TO dentix_t011_restricted")
+    )
+
+
+def _bind_restricted_orm_context(session: Session, *, tenant_id: int, user_id: int) -> None:
+    """Bind SET LOCAL role and RLS GUCs for the current ORM transaction."""
+    session.execute(text("SET LOCAL ROLE dentix_t011_restricted"))
+    session.execute(text("SELECT set_config('rls.tenant_id', :t, true)"), {"t": str(tenant_id)})
+    session.execute(text("SELECT set_config('rls.user_id', :u, true)"), {"u": str(user_id)})
 
 
 def _find_pg_bin_dir() -> Path | None:
@@ -421,24 +450,7 @@ def test_postgres_rls_tenant_and_owner_isolation_with_restricted_role(
 
     try:
         with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "DO $$ BEGIN "
-                    "IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dentix_t011_restricted') THEN "
-                    "CREATE ROLE dentix_t011_restricted NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE; "
-                    "END IF; END $$;"
-                )
-            )
-            conn.execute(text("GRANT USAGE ON SCHEMA public TO dentix_t011_restricted"))
-            conn.execute(
-                text(
-                    "GRANT SELECT, INSERT, UPDATE, DELETE ON "
-                    "assistant_conversations, assistant_messages TO dentix_t011_restricted"
-                )
-            )
-            conn.execute(
-                text("GRANT SELECT ON tenants, users, patients TO dentix_t011_restricted")
-            )
+            _provision_restricted_pg_role(conn)
 
             # Seed 2 clinics, users (two in Clinic 1, one in Clinic 2), patients (one per clinic), ai_logs
             _seed_synthetic_clinic_data(conn, include_second_clinic=True, ai_log_id=801)
@@ -743,6 +755,182 @@ def test_postgres_rls_tenant_and_owner_isolation_with_restricted_role(
                 ).all()
             }
             assert remaining == set()
+    finally:
+        engine.dispose()
+
+
+def test_postgres_orm_conversation_delete_loaded_and_unloaded_messages(
+    pg_server: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prove ORM session.delete(conversation) succeeds whether messages are unloaded or loaded."""
+    db_url = _create_temp_db(pg_server, "dentix_t011_orm_delete")
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    assert preflight_migrations.run_alembic_upgrade() is True
+
+    engine = create_engine(db_url)
+    executed_sql: list[str] = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _record_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+        executed_sql.append(statement)
+
+    conv_unloaded_id = str(uuid.uuid4())
+    msg_unloaded_id = str(uuid.uuid4())
+    conv_loaded_id = str(uuid.uuid4())
+    msg_loaded_id = str(uuid.uuid4())
+    conv_other_owner_id = str(uuid.uuid4())
+    msg_other_owner_id = str(uuid.uuid4())
+
+    now = datetime.now(timezone.utc)
+    future = now + timedelta(days=30)
+
+    try:
+        with engine.begin() as conn:
+            _provision_restricted_pg_role(conn)
+            _seed_synthetic_clinic_data(conn, include_second_clinic=True, ai_log_id=801)
+
+        # Seed Owner 1 (tenant=1, user=101) two conversations+messages and Owner 2 (tenant=1, user=102) one via ORM
+        with Session(engine) as session:
+            with session.begin():
+                _bind_restricted_orm_context(session, tenant_id=1, user_id=101)
+                session.add_all(
+                    [
+                        AssistantConversation(
+                            id=conv_unloaded_id,
+                            tenant_id=1,
+                            owner_user_id=101,
+                            kind="general",
+                            patient_id=None,
+                            expires_at=future,
+                            created_at=now,
+                            updated_at=now,
+                        ),
+                        AssistantConversation(
+                            id=conv_loaded_id,
+                            tenant_id=1,
+                            owner_user_id=101,
+                            kind="patient",
+                            patient_id=501,
+                            expires_at=future,
+                            created_at=now,
+                            updated_at=now,
+                        ),
+                    ]
+                )
+                session.flush()
+                session.add_all(
+                    [
+                        AssistantMessage(
+                            id=msg_unloaded_id,
+                            conversation_id=conv_unloaded_id,
+                            tenant_id=1,
+                            author="user",
+                            encrypted_content="v1:enc:unloaded",
+                            encryption_key_id="key-v1",
+                            created_at=now,
+                            updated_at=now,
+                        ),
+                        AssistantMessage(
+                            id=msg_loaded_id,
+                            conversation_id=conv_loaded_id,
+                            tenant_id=1,
+                            author="assistant",
+                            encrypted_content="v1:enc:loaded",
+                            encryption_key_id="key-v1",
+                            created_at=now,
+                            updated_at=now,
+                        ),
+                    ]
+                )
+
+            with session.begin():
+                _bind_restricted_orm_context(session, tenant_id=1, user_id=102)
+                conv_other = AssistantConversation(
+                    id=conv_other_owner_id,
+                    tenant_id=1,
+                    owner_user_id=102,
+                    kind="general",
+                    patient_id=None,
+                    expires_at=future,
+                    created_at=now,
+                    updated_at=now,
+                )
+                session.add(conv_other)
+                session.flush()
+                session.add(
+                    AssistantMessage(
+                        id=msg_other_owner_id,
+                        conversation_id=conv_other_owner_id,
+                        tenant_id=1,
+                        author="user",
+                        encrypted_content="v1:enc:other_owner",
+                        encryption_key_id="key-v1",
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+
+        # 1. ORM delete when conversation.messages is NOT loaded
+        with Session(engine) as session:
+            with session.begin():
+                _bind_restricted_orm_context(session, tenant_id=1, user_id=101)
+                conv = session.get(AssistantConversation, conv_unloaded_id)
+                assert conv is not None
+                session.delete(conv)
+
+        # 2. ORM delete when conversation.messages IS loaded (regression for NULL FK disassociation UPDATE)
+        executed_sql.clear()
+        with Session(engine) as session:
+            with session.begin():
+                _bind_restricted_orm_context(session, tenant_id=1, user_id=101)
+                conv = session.get(AssistantConversation, conv_loaded_id)
+                assert conv is not None
+                loaded_msgs = list(conv.messages)
+                assert [m.id for m in loaded_msgs] == [msg_loaded_id]
+                session.delete(conv)
+
+        assert not any(
+            "UPDATE assistant_messages" in sql and "conversation_id = NULL" in sql
+            for sql in executed_sql
+        ), f"Unexpected FK-nulling UPDATE emitted: {executed_sql}"
+
+        # 3. Verify from independent sessions that deleted rows are physically gone
+        #    while Owner 2 and Patient/User/Tenant/AILog remain untouched.
+        with Session(engine) as verify_session:
+            with verify_session.begin():
+                _bind_restricted_orm_context(verify_session, tenant_id=1, user_id=101)
+                assert verify_session.get(AssistantConversation, conv_unloaded_id) is None
+                assert verify_session.get(AssistantMessage, msg_unloaded_id) is None
+                assert verify_session.get(AssistantConversation, conv_loaded_id) is None
+                assert verify_session.get(AssistantMessage, msg_loaded_id) is None
+
+            with verify_session.begin():
+                _bind_restricted_orm_context(verify_session, tenant_id=1, user_id=102)
+                other_conv = verify_session.get(AssistantConversation, conv_other_owner_id)
+                other_msg = verify_session.get(AssistantMessage, msg_other_owner_id)
+                assert other_conv is not None
+                assert other_msg is not None
+
+        with engine.begin() as conn:
+            conn.execute(text("SET LOCAL rls.tenant_id = '1'"))
+            assert (
+                conn.execute(
+                    text("SELECT COUNT(*) FROM assistant_conversations WHERE id IN (:c1, :c2)"),
+                    {"c1": conv_unloaded_id, "c2": conv_loaded_id},
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                conn.execute(
+                    text("SELECT COUNT(*) FROM assistant_messages WHERE id IN (:m1, :m2)"),
+                    {"m1": msg_unloaded_id, "m2": msg_loaded_id},
+                ).scalar_one()
+                == 0
+            )
+            assert conn.execute(text("SELECT COUNT(*) FROM tenants WHERE id = 1")).scalar_one() == 1
+            assert conn.execute(text("SELECT COUNT(*) FROM users WHERE id IN (101, 102)")).scalar_one() == 2
+            assert conn.execute(text("SELECT COUNT(*) FROM patients WHERE id = 501")).scalar_one() == 1
+            assert conn.execute(text("SELECT COUNT(*) FROM ai_logs WHERE id = 801")).scalar_one() == 1
     finally:
         engine.dispose()
 

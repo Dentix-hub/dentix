@@ -21,7 +21,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T008](T008.md) | A02 | اربط RBAC والقدرات وسياسة التأكيد بالـcatalog | T007 | — | ACCEPTED | `a1b67e62446a797e72d82219d287321dce3c15e3` / [قبول Codex](results/T008_REVIEW_a1b67e62.md)؛ execution: feat/ai-assistant-a02-contracts |
 | [T009](T009.md) | A02 | صحح ادعاءات النجاح في واتساب والتوثيق | T007 | — | ACCEPTED | `600a78efa43714de8706a7464ddad5bd1bfc624a` / [قبول Codex](results/T009_REVIEW_600a78ef.md)؛ execution: feat/ai-assistant-a02-contracts |
 | [T010](T010.md) | A02 | صلح ظهور المساعد بمفاتيح الإتاحة الفعلية | T001 | — | ACCEPTED | `a7931912eff84de9abe5e90ba04e2a8371b0efc8` / [قبول Codex](results/T010_REVIEW.md)؛ بطاقات A02 مكتملة محليًا |
-| [T011](T011.md) | A03 | أضف تخزين المحادثات والرسائل بعزل المالك | T008 | — | CHANGES_REQUIRED | `9de4cbca09b474dae21acb9ecb2a1a7d6060d8b4` / [مراجعة Codex](results/T011_REVIEW.md)؛ MEDIUM: ORM loaded-message deletion |
+| [T011](T011.md) | A03 | أضف تخزين المحادثات والرسائل بعزل المالك | T008 | [T011](results/T011.md) | READY_FOR_REVIEW | تصحيح MEDIUM لملاحظة [مراجعة Codex](results/T011_REVIEW.md): `cascade="all, delete-orphan"` مع `passive_deletes=True`، وإثبات حذف ORM المحمّل/غير المحمّل بدور مقيد (62 PASS، Ruff PASS) |
 | [T012](T012.md) | A03 | أضف مخزن المسودات وإيصالات التنفيذ | T011 | — | NOT_STARTED | — |
 | [T013](T013.md) | A03 | أضف request runs وإجمالي سعة المزوّد | T011 | — | NOT_STARTED | — |
 | [T014](T014.md) | A03 | أضف سجل الحذف وتشفير المحتوى المستقر | T011, T012 | — | NOT_STARTED | — |
