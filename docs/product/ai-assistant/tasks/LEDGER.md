@@ -1,13 +1,13 @@
 <!-- CLASSIFICATION: ACTIVE -->
 # سجل مهام Flash ومراجعات Codex
 
-تاريخ إعداد الحزمة: 2026-11-11. الخطة معتمدة؛ **T001–T003 وT005–T009 مقبولة محليًا؛ التنفيذ على `feat/ai-assistant-a02-contracts` (`/home/ubuntu/dentix-ai-assistant-a02`) وفرع التخطيط `docs/ai-assistant-redesign-plan` خالٍ من تعديلات runtime. حساب المزود وجدوى الصوت PARTIAL وسياسة الاحتفاظ التشغيلية PENDING**. إجمالي 50: 41 داخل A01–A08 و9 توسعات لاحقة.
+تاريخ إعداد الحزمة: 2026-11-11. الخطة معتمدة؛ **T001–T003 وT005–T010 مقبولة محليًا؛ التنفيذ على `feat/ai-assistant-a02-contracts` (`/home/ubuntu/dentix-ai-assistant-a02`) وفرع التخطيط `docs/ai-assistant-redesign-plan` خالٍ من تعديلات runtime. حساب المزود وجدوى الصوت PARTIAL وسياسة الاحتفاظ التشغيلية PENDING**. إجمالي 50: 41 داخل A01–A08 و9 توسعات لاحقة.
 
 NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من المنفذ وCHANGES_REQUIRED/NEEDS_EVIDENCE من المراجع. القبول يخص head محددًا ويكتبه Codex؛ لا يكفي نجاح test أو وجود commit.
 
 ## ترتيب المهام
 
-التبعيات أدناه يجب أن تكون مقبولة. اختر مهمة مؤهلة واحدة؛ الترتيب الرقمي يساعد ولا يبرر تجاوز متطلب ناقص. T005 مقبولة كتقرير جدوى PARTIAL دون اعتماد الصوت؛ T006 مقبولة كجرد وتصميم مع بقاء حفظ المحادثات الحي وتطهير شواهد الحذف غير معتمدين حتى إثبات سياسة الاحتفاظ والفرض. T007–T009 مقبولة على فرع التنفيذ `feat/ai-assistant-a02-contracts`. أغلقت T009 نطاق هوية المريض ونقل حالة المسودة للواجهة على `600a78ef`؛ T010 وT011 مؤهلتان وفق تبعياتهما. المقترح التالي T010 فقط لاستكمال A02 على نفس الفرع دون بدء تلقائي. T004 تحتاج شهادة Free/privacy فعلية، وT034 تحتاج ASR مقبول الجودة والخصوصية؛ قبول تقارير النقص لا يفتح هاتين البوابتين.
+التبعيات أدناه يجب أن تكون مقبولة. اختر مهمة مؤهلة واحدة؛ الترتيب الرقمي يساعد ولا يبرر تجاوز متطلب ناقص. T005 مقبولة كتقرير جدوى PARTIAL دون اعتماد الصوت؛ T006 مقبولة كجرد وتصميم مع بقاء حفظ المحادثات الحي وتطهير شواهد الحذف غير معتمدين حتى إثبات سياسة الاحتفاظ والفرض. T007–T010 مقبولة على فرع التنفيذ `feat/ai-assistant-a02-contracts`؛ بطاقات A02 مكتملة محليًا، مع حفظ بوابات التشغيل وCI والمالك. المقترح التالي T011 فقط بعد preflight لعمل A03 السابق، على فرع A03 مخصص مشتق من A02 المقبول؛ دون بدء تلقائي. T004 تحتاج شهادة Free/privacy فعلية، وT034 تحتاج ASR مقبول الجودة والخصوصية؛ قبول تقارير النقص لا يفتح هاتين البوابتين.
 
 | المهمة | الشريحة | النتيجة | التبعيات | بوابة إضافية | الحالة | Reviewed head / evidence |
 |---|---|---|---|---|---|---|
@@ -20,7 +20,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T007](T007.md) | A02 | وحّد تعريف الأداة وschema والaliases | T001, T003 | — | ACCEPTED | `2a033ec97deaafe4c4384d95e52d4bed4c30c014` / [قبول Codex](results/T007_REVIEW_2a033ec9.md)؛ execution: feat/ai-assistant-a02-contracts، planning reconciliation: 3fca998e |
 | [T008](T008.md) | A02 | اربط RBAC والقدرات وسياسة التأكيد بالـcatalog | T007 | — | ACCEPTED | `a1b67e62446a797e72d82219d287321dce3c15e3` / [قبول Codex](results/T008_REVIEW_a1b67e62.md)؛ execution: feat/ai-assistant-a02-contracts |
 | [T009](T009.md) | A02 | صحح ادعاءات النجاح في واتساب والتوثيق | T007 | — | ACCEPTED | `600a78efa43714de8706a7464ddad5bd1bfc624a` / [قبول Codex](results/T009_REVIEW_600a78ef.md)؛ execution: feat/ai-assistant-a02-contracts |
-| [T010](T010.md) | A02 | صلح ظهور المساعد بمفاتيح الإتاحة الفعلية | T001 | — | READY_FOR_REVIEW | معالجة T010 بعد تسليم 499c5d89؛ [`T010.md`](results/T010.md) |
+| [T010](T010.md) | A02 | صلح ظهور المساعد بمفاتيح الإتاحة الفعلية | T001 | — | ACCEPTED | `a7931912eff84de9abe5e90ba04e2a8371b0efc8` / [قبول Codex](results/T010_REVIEW.md)؛ بطاقات A02 مكتملة محليًا |
 | [T011](T011.md) | A03 | أضف تخزين المحادثات والرسائل بعزل المالك | T008 | — | NOT_STARTED | — |
 | [T012](T012.md) | A03 | أضف مخزن المسودات وإيصالات التنفيذ | T011 | — | NOT_STARTED | — |
 | [T013](T013.md) | A03 | أضف request runs وإجمالي سعة المزوّد | T011 | — | NOT_STARTED | — |
