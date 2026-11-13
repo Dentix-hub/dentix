@@ -1,13 +1,13 @@
 <!-- CLASSIFICATION: ACTIVE -->
 # سجل مهام Flash ومراجعات Codex
 
-تاريخ إعداد الحزمة: 2026-11-11. الخطة معتمدة؛ **T001–T003 وT005–T010 مقبولة محليًا؛ A02 محفوظة على `feat/ai-assistant-a02-contracts`؛ التنفيذ الحالي على `feat/ai-assistant-a03-state` (`/home/ubuntu/dentix-ai-assistant-a03`) وفرع التخطيط `docs/ai-assistant-redesign-plan` خالٍ من تعديلات runtime. حساب المزود وجدوى الصوت PARTIAL وسياسة الاحتفاظ التشغيلية PENDING**. إجمالي 50: 41 داخل A01–A08 و9 توسعات لاحقة.
+تاريخ إعداد الحزمة: 2026-11-11. الخطة معتمدة؛ **T001–T003 وT005–T011 مقبولة محليًا؛ A02 محفوظة على `feat/ai-assistant-a02-contracts`؛ التنفيذ الحالي على `feat/ai-assistant-a03-state` (`/home/ubuntu/dentix-ai-assistant-a03`) وفرع التخطيط `docs/ai-assistant-redesign-plan` خالٍ من تعديلات runtime. حساب المزود وجدوى الصوت PARTIAL وسياسة الاحتفاظ التشغيلية PENDING**. إجمالي 50: 41 داخل A01–A08 و9 توسعات لاحقة.
 
 NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من المنفذ وCHANGES_REQUIRED/NEEDS_EVIDENCE من المراجع. القبول يخص head محددًا ويكتبه Codex؛ لا يكفي نجاح test أو وجود commit.
 
 ## ترتيب المهام
 
-التبعيات أدناه يجب أن تكون مقبولة. اختر مهمة مؤهلة واحدة؛ الترتيب الرقمي يساعد ولا يبرر تجاوز متطلب ناقص. T005 مقبولة كتقرير جدوى PARTIAL دون اعتماد الصوت؛ T006 مقبولة كجرد وتصميم مع بقاء حفظ المحادثات الحي وتطهير شواهد الحذف غير معتمدين حتى إثبات سياسة الاحتفاظ والفرض. T007–T010 مقبولة على فرع التنفيذ `feat/ai-assistant-a02-contracts`؛ بطاقات A02 مكتملة محليًا، مع حفظ بوابات التشغيل وCI والمالك. T011 تحتاج تصحيح حذف ORM بعد تحميل الرسائل على `9de4cbca`؛ الأولوية تصحيحها على فرع A03 القائم، وT012/T013 لا تبدأان قبل قبولها. لا بدء تلقائي. T004 تحتاج شهادة Free/privacy فعلية، وT034 تحتاج ASR مقبول الجودة والخصوصية؛ قبول تقارير النقص لا يفتح هاتين البوابتين.
+التبعيات أدناه يجب أن تكون مقبولة. اختر مهمة مؤهلة واحدة؛ الترتيب الرقمي يساعد ولا يبرر تجاوز متطلب ناقص. T005 مقبولة كتقرير جدوى PARTIAL دون اعتماد الصوت؛ T006 مقبولة كجرد وتصميم مع بقاء حفظ المحادثات الحي وتطهير شواهد الحذف غير معتمدين حتى إثبات سياسة الاحتفاظ والفرض. T007–T010 مقبولة على فرع التنفيذ `feat/ai-assistant-a02-contracts`؛ بطاقات A02 مكتملة محليًا، مع حفظ بوابات التشغيل وCI والمالك. T011 مقبولة على `2c53ab53` بعد تصحيح حذف ORM وإثبات loaded/unloaded بدور PostgreSQL مقيد؛ T012 وT013 مؤهلتان وفق تبعياتهما. المقترح التالي T012 فقط على فرع A03 القائم؛ دون بدء تلقائي. T004 تحتاج شهادة Free/privacy فعلية، وT034 تحتاج ASR مقبول الجودة والخصوصية؛ قبول تقارير النقص لا يفتح هاتين البوابتين.
 
 | المهمة | الشريحة | النتيجة | التبعيات | بوابة إضافية | الحالة | Reviewed head / evidence |
 |---|---|---|---|---|---|---|
@@ -21,7 +21,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T008](T008.md) | A02 | اربط RBAC والقدرات وسياسة التأكيد بالـcatalog | T007 | — | ACCEPTED | `a1b67e62446a797e72d82219d287321dce3c15e3` / [قبول Codex](results/T008_REVIEW_a1b67e62.md)؛ execution: feat/ai-assistant-a02-contracts |
 | [T009](T009.md) | A02 | صحح ادعاءات النجاح في واتساب والتوثيق | T007 | — | ACCEPTED | `600a78efa43714de8706a7464ddad5bd1bfc624a` / [قبول Codex](results/T009_REVIEW_600a78ef.md)؛ execution: feat/ai-assistant-a02-contracts |
 | [T010](T010.md) | A02 | صلح ظهور المساعد بمفاتيح الإتاحة الفعلية | T001 | — | ACCEPTED | `a7931912eff84de9abe5e90ba04e2a8371b0efc8` / [قبول Codex](results/T010_REVIEW.md)؛ بطاقات A02 مكتملة محليًا |
-| [T011](T011.md) | A03 | أضف تخزين المحادثات والرسائل بعزل المالك | T008 | [T011](results/T011.md) | READY_FOR_REVIEW | تصحيح MEDIUM لملاحظة [مراجعة Codex](results/T011_REVIEW.md): `cascade="all, delete-orphan"` مع `passive_deletes=True`، وإثبات حذف ORM المحمّل/غير المحمّل بدور مقيد (62 PASS، Ruff PASS) |
+| [T011](T011.md) | A03 | أضف تخزين المحادثات والرسائل بعزل المالك | T008 | — | ACCEPTED | `2c53ab53f33e331d87b0b68a6faea57100343ee8` / [قبول Codex](results/T011_REVIEW_2c53ab53.md)؛ live persistence غير مفعّل |
 | [T012](T012.md) | A03 | أضف مخزن المسودات وإيصالات التنفيذ | T011 | — | NOT_STARTED | — |
 | [T013](T013.md) | A03 | أضف request runs وإجمالي سعة المزوّد | T011 | — | NOT_STARTED | — |
 | [T014](T014.md) | A03 | أضف سجل الحذف وتشفير المحتوى المستقر | T011, T012 | — | NOT_STARTED | — |
