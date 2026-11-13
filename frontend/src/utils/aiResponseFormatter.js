@@ -462,6 +462,31 @@ export const formatAIResponse = (data) => {
         };
     }
 
+    // Conversational response / Scribe Unsaved Draft
+    if (tool === 'response') {
+        const isUnsavedDraft = (
+            result.status === 'unsaved_draft' ||
+            result.action === 'draft_created' ||
+            result.saved === false ||
+            result.scribe_blocked === true
+        );
+        if (isUnsavedDraft) {
+            return {
+                role: 'assistant',
+                content: data.message || result.message || '📝 **مسودة غير محفوظة**',
+                type: 'warning',
+                data: result,
+                suggestions: data.suggestions || result.suggestions
+            };
+        }
+        return {
+            role: 'assistant',
+            content: data.message || JSON.stringify(result, null, 2),
+            type: 'info',
+            suggestions: data.suggestions || result.suggestions
+        };
+    }
+
     // Default
     return {
         role: 'assistant',

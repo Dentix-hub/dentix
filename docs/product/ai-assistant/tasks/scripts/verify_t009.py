@@ -90,17 +90,29 @@ def suite_1_ast_truthful_contracts():
     assert "draft_created" in core_src, "Agent core must use draft_created action"
     assert "unsaved_draft" in core_src, "Agent core must use unsaved_draft status"
 
-    # 1.3 clinical.py note audit
+    # 1.3 clinical.py note audit (must NOT have out-of-contract patient_id save bypass)
     clin_py = ROOT / "backend/ai/handlers/clinical.py"
     clin_src = clin_py.read_text(encoding="utf-8")
+    clin_tree = ast.parse(clin_src)
+    record_note_code = None
+    for node in ast.walk(clin_tree):
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "record_medical_note":
+            record_note_code = ast.unparse(node)
+            break
+    assert record_note_code is not None
+    assert "patient_id" not in record_note_code, "record_medical_note must NOT introduce patient_id bypass outside contract"
     assert "patient_required" in clin_src, "clinical.py must report patient_required on unlinked notes"
     assert "unsaved_draft" in clin_src, "clinical.py must mark unlinked notes as unsaved_draft"
 
-    # 1.4 aiResponseFormatter.js audit
+    # 1.4 ai_service.py & aiResponseFormatter.js scribe propagation audit
+    ai_svc_src = (ROOT / "backend/services/ai_service.py").read_text(encoding="utf-8")
+    assert "_scribe_blocked" in ai_svc_src and "unsaved_draft" in ai_svc_src
+
     formatter_js = ROOT / "frontend/src/utils/aiResponseFormatter.js"
     fmt_src = formatter_js.read_text(encoding="utf-8")
     assert "unavailable_external_integration" in fmt_src
     assert "patient_required" in fmt_src
+    assert "tool === 'response'" in fmt_src and "isUnsavedDraft" in fmt_src
 
     log("  -> CONFIRMED: AST and source inspections verified truthful contracts across backend and frontend.")
 
@@ -190,6 +202,9 @@ async def suite_3_functional_documentation():
     mock_user.tenant.id = 1
     mock_user.tenant.subscription_plan.is_ai_enabled = True
     mock_user.tenant.subscription_plan.ai_daily_limit = 100
+    mock_exec_res = MagicMock()
+    mock_exec_res.scalar_one_or_none.return_value = mock_user.tenant
+    mock_db.execute.return_value = mock_exec_res
 
     handler = ClinicalHandler(mock_db, mock_user)
     executor = ToolExecutor(mock_db, mock_user)
@@ -297,7 +312,7 @@ async def suite_4_real_pg14_outcomes():
             )
             session.add_all([tenant, plan])
             await session.flush()
-            tenant.subscription_plan_id = 1
+            tenant.plan_id = 1
             await session.commit()
 
             doctor = models.User(
@@ -328,28 +343,71 @@ async def suite_4_real_pg14_outcomes():
                 assigned_doctor_id=202,
                 notes="Initial history",
             )
-            session.add(patient)
+            patient_b = models.Patient(
+                id=506,
+                tenant_id=1,
+                name="Omar Conflict",
+                phone="01033334444",
+                assigned_doctor_id=202,
+                notes="Beta safe",
+            )
+            session.add_all([patient, patient_b])
             await session.commit()
 
             from backend.ai.executor import ToolExecutor
             executor = ToolExecutor(session, doctor)
 
-            # 4.1 Genuine write on PostgreSQL persists and updates patient.notes
+            # 4.1 Genuine write on PostgreSQL via canonical patient_name persists to A only
             res_saved = await executor.execute(
                 "record_medical_note",
-                {"patient_id": 505, "content": "Postgres persistent note"},
+                {"patient_name": "Sami Truth", "content": "Postgres persistent note"},
                 confirmed=True,
             )
             assert res_saved["success"] is True
             assert res_saved["action"] == "note_recorded"
             assert res_saved["status"] == "saved"
+            assert res_saved["saved"] is True
 
-            # Reload patient directly from DB
+            # Reload patients directly from DB
             from sqlalchemy import select
             stmt = select(models.Patient).where(models.Patient.id == 505)
+            stmt_b = select(models.Patient).where(models.Patient.id == 506)
             reloaded = (await session.execute(stmt)).scalar_one()
+            reloaded_b = (await session.execute(stmt_b)).scalar_one()
             assert "Postgres persistent note" in reloaded.notes
-            log("  -> Check 4.1 PASSED: Genuine record_medical_note physically committed to PostgreSQL.")
+            assert reloaded_b.notes == "Beta safe"
+            log("  -> Check 4.1 PASSED: Genuine record_medical_note by patient_name committed to PostgreSQL.")
+
+            # 4.1b Conflict check: patient_name A + patient_id B must NEVER write to B
+            res_conflict = await executor.execute(
+                "record_medical_note",
+                {
+                    "patient_name": "Sami Truth",
+                    "patient_id": 506,
+                    "content": "Conflict payload",
+                },
+                confirmed=True,
+            )
+            assert res_conflict["success"] is True
+            assert res_conflict["patient_name"] == "Sami Truth"
+            reloaded_b = (await session.execute(stmt_b)).scalar_one()
+            assert reloaded_b.notes == "Beta safe"
+
+            res_unknown_conflict = await executor.execute(
+                "record_medical_note",
+                {
+                    "patient_name": "Missing Ghost",
+                    "patient_id": 506,
+                    "content": "Must not hit Beta",
+                },
+                confirmed=True,
+            )
+            assert res_unknown_conflict["success"] is False
+            assert res_unknown_conflict["status"] == "unsaved_draft"
+            assert res_unknown_conflict["saved"] is False
+            reloaded_b = (await session.execute(stmt_b)).scalar_one()
+            assert reloaded_b.notes == "Beta safe"
+            log("  -> Check 4.1b PASSED: Identity conflict (name vs patient_id) never wrote to patient B.")
 
             # 4.2 Unlinked note does not mutate DB and reports unsaved_draft
             notes_before = reloaded.notes
@@ -384,6 +442,48 @@ async def suite_4_real_pg14_outcomes():
             assert res_rem["status"] == "unavailable"
             assert res_rem["sent"] is False
             log("  -> Check 4.3 PASSED: send_appointment_reminders truthfully unavailable on real DB session.")
+
+            # 4.4 Composite process_query -> scribe_mode -> AIQueryResponse draft propagation on PG14
+            import json
+            from types import SimpleNamespace
+            from backend.services.ai_service import AIService
+            from backend.ai.agent.state_manager import state_manager
+            state_manager._sessions = {}
+            pg_service = AIService(session, doctor)
+            fake_llm_resp = SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=json.dumps(
+                                {
+                                    "tool": "create_payment",
+                                    "parameters": {"patient_name": "Sami Truth", "amount": 500, "procedure": "Filling"},
+                                }
+                            )
+                        )
+                    )
+                ]
+            )
+            notes_pre_scribe = reloaded_after.notes
+            with patch.object(pg_service.agent, "_call_llm_safe", new=AsyncMock(return_value=fake_llm_resp)), \
+                 patch.object(pg_service, "_reserve_quota", new=AsyncMock(return_value=SimpleNamespace(id="r1", reservation_id="r1", status="RESERVED", is_replay=False, units=1))), \
+                 patch.object(pg_service, "_finalize_reservation", new=AsyncMock(return_value=None)), \
+                 patch.object(pg_service, "_log_usage", new=AsyncMock(return_value=None)), \
+                 patch("backend.ai.agent.core.rate_limiter.check_limit", return_value=True), \
+                 patch("backend.ai.agent.core.rate_limiter.record_usage", return_value=None), \
+                 patch("backend.ai.agent.core.knowledge_store.search", return_value=[]):
+                scribe_api_resp = await pg_service.process_query(
+                    "سجل دفع 500 لسامي",
+                    scribe_mode=True,
+                )
+            assert scribe_api_resp.success is True
+            assert scribe_api_resp.tool == "response"
+            assert scribe_api_resp.data is not None
+            assert scribe_api_resp.data.get("status") == "unsaved_draft"
+            assert scribe_api_resp.data.get("saved") is False
+            assert scribe_api_resp.data.get("action") == "draft_created"
+            assert (await session.execute(stmt)).scalar_one().notes == notes_pre_scribe
+            log("  -> Check 4.4 PASSED: Composite process_query propagated unsaved_draft without DB mutation on PG14.")
 
         await engine.dispose()
         pg_proc.terminate()
@@ -473,7 +573,7 @@ def suite_6_frontend_vitest():
     if res.returncode != 0:
         log(f"  [AUDIT FAILED] Vitest returned exit code {res.returncode}:\n{res.stderr}\n{res.stdout}")
         sys.exit(res.returncode)
-    assert "6 passed" in res.stdout or "passed" in res.stdout
+    assert "8 passed" in res.stdout
     log("  -> CONFIRMED: Frontend aiResponseFormatter tests passed in Vitest (zero green success on unavailable/drafts).")
 
 

@@ -418,6 +418,19 @@ class AIService:
                             "risk_level": "SAFE",
                             "suggestions": ai_result.get("suggestions"),
                         }
+                        # Propagate server-enforced scribe draft state without accepting unverified model write claims
+                        if (
+                            tool_name == "response"
+                            and ai_result.get("_scribe_blocked") is True
+                        ):
+                            final_response_data["data"] = {
+                                "action": "draft_created",
+                                "status": "unsaved_draft",
+                                "saved": False,
+                                "scribe_blocked": True,
+                                "original_tool": ai_result.get("_original_tool"),
+                                "draft_note": ai_result.get("_draft_note"),
+                            }
                         if reservation:
                             await self._finalize_reservation(
                                 reservation.reservation_id,

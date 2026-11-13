@@ -112,5 +112,42 @@ describe('T009 aiResponseFormatter Truthful Outcomes', () => {
             expect(formatted.type).toBe('warning');
             expect(formatted.content).toContain('مسودة غير محفوظة');
         });
+
+        it('formats server-propagated scribe unsaved draft (tool=response) as warning with saved=false', () => {
+            const scribeResponse = {
+                success: true,
+                tool: 'response',
+                risk_level: 'SAFE',
+                message: '📝 **وضع التوثيق (مسودة غير محفوظة):**\nإجراء: create_payment\n\n⚠️ هذه مسودة مقترحة فقط ولم يتم حفظها في ملف المريض.',
+                data: {
+                    action: 'draft_created',
+                    status: 'unsaved_draft',
+                    saved: false,
+                    scribe_blocked: true,
+                    original_tool: 'create_payment',
+                    draft_note: 'إجراء: create_payment'
+                }
+            };
+            const formatted = formatAIResponse(scribeResponse);
+            expect(formatted.type).toBe('warning');
+            expect(formatted.type).not.toBe('success');
+            expect(formatted.data?.status).toBe('unsaved_draft');
+            expect(formatted.data?.saved).toBe(false);
+            expect(formatted.content).toContain('مسودة');
+            expect(formatted.content).not.toContain('تم تسجيل الملاحظة');
+        });
+
+        it('preserves ordinary conversational response (tool=response) as info', () => {
+            const normalResponse = {
+                success: true,
+                tool: 'response',
+                risk_level: 'SAFE',
+                message: 'أهلاً بك، كيف يمكنني مساعدتك اليوم؟',
+                data: null
+            };
+            const formatted = formatAIResponse(normalResponse);
+            expect(formatted.type).toBe('info');
+            expect(formatted.content).toContain('أهلاً بك');
+        });
     });
 });

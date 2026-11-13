@@ -180,6 +180,9 @@ class AIAgent:
             content_restored = scrubber.restore(content, aliases)
 
             result = self._parse_response(content_restored)
+            # Strip server-reserved scribe/draft keys so freeform LLM JSON cannot spoof write or draft state
+            for reserved_key in ("_scribe_blocked", "_original_tool", "_draft_note"):
+                result.pop(reserved_key, None)
             result["_provider_dispatched"] = not self.mock_mode
             result.pop("_provider_failed", None)
 

@@ -1,5 +1,5 @@
 from typing import Dict, Optional, Set
-from sqlalchemy import or_, select
+from sqlalchemy import or_
 from ... import models
 from .base import BaseHandler
 
@@ -59,7 +59,6 @@ class ClinicalHandler(BaseHandler):
     async def record_medical_note(self, params: Dict) -> Dict:
         """Record note from voice or text (T009 truthful outcomes)."""
         patient_name = params.get("patient_name", "")
-        patient_id = params.get("patient_id")
         spoken_note = params.get("content") or params.get("spoken_note", "")
         note_type = params.get("note_type", "general")
 
@@ -73,21 +72,7 @@ class ClinicalHandler(BaseHandler):
                 "saved": False,
             }
 
-        patient = None
-        if patient_id is not None and self.db is not None and hasattr(self.db, "execute"):
-            try:
-                pid = int(patient_id)
-                stmt = select(models.Patient).where(
-                    models.Patient.id == pid,
-                    models.Patient.tenant_id == self.tenant_id,
-                    models.Patient.is_deleted.is_(False),
-                )
-                res = await self.db.execute(stmt)
-                patient = res.scalar_one_or_none()
-            except (ValueError, TypeError):
-                pass
-        elif patient_name:
-            patient = await self._find_single_patient(patient_name)
+        patient = await self._find_single_patient(patient_name) if patient_name else None
 
         if isinstance(patient, dict):  # Returned specific error or list
             merged = dict(patient)
