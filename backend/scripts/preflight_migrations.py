@@ -135,6 +135,7 @@ RLS_TABLES = (
     "assistant_messages",
     "assistant_action_drafts",
     "assistant_executions",
+    "assistant_request_runs",
 )
 
 CHILD_TENANT_RELATIONSHIPS = (
@@ -214,6 +215,8 @@ CHILD_TENANT_RELATIONSHIPS = (
     ("assistant_executions", "owner_user_id", "users", False),
     ("assistant_executions", "patient_id", "patients", True),
     ("assistant_executions", "care_session_id", "care_sessions", True),
+    # AI Assistant Request Runs User Link (T013 / A03)
+    ("assistant_request_runs", "owner_user_id", "users", False),
 )
 
 # Phase G14 / S32: direct parent-patient checks for clinical_charges (kept separate from
@@ -565,6 +568,7 @@ def _install_postgresql_assistant_owner_policies(connection) -> None:
         ("assistant_messages", msg_owner_expr),
         ("assistant_action_drafts", direct_owner_expr),
         ("assistant_executions", direct_owner_expr),
+        ("assistant_request_runs", direct_owner_expr),
     ):
         if table_name not in existing_tables:
             continue
@@ -719,6 +723,76 @@ def _install_postgresql_assistant_ref_triggers(connection) -> None:
             )
         )
 
+    if "assistant_request_runs" in existing_tables:
+        connection.execute(
+            text(
+                """
+                DO $do$
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_proc WHERE proname = 'dentix_assert_assistant_request_run_refs'
+                    ) THEN
+                        EXECUTE $create_func$
+                            CREATE FUNCTION dentix_assert_assistant_request_run_refs()
+                            RETURNS trigger LANGUAGE plpgsql AS $$
+                            BEGIN
+                                IF NEW.conversation_id IS NOT NULL AND (
+                                    TG_OP = 'INSERT'
+                                    OR NEW.conversation_id IS DISTINCT FROM OLD.conversation_id
+                                    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                                    OR NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
+                                ) THEN
+                                    IF NOT EXISTS (
+                                        SELECT 1
+                                        FROM assistant_conversations c
+                                        WHERE c.id = NEW.conversation_id
+                                          AND c.tenant_id = NEW.tenant_id
+                                          AND c.owner_user_id = NEW.owner_user_id
+                                    ) THEN
+                                        RAISE EXCEPTION 'Request run conversation tenant/owner mismatch on %', TG_TABLE_NAME;
+                                    END IF;
+                                END IF;
+
+                                IF NEW.ai_reservation_id IS NOT NULL AND (
+                                    TG_OP = 'INSERT'
+                                    OR NEW.ai_reservation_id IS DISTINCT FROM OLD.ai_reservation_id
+                                    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                                    OR NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
+                                ) THEN
+                                    IF NOT EXISTS (
+                                        SELECT 1
+                                        FROM ai_reservations r
+                                        WHERE r.reservation_id = NEW.ai_reservation_id
+                                          AND r.tenant_id = NEW.tenant_id
+                                          AND (r.user_id IS NULL OR r.user_id = NEW.owner_user_id)
+                                    ) THEN
+                                        RAISE EXCEPTION 'Request run AIReservation tenant/owner mismatch on %', TG_TABLE_NAME;
+                                    END IF;
+                                END IF;
+                                RETURN NEW;
+                            END;
+                            $$;
+                        $create_func$;
+                    END IF;
+                END $do$;
+                """
+            )
+        )
+        connection.execute(
+            text(
+                'DROP TRIGGER IF EXISTS "trg_assistant_request_runs_refs_owner" '
+                'ON "assistant_request_runs"'
+            )
+        )
+        connection.execute(
+            text(
+                '''CREATE TRIGGER "trg_assistant_request_runs_refs_owner"
+                    BEFORE INSERT OR UPDATE OF tenant_id, owner_user_id, conversation_id, ai_reservation_id
+                    ON "assistant_request_runs"
+                    FOR EACH ROW EXECUTE FUNCTION dentix_assert_assistant_request_run_refs()'''
+            )
+        )
+
 
 def _install_postgresql_rls(connection) -> None:
     """Install the same strict RLS contract used by the historical migration."""
@@ -768,6 +842,9 @@ def _install_postgresql_rls(connection) -> None:
                 WITH CHECK ({notif_expr})'''
         )
     )
+
+    if "assistant_provider_windows" in existing_tables:
+        connection.execute(text('REVOKE ALL ON "assistant_provider_windows" FROM PUBLIC'))
 
     _install_postgresql_assistant_owner_policies(connection)
     _install_postgresql_assistant_ref_triggers(connection)
@@ -1839,6 +1916,7 @@ def _verify_postgresql_assistant_owner_policies(engine) -> list[str]:
         ("assistant_messages", "assistant_messages_owner_policy"),
         ("assistant_action_drafts", "assistant_action_drafts_owner_policy"),
         ("assistant_executions", "assistant_executions_owner_policy"),
+        ("assistant_request_runs", "assistant_request_runs_owner_policy"),
     )
     failures: list[str] = []
     with engine.connect() as connection:
@@ -1883,6 +1961,8 @@ def _verify_postgresql_child_tenant_triggers(engine) -> list[str]:
             expected.add("trg_assistant_action_drafts_refs_owner")
         if "assistant_executions" in existing_tables:
             expected.add("trg_assistant_executions_refs_owner")
+        if "assistant_request_runs" in existing_tables:
+            expected.add("trg_assistant_request_runs_refs_owner")
         present = set(
             connection.execute(
                 text(

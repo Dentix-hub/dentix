@@ -99,4 +99,6 @@ from .assistant import (
     AssistantConversation,
     AssistantExecution,
     AssistantMessage,
+    AssistantProviderWindow,
+    AssistantRequestRun,
 )

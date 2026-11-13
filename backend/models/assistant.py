@@ -54,7 +54,18 @@ DRAFT_STATES: tuple[str, ...] = (
     "superseded",
 )
 EXECUTION_STATES: tuple[str, ...] = ("executing", "succeeded", "failed", "uncertain")
+REQUEST_RUN_DISPATCH_STATES: tuple[str, ...] = (
+    "pending",
+    "capacity_blocked",
+    "dispatched",
+    "succeeded",
+    "failed",
+    "uncertain",
+    "cancelled",
+)
+PROVIDER_WINDOW_KINDS: tuple[str, ...] = ("minute", "day")
 CONVERSATION_RETENTION_DAYS = 30
+DIAGNOSTIC_RETENTION_DAYS = 90
 CONFIRMATION_TTL_MINUTES = 10
 
 
@@ -68,6 +79,10 @@ def default_conversation_expires_at() -> datetime:
 
 def default_draft_expires_at() -> datetime:
     return _utcnow() + timedelta(minutes=CONFIRMATION_TTL_MINUTES)
+
+
+def default_diagnostic_expires_at() -> datetime:
+    return _utcnow() + timedelta(days=DIAGNOSTIC_RETENTION_DAYS)
 
 
 def _tenant_rls_policy():
@@ -545,3 +560,225 @@ class AssistantExecution(Base):
     owner = relationship("User", foreign_keys=[owner_user_id])
     patient = relationship("Patient", foreign_keys=[patient_id])
     care_session = relationship("CareSession", foreign_keys=[care_session_id])
+
+
+class AssistantProviderWindow(Base):
+    """System-level aggregate provider capacity window (no tenant/user/PII/text)."""
+
+    __tablename__ = "assistant_provider_windows"
+    __table_args__ = (
+        UniqueConstraint(
+            "provider_profile_id",
+            "limit_group",
+            "window_kind",
+            "window_start_utc",
+            name="uq_assistant_provider_windows_identity",
+        ),
+        CheckConstraint(
+            "window_kind IN ('minute', 'day')",
+            name="ck_assistant_provider_windows_kind",
+        ),
+        CheckConstraint(
+            "window_start_utc < window_end_utc",
+            name="ck_assistant_provider_windows_bounds",
+        ),
+        CheckConstraint(
+            "provider_profile_id <> '' AND limit_group <> ''",
+            name="ck_assistant_provider_windows_profile_nonempty",
+        ),
+        CheckConstraint(
+            "estimated_requests >= 0 AND actual_requests >= 0",
+            name="ck_assistant_provider_windows_requests_nonneg",
+        ),
+        CheckConstraint(
+            "estimated_input_tokens >= 0 AND estimated_output_tokens >= 0",
+            name="ck_assistant_provider_windows_est_tokens_nonneg",
+        ),
+        CheckConstraint(
+            "actual_input_tokens >= 0 AND actual_output_tokens >= 0",
+            name="ck_assistant_provider_windows_act_tokens_nonneg",
+        ),
+        CheckConstraint(
+            "reserved_concurrency >= 0",
+            name="ck_assistant_provider_windows_concurrency_nonneg",
+        ),
+        CheckConstraint(
+            "version >= 1",
+            name="ck_assistant_provider_windows_version_pos",
+        ),
+        Index(
+            "ix_assistant_provider_windows_lookup",
+            "provider_profile_id",
+            "limit_group",
+            "window_kind",
+            "window_end_utc",
+        ),
+    )
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    provider_profile_id = Column(String(64), nullable=False)
+    limit_group = Column(String(64), nullable=False)
+    window_kind = Column(String(16), nullable=False)
+
+    window_start_utc = Column(DateTime(timezone=True), nullable=False)
+    window_end_utc = Column(DateTime(timezone=True), nullable=False)
+    reset_at_utc = Column(DateTime(timezone=True), nullable=True)
+
+    estimated_requests = Column(Integer, nullable=False, default=0, server_default="0")
+    actual_requests = Column(Integer, nullable=False, default=0, server_default="0")
+    estimated_input_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    estimated_output_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    actual_input_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    actual_output_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    reserved_concurrency = Column(Integer, nullable=False, default=0, server_default="0")
+    version = Column(Integer, nullable=False, default=1, server_default="1")
+
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+        onupdate=_utcnow,
+    )
+
+
+class AssistantRequestRun(Base):
+    """Tenant- and owner-isolated dispatch/usage telemetry linked to AIReservation."""
+
+    __tablename__ = "assistant_request_runs"
+    __rls_policies__ = _tenant_rls_policy()
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "owner_user_id",
+            "client_request_id",
+            name="uq_assistant_request_runs_tenant_owner_client_req",
+        ),
+        CheckConstraint(
+            "dispatch_state IN ('pending', 'capacity_blocked', 'dispatched', "
+            "'succeeded', 'failed', 'uncertain', 'cancelled')",
+            name="ck_assistant_request_runs_dispatch_state",
+        ),
+        CheckConstraint(
+            "attempt_count >= 0",
+            name="ck_assistant_request_runs_attempt_nonneg",
+        ),
+        CheckConstraint(
+            "retry_count >= 0",
+            name="ck_assistant_request_runs_retry_nonneg",
+        ),
+        CheckConstraint(
+            "estimated_input_tokens >= 0 AND estimated_output_tokens >= 0",
+            name="ck_assistant_request_runs_est_tokens_nonneg",
+        ),
+        CheckConstraint(
+            "(actual_input_tokens IS NULL OR actual_input_tokens >= 0) "
+            "AND (actual_output_tokens IS NULL OR actual_output_tokens >= 0) "
+            "AND (actual_total_tokens IS NULL OR actual_total_tokens >= 0)",
+            name="ck_assistant_request_runs_act_tokens_nonneg",
+        ),
+        CheckConstraint(
+            "latency_ms IS NULL OR latency_ms >= 0",
+            name="ck_assistant_request_runs_latency_nonneg",
+        ),
+        CheckConstraint(
+            "client_request_id <> ''",
+            name="ck_assistant_request_runs_client_req_nonempty",
+        ),
+        CheckConstraint(
+            "provider_profile_id <> '' AND limit_group <> '' AND model_name <> ''",
+            name="ck_assistant_request_runs_provider_nonempty",
+        ),
+        CheckConstraint(
+            "diagnostic_expires_at > created_at",
+            name="ck_assistant_request_runs_diag_expiry_after_created",
+        ),
+        CheckConstraint(
+            "completed_at IS NULL OR dispatched_at IS NULL OR completed_at >= dispatched_at",
+            name="ck_assistant_request_runs_completed_after_dispatched",
+        ),
+        Index(
+            "ix_assistant_request_runs_tenant_owner_created",
+            "tenant_id",
+            "owner_user_id",
+            "created_at",
+        ),
+        Index(
+            "ix_assistant_request_runs_tenant_reservation",
+            "tenant_id",
+            "ai_reservation_id",
+        ),
+        Index(
+            "ix_assistant_request_runs_diag_expiry",
+            "diagnostic_expires_at",
+        ),
+    )
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+
+    client_request_id = Column(String(64), nullable=False)
+    conversation_id = Column(String(36), nullable=True)
+    # Logical link to existing AIReservation.reservation_id (never replaces AIQuotaService).
+    ai_reservation_id = Column(String(36), nullable=True)
+    provider_window_id = Column(
+        String(36),
+        ForeignKey("assistant_provider_windows.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    provider_profile_id = Column(String(64), nullable=False)
+    limit_group = Column(String(64), nullable=False)
+    model_name = Column(String(64), nullable=False)
+
+    dispatch_state = Column(
+        String(32),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+    )
+    attempt_count = Column(Integer, nullable=False, default=0, server_default="0")
+    retry_count = Column(Integer, nullable=False, default=0, server_default="0")
+
+    estimated_input_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    estimated_output_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    actual_input_tokens = Column(Integer, nullable=True)
+    actual_output_tokens = Column(Integer, nullable=True)
+    actual_total_tokens = Column(Integer, nullable=True)
+    latency_ms = Column(Integer, nullable=True)
+
+    provider_request_ref = Column(String(128), nullable=True)
+    safe_error_code = Column(String(64), nullable=True)
+    execution_receipt_refs = Column(JSON, nullable=True)
+
+    diagnostic_expires_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=default_diagnostic_expires_at,
+    )
+    dispatched_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+        onupdate=_utcnow,
+    )
+
+    tenant = relationship("Tenant")
+    owner = relationship("User", foreign_keys=[owner_user_id])
+    provider_window = relationship("AssistantProviderWindow", foreign_keys=[provider_window_id])
