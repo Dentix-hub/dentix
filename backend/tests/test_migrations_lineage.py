@@ -22,8 +22,9 @@ def test_alembic_single_head_and_linear_lineage():
 
     heads = script_dir.get_heads()
     assert len(heads) == 1, f"Expected exactly 1 Alembic head revision, found {heads}"
-    assert heads[0] == "4c5d6e7f8a9b", f"Expected current head revision, got {heads[0]}"
+    assert heads[0] == "5d6e7f8a9b0c", f"Expected current head revision, got {heads[0]}"
 
+    assert script_dir.get_revision("5d6e7f8a9b0c").down_revision == "4c5d6e7f8a9b"
     assert script_dir.get_revision("4c5d6e7f8a9b").down_revision == "3b4c5d6e7f8a"
     assert script_dir.get_revision("3b4c5d6e7f8a").down_revision == "2a3b4c5d6e7f"
     assert script_dir.get_revision("2a3b4c5d6e7f").down_revision == "1f2e3d4c5b6a"

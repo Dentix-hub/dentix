@@ -133,6 +133,8 @@ RLS_TABLES = (
     "ai_reservations",
     "assistant_conversations",
     "assistant_messages",
+    "assistant_action_drafts",
+    "assistant_executions",
 )
 
 CHILD_TENANT_RELATIONSHIPS = (
@@ -205,6 +207,13 @@ CHILD_TENANT_RELATIONSHIPS = (
     # AI Assistant Conversations User & Patient Links (T011 / A03)
     ("assistant_conversations", "owner_user_id", "users", False),
     ("assistant_conversations", "patient_id", "patients", True),
+    # AI Assistant Action Drafts & Executions Links (T012 / A03)
+    ("assistant_action_drafts", "owner_user_id", "users", False),
+    ("assistant_action_drafts", "patient_id", "patients", True),
+    ("assistant_action_drafts", "care_session_id", "care_sessions", True),
+    ("assistant_executions", "owner_user_id", "users", False),
+    ("assistant_executions", "patient_id", "patients", True),
+    ("assistant_executions", "care_session_id", "care_sessions", True),
 )
 
 # Phase G14 / S32: direct parent-patient checks for clinical_charges (kept separate from
@@ -535,12 +544,12 @@ def _child_tenant_trigger_name(table: str, child_key: str) -> str:
 
 
 def _install_postgresql_assistant_owner_policies(connection) -> None:
-    """Install fail-closed AS RESTRICTIVE owner policies for assistant conversation tables."""
+    """Install fail-closed AS RESTRICTIVE owner policies for assistant tables."""
     if connection.dialect.name != "postgresql":
         return
 
     existing_tables = set(inspect(connection).get_table_names())
-    conv_owner_expr = (
+    direct_owner_expr = (
         "owner_user_id = NULLIF(current_setting('rls.user_id', true), '')::integer"
     )
     msg_owner_expr = (
@@ -551,36 +560,162 @@ def _install_postgresql_assistant_owner_policies(connection) -> None:
         "AND c.owner_user_id = NULLIF(current_setting('rls.user_id', true), '')::integer"
         ")"
     )
-    if "assistant_conversations" in existing_tables:
+    for table_name, expr in (
+        ("assistant_conversations", direct_owner_expr),
+        ("assistant_messages", msg_owner_expr),
+        ("assistant_action_drafts", direct_owner_expr),
+        ("assistant_executions", direct_owner_expr),
+    ):
+        if table_name not in existing_tables:
+            continue
+        policy_name = f"{table_name}_owner_policy"
         connection.execute(
-            text(
-                'DROP POLICY IF EXISTS "assistant_conversations_owner_policy" ON "assistant_conversations"'
-            )
+            text(f'DROP POLICY IF EXISTS "{policy_name}" ON "{table_name}"')
         )
         connection.execute(
             text(
-                f'''CREATE POLICY "assistant_conversations_owner_policy"
-                    ON "assistant_conversations"
+                f'''CREATE POLICY "{policy_name}"
+                    ON "{table_name}"
                     AS RESTRICTIVE
                     FOR ALL
-                    USING ({conv_owner_expr})
-                    WITH CHECK ({conv_owner_expr})'''
+                    USING ({expr})
+                    WITH CHECK ({expr})'''
             )
         )
-    if "assistant_messages" in existing_tables:
+
+
+def _install_postgresql_assistant_ref_triggers(connection) -> None:
+    """Install tenant+owner reference integrity triggers for assistant drafts and executions."""
+    if connection.dialect.name != "postgresql":
+        return
+
+    existing_tables = set(inspect(connection).get_table_names())
+    if "assistant_action_drafts" in existing_tables:
         connection.execute(
             text(
-                'DROP POLICY IF EXISTS "assistant_messages_owner_policy" ON "assistant_messages"'
+                """
+                DO $do$
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_proc WHERE proname = 'dentix_assert_assistant_draft_refs'
+                    ) THEN
+                        EXECUTE $create_func$
+                            CREATE FUNCTION dentix_assert_assistant_draft_refs()
+                            RETURNS trigger LANGUAGE plpgsql AS $$
+                            BEGIN
+                                IF NEW.depends_on_draft_id IS NOT NULL AND (
+                                    TG_OP = 'INSERT'
+                                    OR NEW.depends_on_draft_id IS DISTINCT FROM OLD.depends_on_draft_id
+                                    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                                    OR NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
+                                ) THEN
+                                    IF NOT EXISTS (
+                                        SELECT 1
+                                        FROM assistant_action_drafts d
+                                        WHERE d.id = NEW.depends_on_draft_id
+                                          AND d.tenant_id = NEW.tenant_id
+                                          AND d.owner_user_id = NEW.owner_user_id
+                                    ) THEN
+                                        RAISE EXCEPTION 'Draft dependency tenant/owner mismatch on %', TG_TABLE_NAME;
+                                    END IF;
+                                END IF;
+                                RETURN NEW;
+                            END;
+                            $$;
+                        $create_func$;
+                    END IF;
+                END $do$;
+                """
             )
         )
         connection.execute(
             text(
-                f'''CREATE POLICY "assistant_messages_owner_policy"
-                    ON "assistant_messages"
-                    AS RESTRICTIVE
-                    FOR ALL
-                    USING ({msg_owner_expr})
-                    WITH CHECK ({msg_owner_expr})'''
+                'DROP TRIGGER IF EXISTS "trg_assistant_action_drafts_refs_owner" '
+                'ON "assistant_action_drafts"'
+            )
+        )
+        connection.execute(
+            text(
+                '''CREATE TRIGGER "trg_assistant_action_drafts_refs_owner"
+                    BEFORE INSERT OR UPDATE OF tenant_id, owner_user_id, depends_on_draft_id
+                    ON "assistant_action_drafts"
+                    FOR EACH ROW EXECUTE FUNCTION dentix_assert_assistant_draft_refs()'''
+            )
+        )
+
+    if "assistant_executions" in existing_tables:
+        connection.execute(
+            text(
+                """
+                DO $do$
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_proc WHERE proname = 'dentix_assert_assistant_execution_refs'
+                    ) THEN
+                        EXECUTE $create_func$
+                            CREATE FUNCTION dentix_assert_assistant_execution_refs()
+                            RETURNS trigger LANGUAGE plpgsql AS $$
+                            BEGIN
+                                IF NEW.conversation_id IS NOT NULL AND (
+                                    TG_OP = 'INSERT'
+                                    OR NEW.conversation_id IS DISTINCT FROM OLD.conversation_id
+                                    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                                    OR NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
+                                ) THEN
+                                    IF NOT EXISTS (
+                                        SELECT 1
+                                        FROM assistant_conversations c
+                                        WHERE c.id = NEW.conversation_id
+                                          AND c.tenant_id = NEW.tenant_id
+                                          AND c.owner_user_id = NEW.owner_user_id
+                                    ) THEN
+                                        RAISE EXCEPTION 'Execution conversation tenant/owner mismatch on %', TG_TABLE_NAME;
+                                    END IF;
+                                END IF;
+
+                                IF NEW.draft_id IS NOT NULL AND (
+                                    TG_OP = 'INSERT'
+                                    OR NEW.draft_id IS DISTINCT FROM OLD.draft_id
+                                    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                                    OR NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
+                                    OR NEW.action_id IS DISTINCT FROM OLD.action_id
+                                    OR NEW.draft_version IS DISTINCT FROM OLD.draft_version
+                                    OR NEW.conversation_id IS DISTINCT FROM OLD.conversation_id
+                                ) THEN
+                                    IF NOT EXISTS (
+                                        SELECT 1
+                                        FROM assistant_action_drafts d
+                                        WHERE d.id = NEW.draft_id
+                                          AND d.tenant_id = NEW.tenant_id
+                                          AND d.owner_user_id = NEW.owner_user_id
+                                          AND d.action_id = NEW.action_id
+                                          AND d.version = NEW.draft_version
+                                          AND (NEW.conversation_id IS NULL OR d.conversation_id = NEW.conversation_id)
+                                    ) THEN
+                                        RAISE EXCEPTION 'Execution draft tenant/owner/identity mismatch on %', TG_TABLE_NAME;
+                                    END IF;
+                                END IF;
+                                RETURN NEW;
+                            END;
+                            $$;
+                        $create_func$;
+                    END IF;
+                END $do$;
+                """
+            )
+        )
+        connection.execute(
+            text(
+                'DROP TRIGGER IF EXISTS "trg_assistant_executions_refs_owner" '
+                'ON "assistant_executions"'
+            )
+        )
+        connection.execute(
+            text(
+                '''CREATE TRIGGER "trg_assistant_executions_refs_owner"
+                    BEFORE INSERT OR UPDATE OF tenant_id, owner_user_id, conversation_id, draft_id, action_id, draft_version
+                    ON "assistant_executions"
+                    FOR EACH ROW EXECUTE FUNCTION dentix_assert_assistant_execution_refs()'''
             )
         )
 
@@ -635,6 +770,7 @@ def _install_postgresql_rls(connection) -> None:
     )
 
     _install_postgresql_assistant_owner_policies(connection)
+    _install_postgresql_assistant_ref_triggers(connection)
 
     connection.execute(
         text(
@@ -1590,6 +1726,7 @@ def run_alembic_upgrade():
                     if set_role:
                         connection.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
                     _install_postgresql_assistant_owner_policies(connection)
+                    _install_postgresql_assistant_ref_triggers(connection)
                 _sync_postgresql_runtime_privileges(engine, db_url)
 
             missing_gates = _verify_postgresql_restore_write_gates(engine)
@@ -1693,13 +1830,15 @@ def _verify_postgresql_rls(engine, tables: Iterable[str]) -> list[str]:
 
 
 def _verify_postgresql_assistant_owner_policies(engine) -> list[str]:
-    """Verify AS RESTRICTIVE owner policies exist on assistant conversation tables."""
+    """Verify AS RESTRICTIVE owner policies exist on assistant tables."""
     if engine.name != "postgresql":
         return []
 
     expected = (
         ("assistant_conversations", "assistant_conversations_owner_policy"),
         ("assistant_messages", "assistant_messages_owner_policy"),
+        ("assistant_action_drafts", "assistant_action_drafts_owner_policy"),
+        ("assistant_executions", "assistant_executions_owner_policy"),
     )
     failures: list[str] = []
     with engine.connect() as connection:
@@ -1739,6 +1878,11 @@ def _verify_postgresql_child_tenant_triggers(engine) -> list[str]:
         for table, key, _, _ in CHILD_TENANT_RELATIONSHIPS
     }
     with engine.connect() as connection:
+        existing_tables = set(inspect(connection).get_table_names())
+        if "assistant_action_drafts" in existing_tables:
+            expected.add("trg_assistant_action_drafts_refs_owner")
+        if "assistant_executions" in existing_tables:
+            expected.add("trg_assistant_executions_refs_owner")
         present = set(
             connection.execute(
                 text(

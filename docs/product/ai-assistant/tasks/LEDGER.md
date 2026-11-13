@@ -22,7 +22,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T009](T009.md) | A02 | صحح ادعاءات النجاح في واتساب والتوثيق | T007 | — | ACCEPTED | `600a78efa43714de8706a7464ddad5bd1bfc624a` / [قبول Codex](results/T009_REVIEW_600a78ef.md)؛ execution: feat/ai-assistant-a02-contracts |
 | [T010](T010.md) | A02 | صلح ظهور المساعد بمفاتيح الإتاحة الفعلية | T001 | — | ACCEPTED | `a7931912eff84de9abe5e90ba04e2a8371b0efc8` / [قبول Codex](results/T010_REVIEW.md)؛ بطاقات A02 مكتملة محليًا |
 | [T011](T011.md) | A03 | أضف تخزين المحادثات والرسائل بعزل المالك | T008 | — | ACCEPTED | `2c53ab53f33e331d87b0b68a6faea57100343ee8` / [قبول Codex](results/T011_REVIEW_2c53ab53.md)؛ live persistence غير مفعّل |
-| [T012](T012.md) | A03 | أضف مخزن المسودات وإيصالات التنفيذ | T011 | — | NOT_STARTED | — |
+| [T012](T012.md) | A03 | أضف مخزن المسودات وإيصالات التنفيذ | T011 | — | READY_FOR_REVIEW | `feat/ai-assistant-a03-state` / [تقرير التسليم](results/T012.md) |
 | [T013](T013.md) | A03 | أضف request runs وإجمالي سعة المزوّد | T011 | — | NOT_STARTED | — |
 | [T014](T014.md) | A03 | أضف سجل الحذف وتشفير المحتوى المستقر | T011, T012 | — | NOT_STARTED | — |
 | [T015](T015.md) | A03 | نفّذ API محادثات المالك والاسترجاع والحذف | T011, T012, T014 | — | NOT_STARTED | — |

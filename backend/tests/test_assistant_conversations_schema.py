@@ -362,7 +362,7 @@ def test_assistant_models_schema_and_encryption_prep_contract() -> None:
 def test_postgres_empty_and_existing_migration_and_drift_parity(
     pg_server: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Prove empty bootstrap, 3b4c5d6e7f8a <-> 4c5d6e7f8a9b upgrade/downgrade, and zero drift."""
+    """Prove empty bootstrap, 3b4c5d6e7f8a <-> head upgrade/downgrade, and zero drift."""
     # 1. Empty PostgreSQL DB via preflight_migrations (fresh bootstrap)
     empty_db_url = _create_temp_db(pg_server, "dentix_t011_empty")
     monkeypatch.setenv("DATABASE_URL", empty_db_url)
@@ -380,7 +380,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
 
         with engine_empty.connect() as conn:
             rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert rev == "4c5d6e7f8a9b"
+            assert rev == "5d6e7f8a9b0c"
     finally:
         engine_empty.dispose()
 
@@ -400,14 +400,14 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
             )
             _seed_synthetic_clinic_data(conn, include_second_clinic=False, ai_log_id=901)
 
-        # Upgrade existing DB through preflight_migrations path (3b4c5d6e7f8a -> 4c5d6e7f8a9b)
+        # Upgrade existing DB through preflight_migrations path (3b4c5d6e7f8a -> head)
         assert preflight_migrations.run_alembic_upgrade() is True
         assert preflight_migrations.run_migration_health_check() is True
         _assert_zero_migration_drift(existing_db_url)
 
         with engine_existing.connect() as conn:
             rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert rev == "4c5d6e7f8a9b"
+            assert rev == "5d6e7f8a9b0c"
             assert conn.execute(text("SELECT COUNT(*) FROM patients WHERE id = 501")).scalar_one() == 1
             assert conn.execute(text("SELECT COUNT(*) FROM ai_logs WHERE id = 901")).scalar_one() == 1
             # Zero automatic backfill from ai_logs
@@ -421,7 +421,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
             assert "assistant_conversations" not in inspect(conn).get_table_names()
             assert conn.execute(text("SELECT COUNT(*) FROM ai_logs WHERE id = 901")).scalar_one() == 1
 
-        command.upgrade(cfg, "4c5d6e7f8a9b")
+        command.upgrade(cfg, "5d6e7f8a9b0c")
         assert preflight_migrations.run_migration_health_check() is True
         _assert_zero_migration_drift(existing_db_url)
     finally:

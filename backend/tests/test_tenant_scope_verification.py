@@ -91,6 +91,8 @@ EXPECTED_TENANT_MODELS = {
     "AIReservation",
     "AssistantConversation",
     "AssistantMessage",
+    "AssistantActionDraft",
+    "AssistantExecution",
 }
 
 # Models filtered via parent FK join (no own tenant_id column needed)
