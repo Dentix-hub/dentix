@@ -36,6 +36,7 @@ from backend.schemas.assistant_conversations import (
     AssistantConversationSummary,
     AssistantMessageAppendResult,
     AssistantMessageRead,
+    AssistantSourceRef,
     ConversationAppendMessageRequest,
     ConversationCreateRequest,
     ConversationKind,
@@ -131,7 +132,7 @@ def _decrypt_message(msg: AssistantMessage) -> AssistantMessageRead:
         conversation_id=msg.conversation_id,
         author=msg.author,
         content=plaintext,
-        source_refs=msg.source_refs,
+        source_refs=_extract_public_source_refs(msg.source_refs),
         created_at=msg.created_at,
     )
 
@@ -144,17 +145,134 @@ def _extract_client_request_id(source_refs: Any) -> Optional[str]:
     return None
 
 
-def _merge_source_refs(
-    source_refs: Optional[dict[str, Any] | list[Any]],
-    client_request_id: Optional[str],
-) -> Optional[dict[str, Any] | list[Any]]:
-    if not client_request_id:
-        return source_refs
+def _extract_public_source_refs(source_refs: Any) -> Optional[List[AssistantSourceRef]]:
     if source_refs is None:
-        return {"client_request_id": client_request_id}
-    if isinstance(source_refs, dict):
-        return {**source_refs, "client_request_id": client_request_id}
-    return {"items": source_refs, "client_request_id": client_request_id}
+        return None
+    raw_items: Any = None
+    if isinstance(source_refs, list):
+        raw_items = source_refs
+    elif isinstance(source_refs, dict):
+        raw_items = source_refs.get("refs")
+    if not isinstance(raw_items, list) or not raw_items:
+        return None
+    return [
+        AssistantSourceRef(kind=item["kind"], id=int(item["id"]))
+        for item in raw_items
+        if isinstance(item, dict) and "kind" in item and "id" in item
+    ] or None
+
+
+def _merge_source_refs(
+    canonical_refs: Optional[List[dict[str, Any]]],
+    client_request_id: Optional[str],
+) -> Optional[dict[str, Any] | list[dict[str, Any]]]:
+    if not client_request_id:
+        return canonical_refs
+    return {
+        "refs": canonical_refs or [],
+        "client_request_id": client_request_id,
+    }
+
+
+async def _validate_and_canonicalize_source_refs(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: int,
+    source_refs: Optional[List[AssistantSourceRef]],
+) -> Optional[List[dict[str, Any]]]:
+    if not source_refs:
+        return None
+
+    visibility = get_visibility_service(db, current_user, tenant_id)
+    seen: set[tuple[str, int]] = set()
+    canonical: List[dict[str, Any]] = []
+
+    for ref in source_refs:
+        key = (ref.kind, int(ref.id))
+        if key in seen:
+            continue
+        seen.add(key)
+
+        if ref.kind == "patient":
+            if not await visibility.can_view_patient(ref.id):
+                raise HTTPException(status_code=404, detail="Referenced entity not found")
+        elif ref.kind == "appointment":
+            patient_id = (
+                await db.execute(
+                    select(models.Appointment.patient_id).where(
+                        models.Appointment.id == ref.id,
+                        models.Appointment.tenant_id == tenant_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            row_exists = (
+                await db.execute(
+                    select(models.Appointment.id).where(
+                        models.Appointment.id == ref.id,
+                        models.Appointment.tenant_id == tenant_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if row_exists is None or (
+                patient_id is not None and not await visibility.can_view_patient(patient_id)
+            ):
+                raise HTTPException(status_code=404, detail="Referenced entity not found")
+        elif ref.kind == "care_session":
+            patient_id = (
+                await db.execute(
+                    select(models.CareSession.patient_id).where(
+                        models.CareSession.id == ref.id,
+                        models.CareSession.tenant_id == tenant_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if patient_id is None or not await visibility.can_view_patient(patient_id):
+                raise HTTPException(status_code=404, detail="Referenced entity not found")
+        elif ref.kind == "treatment":
+            row = (
+                await db.execute(
+                    select(models.Treatment.id, models.Treatment.patient_id).where(
+                        models.Treatment.id == ref.id,
+                        models.Treatment.tenant_id == tenant_id,
+                        models.Treatment.is_deleted == False,  # noqa: E712
+                    )
+                )
+            ).first()
+            if row is None or (
+                row.patient_id is not None and not await visibility.can_view_patient(row.patient_id)
+            ):
+                raise HTTPException(status_code=404, detail="Referenced entity not found")
+        elif ref.kind == "treatment_plan":
+            row = (
+                await db.execute(
+                    select(models.TreatmentPlan.id, models.TreatmentPlan.patient_id).where(
+                        models.TreatmentPlan.id == ref.id,
+                        models.TreatmentPlan.tenant_id == tenant_id,
+                    )
+                )
+            ).first()
+            if row is None or (
+                row.patient_id is not None and not await visibility.can_view_patient(row.patient_id)
+            ):
+                raise HTTPException(status_code=404, detail="Referenced entity not found")
+        elif ref.kind == "payment":
+            row = (
+                await db.execute(
+                    select(models.Payment.id, models.Payment.patient_id).where(
+                        models.Payment.id == ref.id,
+                        models.Payment.tenant_id == tenant_id,
+                    )
+                )
+            ).first()
+            if row is None or (
+                row.patient_id is not None and not await visibility.can_view_patient(row.patient_id)
+            ):
+                raise HTTPException(status_code=404, detail="Referenced entity not found")
+
+        canonical.append({"kind": ref.kind, "id": int(ref.id)})
+
+    return canonical
 
 
 async def create_conversation(
@@ -324,6 +442,13 @@ async def append_message(
                 detail="Patient access is no longer available for this conversation.",
             )
 
+    canonical_refs = await _validate_and_canonicalize_source_refs(
+        db,
+        current_user=current_user,
+        tenant_id=effective_tenant_id,
+        source_refs=payload.source_refs,
+    )
+
     if payload.client_request_id:
         existing_stmt = (
             select(AssistantMessage)
@@ -337,7 +462,14 @@ async def append_message(
         for existing in existing_msgs:
             if _extract_client_request_id(existing.source_refs) == payload.client_request_id:
                 decrypted = _decrypt_message(existing)
-                if existing.author != payload.author or decrypted.content != payload.content:
+                existing_refs = [
+                    {"kind": ref.kind, "id": ref.id} for ref in (decrypted.source_refs or [])
+                ]
+                if (
+                    existing.author != payload.author
+                    or decrypted.content != payload.content
+                    or existing_refs != (canonical_refs or [])
+                ):
                     raise HTTPException(
                         status_code=409,
                         detail="Conflicting replay for client_request_id.",
@@ -349,7 +481,7 @@ async def append_message(
                     message=decrypted,
                 )
 
-    stored_refs = _merge_source_refs(payload.source_refs, payload.client_request_id)
+    stored_refs = _merge_source_refs(canonical_refs, payload.client_request_id)
     try:
         msg = store_assistant_message(
             db,  # type: ignore[arg-type]
@@ -461,7 +593,6 @@ async def delete_conversation(
         if draft.state in _MUTABLE_UNEXECUTED_DRAFT_STATES:
             draft.state = "cancelled"
             draft.invalidated_at = now
-            draft.version = draft.version + 1
             invalidated_count += 1
 
     record_conversation_deletion(

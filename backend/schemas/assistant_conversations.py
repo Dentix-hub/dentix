@@ -3,12 +3,29 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, List, Literal, Optional
+from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ConversationKind = Literal["general", "patient"]
 MessageAuthor = Literal["user", "assistant"]
+SourceRefKind = Literal[
+    "patient",
+    "appointment",
+    "care_session",
+    "treatment",
+    "treatment_plan",
+    "payment",
+]
+
+
+class AssistantSourceRef(BaseModel):
+    """Closed typed reference to an in-scope clinic entity (no free text or nested payloads)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: SourceRefKind
+    id: int = Field(..., gt=0)
 
 
 class ConversationCreateRequest(BaseModel):
@@ -29,17 +46,22 @@ class ConversationCreateRequest(BaseModel):
 class ConversationAppendMessageRequest(BaseModel):
     """Append a user or assistant message to an owned conversation."""
 
+    model_config = ConfigDict(extra="forbid")
+
     author: MessageAuthor = "user"
     content: str = Field(..., min_length=1, max_length=16000)
-    source_refs: Optional[dict[str, Any] | list[Any]] = None
-    client_request_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    source_refs: Optional[List[AssistantSourceRef]] = Field(default=None, max_length=20)
+    client_request_id: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_.:-]+$",
+    )
 
     @model_validator(mode="after")
     def _validate_non_blank_content(self) -> "ConversationAppendMessageRequest":
         if not self.content.strip():
             raise ValueError("Message content must not be blank.")
-        if self.client_request_id is not None and not self.client_request_id.strip():
-            raise ValueError("client_request_id must not be blank when provided.")
         return self
 
 
@@ -50,7 +72,7 @@ class AssistantMessageRead(BaseModel):
     conversation_id: str
     author: str
     content: str
-    source_refs: Optional[dict[str, Any] | list[Any]] = None
+    source_refs: Optional[List[AssistantSourceRef]] = None
     created_at: datetime
 
 

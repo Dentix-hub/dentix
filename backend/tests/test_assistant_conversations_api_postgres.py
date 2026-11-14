@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import uuid
@@ -669,5 +670,311 @@ async def test_t015_owner_conversations_http_rls_visibility_and_delete(
                 assert float(s.execute(select(models.Payment).where(models.Payment.id == 9001)).scalar_one().amount) == 100.0
         finally:
             sync_verify_engine.dispose()
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_t015_source_refs_closed_typed_contract_and_scope(
+    pg_t015_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject unencrypted free-text/nested source_refs and out-of-scope entity refs."""
+    monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.delenv("ENCRYPTION_PREVIOUS_KEYS", raising=False)
+
+    # Ensure patient 1001 is assigned to doc1_c1 (101)
+    sync_prep = create_engine(pg_t015_env["admin_url"], future=True)
+    try:
+        with sync_prep.begin() as conn:
+            conn.execute(
+                text("UPDATE patients SET assigned_doctor_id = 101 WHERE id = 1001 AND tenant_id = 1")
+            )
+    finally:
+        sync_prep.dispose()
+
+    async_engine = create_async_engine(pg_t015_env["restricted_async_url"], future=True)
+    async_session_factory = async_sessionmaker(
+        async_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+    doc1_c1 = models.User(
+        id=101,
+        tenant_id=1,
+        username="doc1_c1",
+        role="doctor",
+        patient_visibility_mode="all_assigned",
+        is_active=True,
+    )
+
+    try:
+        async with _http_client_for_user(async_session_factory, doc1_c1) as client:
+            conv_resp = await client.post("/api/v1/ai/conversations", json={"kind": "general"})
+            assert conv_resp.status_code == 201
+            conv_id = conv_resp.json()["data"]["id"]
+
+            # 1. Codex repro: nested dict / free-text inside source_refs must be rejected (422)
+            bad_nested = await client.post(
+                f"/api/v1/ai/conversations/{conv_id}/messages",
+                json={
+                    "author": "user",
+                    "content": "Normal message",
+                    "source_refs": {
+                        "note": "SYNTHETIC_PRIVATE_CLINICAL_TEXT_T015",
+                        "nested": {"patient_name": "Synthetic Patient Gamma"},
+                    },
+                },
+            )
+            assert bad_nested.status_code == 422
+
+            # 2. Extra free-text fields on typed ref item must be rejected (422)
+            bad_extra = await client.post(
+                f"/api/v1/ai/conversations/{conv_id}/messages",
+                json={
+                    "author": "user",
+                    "content": "Normal message",
+                    "source_refs": [{"kind": "patient", "id": 1001, "note": "Free text"}],
+                },
+            )
+            assert bad_extra.status_code == 422
+
+            # 3. Free-text smuggling via client_request_id must be rejected (422)
+            bad_req_id = await client.post(
+                f"/api/v1/ai/conversations/{conv_id}/messages",
+                json={
+                    "author": "user",
+                    "content": "Normal message",
+                    "client_request_id": "Patient Name Secret With Spaces",
+                },
+            )
+            assert bad_req_id.status_code == 422
+
+            # 4. Out-of-scope clinic entities (hidden patient 1002, other tenant 2001) rejected (404)
+            hidden_ref = await client.post(
+                f"/api/v1/ai/conversations/{conv_id}/messages",
+                json={
+                    "author": "user",
+                    "content": "Check hidden patient",
+                    "source_refs": [{"kind": "patient", "id": 1002}],
+                },
+            )
+            assert hidden_ref.status_code == 404
+
+            other_tenant_ref = await client.post(
+                f"/api/v1/ai/conversations/{conv_id}/messages",
+                json={
+                    "author": "user",
+                    "content": "Check other tenant patient",
+                    "source_refs": [{"kind": "patient", "id": 2001}],
+                },
+            )
+            assert other_tenant_ref.status_code == 404
+
+            # 5. Legitimate typed entity ref + idempotent replay succeeds
+            valid_resp = await client.post(
+                f"/api/v1/ai/conversations/{conv_id}/messages",
+                json={
+                    "author": "user",
+                    "content": "Check visible patient",
+                    "source_refs": [{"kind": "patient", "id": 1001}],
+                    "client_request_id": "req-t015-ref-1",
+                },
+            )
+            assert valid_resp.status_code == 200
+            valid_data = valid_resp.json()["data"]
+            assert valid_data["replayed"] is False
+            assert valid_data["message"]["source_refs"] == [{"kind": "patient", "id": 1001}]
+
+            replay_resp = await client.post(
+                f"/api/v1/ai/conversations/{conv_id}/messages",
+                json={
+                    "author": "user",
+                    "content": "Check visible patient",
+                    "source_refs": [{"kind": "patient", "id": 1001}],
+                    "client_request_id": "req-t015-ref-1",
+                },
+            )
+            assert replay_resp.status_code == 200
+            assert replay_resp.json()["data"]["replayed"] is True
+            assert replay_resp.json()["data"]["message"]["id"] == valid_data["message"]["id"]
+
+            get_resp = await client.get(f"/api/v1/ai/conversations/{conv_id}")
+            assert get_resp.status_code == 200
+            msgs = get_resp.json()["data"]["messages"]
+            assert len(msgs) == 1
+            assert msgs[0]["source_refs"] == [{"kind": "patient", "id": 1001}]
+
+        # Independent DB verification: rejected clinical text never persisted in source_refs
+        sync_check = create_engine(pg_t015_env["admin_url"], future=True)
+        try:
+            with sync_check.begin() as conn:
+                rows = conn.execute(
+                    text("SELECT source_refs::text FROM assistant_messages WHERE conversation_id = :cid"),
+                    {"cid": conv_id},
+                ).fetchall()
+                assert len(rows) == 1
+                assert "SYNTHETIC_PRIVATE_CLINICAL_TEXT_T015" not in (rows[0][0] or "")
+                assert "Synthetic Patient Gamma" not in (rows[0][0] or "")
+        finally:
+            sync_check.dispose()
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_t015_delete_multiversion_drafts_no_unique_collision_and_executing_race(
+    pg_t015_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deleting with multiple versions of the same action_id succeeds without UniqueViolation and handles executing race."""
+    monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.delenv("ENCRYPTION_PREVIOUS_KEYS", raising=False)
+
+    async_engine = create_async_engine(pg_t015_env["restricted_async_url"], future=True)
+    async_session_factory = async_sessionmaker(
+        async_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+    doc1_c1 = models.User(
+        id=101,
+        tenant_id=1,
+        username="doc1_c1",
+        role="doctor",
+        patient_visibility_mode="all_assigned",
+        is_active=True,
+    )
+
+    try:
+        async with _http_client_for_user(async_session_factory, doc1_c1) as client:
+            conv_resp = await client.post("/api/v1/ai/conversations", json={"kind": "general"})
+            assert conv_resp.status_code == 201
+            conv_id = conv_resp.json()["data"]["id"]
+
+            shared_action_id = f"shared-act-{uuid.uuid4().hex[:8]}"
+            # Seed two versions of the same action_id (v1, v2 both ready) with ordered UUIDs
+            # plus a third draft that will race ready -> executing under FOR UPDATE
+            d_v1_id = str(uuid.UUID(int=1))
+            d_v2_id = str(uuid.UUID(int=2))
+            d_race_id = str(uuid.UUID(int=3))
+
+            sync_seed = create_engine(pg_t015_env["admin_url"], future=True)
+            try:
+                with sync_seed.begin() as conn:
+                    conn.execute(text("SET LOCAL rls.tenant_id = '1'"))
+                    conn.execute(text("SET LOCAL rls.user_id = '101'"))
+                    s = Session(bind=conn)
+                    store_assistant_action_draft(
+                        s,
+                        draft_id=d_v1_id,
+                        tenant_id=1,
+                        owner_user_id=101,
+                        conversation_id=conv_id,
+                        action_id=shared_action_id,
+                        version=1,
+                        tool_name="record_medical_note",
+                        parameters={"note": "v1"},
+                        state="ready",
+                    )
+                    store_assistant_action_draft(
+                        s,
+                        draft_id=d_v2_id,
+                        tenant_id=1,
+                        owner_user_id=101,
+                        conversation_id=conv_id,
+                        action_id=shared_action_id,
+                        version=2,
+                        tool_name="record_medical_note",
+                        parameters={"note": "v2"},
+                        state="ready",
+                    )
+                    store_assistant_action_draft(
+                        s,
+                        draft_id=d_race_id,
+                        tenant_id=1,
+                        owner_user_id=101,
+                        conversation_id=conv_id,
+                        tool_name="record_payment",
+                        parameters={"amount": 100},
+                        state="ready",
+                    )
+                    s.commit()
+            finally:
+                sync_seed.dispose()
+
+            # Concurrent worker locks d_race_id with FOR UPDATE and transitions ready -> executing
+            race_conn = psycopg2.connect(pg_t015_env["restricted_url"])
+            race_conn.autocommit = False
+            try:
+                with race_conn.cursor() as cur:
+                    cur.execute("SELECT set_config('rls.tenant_id', '1', true), set_config('rls.user_id', '101', true)")
+                    cur.execute(
+                        "SELECT id FROM assistant_action_drafts WHERE id = %s FOR UPDATE",
+                        (d_race_id,),
+                    )
+                    assert cur.fetchone() == (d_race_id,)
+
+                    delete_task = asyncio.create_task(
+                        client.delete(f"/api/v1/ai/conversations/{conv_id}")
+                    )
+                    await asyncio.sleep(0.2)
+                    assert not delete_task.done()
+
+                    cur.execute(
+                        "UPDATE assistant_action_drafts SET state = 'executing' WHERE id = %s",
+                        (d_race_id,),
+                    )
+                race_conn.commit()
+                del_resp = await delete_task
+            finally:
+                race_conn.close()
+
+            assert del_resp.status_code == 200
+            del_data = del_resp.json()["data"]
+            assert del_data["deleted"] is True
+            assert del_data["invalidated_drafts_count"] == 2
+            assert del_data["has_executing_drafts"] is True
+            assert del_data["executing_drafts_count"] == 1
+            assert del_data["tombstone_recorded"] is True
+
+            assert (await client.get(f"/api/v1/ai/conversations/{conv_id}")).status_code == 404
+
+        # Independent DB check
+        sync_verify = create_engine(pg_t015_env["admin_url"], future=True)
+        try:
+            with sync_verify.begin() as conn:
+                conn.execute(text("SET LOCAL rls.tenant_id = '1'"))
+                conn.execute(text("SET LOCAL rls.user_id = '101'"))
+                s = Session(bind=conn)
+                conv = s.execute(
+                    select(AssistantConversation).where(AssistantConversation.id == conv_id)
+                ).scalar_one()
+                assert conv.deleted_at is not None
+
+                drafts = {
+                    d.id: d
+                    for d in s.execute(
+                        select(AssistantActionDraft).where(
+                            AssistantActionDraft.conversation_id == conv_id
+                        )
+                    ).scalars()
+                }
+                assert drafts[d_v1_id].state == "cancelled"
+                assert drafts[d_v1_id].version == 1
+                assert drafts[d_v1_id].invalidated_at is not None
+                assert drafts[d_v2_id].state == "cancelled"
+                assert drafts[d_v2_id].version == 2
+                assert drafts[d_v2_id].invalidated_at is not None
+                assert drafts[d_race_id].state == "executing"
+
+                tombstones = s.execute(
+                    select(AssistantDeletionRecord).where(
+                        AssistantDeletionRecord.conversation_id == conv_id
+                    )
+                ).scalars().all()
+                assert len(tombstones) == 1
+        finally:
+            sync_verify.dispose()
     finally:
         await async_engine.dispose()
