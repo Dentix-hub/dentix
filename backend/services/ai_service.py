@@ -303,18 +303,16 @@ class AIService:
             if intent_response:
                 return intent_response
 
-            safe_text, _ = AIValidationLayer.scrub_input(text)
-
             # 3. Provider admission: check commercial availability & lifecycle state
             quota_error = await self._check_subscription_quota()
             if quota_error:
                 return quota_error
 
-            # 4. PR-07 atomic quota reservation
+            # 4. PR-07 atomic quota reservation (fingerprint raw request before per-call scrubbing)
             try:
                 reservation = await self._reserve_quota(
                     operation="ai_chat",
-                    payload={"text": safe_text, "context": context},
+                    payload={"text": text, "context": context},
                     idempotency_key=idempotency_key,
                 )
                 if getattr(reservation, "is_replay", False):

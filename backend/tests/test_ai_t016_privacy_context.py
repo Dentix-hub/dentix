@@ -1145,7 +1145,8 @@ async def test_pg_nested_json_depth_budget_boundary_and_fail_closed_release(
     from backend.ai.adapters.patient_adapter import PatientToolAdapter
     from backend.ai.privacy.context_resolver import ContextResolver
     from backend.ai.privacy.scrubber import RequestScrubber
-    from backend.models.ai_accounting import AIQuotaWindow, AIReservation, ReservationStatus
+    from backend.models.ai_accounting import AIQuotaWindow, AIReservation
+    from backend.services.ai_quota_service import compute_request_fingerprint, ReservationStatus
 
     monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
     monkeypatch.setenv("SUBSCRIPTION_ENFORCEMENT_MODE", "enforce")
@@ -1544,5 +1545,190 @@ async def test_pg_string_encoded_patient_containers_keep_entity_context(
                         user_obj.id,
                         {"active_patient_id": None, "active_patient_name": None},
                     )
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pg_idempotency_distinguishes_raw_patient_ids_before_scrubbing(
+    t016_pg_db, monkeypatch
+):
+    """Regression for T016_REVIEW_0f73f958:
+    Requests mentioning different raw patient IDs ('45' vs '46') scrub to identical
+    placeholders ('[PATIENT_ID-0]'). Reusing the same idempotency_key for patient 46
+    must fail with idempotency_conflict instead of replaying patient 45's response.
+    """
+    from sqlalchemy import select
+
+    from backend.models.ai_accounting import AIQuotaWindow, AIReservation
+    from backend.services.ai_quota_service import compute_request_fingerprint
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("SUBSCRIPTION_ENFORCEMENT_MODE", "enforce")
+    monkeypatch.setenv("AI_DISABLED", "false")
+    monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(rate_limiter, "check_limit", lambda *args, **kwargs: True)
+
+    _setup_pg_tenant_and_plan(t016_pg_db)
+
+    p45_name = "حسنين كمال بدوي"
+    p46_name = "مروان صبري فؤاد"
+    sync_engine = create_engine(t016_pg_db.url)
+    scoped_sync = sync_engine.execution_options(schema_translate_map={None: t016_pg_db.schema})
+    try:
+        with Session(scoped_sync) as sdb:
+            sdb.add_all(
+                [
+                    models.Patient(
+                        id=45,
+                        name=p45_name,
+                        name_search_normalized=normalize_patient_name_for_search(p45_name),
+                        phone="01010000045",
+                        tenant_id=t016_pg_db.t1_id,
+                        assigned_doctor_id=t016_pg_db.doc1_id,
+                    ),
+                    models.Patient(
+                        id=46,
+                        name=p46_name,
+                        name_search_normalized=normalize_patient_name_for_search(p46_name),
+                        phone="01010000046",
+                        tenant_id=t016_pg_db.t1_id,
+                        assigned_doctor_id=t016_pg_db.doc1_id,
+                    ),
+                ]
+            )
+            sdb.commit()
+    finally:
+        sync_engine.dispose()
+
+    async_url = t016_pg_db.url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    async_engine = create_async_engine(
+        async_url,
+        execution_options={"schema_translate_map": {None: t016_pg_db.schema}},
+    )
+    try:
+        async with AsyncSession(async_engine, expire_on_commit=False) as adb:
+            doc1_row = (
+                await adb.execute(
+                    models.User.__table__.select().where(models.User.id == t016_pg_db.doc1_id)
+                )
+            ).first()
+            user_obj = SimpleNamespace(
+                id=doc1_row.id,
+                tenant_id=doc1_row.tenant_id,
+                role=doc1_row.role,
+                username=doc1_row.username,
+                patient_visibility_mode="all_assigned",
+            )
+            captured: list[list[dict]] = []
+            service = AIService(db=adb, user=user_obj)
+            service.agent.mock_mode = False
+            service.agent.client = _make_fake_openai_transport(captured)
+            state_manager.update_session(
+                t016_pg_db.t1_id,
+                user_obj.id,
+                {"active_patient_id": None, "active_patient_name": None},
+            )
+            try:
+                key_1 = "idem-t016-key-1"
+                key_2 = "idem-t016-key-2"
+
+                # 1. Initial request for patient 45
+                res_1 = await service.process_query(
+                    "راجع patient_id: 45",
+                    idempotency_key=key_1,
+                )
+                assert res_1.success is True
+                assert (res_1.data or {}).get("replayed") is not True
+                assert len(captured) == 1
+                session_1 = state_manager.get_session(t016_pg_db.t1_id, user_obj.id)
+                assert session_1.active_patient_id == 45
+                first_outbound = json.dumps(captured[0], ensure_ascii=False)
+                assert "45" not in first_outbound
+                assert p45_name not in first_outbound
+                assert "01010000045" not in first_outbound
+
+                # 2. Same idempotency_key + same raw request -> replay with zero dispatch/quota
+                res_replay = await service.process_query(
+                    "راجع patient_id: 45",
+                    idempotency_key=key_1,
+                )
+                assert res_replay.success is True
+                assert (res_replay.data or {}).get("replayed") is True
+                assert len(captured) == 1
+
+                window = (
+                    await adb.execute(
+                        select(AIQuotaWindow).where(AIQuotaWindow.tenant_id == t016_pg_db.t1_id)
+                    )
+                ).scalar_one()
+                assert window.consumed_count == 1
+                assert window.reserved_count == 0
+
+                # 3. Same idempotency_key + different patient (46) -> idempotency_conflict
+                res_conflict = await service.process_query(
+                    "راجع patient_id: 46",
+                    idempotency_key=key_1,
+                )
+                assert res_conflict.success is False
+                assert res_conflict.error == "idempotency_conflict"
+                assert len(captured) == 1
+                session_after_conflict = state_manager.get_session(t016_pg_db.t1_id, user_obj.id)
+                assert session_after_conflict.active_patient_id == 45
+
+                await adb.refresh(window)
+                assert window.consumed_count == 1
+                assert window.reserved_count == 0
+
+                reservations = (
+                    await adb.execute(
+                        select(AIReservation).where(AIReservation.tenant_id == t016_pg_db.t1_id)
+                    )
+                ).scalars().all()
+                assert len(reservations) == 1
+                fp = reservations[0].request_fingerprint
+                assert len(fp) == 64
+                assert all(ch in "0123456789abcdef" for ch in fp)
+                for raw_secret in ("45", "46", p45_name, p46_name, "01010000045", "01010000046"):
+                    assert raw_secret not in (reservations[0].reconciliation_notes or "")
+                    assert raw_secret not in (reservations[0].error_reason or "")
+                assert fp == compute_request_fingerprint(
+                    {"text": "راجع patient_id: 45", "context": None}
+                )
+
+                # 4. New idempotency_key + patient 46 -> resolves 46 cleanly with masked egress
+                res_new = await service.process_query(
+                    "راجع patient_id: 46",
+                    idempotency_key=key_2,
+                )
+                assert res_new.success is True
+                assert (res_new.data or {}).get("replayed") is not True
+                assert len(captured) == 2
+                session_2 = state_manager.get_session(t016_pg_db.t1_id, user_obj.id)
+                assert session_2.active_patient_id == 46
+                second_outbound = json.dumps(captured[1], ensure_ascii=False)
+                second_user_msg = str(captured[1][-1]["content"])
+                assert "46" not in second_user_msg
+                assert "[PATIENT_ID-0]" in second_user_msg
+                assert "patient_id: 46" not in second_outbound
+                assert p46_name not in second_outbound
+                assert "01010000046" not in second_outbound
+
+                await adb.refresh(window)
+                assert window.consumed_count == 2
+                assert window.reserved_count == 0
+                reservations_after = (
+                    await adb.execute(
+                        select(AIReservation).where(AIReservation.tenant_id == t016_pg_db.t1_id)
+                    )
+                ).scalars().all()
+                assert len(reservations_after) == 2
+                assert len({r.request_fingerprint for r in reservations_after}) == 2
+            finally:
+                state_manager.update_session(
+                    t016_pg_db.t1_id,
+                    user_obj.id,
+                    {"active_patient_id": None, "active_patient_name": None},
+                )
     finally:
         await async_engine.dispose()
