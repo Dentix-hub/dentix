@@ -1,67 +1,229 @@
 """
-Privacy & PII Scrubbing Module
-Sanitizes user input before sending to external LLM providers.
+PII Scrubber Module.
+Masks sensitive information (phones, national IDs, emails, cards, names, records)
+using isolated, request-scoped aliases so PII is never leaked across requests,
+users, or clinics, and never sent plaintext to external AI providers.
 """
 
+from __future__ import annotations
+
 import re
-from typing import Tuple, Dict
+import uuid
+from typing import Dict, Iterable, Optional, Tuple
+
+
+_ARABIC_INDIC_TRANS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def normalize_digits(text: str) -> str:
+    """Convert Arabic-Indic and Persian digits to ASCII digits for reliable matching."""
+    if not text:
+        return text
+    return text.translate(_ARABIC_INDIC_TRANS)
+
+
+class RequestScrubber:
+    """Isolated per-request PII scrubber scoped to (tenant_id, user_id, request_id)."""
+
+    # Pre-compiled patterns (applied on digit-normalized copy for numeric PII)
+    EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
+    CARD_PATTERN = re.compile(r"\b(?:\d[ -]*?){13,16}\b")
+    NID_PATTERN = re.compile(r"(?<!\d)[23]\d{13}(?!\d)|(?<!\d)\d{14}(?!\d)")
+    PHONE_PATTERN = re.compile(
+        r"(?<!\d)(?:\+?20|0020)?[\s\-]?0?1[0125](?:[\s\-]?\d){8}(?!\d)"
+        r"|(?<!\d)\+\d{1,3}[\s\-]?\d{6,12}(?!\d)"
+    )
+    LONG_NUMBER_ID_PATTERN = re.compile(r"(?<!\d)\d{10,14}(?!\d)")
+    MRN_PATTERN = re.compile(
+        r"\b(?:MRN|record|file|patient)[\s:#-]*(?:no\.?\s*)?[A-Z0-9-]{3,}\b",
+        re.IGNORECASE,
+    )
+    NAMED_PERSON_EN = re.compile(
+        r"\b(?:patient\s+name|name)\s*[:=-]\s*([A-Za-z\u0600-\u06FF]+(?:\s+[A-Za-z\u0600-\u06FF]+){0,3})",
+        re.IGNORECASE,
+    )
+    NAMED_PERSON_AR = re.compile(
+        r"(?:اسم\s+المريض|المريضة|المريض)\s*[:=-]\s*([\u0600-\u06FF]+(?:\s+[\u0600-\u06FF]+){0,3})"
+    )
+    ADDRESS_PATTERN = re.compile(
+        r"(?:\b(?:address|lives?\s+at)|(?:العنوان|يسكن\s+في))\s*[:=-]?\s*([^\n،,;]{3,80})",
+        re.IGNORECASE,
+    )
+
+    def __init__(
+        self,
+        tenant_id: Optional[int] = None,
+        user_id: Optional[int] = None,
+        request_id: Optional[str] = None,
+    ):
+        self.tenant_id = tenant_id
+        self.user_id = user_id
+        self.request_id = request_id or uuid.uuid4().hex
+        self._aliases: Dict[str, str] = {}
+        self._reverse: Dict[str, str] = {}
+        self._counters: Dict[str, int] = {}
+
+    def _register_alias(self, prefix: str, original: str) -> str:
+        clean = original.strip()
+        if not clean:
+            return original
+        if clean in self._reverse:
+            return self._reverse[clean]
+        idx = self._counters.get(prefix, 0)
+        self._counters[prefix] = idx + 1
+        token = f"[{prefix}-{idx}]"
+        self._aliases[token] = clean
+        self._reverse[clean] = token
+        return token
+
+    @property
+    def aliases(self) -> Dict[str, str]:
+        return dict(self._aliases)
+
+    def known_values(self) -> list[str]:
+        return list(self._aliases.values())
+
+    def scrub(
+        self,
+        text: str,
+        extra_names: Optional[Iterable[str]] = None,
+    ) -> str:
+        """Scrub PII from text using this request's isolated alias table."""
+        if not text:
+            return text
+
+        safe_text = text
+
+        # 1. Replace explicit known patient/person names first (longest first)
+        if extra_names:
+            names = sorted(
+                {n.strip() for n in extra_names if isinstance(n, str) and len(n.strip()) >= 2},
+                key=len,
+                reverse=True,
+            )
+            for name in names:
+                if name in safe_text:
+                    token = self._register_alias("PATIENT", name)
+                    safe_text = safe_text.replace(name, token)
+
+        # 2. Named person labels
+        safe_text = self.NAMED_PERSON_EN.sub(
+            lambda m: f"name: {self._register_alias('PATIENT', m.group(1))}",
+            safe_text,
+        )
+        safe_text = self.NAMED_PERSON_AR.sub(
+            lambda m: f"اسم المريض: {self._register_alias('PATIENT', m.group(1))}",
+            safe_text,
+        )
+
+        # 3. Emails & Addresses & MRN
+        safe_text = self.EMAIL_PATTERN.sub(
+            lambda m: self._register_alias("EMAIL", m.group(0)),
+            safe_text,
+        )
+        safe_text = self.ADDRESS_PATTERN.sub(
+            lambda m: f"address: {self._register_alias('ADDRESS', m.group(1))}",
+            safe_text,
+        )
+        safe_text = self.MRN_PATTERN.sub(
+            lambda m: self._register_alias("RECORD", m.group(0)),
+            safe_text,
+        )
+
+        # 4. Normalize Arabic-Indic digits for numeric PII detection without corrupting non-numeric prose
+        digit_norm = normalize_digits(safe_text)
+        if digit_norm != safe_text:
+            # Replace numeric PII matches found on digit_norm back in safe_text by span
+            safe_text = self._scrub_numeric_spans(safe_text, digit_norm)
+        else:
+            safe_text = self._scrub_numeric_direct(safe_text)
+
+        return safe_text
+
+    def _scrub_numeric_direct(self, text: str) -> str:
+        out = self.NID_PATTERN.sub(lambda m: self._register_alias("NID", m.group(0)), text)
+        out = self.PHONE_PATTERN.sub(lambda m: self._register_alias("PHONE", m.group(0)), out)
+        out = self.CARD_PATTERN.sub(lambda m: self._register_alias("CARD", m.group(0)), out)
+        out = self.LONG_NUMBER_ID_PATTERN.sub(lambda m: self._register_alias("ID", m.group(0)), out)
+        return out
+
+    def _scrub_numeric_spans(self, original: str, normalized: str) -> str:
+        """Apply numeric regexes on normalized digits and replace exact spans in original."""
+        spans: list[tuple[int, int, str]] = []
+        for prefix, pattern in (
+            ("NID", self.NID_PATTERN),
+            ("PHONE", self.PHONE_PATTERN),
+            ("CARD", self.CARD_PATTERN),
+            ("ID", self.LONG_NUMBER_ID_PATTERN),
+        ):
+            for match in pattern.finditer(normalized):
+                s, e = match.span()
+                if not any(not (e <= os_ or s >= oe) for os_, oe, _ in spans):
+                    spans.append((s, e, prefix))
+        if not spans:
+            return original
+        spans.sort(key=lambda item: item[0])
+        parts: list[str] = []
+        cursor = 0
+        for s, e, prefix in spans:
+            parts.append(original[cursor:s])
+            parts.append(self._register_alias(prefix, original[s:e]))
+            cursor = e
+        parts.append(original[cursor:])
+        return "".join(parts)
+
+    def restore(
+        self,
+        text: str,
+        *,
+        tenant_id: Optional[int] = None,
+        user_id: Optional[int] = None,
+        request_id: Optional[str] = None,
+    ) -> str:
+        """Restore aliases only if caller scope matches this request scrubber."""
+        if not text:
+            return text
+        if tenant_id is not None and self.tenant_id is not None and tenant_id != self.tenant_id:
+            return text
+        if user_id is not None and self.user_id is not None and user_id != self.user_id:
+            return text
+        if request_id is not None and request_id != self.request_id:
+            return text
+
+        restored = text
+        for token, original in self._aliases.items():
+            restored = restored.replace(token, original)
+        return restored
 
 
 class PIIScrubber:
-    """
-    Simple rule-based PII scrubber.
-    In a real system, use NER models (Spacy/Presidio).
-    """
+    """Stateless-per-call PII scrubber preserving legacy static/instance interface."""
+
+    PHONE_PATTERN = RequestScrubber.PHONE_PATTERN
+    NID_PATTERN = RequestScrubber.NID_PATTERN
 
     def __init__(self):
-        # Temp store for mapping Alias -> Real Name
-        self.mapping = {}  # In memory for single request scope (ideally passed around)
+        # Never store cross-request aliases on shared singleton instances.
+        self.mapping: Dict[str, str] = {}
 
     @staticmethod
     def scrub(text: str) -> Tuple[str, Dict[str, str]]:
-        """
-        Replaces sensitive patterns with aliases.
-        Returns (scrubbed_text, alias_map).
-        """
-        aliases = {}
-        scrubbed_text = text
-
-        # 1. Phone Numbers (Egyptian 01xxxxxxxxx)
-        # Replace with [PHONE-1], [PHONE-2]
-        phone_matches = re.finditer(r"(01[0125][0-9]{8})", text)
-        for i, match in enumerate(phone_matches):
-            original = match.group(0)
-            # Avoid re-scrubbing if already aliased (unlikely given regex)
-            alias = f"[PHONE-{i + 1}]"
-            aliases[alias] = original
-            scrubbed_text = scrubbed_text.replace(original, alias, 1)
-
-        # 2. National ID (Simplified 14 digits)
-        nid_matches = re.finditer(r"\b\d{14}\b", text)
-        for i, match in enumerate(nid_matches):
-            original = match.group(0)
-            alias = f"[NID-{i + 1}]"
-            aliases[alias] = original
-            scrubbed_text = scrubbed_text.replace(original, alias, 1)
-
-        # Note: Names are hard without NLP. Reliability > Privacy here for strict medical context?
-        # For now, we only scrub highly identifiable numbers.
-        # Scrubbing names blindly might break "Search for Ahmed" -> "Search for [NAME-1]"
-        # if the agent doesn't know [NAME-1] is Ahmed.
-
-        return scrubbed_text, aliases
+        """Scrub PII from text using a fresh per-call alias map."""
+        if not text:
+            return text, {}
+        scoped = RequestScrubber()
+        safe_text = scoped.scrub(text)
+        return safe_text, scoped.aliases
 
     @staticmethod
     def restore(text: str, aliases: Dict[str, str]) -> str:
-        """Restores original PII from aliases."""
-        if not aliases:
+        """Restore aliases in text using the caller-supplied per-request map."""
+        if not text or not aliases:
             return text
+        restored = text
+        for token, original in aliases.items():
+            restored = restored.replace(token, original)
+        return restored
 
-        restored_text = text
-        for alias, original in aliases.items():
-            restored_text = restored_text.replace(alias, original)
-        return restored_text
 
-
-# Singleton (stateless usage preferred)
 scrubber = PIIScrubber()

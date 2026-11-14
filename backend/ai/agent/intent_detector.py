@@ -148,21 +148,27 @@ class IntentDetector:
         return None
 
     def _extract_phone(self, text: str) -> Optional[str]:
-        """Extract phone number from text."""
+        """Extract phone number from text (supporting ASCII and Arabic-Indic digits)."""
+        from backend.ai.privacy.scrubber import normalize_digits
+
+        norm_text = normalize_digits(text)
         # Egyptian phone patterns: 01xxxxxxxxx
-        match = re.search(r"(01[0-9]{9})", text)
+        match = re.search(r"(01[0-9]{9})", norm_text)
         if match:
             return match.group(1)
 
         # With spaces or dashes
-        match = re.search(r"(01[0-9][\s\-]?[0-9]{3}[\s\-]?[0-9]{4})", text)
+        match = re.search(r"(01[0-9][\s\-]?[0-9]{3}[\s\-]?[0-9]{4})", norm_text)
         if match:
             return re.sub(r"[\s\-]", "", match.group(1))
 
         return None
 
     def _extract_age(self, text: str) -> Optional[int]:
-        """Extract age from text."""
+        """Extract age from text (supporting ASCII and Arabic-Indic digits)."""
+        from backend.ai.privacy.scrubber import normalize_digits
+
+        norm_text = normalize_digits(text)
         # Patterns: "عمره 35", "سنه 35", "35 سنة"
         patterns = [
             r"(?:عمر|سن)[هو]?[اى]?\s*(\d{1,3})",  # Matches "سن 30", "عمره 30", "عمرها 30"
@@ -170,7 +176,7 @@ class IntentDetector:
         ]
 
         for pattern in patterns:
-            match = re.search(pattern, text)
+            match = re.search(pattern, norm_text)
             if match:
                 age = int(match.group(1))
                 if 0 < age <= 120:

@@ -291,17 +291,19 @@ class AIService:
         try:
             await self._ensure_tenant_and_plan()
             AIValidationLayer.validate_request(text)
-            safe_text, aliases = AIValidationLayer.scrub_input(text)
 
             # 1. Zero-provider confirmation path (consumes 0 additional units)
-            confirmation_response = await self._detect_confirmation(safe_text, context)
+            confirmation_response = await self._detect_confirmation(text, context)
             if confirmation_response:
                 return confirmation_response
 
-            # 2. Zero-provider skip-LLM intent path (consumes 0 units)
-            intent_response = self._detect_intent(safe_text)
+            # 2. Zero-provider skip-LLM intent path on raw text BEFORE scrubbing
+            # so local registration extraction retains phone/name/age locally.
+            intent_response = self._detect_intent(text)
             if intent_response:
                 return intent_response
+
+            safe_text, _ = AIValidationLayer.scrub_input(text)
 
             # 3. Provider admission: check commercial availability & lifecycle state
             quota_error = await self._check_subscription_quota()
@@ -370,6 +372,59 @@ class AIService:
                     ):
                         last_patient_name = None
 
+            # Local identity resolution (ID / single visible match / ambiguity clarification)
+            if (
+                self.user.tenant_id
+                and hasattr(self.db, "execute")
+                and not isinstance(self.db, Mock)
+            ):
+                from backend.ai.privacy.context_resolver import ContextResolver
+
+                session = state_manager.get_session(self.user.tenant_id, self.user.id)
+                resolver = ContextResolver(self.db, self.user, self.user.tenant_id)
+                resolution = await resolver.resolve_patient(
+                    text=text,
+                    active_patient_id=session.active_patient_id,
+                    active_patient_name=session.active_patient_name,
+                    last_patient_name=last_patient_name,
+                )
+                if resolution.status == "ambiguous":
+                    if reservation:
+                        await self._finalize_reservation(
+                            reservation.reservation_id,
+                            ReservationStatus.RELEASED,
+                            error_reason="ambiguous_patient_clarification",
+                        )
+                    return AIQueryResponse(
+                        success=True,
+                        tool="response",
+                        message=resolution.clarification_message,
+                        data={"clarification_needed": True, "candidates": resolution.candidates},
+                        risk_level="SAFE",
+                    )
+                if resolution.status in {"denied", "not_found"}:
+                    if reservation:
+                        await self._finalize_reservation(
+                            reservation.reservation_id,
+                            ReservationStatus.RELEASED,
+                            error_reason=f"patient_resolution_{resolution.status}",
+                        )
+                    return AIQueryResponse(
+                        success=False,
+                        error="patient_visibility_denied" if resolution.status == "denied" else "patient_not_found",
+                        message=resolution.clarification_message or "تعذر الوصول إلى المريض المطلوب.",
+                    )
+                if resolution.status == "resolved" and resolution.patient_id:
+                    last_patient_name = resolution.patient_name
+                    state_manager.update_session(
+                        self.user.tenant_id,
+                        self.user.id,
+                        {
+                            "active_patient_id": resolution.patient_id,
+                            "active_patient_name": resolution.patient_name,
+                        },
+                    )
+
             # Release database connection back to the pool before slow external model call
             if hasattr(self.db, "commit"):
                 try:
@@ -379,7 +434,7 @@ class AIService:
                         await self.db.rollback()
 
             ai_result = await self.agent.process(
-                user_input=safe_text,
+                user_input=text,
                 history=context,
                 last_entity=last_patient_name,
                 tenant_id=self.user.tenant_id,

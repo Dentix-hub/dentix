@@ -26,7 +26,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T013](T013.md) | A03 | أضف request runs وإجمالي سعة المزوّد | T011 | — | ACCEPTED | `e0df7a92e311aaaaad0b7271592e0b2de6bd3994` / [قبول Codex](results/T013_REVIEW_e0df7a92.md)؛ storage فقط، لا provider gateway |
 | [T014](T014.md) | A03 | أضف سجل الحذف وتشفير المحتوى المستقر | T011, T012 | — | ACCEPTED | `c2fc1de478a085bbbc8e6e236775b538ab89b6c6` / [قبول Codex](results/T014_REVIEW_c2fc1de4.md)؛ INDEFINITE، لا live/purge admission |
 | [T015](T015.md) | A03 | نفّذ API محادثات المالك والاسترجاع والحذف | T011, T012, T014 | — | ACCEPTED | `3e8504203c5fa046589891306cbe910ce1f37cc5` / [قبول Codex](results/T015_REVIEW_3e850420.md)؛ بطاقات A03 مكتملة محليًا، بوابات live/purge باقية |
-| [T016](T016.md) | A04 | حل الهوية محليًا ونقّح كل مصادر السياق | T007, T015 | — | NOT_STARTED | — |
+| [T016](T016.md) | A04 | حل الهوية محليًا ونقّح كل مصادر السياق | T007, T015 | — | READY_FOR_REVIEW | [تقرير T016](results/T016.md) على `feat/ai-assistant-a04-privacy-accounting` |
 | [T017](T017.md) | A04 | أنشئ بوابة مزوّد بملف Free موثق ونتائج typed | T002, T004, T007, T013, T016 | — | NOT_STARTED | — |
 | [T018](T018.md) | A04 | نفّذ حجز سعة المزوّد المشتركة بين workers | T013, T017 | — | NOT_STARTED | — |
 | [T019](T019.md) | A04 | طبّق مصفوفة الحصة والـreplay وتسوية الفشل | T017, T018 | — | NOT_STARTED | — |

@@ -33,22 +33,40 @@ _RESIDUAL_HIGH_RISK = (
     re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"),
     re.compile(r"(?<!\d)(?:\+?20)?01[0125]\d{8}(?!\d)"),
     re.compile(r"(?<!\d)\d{10,14}(?!\d)"),
-    re.compile(r"\b(?:MRN|national id|الرقم القومي)\b", re.I),
-    re.compile(r"(?:patient name|اسم المريض)(?!\s*:\s*\[PERSON\])", re.I),
+    re.compile(r"\b(?:MRN|national id|الرقم القومي)\b(?!\s*[:=-]?\s*\[(?:NID-\d+|NATIONAL_ID)\])", re.I),
+    re.compile(r"(?:patient name|اسم المريض)(?!\s*[:=-]?\s*\[(?:PERSON|PATIENT-\d+)\])", re.I),
 )
 
 
-def _deidentify(text: str) -> str:
+def _deidentify(text: str, known_pii: list[str] | None = None) -> str:
+    from backend.ai.privacy.scrubber import normalize_digits
+
     sanitized = text
+    if known_pii:
+        for secret in sorted(
+            {s.strip() for s in known_pii if isinstance(s, str) and len(s.strip()) >= 2},
+            key=len,
+            reverse=True,
+        ):
+            if secret in sanitized:
+                sanitized = sanitized.replace(secret, "[REDACTED]")
     for pattern, replacement in _REDACTIONS:
         sanitized = pattern.sub(replacement, sanitized)
+    digit_normalized = normalize_digits(sanitized)
+    if digit_normalized != sanitized:
+        for pattern, replacement in _REDACTIONS:
+            digit_normalized = pattern.sub(replacement, digit_normalized)
+        sanitized = digit_normalized
     if any(pattern.search(sanitized) for pattern in _RESIDUAL_HIGH_RISK):
         raise AIEgressDenied("AI de-identification confidence gate rejected the payload")
     return sanitized
 
 
 def prepare_ai_messages(
-    messages: list[dict[str, Any]], *, tenant_id: int | None = None
+    messages: list[dict[str, Any]],
+    *,
+    tenant_id: int | None = None,
+    known_pii: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Authorize and transform provider messages without logging their content."""
     mode = get_external_ai_phi_mode()
@@ -67,10 +85,15 @@ def prepare_ai_messages(
         return deepcopy(messages)
 
     prepared = deepcopy(messages)
-    for message in prepared:
+    for idx, message in enumerate(prepared):
+        role = str(message.get("role") or "").strip().lower()
+        if role not in {"system", "user", "assistant"}:
+            raise AIEgressDenied("Untrusted AI message role rejected by egress policy")
+        if role == "system" and idx > 0:
+            raise AIEgressDenied("Non-leading system message rejected by egress policy")
         content = message.get("content")
         if isinstance(content, str):
-            message["content"] = _deidentify(content)
+            message["content"] = _deidentify(content, known_pii=known_pii)
         elif content is not None:
             raise AIEgressDenied("Unsupported AI message content cannot be de-identified")
     logger.info("External AI payload de-identified", extra={"tenant_id": tenant_id})

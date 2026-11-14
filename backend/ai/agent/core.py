@@ -47,14 +47,21 @@ class AIAgent:
         self.model = get_fast_model()
 
     async def _call_llm_safe(
-        self, model: str, messages: List[Dict], *, tenant_id: int | None = None
+        self,
+        model: str,
+        messages: List[Dict],
+        *,
+        tenant_id: int | None = None,
+        known_pii: Optional[List[str]] = None,
     ) -> Any:
         # Wrapper for circuit breaker
         if self.mock_mode:
             logger.info("MOCK MODE: Returning simulated AI response.")
             return self._generate_mock_response(messages)
 
-        provider_messages = prepare_ai_messages(messages, tenant_id=tenant_id)
+        provider_messages = prepare_ai_messages(
+            messages, tenant_id=tenant_id, known_pii=known_pii
+        )
         return await self.client.chat.completions.create(
             model=model,
             messages=provider_messages,
@@ -132,52 +139,76 @@ class AIAgent:
         # Record attempt
         rate_limiter.record_usage(tenant_id)
 
-        # --- PII SCRUBBING ---
-        safe_input, aliases = scrubber.scrub(user_input)
+        # 1. Pre-sanitize user_input & history before RAG/LLM so client roles/injections fail closed
+        from backend.ai.errors import AIValidationError
+        from backend.ai.privacy.context_resolver import ContextResolver
+        from backend.ai.privacy.scrubber import RequestScrubber
+
+        pre_scrubber = RequestScrubber(tenant_id=tenant_id, user_id=user_id)
+        safe_query_for_rag = pre_scrubber.scrub(user_input)
 
         # 1. RAG Search (Using Safe Input)
-        rag_context = None
+        rag_results = None
         if tenant_id:
             try:
-                results = knowledge_store.search(
-                    safe_input, tenant_id=tenant_id, n_results=2
+                rag_results = knowledge_store.search(
+                    safe_query_for_rag, tenant_id=tenant_id, n_results=2
                 )
-                if results:
-                    rag_context = "\n".join([f"- {r['text']}" for r in results])
             except Exception as e:
                 logger.error(f"RAG Search failed: {e}")
         else:
             logger.warning("RAG Search skipped: No tenant_id provided.")
 
+        try:
+            sanitized_ctx = ContextResolver.sanitize_all_sources(
+                user_input=user_input,
+                history=history,
+                rag_results=rag_results,
+                last_entity=last_entity,
+                tenant_id=tenant_id,
+                user_id=user_id,
+            )
+        except AIValidationError as exc:
+            logger.warning("Context sanitization blocked request: %s", exc.code)
+            return {
+                "tool": "response",
+                "message": exc.message,
+                "error": exc.code,
+                "_provider_dispatched": False,
+            }
+
+        safe_input = sanitized_ctx.user_input
+        rag_context = sanitized_ctx.rag_context
+
         # 2. Select Model (Using Safe Input)
         model_name = SmartModelRouter.select_model(safe_input)
 
-        # 3. Build System Prompt
+        # 3. Build System Prompt (with masked entity alias, never raw patient name)
         system_prompt = build_system_prompt(
-            last_entity, rag_context, scribe_mode=scribe_mode
+            sanitized_ctx.system_entity_alias, rag_context, scribe_mode=scribe_mode
         )
 
-        # 4. Construct Messages
+        # 4. Construct Messages (history already validated & scrubbed; only user/assistant roles)
         messages = [{"role": "system", "content": system_prompt}]
-        if history:
-            for msg in history[-5:]:
-                if msg.get("role") and msg.get("content"):
-                    messages.append({"role": msg["role"], "content": msg["content"]})
-
+        messages.extend(sanitized_ctx.history)
         messages.append({"role": "user", "content": safe_input})
 
         # 5. Call LLM with Retry & Circuit Breaker
         try:
             response = await self._call_llm_safe(
-                model_name, messages, tenant_id=tenant_id
+                model_name,
+                messages,
+                tenant_id=tenant_id,
+                known_pii=sanitized_ctx.known_pii,
             )
             ai_circuit_breaker.record_success()
 
             content = response.choices[0].message.content
 
-            # --- PII RESTORATION ---
-            # Restore any aliases in the LLM's raw response (e.g. if it echoes the phone)
-            content_restored = scrubber.restore(content, aliases)
+            # --- PII RESTORATION (request-, user-, and tenant-scoped only) ---
+            content_restored = sanitized_ctx.request_scrubber.restore(
+                content, tenant_id=tenant_id, user_id=user_id
+            )
 
             result = self._parse_response(content_restored)
             # Strip server-reserved scribe/draft keys so freeform LLM JSON cannot spoof write or draft state
