@@ -406,7 +406,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
         with engine_empty.connect() as conn:
             assert (
                 conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                == "6e7f8a9b0c1d"
+                == "7f8a9b0c1d2e"
             )
     finally:
         engine_empty.dispose()
@@ -432,7 +432,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
         with engine_existing.connect() as conn:
             assert (
                 conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                == "6e7f8a9b0c1d"
+                == "7f8a9b0c1d2e"
             )
             row = conn.execute(
                 text(
@@ -453,7 +453,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
             assert "assistant_request_runs" not in tables_down
             assert "assistant_provider_windows" not in tables_down
 
-        command.upgrade(cfg, "6e7f8a9b0c1d")
+        command.upgrade(cfg, "7f8a9b0c1d2e")
         assert preflight_migrations.run_migration_health_check() is True
         _assert_zero_migration_drift(existing_db_url)
     finally:

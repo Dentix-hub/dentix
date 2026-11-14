@@ -97,6 +97,7 @@ from .ai_accounting import AIQuotaWindow, AIReservation, ReservationStatus
 from .assistant import (
     AssistantActionDraft,
     AssistantConversation,
+    AssistantDeletionRecord,
     AssistantExecution,
     AssistantMessage,
     AssistantProviderWindow,

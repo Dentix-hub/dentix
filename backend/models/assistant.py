@@ -64,8 +64,15 @@ REQUEST_RUN_DISPATCH_STATES: tuple[str, ...] = (
     "cancelled",
 )
 PROVIDER_WINDOW_KINDS: tuple[str, ...] = ("minute", "day")
+DELETION_RECORD_REASONS: tuple[str, ...] = (
+    "user_deleted",
+    "retention_expired",
+    "admin_purge",
+    "backup_reapply",
+)
 CONVERSATION_RETENTION_DAYS = 30
 DIAGNOSTIC_RETENTION_DAYS = 90
+DELETION_RECORD_RETENTION_DAYS = 365
 CONFIRMATION_TTL_MINUTES = 10
 
 
@@ -83,6 +90,10 @@ def default_draft_expires_at() -> datetime:
 
 def default_diagnostic_expires_at() -> datetime:
     return _utcnow() + timedelta(days=DIAGNOSTIC_RETENTION_DAYS)
+
+
+def default_deletion_record_expires_at() -> datetime:
+    return _utcnow() + timedelta(days=DELETION_RECORD_RETENTION_DAYS)
 
 
 def _tenant_rls_policy():
@@ -782,3 +793,91 @@ class AssistantRequestRun(Base):
     tenant = relationship("Tenant")
     owner = relationship("User", foreign_keys=[owner_user_id])
     provider_window = relationship("AssistantProviderWindow", foreign_keys=[provider_window_id])
+
+
+class AssistantDeletionRecord(Base):
+    """Minimal tenant- and owner-isolated deletion tombstone (D10/D24/T014).
+
+    Never stores conversation text, audio, draft parameters, or patient PII.
+    Does NOT cascade-delete when the parent conversation row is purged, and
+    survives beyond the oldest restorable infrastructure backup window so cold
+    restores cannot resurrect deleted conversations.
+    """
+
+    __tablename__ = "assistant_deletion_records"
+    __rls_policies__ = _tenant_rls_policy()
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "owner_user_id",
+            "conversation_id",
+            name="uq_assistant_deletion_records_tenant_owner_conv",
+        ),
+        CheckConstraint(
+            "conversation_id <> ''",
+            name="ck_assistant_deletion_records_conv_nonempty",
+        ),
+        CheckConstraint(
+            "safe_reason IN ('user_deleted', 'retention_expired', 'admin_purge', 'backup_reapply')",
+            name="ck_assistant_deletion_records_reason",
+        ),
+        CheckConstraint(
+            "expires_at > deleted_at",
+            name="ck_assistant_deletion_records_expiry_after_deleted",
+        ),
+        CheckConstraint(
+            "purge_completed_at IS NULL OR purge_completed_at >= deleted_at",
+            name="ck_assistant_deletion_records_purge_after_deleted",
+        ),
+        Index(
+            "ix_assistant_deletion_records_tenant_owner_conv",
+            "tenant_id",
+            "owner_user_id",
+            "conversation_id",
+        ),
+        Index(
+            "ix_assistant_deletion_records_expiry",
+            "expires_at",
+        ),
+    )
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    conversation_id = Column(String(36), nullable=False)
+
+    safe_reason = Column(
+        String(64),
+        nullable=False,
+        default="user_deleted",
+        server_default="user_deleted",
+    )
+    deleted_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    purge_completed_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=default_deletion_record_expires_at,
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+        onupdate=_utcnow,
+    )
+
+    tenant = relationship("Tenant")
+    owner = relationship("User", foreign_keys=[owner_user_id])

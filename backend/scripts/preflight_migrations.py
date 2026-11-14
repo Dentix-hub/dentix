@@ -136,6 +136,7 @@ RLS_TABLES = (
     "assistant_action_drafts",
     "assistant_executions",
     "assistant_request_runs",
+    "assistant_deletion_records",
 )
 
 CHILD_TENANT_RELATIONSHIPS = (
@@ -217,6 +218,7 @@ CHILD_TENANT_RELATIONSHIPS = (
     ("assistant_executions", "care_session_id", "care_sessions", True),
     # AI Assistant Request Runs User Link (T013 / A03)
     ("assistant_request_runs", "owner_user_id", "users", False),
+    ("assistant_deletion_records", "owner_user_id", "users", False),
 )
 
 # Phase G14 / S32: direct parent-patient checks for clinical_charges (kept separate from
@@ -569,6 +571,7 @@ def _install_postgresql_assistant_owner_policies(connection) -> None:
         ("assistant_action_drafts", direct_owner_expr),
         ("assistant_executions", direct_owner_expr),
         ("assistant_request_runs", direct_owner_expr),
+        ("assistant_deletion_records", direct_owner_expr),
     ):
         if table_name not in existing_tables:
             continue
@@ -1999,6 +2002,7 @@ def _verify_postgresql_assistant_owner_policies(engine) -> list[str]:
         ("assistant_action_drafts", "assistant_action_drafts_owner_policy"),
         ("assistant_executions", "assistant_executions_owner_policy"),
         ("assistant_request_runs", "assistant_request_runs_owner_policy"),
+        ("assistant_deletion_records", "assistant_deletion_records_owner_policy"),
     )
     failures: list[str] = []
     with engine.connect() as connection:
