@@ -7,6 +7,7 @@ import hashlib
 import os
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -976,5 +977,231 @@ async def test_t015_delete_multiversion_drafts_no_unique_collision_and_executing
                 assert len(tombstones) == 1
         finally:
             sync_verify.dispose()
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_t015_source_refs_all_six_kinds_scope_and_treatment_plan(
+    pg_t015_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify all six declared source_refs kinds (including treatment_plan / ClinicalTreatmentPlan) for visible, hidden, other-clinic, and non-existent IDs."""
+    monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.delenv("ENCRYPTION_PREVIOUS_KEYS", raising=False)
+
+    # Seed entities across all 6 kinds for:
+    # - visible patient 1001 (tenant 1, assigned to doc1_c1=101)
+    # - hidden patient 1002 (tenant 1, assigned to admin2_c1=102)
+    # - other-clinic patient 2001 (tenant 2, assigned to doc1_c2=201)
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    sync_seed = create_engine(pg_t015_env["admin_url"], future=True)
+    try:
+        with sync_seed.begin() as conn:
+            conn.execute(
+                text("UPDATE patients SET assigned_doctor_id = 101 WHERE id = 1001 AND tenant_id = 1")
+            )
+            conn.execute(text("SET LOCAL rls.tenant_id = '1'"))
+            s = Session(bind=conn)
+            s.add_all(
+                [
+                    models.Appointment(
+                        id=1101,
+                        tenant_id=1,
+                        patient_id=1001,
+                        doctor_id=101,
+                        date_time=now_naive,
+                        duration_minutes=30,
+                        status="Scheduled",
+                    ),
+                    models.Appointment(
+                        id=1102,
+                        tenant_id=1,
+                        patient_id=1002,
+                        doctor_id=102,
+                        date_time=now_naive,
+                        duration_minutes=30,
+                        status="Scheduled",
+                    ),
+                    models.CareSession(
+                        id=1201,
+                        tenant_id=1,
+                        patient_id=1001,
+                        provider_user_id=101,
+                        status="in_progress",
+                    ),
+                    models.CareSession(
+                        id=1202,
+                        tenant_id=1,
+                        patient_id=1002,
+                        provider_user_id=102,
+                        status="in_progress",
+                    ),
+                    models.Treatment(
+                        id=1301,
+                        tenant_id=1,
+                        patient_id=1001,
+                        doctor_id=101,
+                        diagnosis="D1",
+                        procedure="P1",
+                        cost=100,
+                        discount=0,
+                        status="Done",
+                    ),
+                    models.Treatment(
+                        id=1302,
+                        tenant_id=1,
+                        patient_id=1002,
+                        doctor_id=102,
+                        diagnosis="D2",
+                        procedure="P2",
+                        cost=100,
+                        discount=0,
+                        status="Done",
+                    ),
+                    models.ClinicalTreatmentPlan(
+                        id=1401,
+                        tenant_id=1,
+                        patient_id=1001,
+                        title="Visible Plan",
+                        status="draft",
+                        created_by_user_id=101,
+                    ),
+                    models.ClinicalTreatmentPlan(
+                        id=1402,
+                        tenant_id=1,
+                        patient_id=1002,
+                        title="Hidden Plan",
+                        status="draft",
+                        created_by_user_id=102,
+                    ),
+                    models.Payment(
+                        id=1501,
+                        tenant_id=1,
+                        patient_id=1001,
+                        doctor_id=101,
+                        amount=50,
+                    ),
+                    models.Payment(
+                        id=1502,
+                        tenant_id=1,
+                        patient_id=1002,
+                        doctor_id=102,
+                        amount=50,
+                    ),
+                ]
+            )
+            s.flush()
+
+            conn.execute(text("SET LOCAL rls.tenant_id = '2'"))
+            s.add_all(
+                [
+                    models.Appointment(
+                        id=2101,
+                        tenant_id=2,
+                        patient_id=2001,
+                        doctor_id=201,
+                        date_time=now_naive,
+                        duration_minutes=30,
+                        status="Scheduled",
+                    ),
+                    models.CareSession(
+                        id=2201,
+                        tenant_id=2,
+                        patient_id=2001,
+                        provider_user_id=201,
+                        status="in_progress",
+                    ),
+                    models.Treatment(
+                        id=2301,
+                        tenant_id=2,
+                        patient_id=2001,
+                        doctor_id=201,
+                        diagnosis="D3",
+                        procedure="P3",
+                        cost=100,
+                        discount=0,
+                        status="Done",
+                    ),
+                    models.ClinicalTreatmentPlan(
+                        id=2401,
+                        tenant_id=2,
+                        patient_id=2001,
+                        title="Other Clinic Plan",
+                        status="draft",
+                        created_by_user_id=201,
+                    ),
+                    models.Payment(
+                        id=2501,
+                        tenant_id=2,
+                        patient_id=2001,
+                        doctor_id=201,
+                        amount=50,
+                    ),
+                ]
+            )
+            s.commit()
+    finally:
+        sync_seed.dispose()
+
+    async_engine = create_async_engine(pg_t015_env["restricted_async_url"], future=True)
+    async_session_factory = async_sessionmaker(
+        async_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+    doc1_c1 = models.User(
+        id=101,
+        tenant_id=1,
+        username="doc1_c1",
+        role="doctor",
+        patient_visibility_mode="all_assigned",
+        is_active=True,
+    )
+
+    try:
+        async with _http_client_for_user(async_session_factory, doc1_c1) as client:
+            conv_resp = await client.post("/api/v1/ai/conversations", json={"kind": "general"})
+            assert conv_resp.status_code == 201
+            conv_id = conv_resp.json()["data"]["id"]
+
+            cases = [
+                ("patient", 1001, 1002, 2001, 999001),
+                ("appointment", 1101, 1102, 2101, 999101),
+                ("care_session", 1201, 1202, 2201, 999201),
+                ("treatment", 1301, 1302, 2301, 999301),
+                ("treatment_plan", 1401, 1402, 2401, 999401),
+                ("payment", 1501, 1502, 2501, 999501),
+            ]
+            for kind, visible_id, hidden_id, other_clinic_id, missing_id in cases:
+                ok_resp = await client.post(
+                    f"/api/v1/ai/conversations/{conv_id}/messages",
+                    json={
+                        "author": "user",
+                        "content": f"Reference {kind}",
+                        "source_refs": [{"kind": kind, "id": visible_id}],
+                    },
+                )
+                assert ok_resp.status_code == 200, f"Expected 200 for {kind}={visible_id}, got {ok_resp.status_code}"
+                assert ok_resp.json()["data"]["message"]["source_refs"] == [
+                    {"kind": kind, "id": visible_id}
+                ]
+
+                for blocked_id in (hidden_id, other_clinic_id, missing_id):
+                    blocked_resp = await client.post(
+                        f"/api/v1/ai/conversations/{conv_id}/messages",
+                        json={
+                            "author": "user",
+                            "content": f"Blocked {kind}",
+                            "source_refs": [{"kind": kind, "id": blocked_id}],
+                        },
+                    )
+                    assert blocked_resp.status_code == 404, (
+                        f"Expected 404 for {kind}={blocked_id}, got {blocked_resp.status_code}"
+                    )
+
+            get_resp = await client.get(f"/api/v1/ai/conversations/{conv_id}")
+            assert get_resp.status_code == 200
+            assert len(get_resp.json()["data"]["messages"]) == 6
     finally:
         await async_engine.dispose()

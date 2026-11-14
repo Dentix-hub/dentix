@@ -25,7 +25,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T012](T012.md) | A03 | أضف مخزن المسودات وإيصالات التنفيذ | T011 | — | ACCEPTED | `2de7b92522bc9ef60729909361f03b17175eb99a` / [قبول Codex](results/T012_REVIEW.md)؛ schema فقط، لا writers |
 | [T013](T013.md) | A03 | أضف request runs وإجمالي سعة المزوّد | T011 | — | ACCEPTED | `e0df7a92e311aaaaad0b7271592e0b2de6bd3994` / [قبول Codex](results/T013_REVIEW_e0df7a92.md)؛ storage فقط، لا provider gateway |
 | [T014](T014.md) | A03 | أضف سجل الحذف وتشفير المحتوى المستقر | T011, T012 | — | ACCEPTED | `c2fc1de478a085bbbc8e6e236775b538ab89b6c6` / [قبول Codex](results/T014_REVIEW_c2fc1de4.md)؛ INDEFINITE، لا live/purge admission |
-| [T015](T015.md) | A03 | نفّذ API محادثات المالك والاسترجاع والحذف | T011, T012, T014 | — | CHANGES_REQUIRED | `837d60c17e38c93def4140372380b860d349d8bc` / [إعادة مراجعة Codex](results/T015_REVIEW_837d60c1.md)؛ الملاحظتان السابقتان مغلقتان، treatment_plan يرفع AttributeError |
+| [T015](T015.md) | A03 | نفّذ API محادثات المالك والاسترجاع والحذف | T011, T012, T014 | — | READY_FOR_REVIEW | `feat/ai-assistant-a03-state` (fixed `ClinicalTreatmentPlan` after `837d60c1`, pending Codex review) / [تقرير T015](results/T015.md) |
 | [T016](T016.md) | A04 | حل الهوية محليًا ونقّح كل مصادر السياق | T007, T015 | — | NOT_STARTED | — |
 | [T017](T017.md) | A04 | أنشئ بوابة مزوّد بملف Free موثق ونتائج typed | T002, T004, T007, T013, T016 | — | NOT_STARTED | — |
 | [T018](T018.md) | A04 | نفّذ حجز سعة المزوّد المشتركة بين workers | T013, T017 | — | NOT_STARTED | — |

@@ -246,9 +246,12 @@ async def _validate_and_canonicalize_source_refs(
         elif ref.kind == "treatment_plan":
             row = (
                 await db.execute(
-                    select(models.TreatmentPlan.id, models.TreatmentPlan.patient_id).where(
-                        models.TreatmentPlan.id == ref.id,
-                        models.TreatmentPlan.tenant_id == tenant_id,
+                    select(
+                        models.ClinicalTreatmentPlan.id,
+                        models.ClinicalTreatmentPlan.patient_id,
+                    ).where(
+                        models.ClinicalTreatmentPlan.id == ref.id,
+                        models.ClinicalTreatmentPlan.tenant_id == tenant_id,
                     )
                 )
             ).first()
