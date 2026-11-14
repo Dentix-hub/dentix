@@ -1376,3 +1376,173 @@ async def test_pg_nested_json_depth_budget_boundary_and_fail_closed_release(
             assert uncertain_after == uncertain_before
     finally:
         await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pg_string_encoded_patient_containers_keep_entity_context(
+    t016_pg_db, monkeypatch
+):
+    """Regression for T016_REVIEW_4dd6b09c:
+    `patient` / `patients` containers whose values are JSON-encoded strings (within the
+    allowed decode depth) must keep patient entity context across the str->JSON boundary
+    in both ContextResolver and egress defense, so patient.id / name / phone stay masked
+    across RAG, history, user_input, tool strings and direct egress, while
+    recent_treatments[*].id, costs, measurements, teeth and negation are preserved.
+    """
+    from backend.ai.adapters.patient_adapter import PatientToolAdapter
+    from backend.ai.privacy.context_resolver import ContextResolver
+    from backend.ai.privacy.scrubber import RequestScrubber
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("SUBSCRIPTION_ENFORCEMENT_MODE", "enforce")
+    monkeypatch.setenv("AI_DISABLED", "false")
+    monkeypatch.setattr(rate_limiter, "check_limit", lambda *args, **kwargs: True)
+
+    _, _, b_id, b_name = _setup_pg_tenant_and_plan(t016_pg_db)
+
+    sync_engine = create_engine(t016_pg_db.url)
+    scoped_sync = sync_engine.execution_options(schema_translate_map={None: t016_pg_db.schema})
+    try:
+        with Session(scoped_sync) as sdb:
+            tr = models.Treatment(
+                patient_id=b_id,
+                tenant_id=t016_pg_db.t1_id,
+                procedure="حشو كومبوزيت السن 46",
+                diagnosis="المريض لا يعاني من ألم، عمق الجيب 4 مم",
+                cost=460.0,
+            )
+            sdb.add(tr)
+            sdb.commit()
+            sdb.refresh(tr)
+            treatment_id = tr.id
+    finally:
+        sync_engine.dispose()
+
+    def _first_json(text: str):
+        decoder = json.JSONDecoder()
+        idx = text.find("{")
+        while idx != -1:
+            try:
+                obj, _ = decoder.raw_decode(text, idx)
+                if isinstance(obj, dict):
+                    return obj
+            except ValueError:
+                pass
+            idx = text.find("{", idx + 1)
+        raise AssertionError("no JSON object found in outbound message")
+
+    def _patient_objs(outer: dict, key: str) -> list[dict]:
+        inner = json.loads(outer[key])
+        return [inner] if key == "patient" else list(inner)
+
+    def _assert_masked(outer: dict, key: str):
+        for p in _patient_objs(outer, key):
+            assert p["id"] != b_id
+            assert str(p["id"]) != str(b_id)
+            assert p.get("name") != b_name
+        treatments = json.loads(outer["recent_treatments"])
+        assert treatments[0]["id"] == treatment_id
+        assert "460" in str(treatments[0]["cost"])
+        assert "المريض لا يعاني من ألم" in json.dumps(treatments, ensure_ascii=False)
+        assert "4 مم" in json.dumps(treatments, ensure_ascii=False)
+
+    async_url = t016_pg_db.url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    async_engine = create_async_engine(
+        async_url,
+        execution_options={"schema_translate_map": {None: t016_pg_db.schema}},
+    )
+    try:
+        async with AsyncSession(async_engine, expire_on_commit=False) as adb:
+            doc1_row = (
+                await adb.execute(
+                    models.User.__table__.select().where(models.User.id == t016_pg_db.doc1_id)
+                )
+            ).first()
+            user_obj = SimpleNamespace(
+                id=doc1_row.id,
+                tenant_id=doc1_row.tenant_id,
+                role=doc1_row.role,
+                username=doc1_row.username,
+                patient_visibility_mode="all_assigned",
+            )
+            adapter = PatientToolAdapter(
+                service=SimpleNamespace(tenant_id=t016_pg_db.t1_id),
+                user=user_obj,
+                db=adb,
+            )
+            adapter_result = await adapter.get_patient_file({"patient_name": b_name})
+            assert adapter_result["patient"]["id"] == b_id
+            treatments_str = json.dumps(
+                adapter_result["recent_treatments"], ensure_ascii=False, default=str
+            )
+
+            sources = {
+                "patient": json.dumps(
+                    {
+                        "patient": json.dumps(adapter_result["patient"], ensure_ascii=False, default=str),
+                        "recent_treatments": treatments_str,
+                    },
+                    ensure_ascii=False,
+                ),
+                "patients": json.dumps(
+                    {
+                        "patients": json.dumps([adapter_result["patient"]], ensure_ascii=False, default=str),
+                        "recent_treatments": treatments_str,
+                    },
+                    ensure_ascii=False,
+                ),
+            }
+
+            for key, source in sources.items():
+                # Tool string helper keeps entity context across decode boundary
+                cleaned_tool = ContextResolver.sanitize_tool_output(source, scrubber=RequestScrubber())
+                _assert_masked(json.loads(cleaned_tool), key)
+
+                # Direct egress defense keeps in_patient across decode boundary
+                prepared = prepare_ai_messages(
+                    [{"role": "user", "content": source}], tenant_id=t016_pg_db.t1_id
+                )
+                _assert_masked(json.loads(prepared[0]["content"]), key)
+
+                # Full process_query: RAG + history + user_input to fake transport
+                monkeypatch.setattr(
+                    knowledge_store,
+                    "search",
+                    lambda *args, s=source, **kwargs: [{"text": s, "score": 0.99}],
+                )
+                captured: list[list[dict]] = []
+                service = AIService(db=adb, user=user_obj)
+                service.agent.mock_mode = False
+                service.agent.client = _make_fake_openai_transport(captured)
+                state_manager.update_session(
+                    t016_pg_db.t1_id,
+                    user_obj.id,
+                    {"active_patient_id": None, "active_patient_name": None},
+                )
+                try:
+                    res = await service.process_query(
+                        f"المريض لا يعاني من ألم، السن 46، عمق الجيب 4 مم، التكلفة 460 جنيه:\n{source}",
+                        context=[{"role": "assistant", "content": source}],
+                    )
+                    assert res.success is True
+                    assert len(captured) == 1
+                    sys_msg = str(captured[0][0]["content"])
+                    hist_msg = str(captured[0][1]["content"])
+                    user_msg = str(captured[0][-1]["content"])
+
+                    rag_line = next(ln[2:] for ln in sys_msg.splitlines() if ln.startswith("- {"))
+                    _assert_masked(json.loads(rag_line), key)
+                    _assert_masked(json.loads(hist_msg), key)
+                    _assert_masked(_first_json(user_msg), key)
+
+                    assert "المريض لا يعاني من ألم، السن 46، عمق الجيب 4 مم، التكلفة 460 جنيه" in user_msg
+                    assert b_name not in sys_msg + hist_msg + user_msg
+                    assert "01010000012" not in sys_msg + hist_msg + user_msg
+                finally:
+                    state_manager.update_session(
+                        t016_pg_db.t1_id,
+                        user_obj.id,
+                        {"active_patient_id": None, "active_patient_name": None},
+                    )
+    finally:
+        await async_engine.dispose()

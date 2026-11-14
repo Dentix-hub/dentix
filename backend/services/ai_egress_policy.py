@@ -85,15 +85,21 @@ def _scrub_patient_json_obj(
     obj: Any,
     *,
     in_patient: bool = False,
+    container: bool = False,
     _depth: int = 0,
 ) -> Any:
-    """Defense-in-depth structured redaction for patient containers and encoded strings at egress."""
+    """Defense-in-depth structured redaction for patient containers and encoded strings at egress.
+
+    ``in_patient`` marks values belonging to a patient entity; ``container`` marks a value
+    sitting directly under a ``patient``/``patients`` key (or list items thereof). Both
+    flags are preserved across str->JSON decode boundaries so entity context is never lost.
+    """
     if isinstance(obj, dict):
         cleaned: dict[Any, Any] = {}
         for k, v in obj.items():
             key_l = str(k).strip().lower()
             if key_l in _PATIENT_CONTAINERS:
-                cleaned[k] = _scrub_patient_json_obj(v, in_patient=True, _depth=_depth)
+                cleaned[k] = _scrub_patient_json_obj(v, in_patient=True, container=True, _depth=_depth)
             elif key_l in _NON_PATIENT_CONTAINERS:
                 cleaned[k] = _scrub_patient_json_obj(v, in_patient=False, _depth=_depth)
             elif isinstance(v, (dict, list)):
@@ -118,20 +124,41 @@ def _scrub_patient_json_obj(
                 elif not is_masked and key_l == "address":
                     cleaned[k] = "[ADDRESS]"
                 elif isinstance(v, str) and ("{" in v or "[" in v):
-                    cleaned[k] = _redact_patient_json_containers(v, _depth=_depth)
+                    cleaned[k] = _redact_patient_json_containers(
+                        v, in_patient=in_patient, _depth=_depth
+                    )
                 else:
                     cleaned[k] = v
             else:
                 cleaned[k] = v
         return cleaned
     if isinstance(obj, list):
-        return [_scrub_patient_json_obj(item, in_patient=in_patient, _depth=_depth) for item in obj]
-    if isinstance(obj, str) and ("{" in obj or "[" in obj):
-        return _redact_patient_json_containers(obj, _depth=_depth)
+        return [
+            _scrub_patient_json_obj(item, in_patient=in_patient, container=container, _depth=_depth)
+            for item in obj
+        ]
+    if isinstance(obj, str):
+        if "{" in obj or "[" in obj:
+            if container and _MASKED_TOKEN_RE.match(obj.strip()):
+                return obj
+            return _redact_patient_json_containers(
+                obj, in_patient=in_patient, container=container, _depth=_depth
+            )
+        if container and obj.strip() and not _MASKED_TOKEN_RE.match(obj.strip()):
+            return "[PATIENT]"
+        return obj
+    if container and obj is not None and not isinstance(obj, bool):
+        return "[PATIENT_ID]"
     return obj
 
 
-def _redact_patient_json_containers(text: str, *, _depth: int = 0) -> str:
+def _redact_patient_json_containers(
+    text: str,
+    *,
+    in_patient: bool = False,
+    container: bool = False,
+    _depth: int = 0,
+) -> str:
     """Redact unmasked patient-container identities (incl. nested encoded JSON) within depth budget."""
     if "{" not in text and "[" not in text:
         return text
@@ -169,7 +196,9 @@ def _redact_patient_json_containers(text: str, *, _depth: int = 0) -> str:
             idx = start + 1
             continue
         if isinstance(parsed, (dict, list)):
-            scrubbed = _scrub_patient_json_obj(parsed, _depth=_depth + 1)
+            scrubbed = _scrub_patient_json_obj(
+                parsed, in_patient=in_patient, container=container, _depth=_depth + 1
+            )
             if scrubbed != parsed:
                 changed = True
                 parts.append(json.dumps(scrubbed, ensure_ascii=False))

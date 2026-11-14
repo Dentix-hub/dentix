@@ -87,6 +87,9 @@ _BARE_SUBJECT_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 _PATIENT_CONTAINER_KEYS = {"patient", "patients"}
+# Internal entity context for a value located directly under a patient container key
+# (dict, list of patients, JSON-encoded string of either, or a bare identity scalar).
+_PATIENT_CONTAINER_CTX = "patient_container"
 _NON_PATIENT_ENTITY_KEYS = {"recent_treatments", "treatments", "appointments", "payments"}
 
 _SENSITIVE_STRUCTURED_KEYS = {
@@ -376,8 +379,14 @@ class ContextResolver:
         strip_rag_spoof: bool = False,
         line_join: str = " ",
         _depth: int = 0,
+        entity_context: Optional[str] = None,
     ) -> str:
-        """Unified structural + text sanitization for user, history, RAG, and tool strings."""
+        """Unified structural + text sanitization for user, history, RAG, and tool strings.
+
+        ``entity_context`` carries the enclosing entity type (e.g. a value nested under a
+        ``patient`` container) across str->JSON decode boundaries so decoded payloads are
+        sanitized with the same entity-aware contract as their parent.
+        """
         if not text:
             return text
         if "{" not in text and "[" not in text:
@@ -436,7 +445,9 @@ class ContextResolver:
                 if is_spoofed_tool:
                     idx = end_idx
                     continue
-                for collected in cls._collect_entity_names(parsed):
+                for collected in cls._collect_entity_names(
+                    parsed, entity_context=entity_context
+                ):
                     if collected not in names_pool:
                         names_pool.append(collected)
                 tokens.append((True, parsed))
@@ -449,7 +460,11 @@ class ContextResolver:
         for is_json, payload in tokens:
             if is_json:
                 cleaned_obj = cls.sanitize_tool_output(
-                    payload, scrubber, extra_names=names_pool, _depth=_depth + 1
+                    payload,
+                    scrubber,
+                    extra_names=names_pool,
+                    entity_context=entity_context,
+                    _depth=_depth + 1,
                 )
                 out_parts.append(json.dumps(cleaned_obj, ensure_ascii=False))
             else:
@@ -555,26 +570,56 @@ class ContextResolver:
         obj: Any,
         *,
         entity_context: Optional[str] = None,
+        _depth: int = 0,
     ) -> List[str]:
-        """Collect patient/person names from structured tool outputs before string scrubbing."""
+        """Collect patient/person names from structured tool outputs before string scrubbing.
+
+        JSON-encoded string values under a patient container are decoded (within the shared
+        depth budget) so names inside them are also masked in surrounding prose.
+        """
         names: List[str] = []
+        if isinstance(obj, str):
+            if entity_context in {"patient", _PATIENT_CONTAINER_CTX} and _depth < DEFAULT_MAX_JSON_DECODE_DEPTH:
+                stripped = obj.strip()
+                if stripped.startswith(("{", "[")):
+                    try:
+                        decoded = json.loads(stripped)
+                    except (ValueError, TypeError):
+                        decoded = None
+                    if isinstance(decoded, (dict, list)):
+                        return cls._collect_entity_names(
+                            decoded, entity_context=entity_context, _depth=_depth + 1
+                        )
+                elif (
+                    entity_context == _PATIENT_CONTAINER_CTX
+                    and stripped
+                    and not stripped.isdigit()
+                    and not stripped.startswith("[")
+                ):
+                    names.append(stripped)
+            return names
         if isinstance(obj, dict):
             for k, v in obj.items():
                 key_l = str(k).strip().lower()
                 if key_l in _PATIENT_CONTAINER_KEYS:
-                    names.extend(cls._collect_entity_names(v, entity_context="patient"))
+                    names.extend(
+                        cls._collect_entity_names(v, entity_context=_PATIENT_CONTAINER_CTX, _depth=_depth)
+                    )
                 elif key_l in _NON_PATIENT_ENTITY_KEYS:
                     continue
                 elif (
                     key_l in {"patient_name", "full_name", "اسم_المريض", "اسم المريض"}
-                    or (key_l == "name" and entity_context in {None, "patient"})
+                    or (key_l == "name" and entity_context in {None, "patient", _PATIENT_CONTAINER_CTX})
                 ) and isinstance(v, str) and v.strip():
                     names.append(v.strip())
                 elif isinstance(v, (dict, list)):
-                    names.extend(cls._collect_entity_names(v, entity_context=entity_context))
+                    child_ctx = "patient" if entity_context == _PATIENT_CONTAINER_CTX else entity_context
+                    names.extend(cls._collect_entity_names(v, entity_context=child_ctx, _depth=_depth))
+                elif isinstance(v, str) and entity_context in {"patient", _PATIENT_CONTAINER_CTX}:
+                    names.extend(cls._collect_entity_names(v, entity_context="patient", _depth=_depth))
         elif isinstance(obj, list):
             for item in obj:
-                names.extend(cls._collect_entity_names(item, entity_context=entity_context))
+                names.extend(cls._collect_entity_names(item, entity_context=entity_context, _depth=_depth))
         return names
 
     @classmethod
@@ -588,6 +633,41 @@ class ContextResolver:
         _depth: int = 0,
     ) -> Any:
         """Recursively scrub PII and strip injection markers using entity-aware contracts."""
+        if entity_context == _PATIENT_CONTAINER_CTX:
+            # Value sitting directly under a `patient`/`patients` key (or items of it).
+            if isinstance(output, dict):
+                return cls.sanitize_tool_output(
+                    output, scrubber, extra_names=extra_names, entity_context="patient", _depth=_depth
+                )
+            if isinstance(output, list):
+                return [
+                    cls.sanitize_tool_output(
+                        item,
+                        scrubber,
+                        extra_names=extra_names,
+                        entity_context=_PATIENT_CONTAINER_CTX,
+                        _depth=_depth,
+                    )
+                    for item in output
+                ]
+            if isinstance(output, str) and contains_decodable_json_payload(output):
+                return cls.sanitize_source_text(
+                    output,
+                    scrubber,
+                    extra_names=extra_names,
+                    strip_injections=True,
+                    line_join="\n",
+                    _depth=_depth,
+                    entity_context=_PATIENT_CONTAINER_CTX,
+                )
+            if output is None or isinstance(output, bool):
+                return output
+            raw_scalar = str(output).strip()
+            if not raw_scalar:
+                return output
+            # A bare scalar as the patient entity is an identity (name or local ID).
+            prefix = "PATIENT_ID" if isinstance(output, (int, float)) else "PATIENT"
+            return scrubber._register_alias(prefix, raw_scalar)
         if isinstance(output, str):
             return cls.sanitize_source_text(
                 output,
@@ -596,6 +676,7 @@ class ContextResolver:
                 strip_injections=True,
                 line_join="\n",
                 _depth=_depth,
+                entity_context=entity_context,
             )
         if isinstance(output, dict):
             merged_names = list(extra_names or [])
@@ -608,7 +689,11 @@ class ContextResolver:
                 key_l = str(k).strip().lower()
                 if key_l in _PATIENT_CONTAINER_KEYS:
                     cleaned[k] = cls.sanitize_tool_output(
-                        v, scrubber, extra_names=merged_names, entity_context="patient", _depth=_depth
+                        v,
+                        scrubber,
+                        extra_names=merged_names,
+                        entity_context=_PATIENT_CONTAINER_CTX,
+                        _depth=_depth,
                     )
                     continue
                 if key_l in _NON_PATIENT_ENTITY_KEYS:
