@@ -353,9 +353,9 @@ def test_assistant_models_schema_and_encryption_prep_contract() -> None:
         elif fk.column.table.name == "assistant_conversations":
             assert fk.ondelete == "CASCADE"
 
-    # T011 must NOT expose live conversation/message persistence endpoints yet
+    # T015 exposes owner-scoped /api/v1/ai/conversations; no raw assistant_messages endpoint
     route_paths = {getattr(route, "path", "") for route in app.routes}
-    assert not any("conversations" in path for path in route_paths)
+    assert "/api/v1/ai/conversations" in route_paths
     assert not any("assistant_messages" in path for path in route_paths)
 
 

@@ -1,0 +1,485 @@
+"""Owner-scoped AI assistant conversation service (T015 / Slice A03).
+
+Enforces:
+- Tenant + owner isolation in both ORM queries and PostgreSQL RLS (`rls.tenant_id`, `rls.user_id`).
+- Patient visibility revalidation on create, list, get, and append.
+- Owner-only soft delete even after patient access is revoked, without leaking patient text,
+  immediately hiding content, cancelling non-executing drafts (`collecting`/`ready`),
+  preserving `executing` and terminal drafts/execution receipts, and recording a tombstone.
+- Fail-closed envelope encryption/decryption via `assistant_storage`.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, List, Optional
+
+from fastapi import HTTPException
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend import models
+from backend.core.security import DecryptionError, EncryptionError
+from backend.models.assistant import (
+    CONVERSATION_RETENTION_DAYS,
+    AssistantActionDraft,
+    AssistantConversation,
+    AssistantDeletionRecord,
+    AssistantMessage,
+    default_conversation_expires_at,
+)
+from backend.schemas.assistant_conversations import (
+    AssistantConversationDeleteResult,
+    AssistantConversationDetail,
+    AssistantConversationSummary,
+    AssistantMessageAppendResult,
+    AssistantMessageRead,
+    ConversationAppendMessageRequest,
+    ConversationCreateRequest,
+    ConversationKind,
+)
+from backend.services.assistant_storage import (
+    read_assistant_message_content,
+    record_conversation_deletion,
+    store_assistant_message,
+)
+from backend.services.visibility_service import get_visibility_service
+
+logger = logging.getLogger(__name__)
+
+_MUTABLE_UNEXECUTED_DRAFT_STATES: tuple[str, ...] = ("collecting", "ready")
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _require_tenant_and_user(
+    current_user: models.User,
+    tenant_id: Optional[int],
+) -> tuple[int, int]:
+    user_id = getattr(current_user, "id", None)
+    user_tenant_id = getattr(current_user, "tenant_id", None)
+    effective_tenant_id = tenant_id if tenant_id is not None else user_tenant_id
+    if (
+        user_id is None
+        or effective_tenant_id is None
+        or user_tenant_id is None
+        or int(user_tenant_id) != int(effective_tenant_id)
+    ):
+        raise HTTPException(status_code=403, detail="Tenant context mismatch.")
+    return int(effective_tenant_id), int(user_id)
+
+
+async def _bind_postgres_rls_context(
+    db: AsyncSession,
+    *,
+    tenant_id: int,
+    user_id: int,
+) -> None:
+    bind = db.get_bind()
+    dialect_name = getattr(getattr(bind, "dialect", None), "name", None)
+    if dialect_name == "postgresql":
+        await db.execute(
+            text(
+                "SELECT set_config('rls.tenant_id', :tid, true), "
+                "set_config('rls.user_id', :uid, true)"
+            ),
+            {"tid": str(tenant_id), "uid": str(user_id)},
+        )
+
+
+def _to_summary(conv: AssistantConversation) -> AssistantConversationSummary:
+    return AssistantConversationSummary(
+        id=conv.id,
+        kind=conv.kind,  # type: ignore[arg-type]
+        patient_id=conv.patient_id,
+        last_message_at=conv.last_message_at,
+        expires_at=conv.expires_at,
+        version=conv.version,
+        created_at=conv.created_at,
+        updated_at=conv.updated_at,
+    )
+
+
+def _decrypt_message(msg: AssistantMessage) -> AssistantMessageRead:
+    try:
+        plaintext = read_assistant_message_content(msg)
+    except (EncryptionError, DecryptionError) as exc:
+        logger.error(
+            "Failed to decrypt assistant message id=%s conversation_id=%s: %s",
+            msg.id,
+            msg.conversation_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Conversation content cannot be decrypted.",
+        ) from exc
+    return AssistantMessageRead(
+        id=msg.id,
+        conversation_id=msg.conversation_id,
+        author=msg.author,
+        content=plaintext,
+        source_refs=msg.source_refs,
+        created_at=msg.created_at,
+    )
+
+
+def _extract_client_request_id(source_refs: Any) -> Optional[str]:
+    if isinstance(source_refs, dict):
+        val = source_refs.get("client_request_id")
+        if isinstance(val, str) and val:
+            return val
+    return None
+
+
+def _merge_source_refs(
+    source_refs: Optional[dict[str, Any] | list[Any]],
+    client_request_id: Optional[str],
+) -> Optional[dict[str, Any] | list[Any]]:
+    if not client_request_id:
+        return source_refs
+    if source_refs is None:
+        return {"client_request_id": client_request_id}
+    if isinstance(source_refs, dict):
+        return {**source_refs, "client_request_id": client_request_id}
+    return {"items": source_refs, "client_request_id": client_request_id}
+
+
+async def create_conversation(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: Optional[int],
+    payload: ConversationCreateRequest,
+) -> AssistantConversationSummary:
+    effective_tenant_id, user_id = _require_tenant_and_user(current_user, tenant_id)
+    await _bind_postgres_rls_context(db, tenant_id=effective_tenant_id, user_id=user_id)
+
+    if payload.kind == "patient":
+        assert payload.patient_id is not None
+        visibility = get_visibility_service(db, current_user, effective_tenant_id)
+        if not await visibility.can_view_patient(payload.patient_id):
+            raise HTTPException(status_code=404, detail="Patient not found")
+
+    conv = AssistantConversation(
+        id=str(uuid.uuid4()),
+        tenant_id=effective_tenant_id,
+        owner_user_id=user_id,
+        kind=payload.kind,
+        patient_id=payload.patient_id,
+        expires_at=default_conversation_expires_at(),
+    )
+    db.add(conv)
+    await db.commit()
+    await _bind_postgres_rls_context(db, tenant_id=effective_tenant_id, user_id=user_id)
+    await db.refresh(conv)
+    return _to_summary(conv)
+
+
+async def list_conversations(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: Optional[int],
+    kind: Optional[ConversationKind] = None,
+    patient_id: Optional[int] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> List[AssistantConversationSummary]:
+    effective_tenant_id, user_id = _require_tenant_and_user(current_user, tenant_id)
+    await _bind_postgres_rls_context(db, tenant_id=effective_tenant_id, user_id=user_id)
+
+    now = _utcnow()
+    stmt = (
+        select(AssistantConversation)
+        .where(
+            AssistantConversation.tenant_id == effective_tenant_id,
+            AssistantConversation.owner_user_id == user_id,
+            AssistantConversation.deleted_at.is_(None),
+            AssistantConversation.expires_at > now,
+        )
+        .order_by(
+            func.coalesce(
+                AssistantConversation.last_message_at,
+                AssistantConversation.created_at,
+            ).desc(),
+            AssistantConversation.id.desc(),
+        )
+    )
+    if kind is not None:
+        stmt = stmt.where(AssistantConversation.kind == kind)
+    if patient_id is not None:
+        stmt = stmt.where(AssistantConversation.patient_id == patient_id)
+
+    res = await db.execute(stmt)
+    conversations = list(res.scalars().all())
+
+    has_patient_convs = any(c.kind == "patient" and c.patient_id is not None for c in conversations)
+    visible_patient_ids: set[int] = set()
+    if has_patient_convs:
+        visibility = get_visibility_service(db, current_user, effective_tenant_id)
+        visible_patient_ids = await visibility.get_visible_patient_ids()
+
+    accessible: List[AssistantConversationSummary] = []
+    for conv in conversations:
+        if conv.kind == "patient" and conv.patient_id not in visible_patient_ids:
+            continue
+        accessible.append(_to_summary(conv))
+
+    return accessible[offset : offset + limit]
+
+
+async def get_conversation(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: Optional[int],
+    conversation_id: str,
+) -> AssistantConversationDetail:
+    effective_tenant_id, user_id = _require_tenant_and_user(current_user, tenant_id)
+    await _bind_postgres_rls_context(db, tenant_id=effective_tenant_id, user_id=user_id)
+
+    now = _utcnow()
+    stmt = select(AssistantConversation).where(
+        AssistantConversation.id == conversation_id,
+        AssistantConversation.tenant_id == effective_tenant_id,
+        AssistantConversation.owner_user_id == user_id,
+        AssistantConversation.deleted_at.is_(None),
+        AssistantConversation.expires_at > now,
+    )
+    conv = (await db.execute(stmt)).scalars().first()
+    if conv is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    if conv.kind == "patient":
+        visibility = get_visibility_service(db, current_user, effective_tenant_id)
+        if conv.patient_id is None or not await visibility.can_view_patient(conv.patient_id):
+            raise HTTPException(
+                status_code=403,
+                detail="Patient access is no longer available for this conversation.",
+            )
+
+    msg_stmt = (
+        select(AssistantMessage)
+        .where(
+            AssistantMessage.conversation_id == conv.id,
+            AssistantMessage.tenant_id == effective_tenant_id,
+        )
+        .order_by(AssistantMessage.created_at.asc(), AssistantMessage.id.asc())
+    )
+    messages = list((await db.execute(msg_stmt)).scalars().all())
+    decrypted_messages = [_decrypt_message(m) for m in messages]
+
+    summary = _to_summary(conv)
+    return AssistantConversationDetail(
+        **summary.model_dump(),
+        messages=decrypted_messages,
+    )
+
+
+async def append_message(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: Optional[int],
+    conversation_id: str,
+    payload: ConversationAppendMessageRequest,
+) -> AssistantMessageAppendResult:
+    effective_tenant_id, user_id = _require_tenant_and_user(current_user, tenant_id)
+    await _bind_postgres_rls_context(db, tenant_id=effective_tenant_id, user_id=user_id)
+
+    now = _utcnow()
+    stmt = (
+        select(AssistantConversation)
+        .where(
+            AssistantConversation.id == conversation_id,
+            AssistantConversation.tenant_id == effective_tenant_id,
+            AssistantConversation.owner_user_id == user_id,
+            AssistantConversation.deleted_at.is_(None),
+            AssistantConversation.expires_at > now,
+        )
+        .with_for_update()
+    )
+    conv = (await db.execute(stmt)).scalars().first()
+    if conv is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    if conv.kind == "patient":
+        visibility = get_visibility_service(db, current_user, effective_tenant_id)
+        if conv.patient_id is None or not await visibility.can_view_patient(conv.patient_id):
+            raise HTTPException(
+                status_code=403,
+                detail="Patient access is no longer available for this conversation.",
+            )
+
+    if payload.client_request_id:
+        existing_stmt = (
+            select(AssistantMessage)
+            .where(
+                AssistantMessage.conversation_id == conv.id,
+                AssistantMessage.tenant_id == effective_tenant_id,
+            )
+            .order_by(AssistantMessage.created_at.desc(), AssistantMessage.id.desc())
+        )
+        existing_msgs = list((await db.execute(existing_stmt)).scalars().all())
+        for existing in existing_msgs:
+            if _extract_client_request_id(existing.source_refs) == payload.client_request_id:
+                decrypted = _decrypt_message(existing)
+                if existing.author != payload.author or decrypted.content != payload.content:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Conflicting replay for client_request_id.",
+                    )
+                return AssistantMessageAppendResult(
+                    conversation_id=conv.id,
+                    conversation_version=conv.version,
+                    replayed=True,
+                    message=decrypted,
+                )
+
+    stored_refs = _merge_source_refs(payload.source_refs, payload.client_request_id)
+    try:
+        msg = store_assistant_message(
+            db,  # type: ignore[arg-type]
+            conversation_id=conv.id,
+            tenant_id=effective_tenant_id,
+            author=payload.author,
+            content=payload.content,
+            source_refs=stored_refs,
+        )
+    except EncryptionError as exc:
+        logger.error("Failed to encrypt assistant message: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Assistant content encryption is unavailable.",
+        ) from exc
+
+    conv.last_message_at = now
+    conv.expires_at = now + timedelta(days=CONVERSATION_RETENTION_DAYS)
+    conv.version = conv.version + 1
+
+    await db.commit()
+    await _bind_postgres_rls_context(db, tenant_id=effective_tenant_id, user_id=user_id)
+    await db.refresh(msg)
+    await db.refresh(conv)
+
+    return AssistantMessageAppendResult(
+        conversation_id=conv.id,
+        conversation_version=conv.version,
+        replayed=False,
+        message=_decrypt_message(msg),
+    )
+
+
+async def delete_conversation(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: Optional[int],
+    conversation_id: str,
+) -> AssistantConversationDeleteResult:
+    """Soft-delete an owner's conversation, invalidate unexecuted drafts, and record tombstone.
+
+    - Permitted even when patient visibility was revoked, without exposing any patient text.
+    - Leaves `executing` and terminal drafts as well as `assistant_executions` receipts untouched.
+    - Idempotent on repeated DELETE requests.
+    """
+    effective_tenant_id, user_id = _require_tenant_and_user(current_user, tenant_id)
+    await _bind_postgres_rls_context(db, tenant_id=effective_tenant_id, user_id=user_id)
+
+    now = _utcnow()
+    conv_stmt = (
+        select(AssistantConversation)
+        .where(
+            AssistantConversation.id == conversation_id,
+            AssistantConversation.tenant_id == effective_tenant_id,
+            AssistantConversation.owner_user_id == user_id,
+        )
+        .with_for_update()
+    )
+    conv = (await db.execute(conv_stmt)).scalars().first()
+    if conv is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    drafts_stmt = (
+        select(AssistantActionDraft)
+        .where(
+            AssistantActionDraft.conversation_id == conv.id,
+            AssistantActionDraft.tenant_id == effective_tenant_id,
+            AssistantActionDraft.owner_user_id == user_id,
+        )
+        .order_by(AssistantActionDraft.id.asc())
+        .with_for_update()
+    )
+    drafts = list((await db.execute(drafts_stmt)).scalars().all())
+    executing_count = sum(1 for d in drafts if d.state == "executing")
+
+    if conv.deleted_at is not None:
+        tombstone_stmt = select(AssistantDeletionRecord.id).where(
+            AssistantDeletionRecord.tenant_id == effective_tenant_id,
+            AssistantDeletionRecord.owner_user_id == user_id,
+            AssistantDeletionRecord.conversation_id == conv.id,
+        )
+        has_tombstone = (await db.execute(tombstone_stmt)).first() is not None
+        if not has_tombstone:
+            record_conversation_deletion(
+                db,  # type: ignore[arg-type]
+                tenant_id=effective_tenant_id,
+                owner_user_id=user_id,
+                conversation_id=conv.id,
+                safe_reason="user_deleted",
+                deleted_at=_as_utc(conv.deleted_at) or now,
+            )
+            await db.commit()
+        return AssistantConversationDeleteResult(
+            conversation_id=conv.id,
+            deleted=True,
+            already_deleted=True,
+            invalidated_drafts_count=0,
+            has_executing_drafts=executing_count > 0,
+            executing_drafts_count=executing_count,
+            tombstone_recorded=True,
+        )
+
+    conv.deleted_at = now
+    conv.version = conv.version + 1
+
+    invalidated_count = 0
+    for draft in drafts:
+        if draft.state in _MUTABLE_UNEXECUTED_DRAFT_STATES:
+            draft.state = "cancelled"
+            draft.invalidated_at = now
+            draft.version = draft.version + 1
+            invalidated_count += 1
+
+    record_conversation_deletion(
+        db,  # type: ignore[arg-type]
+        tenant_id=effective_tenant_id,
+        owner_user_id=user_id,
+        conversation_id=conv.id,
+        safe_reason="user_deleted",
+        deleted_at=now,
+    )
+    await db.commit()
+
+    return AssistantConversationDeleteResult(
+        conversation_id=conv.id,
+        deleted=True,
+        already_deleted=False,
+        invalidated_drafts_count=invalidated_count,
+        has_executing_drafts=executing_count > 0,
+        executing_drafts_count=executing_count,
+        tombstone_recorded=True,
+    )

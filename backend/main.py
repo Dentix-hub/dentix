@@ -446,6 +446,7 @@ from backend.routers import (
     ai,
     ai_admin,
     ai_assist,
+    assistant_conversations,
     support,
     admin_tenants,
     admin_subscriptions,
@@ -557,6 +558,7 @@ app.include_router(analytics_ai_v2.router, prefix=API_V1_STR)
 app.include_router(ai.router, prefix=API_V1_STR)
 app.include_router(ai_admin.router, prefix=API_V1_STR)
 app.include_router(ai_assist.router, prefix=API_V1_STR)
+app.include_router(assistant_conversations.router, prefix=API_V1_STR)
 app.include_router(support.router, prefix=API_V1_STR)
 if os.getenv("ENVIRONMENT", "development").lower() != "production":
     app.include_router(repair.router, prefix=API_V1_STR)
