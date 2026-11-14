@@ -24,7 +24,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T011](T011.md) | A03 | أضف تخزين المحادثات والرسائل بعزل المالك | T008 | — | ACCEPTED | `2c53ab53f33e331d87b0b68a6faea57100343ee8` / [قبول Codex](results/T011_REVIEW_2c53ab53.md)؛ live persistence غير مفعّل |
 | [T012](T012.md) | A03 | أضف مخزن المسودات وإيصالات التنفيذ | T011 | — | ACCEPTED | `2de7b92522bc9ef60729909361f03b17175eb99a` / [قبول Codex](results/T012_REVIEW.md)؛ schema فقط، لا writers |
 | [T013](T013.md) | A03 | أضف request runs وإجمالي سعة المزوّد | T011 | — | ACCEPTED | `e0df7a92e311aaaaad0b7271592e0b2de6bd3994` / [قبول Codex](results/T013_REVIEW_e0df7a92.md)؛ storage فقط، لا provider gateway |
-| [T014](T014.md) | A03 | أضف سجل الحذف وتشفير المحتوى المستقر | T011, T012 | — | CHANGES_REQUIRED | `9fd005c75e648e393d3cfbb3f0f9d761fe321991` / [مراجعة Codex](results/T014_REVIEW.md)؛ MEDIUM: finite expiry / INDEFINITE contract |
+| [T014](T014.md) | A03 | أضف سجل الحذف وتشفير المحتوى المستقر | T011, T012 | — | READY_FOR_REVIEW | [تقرير T014](results/T014.md) — تم تصحيح `expires_at` ليقبل `NULL` (`INDEFINITE` افتراضياً) بانتظار مراجعة Codex |
 | [T015](T015.md) | A03 | نفّذ API محادثات المالك والاسترجاع والحذف | T011, T012, T014 | — | NOT_STARTED | — |
 | [T016](T016.md) | A04 | حل الهوية محليًا ونقّح كل مصادر السياق | T007, T015 | — | NOT_STARTED | — |
 | [T017](T017.md) | A04 | أنشئ بوابة مزوّد بملف Free موثق ونتائج typed | T002, T004, T007, T013, T016 | — | NOT_STARTED | — |

@@ -46,7 +46,7 @@ def upgrade() -> None:
                 server_default=sa.text("CURRENT_TIMESTAMP"),
             ),
             sa.Column("purge_completed_at", sa.DateTime(timezone=True), nullable=True),
-            sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+            sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column(
                 "created_at",
                 sa.DateTime(timezone=True),
@@ -77,7 +77,7 @@ def upgrade() -> None:
                 name="ck_assistant_deletion_records_reason",
             ),
             sa.CheckConstraint(
-                "expires_at > deleted_at",
+                "expires_at IS NULL OR expires_at > deleted_at",
                 name="ck_assistant_deletion_records_expiry_after_deleted",
             ),
             sa.CheckConstraint(

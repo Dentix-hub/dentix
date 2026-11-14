@@ -1935,6 +1935,27 @@ def run_alembic_upgrade():
                     )
                     return False
 
+            deletion_failures = _verify_postgresql_deletion_record_indefinite_contract(engine)
+            if deletion_failures:
+                logger.warning(
+                    "[PREFLIGHT] Deletion record INDEFINITE retention drift detected (%s); repairing: %s",
+                    len(deletion_failures),
+                    deletion_failures,
+                )
+                _prepare_postgresql_migration_privileges(engine, db_url)
+                with engine.begin() as connection:
+                    set_role = os.getenv("DENTIX_MIGRATION_SET_ROLE")
+                    if set_role:
+                        connection.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
+                    _repair_postgresql_deletion_record_indefinite_contract(connection)
+                remaining_del_failures = _verify_postgresql_deletion_record_indefinite_contract(engine)
+                if remaining_del_failures:
+                    logger.error(
+                        "[PREFLIGHT] Deletion record INDEFINITE retention repair failed: %s",
+                        remaining_del_failures,
+                    )
+                    return False
+
         return _verify_alembic_heads(engine, alembic_cfg)
     except BaseException as exc:
         logger.error(
@@ -2213,6 +2234,83 @@ def _verify_postgresql_system_table_isolation(engine) -> list[str]:
     return failures
 
 
+def _verify_postgresql_deletion_record_indefinite_contract(engine) -> list[str]:
+    """Verify assistant_deletion_records.expires_at supports NULL (INDEFINITE) retention."""
+    if engine.name != "postgresql":
+        return []
+
+    failures: list[str] = []
+    with engine.connect() as connection:
+        existing_tables = set(inspect(connection).get_table_names())
+        if "assistant_deletion_records" not in existing_tables:
+            return []
+
+        is_nullable = connection.execute(
+            text(
+                """
+                SELECT is_nullable
+                  FROM information_schema.columns
+                 WHERE table_schema = current_schema()
+                   AND table_name = 'assistant_deletion_records'
+                   AND column_name = 'expires_at'
+                """
+            )
+        ).scalar()
+        if str(is_nullable or "").upper() != "YES":
+            failures.append("assistant_deletion_records.expires_at:not_nullable")
+
+        check_def = connection.execute(
+            text(
+                """
+                SELECT pg_get_constraintdef(c.oid)
+                  FROM pg_constraint c
+                  JOIN pg_class t ON t.oid = c.conrelid
+                  JOIN pg_namespace n ON n.oid = t.relnamespace
+                 WHERE n.nspname = current_schema()
+                   AND t.relname = 'assistant_deletion_records'
+                   AND c.conname = 'ck_assistant_deletion_records_expiry_after_deleted'
+                """
+            )
+        ).scalar()
+        normalized = " ".join(str(check_def or "").lower().split())
+        if "expires_at is null" not in normalized or "expires_at > deleted_at" not in normalized:
+            failures.append("ck_assistant_deletion_records_expiry_after_deleted:disallows_null")
+
+    return failures
+
+
+def _repair_postgresql_deletion_record_indefinite_contract(connection) -> None:
+    """Align assistant_deletion_records.expires_at to nullable INDEFINITE without touching rows."""
+    if connection.dialect.name != "postgresql":
+        return
+
+    exists = connection.execute(
+        text(
+            "SELECT 1 FROM pg_tables WHERE schemaname = current_schema() "
+            "AND tablename = 'assistant_deletion_records'"
+        )
+    ).scalar()
+    if not exists:
+        return
+
+    connection.execute(
+        text('ALTER TABLE "assistant_deletion_records" ALTER COLUMN "expires_at" DROP NOT NULL')
+    )
+    connection.execute(
+        text(
+            'ALTER TABLE "assistant_deletion_records" '
+            'DROP CONSTRAINT IF EXISTS "ck_assistant_deletion_records_expiry_after_deleted"'
+        )
+    )
+    connection.execute(
+        text(
+            'ALTER TABLE "assistant_deletion_records" '
+            'ADD CONSTRAINT "ck_assistant_deletion_records_expiry_after_deleted" '
+            'CHECK (expires_at IS NULL OR expires_at > deleted_at)'
+        )
+    )
+
+
 def _verify_postgresql_child_patient_triggers(engine) -> list[str]:
     if engine.name != "postgresql":
         return []
@@ -2412,6 +2510,14 @@ def run_migration_health_check():
             logger.error(
                 "[PREFLIGHT] CRITICAL: system table isolation failures: %s",
                 system_table_failures,
+            )
+            return False
+
+        deletion_failures = _verify_postgresql_deletion_record_indefinite_contract(engine)
+        if deletion_failures:
+            logger.error(
+                "[PREFLIGHT] CRITICAL: deletion record INDEFINITE contract failures: %s",
+                deletion_failures,
             )
             return False
 

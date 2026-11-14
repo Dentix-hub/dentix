@@ -29,12 +29,10 @@ from backend.core.security import (
 )
 from backend.models.assistant import (
     DELETION_RECORD_REASONS,
-    DELETION_RECORD_RETENTION_DAYS,
     AssistantActionDraft,
     AssistantConversation,
     AssistantDeletionRecord,
     AssistantMessage,
-    default_deletion_record_expires_at,
 )
 from backend.scripts import preflight_migrations
 from backend.services.assistant_storage import (
@@ -176,10 +174,12 @@ def _bind_restricted_context(conn, *, tenant_id: int, user_id: int) -> None:
 
 
 def test_deletion_record_schema_has_no_text_audio_or_pii() -> None:
-    """Verify assistant_deletion_records is minimal, RLS-tracked, and free of content/audio."""
+    """Verify assistant_deletion_records is minimal, INDEFINITE by default, and free of content/audio."""
+    table = models.Base.metadata.tables["assistant_deletion_records"]
     assert "assistant_deletion_records" in models.Base.metadata.tables
     assert "assistant_deletion_records" in preflight_migrations.RLS_TABLES
-    assert DELETION_RECORD_RETENTION_DAYS == 365
+    assert table.c.expires_at.nullable is True
+    assert table.c.expires_at.default is None
     assert DELETION_RECORD_REASONS == (
         "user_deleted",
         "retention_expired",
@@ -187,11 +187,7 @@ def test_deletion_record_schema_has_no_text_audio_or_pii() -> None:
         "backup_reapply",
     )
 
-    now = datetime.now(timezone.utc)
-    exp = default_deletion_record_expires_at()
-    assert timedelta(days=364) < (exp - now) < timedelta(days=366)
-
-    cols = set(models.Base.metadata.tables["assistant_deletion_records"].columns.keys())
+    cols = set(table.columns.keys())
     assert cols.isdisjoint(
         {
             "raw_prompt",
@@ -311,12 +307,31 @@ def test_postgres_deletion_records_rls_isolation_constraints_and_non_cascade(
             conn.execute(text("SELECT set_config('rls.tenant_id', '1', true)"))
             assert conn.execute(text("SELECT COUNT(*) FROM assistant_deletion_records")).scalar_one() == 0
 
-        # Tenant 1 User 101 sees ONLY own deletion record even after conversation is gone
+        # Tenant 1 User 101 sees ONLY own deletion record (with expires_at=NULL INDEFINITE) even after conversation is gone
         with engine.begin() as conn:
             _bind_restricted_context(conn, tenant_id=1, user_id=101)
-            assert list(
-                conn.execute(text("SELECT conversation_id FROM assistant_deletion_records")).scalars()
-            ) == [conv_t1_u1]
+            rows = conn.execute(
+                text("SELECT conversation_id, expires_at FROM assistant_deletion_records")
+            ).all()
+            assert rows == [(conv_t1_u1, None)]
+            # Direct SQL INSERT with explicit expires_at=NULL succeeds under restricted RLS role
+            conn.execute(
+                text(
+                    "INSERT INTO assistant_deletion_records "
+                    "(id, tenant_id, owner_user_id, conversation_id, safe_reason, expires_at) "
+                    "VALUES (:id, 1, 101, 'conv-sql-null-exp', 'user_deleted', NULL)"
+                ),
+                {"id": str(uuid.uuid4())},
+            )
+            assert (
+                conn.execute(
+                    text(
+                        "SELECT expires_at FROM assistant_deletion_records "
+                        "WHERE conversation_id = 'conv-sql-null-exp'"
+                    )
+                ).scalar_one()
+                is None
+            )
             assert (
                 conn.execute(
                     text(
@@ -397,6 +412,76 @@ def test_postgres_deletion_records_rls_isolation_constraints_and_non_cascade(
                     conn.execute(text("SELECT set_config('rls.tenant_id', :t, true)"), {"t": str(tid)})
                     conn.execute(text("SELECT set_config('rls.user_id', :u, true)"), {"u": str(uid)})
                     conn.execute(text(stmt))
+    finally:
+        engine.dispose()
+
+
+def test_postgres_deletion_records_upgrades_stale_not_null_expiry_preserving_rows(
+    pg_server: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prove pre-existing NOT NULL expires_at schema is repaired to nullable INDEFINITE without data loss."""
+    db_url = _create_temp_db(pg_server, "dentix_t014_upgrade_null")
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    assert preflight_migrations.run_alembic_upgrade() is True
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            _seed_clinics_and_users(conn, include_second_clinic=False)
+            conn.execute(text("SET LOCAL rls.tenant_id = '1'"))
+            conn.execute(text("SET LOCAL rls.user_id = '101'"))
+            preserved_exp = datetime.now(timezone.utc) + timedelta(days=400)
+            conn.execute(
+                text(
+                    "INSERT INTO assistant_deletion_records "
+                    "(id, tenant_id, owner_user_id, conversation_id, safe_reason, expires_at) "
+                    "VALUES ('dr-existing', 1, 101, 'conv-existing', 'user_deleted', :exp)"
+                ),
+                {"exp": preserved_exp},
+            )
+            # Simulate legacy T014 pre-review schema: NOT NULL + strict > deleted_at check
+            conn.execute(
+                text(
+                    'ALTER TABLE "assistant_deletion_records" '
+                    'ALTER COLUMN "expires_at" SET NOT NULL'
+                )
+            )
+            conn.execute(
+                text(
+                    'ALTER TABLE "assistant_deletion_records" '
+                    'DROP CONSTRAINT IF EXISTS "ck_assistant_deletion_records_expiry_after_deleted"'
+                )
+            )
+            conn.execute(
+                text(
+                    'ALTER TABLE "assistant_deletion_records" '
+                    'ADD CONSTRAINT "ck_assistant_deletion_records_expiry_after_deleted" '
+                    "CHECK (expires_at > deleted_at)"
+                )
+            )
+
+        assert preflight_migrations.run_migration_health_check() is False
+        assert preflight_migrations.run_alembic_upgrade() is True
+        assert preflight_migrations.run_migration_health_check() is True
+
+        with engine.begin() as conn:
+            conn.execute(text("SET LOCAL rls.tenant_id = '1'"))
+            conn.execute(text("SET LOCAL rls.user_id = '101'"))
+            # Existing row preserved untouched
+            existing = conn.execute(
+                text(
+                    "SELECT expires_at FROM assistant_deletion_records WHERE id = 'dr-existing'"
+                )
+            ).scalar_one()
+            assert existing is not None
+            # New INDEFINITE (NULL) row succeeds
+            conn.execute(
+                text(
+                    "INSERT INTO assistant_deletion_records "
+                    "(id, tenant_id, owner_user_id, conversation_id, safe_reason, expires_at) "
+                    "VALUES ('dr-after-repair', 1, 101, 'conv-after-repair', 'user_deleted', NULL)"
+                )
+            )
     finally:
         engine.dispose()
 
@@ -527,7 +612,83 @@ def test_stable_content_encryption_roundtrip_restart_rotation_and_fail_closed(
     finally:
         engine_2.dispose()
 
-    # 6. Neither keys nor plaintext secrets may appear in logs
+    # 6. Independent subprocess restart verification (same key, rotated key, wrong key, missing key)
+    sub_script = """
+import json, os, sys
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+from backend.core.security import DecryptionError, KeyNotConfiguredError
+from backend.models.assistant import AssistantActionDraft, AssistantMessage
+from backend.services.assistant_storage import read_assistant_draft_parameters, read_assistant_message_content
+
+mode = sys.argv[1]
+db_url, msg_id, draft_id = sys.argv[2], sys.argv[3], sys.argv[4]
+engine = create_engine(db_url)
+try:
+    with engine.begin() as conn:
+        conn.execute(text("SET LOCAL rls.tenant_id = '1'"))
+        conn.execute(text("SET LOCAL rls.user_id = '101'"))
+        s = Session(bind=conn)
+        msg = s.get(AssistantMessage, msg_id)
+        draft = s.get(AssistantActionDraft, draft_id)
+        if mode in ("same", "rotated"):
+            assert read_assistant_message_content(msg) == os.environ["EXPECT_TEXT"]
+            assert read_assistant_draft_parameters(draft) == json.loads(os.environ["EXPECT_PARAMS"])
+        elif mode == "wrong":
+            for fn, obj in ((read_assistant_message_content, msg), (read_assistant_draft_parameters, draft)):
+                try:
+                    fn(obj)
+                    raise AssertionError("Expected DecryptionError")
+                except DecryptionError:
+                    pass
+        elif mode == "missing":
+            for fn, obj in ((read_assistant_message_content, msg), (read_assistant_draft_parameters, draft)):
+                try:
+                    fn(obj)
+                    raise AssertionError("Expected KeyNotConfiguredError")
+                except KeyNotConfiguredError:
+                    pass
+        s.close()
+finally:
+    engine.dispose()
+"""
+    import json
+
+    for mode, ek, pk in (
+        ("same", key_1, ""),
+        ("rotated", key_2, key_1),
+        ("wrong", key_wrong, ""),
+        ("missing", "", ""),
+    ):
+        sub_env = os.environ.copy()
+        sub_env["PYTHONPATH"] = str(REPO_ROOT)
+        sub_env["DATABASE_URL"] = "sqlite:///:memory:"
+        sub_env["EXPECT_TEXT"] = secret_text
+        sub_env["EXPECT_PARAMS"] = json.dumps(secret_params)
+        if ek:
+            sub_env["ENCRYPTION_KEY"] = ek
+        else:
+            sub_env.pop("ENCRYPTION_KEY", None)
+        if pk:
+            sub_env["ENCRYPTION_PREVIOUS_KEYS"] = pk
+        else:
+            sub_env.pop("ENCRYPTION_PREVIOUS_KEYS", None)
+        proc = subprocess.run(
+            [sys.executable, "-c", sub_script, mode, db_url, msg_id, draft_id],
+            cwd=str(REPO_ROOT),
+            env=sub_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Subprocess {mode} failed: {proc.stderr}"
+        combined_out = proc.stdout + "\n" + proc.stderr
+        assert key_1 not in combined_out
+        assert key_2 not in combined_out
+        assert key_wrong not in combined_out
+        assert secret_text not in combined_out
+
+    # 7. Neither keys nor plaintext secrets may appear in logs
     all_logs = "\n".join(rec.getMessage() for rec in caplog.records)
     assert key_1 not in all_logs
     assert key_2 not in all_logs

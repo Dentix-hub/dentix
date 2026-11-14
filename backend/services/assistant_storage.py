@@ -30,7 +30,6 @@ from backend.models.assistant import (
     AssistantActionDraft,
     AssistantDeletionRecord,
     AssistantMessage,
-    default_deletion_record_expires_at,
     default_draft_expires_at,
 )
 
@@ -201,7 +200,7 @@ def record_conversation_deletion(
         safe_reason=safe_reason,
         deleted_at=ts,
         purge_completed_at=purge_completed_at,
-        expires_at=expires_at or default_deletion_record_expires_at(),
+        expires_at=expires_at,
     )
     session.add(record)
     return record

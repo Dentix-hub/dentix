@@ -72,7 +72,6 @@ DELETION_RECORD_REASONS: tuple[str, ...] = (
 )
 CONVERSATION_RETENTION_DAYS = 30
 DIAGNOSTIC_RETENTION_DAYS = 90
-DELETION_RECORD_RETENTION_DAYS = 365
 CONFIRMATION_TTL_MINUTES = 10
 
 
@@ -90,10 +89,6 @@ def default_draft_expires_at() -> datetime:
 
 def default_diagnostic_expires_at() -> datetime:
     return _utcnow() + timedelta(days=DIAGNOSTIC_RETENTION_DAYS)
-
-
-def default_deletion_record_expires_at() -> datetime:
-    return _utcnow() + timedelta(days=DELETION_RECORD_RETENTION_DAYS)
 
 
 def _tenant_rls_policy():
@@ -822,7 +817,7 @@ class AssistantDeletionRecord(Base):
             name="ck_assistant_deletion_records_reason",
         ),
         CheckConstraint(
-            "expires_at > deleted_at",
+            "expires_at IS NULL OR expires_at > deleted_at",
             name="ck_assistant_deletion_records_expiry_after_deleted",
         ),
         CheckConstraint(
@@ -859,10 +854,11 @@ class AssistantDeletionRecord(Base):
         server_default=func.now(),
     )
     purge_completed_at = Column(DateTime(timezone=True), nullable=True)
+    # NULL == INDEFINITE retention (T006 §5/§6) until W_infra_backup & M_ops are proven.
     expires_at = Column(
         DateTime(timezone=True),
-        nullable=False,
-        default=default_deletion_record_expires_at,
+        nullable=True,
+        default=None,
     )
 
     created_at = Column(
