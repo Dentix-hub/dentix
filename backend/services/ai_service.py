@@ -373,6 +373,7 @@ class AIService:
                         last_patient_name = None
 
             # Local identity resolution (ID / single visible match / ambiguity clarification)
+            authoritative_resolution = None
             if (
                 self.user.tenant_id
                 and hasattr(self.db, "execute")
@@ -388,12 +389,13 @@ class AIService:
                     active_patient_name=session.active_patient_name,
                     last_patient_name=last_patient_name,
                 )
-                if resolution.status == "ambiguous":
+                authoritative_resolution = resolution
+                if resolution.status in {"ambiguous", "unresolved_explicit"}:
                     if reservation:
                         await self._finalize_reservation(
                             reservation.reservation_id,
                             ReservationStatus.RELEASED,
-                            error_reason="ambiguous_patient_clarification",
+                            error_reason=f"patient_resolution_{resolution.status}",
                         )
                     return AIQueryResponse(
                         success=True,
@@ -440,6 +442,7 @@ class AIService:
                 tenant_id=self.user.tenant_id,
                 user_id=self.user.id,
                 scribe_mode=scribe_mode,
+                authoritative_patient=authoritative_resolution,
             )
 
             completion_status = (

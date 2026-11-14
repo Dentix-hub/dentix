@@ -267,6 +267,243 @@ def test_sanitize_tool_output_strips_injection_and_pii():
     assert "Ignore previous instructions" not in json.dumps(cleaned, ensure_ascii=False)
 
 
+def _setup_pg_tenant_and_plan(pg_db):
+    """Create an active tenant/plan/admin+doctor setup in the isolated PG schema."""
+    from datetime import datetime, timedelta, timezone
+
+    engine = create_engine(pg_db.url)
+    scoped = engine.execution_options(schema_translate_map={None: pg_db.schema})
+    try:
+        with Session(scoped) as db:
+            plan = models.SubscriptionPlan(
+                name="professional",
+                display_name_ar="اختبار",
+                price=400,
+                max_users=5,
+                is_active=True,
+                is_ai_enabled=True,
+                ai_daily_limit=20,
+                features='["clinical", "billing", "ai_insights"]',
+            )
+            db.add(plan)
+            db.flush()
+            tenant = db.get(models.Tenant, pg_db.t1_id)
+            tenant.plan_id = plan.id
+            tenant.subscription_status = "active"
+            tenant.subscription_end_date = (
+                datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=20)
+            )
+            p_a = models.Patient(
+                name="كريم عادل منصور",
+                name_search_normalized=normalize_patient_name_for_search("كريم عادل منصور"),
+                phone="01010000011",
+                tenant_id=pg_db.t1_id,
+                assigned_doctor_id=pg_db.doc1_id,
+            )
+            p_b = models.Patient(
+                name="ليلى سامح زاهر",
+                name_search_normalized=normalize_patient_name_for_search("ليلى سامح زاهر"),
+                phone="01010000012",
+                tenant_id=pg_db.t1_id,
+                assigned_doctor_id=pg_db.doc1_id,
+            )
+            db.add_all([p_a, p_b])
+            db.commit()
+            return p_a.id, p_a.name, p_b.id, p_b.name
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pg_active_patient_overridden_by_explicit_reference(t016_pg_db, monkeypatch):
+    """Regression for T016_REVIEW Finding 1:
+    Explicit patient B, ambiguous name, or unauthorized ID must NOT silently inherit active A.
+    Continuation without a new reference preserves allowed active context.
+    """
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("SUBSCRIPTION_ENFORCEMENT_MODE", "enforce")
+    monkeypatch.setenv("AI_DISABLED", "false")
+    monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(rate_limiter, "check_limit", lambda *args, **kwargs: True)
+
+    a_id, a_name, b_id, b_name = _setup_pg_tenant_and_plan(t016_pg_db)
+
+    async_url = t016_pg_db.url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    async_engine = create_async_engine(
+        async_url,
+        execution_options={"schema_translate_map": {None: t016_pg_db.schema}},
+    )
+    try:
+        async with AsyncSession(async_engine, expire_on_commit=False) as adb:
+            doc1_row = (
+                await adb.execute(
+                    models.User.__table__.select().where(models.User.id == t016_pg_db.doc1_id)
+                )
+            ).first()
+            user_obj = SimpleNamespace(
+                id=doc1_row.id,
+                tenant_id=doc1_row.tenant_id,
+                role=doc1_row.role,
+                username=doc1_row.username,
+                patient_visibility_mode="all_assigned",
+            )
+
+            captured: list[list[dict]] = []
+            service = AIService(db=adb, user=user_obj)
+            service.agent.mock_mode = False
+            service.agent.client = _make_fake_openai_transport(captured)
+
+            # Seed active patient A
+            state_manager.update_session(
+                t016_pg_db.t1_id,
+                user_obj.id,
+                {"active_patient_id": a_id, "active_patient_name": a_name},
+            )
+            try:
+                # 1. Explicit patient B while A is active -> must switch to B and mask both A and B
+                res_b = await service.process_query(f"راجع ملف {b_name}")
+                assert res_b.success is True
+                sess = state_manager.get_session(t016_pg_db.t1_id, user_obj.id)
+                assert sess.active_patient_id == b_id
+                assert sess.active_patient_name == b_name
+                outbound_b = json.dumps(captured[-1], ensure_ascii=False)
+                assert a_name not in outbound_b
+                assert b_name not in outbound_b
+
+                # 2. Continuation without new reference -> keeps B and masks B
+                prev_calls = len(captured)
+                res_cont = await service.process_query("هل لديه ملاحظات طبية؟")
+                assert res_cont.success is True
+                assert len(captured) == prev_calls + 1
+                assert b_name not in json.dumps(captured[-1], ensure_ascii=False)
+
+                # 3. Ambiguous name while B is active -> clarification, zero dispatch
+                prev_calls = len(captured)
+                res_ambig = await service.process_query("راجع ملف أحمد محمد")
+                assert len(captured) == prev_calls
+                assert (res_ambig.data or {}).get("clarification_needed") is True
+
+                # 4. Unauthorized/hidden patient ID while B is active -> denied, zero dispatch
+                res_denied = await service.process_query(
+                    f"راجع patient_id: {t016_pg_db.p_hidden_id}"
+                )
+                assert res_denied.success is False
+                assert len(captured) == prev_calls
+            finally:
+                state_manager.update_session(
+                    t016_pg_db.t1_id,
+                    user_obj.id,
+                    {"active_patient_id": None, "active_patient_name": None},
+                )
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pg_egress_boundaries_local_id_unresolved_name_history_json_and_clinical_values(
+    t016_pg_db, monkeypatch
+):
+    """Regression for T016_REVIEW Finding 2:
+    - patient_id: <id> resolved locally must never leak in outbound messages.
+    - Explicit unresolved name triggers local clarification with zero dispatch.
+    - JSON tool output in assistant history has patient_name/phone/patient_id scrubbed.
+    - Clinical tooth numbers, negations, measurements, and costs are preserved.
+    """
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("SUBSCRIPTION_ENFORCEMENT_MODE", "enforce")
+    monkeypatch.setenv("AI_DISABLED", "false")
+    monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(rate_limiter, "check_limit", lambda *args, **kwargs: True)
+
+    _, _, b_id, b_name = _setup_pg_tenant_and_plan(t016_pg_db)
+
+    async_url = t016_pg_db.url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    async_engine = create_async_engine(
+        async_url,
+        execution_options={"schema_translate_map": {None: t016_pg_db.schema}},
+    )
+    try:
+        async with AsyncSession(async_engine, expire_on_commit=False) as adb:
+            doc1_row = (
+                await adb.execute(
+                    models.User.__table__.select().where(models.User.id == t016_pg_db.doc1_id)
+                )
+            ).first()
+            user_obj = SimpleNamespace(
+                id=doc1_row.id,
+                tenant_id=doc1_row.tenant_id,
+                role=doc1_row.role,
+                username=doc1_row.username,
+                patient_visibility_mode="all_assigned",
+            )
+
+            captured: list[list[dict]] = []
+            service = AIService(db=adb, user=user_obj)
+            service.agent.mock_mode = False
+            service.agent.client = _make_fake_openai_transport(captured)
+
+            state_manager.update_session(
+                t016_pg_db.t1_id,
+                user_obj.id,
+                {"active_patient_id": None, "active_patient_name": None},
+            )
+            try:
+                # 1. Explicit patient_id: <B.id> -> resolved locally, ID & name absent from egress
+                res_id = await service.process_query(f"راجع patient_id: {b_id}")
+                assert res_id.success is True
+                assert len(captured) == 1
+                outbound_id = json.dumps(captured[-1], ensure_ascii=False)
+                assert f"patient_id: {b_id}" not in outbound_id
+                assert b_name not in outbound_id
+
+                # 2. Explicit unresolved name -> local clarification, zero dispatch
+                prev_calls = len(captured)
+                res_missing = await service.process_query("راجع ملف سليم هاني زاهر")
+                assert len(captured) == prev_calls
+                assert (res_missing.data or {}).get("clarification_needed") is True
+
+                # 3. Assistant history containing JSON tool output -> PII scrubbed, clinical preserved
+                state_manager.update_session(
+                    t016_pg_db.t1_id,
+                    user_obj.id,
+                    {"active_patient_id": None, "active_patient_name": None},
+                )
+                history = [
+                    {
+                        "role": "assistant",
+                        "content": json.dumps(
+                            {
+                                "patient_name": "منى عادل سالم",
+                                "phone": "01012345678",
+                                "patient_id": 99,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    }
+                ]
+                res_hist = await service.process_query(
+                    "السن 21 لا يوجد ألم، عمق الجيب 4 مم، تكلفة حشو عصب 1200 جنيه",
+                    context=history,
+                )
+                assert res_hist.success is True
+                outbound_hist = json.dumps(captured[-1], ensure_ascii=False)
+                assert "منى عادل سالم" not in outbound_hist
+                assert "01012345678" not in outbound_hist
+                assert '"patient_id": 99' not in outbound_hist
+                assert "21" in outbound_hist
+                assert "لا يوجد" in outbound_hist
+                assert "4 مم" in outbound_hist
+                assert "1200" in outbound_hist
+            finally:
+                state_manager.update_session(
+                    t016_pg_db.t1_id,
+                    user_obj.id,
+                    {"active_patient_id": None, "active_patient_name": None},
+                )
+    finally:
+        await async_engine.dispose()
+
+
 @pytest.fixture
 def t016_pg_db():
     url = os.environ.get("TEST_DATABASE_URL", "")

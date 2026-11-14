@@ -99,18 +99,21 @@ class AIAgent:
         tenant_id: int = 1,
         user_id: int = 1,
         scribe_mode: bool = False,
+        authoritative_patient: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Process natural language input and return structured command.
         """
-        # Session State
+        # Session State: only fall back to session.active_patient_name when the caller
+        # did not already supply an authoritative ContextResolver binding.
         from .state_manager import state_manager
 
-        session = state_manager.get_session(tenant_id, user_id)
-
-        # Override last_entity if session has one
-        if session.active_patient_name:
-            last_entity = session.active_patient_name
+        if authoritative_patient is not None:
+            last_entity = getattr(authoritative_patient, "patient_name", None)
+        else:
+            session = state_manager.get_session(tenant_id, user_id)
+            if session.active_patient_name:
+                last_entity = session.active_patient_name
         # 0. Pre-processing Intent Detection (Bypass LLM for clear intents)
         try:
             from .intent_detector import get_intent_detector
@@ -167,6 +170,7 @@ class AIAgent:
                 last_entity=last_entity,
                 tenant_id=tenant_id,
                 user_id=user_id,
+                patient_resolution=authoritative_patient,
             )
         except AIValidationError as exc:
             logger.warning("Context sanitization blocked request: %s", exc.code)

@@ -23,6 +23,9 @@ _REDACTIONS = (
     (re.compile(r"(?<!\d)(?:\+?20)?01[0125]\d{8}(?!\d)"), "[PHONE]"),
     (re.compile(r"(?<!\d)\d{14}(?!\d)"), "[NATIONAL_ID]"),
     (re.compile(r"\b(?:MRN|record|file|patient)[\s:#-]*(?:no\.?\s*)?[A-Z0-9-]{3,}\b", re.I), "[RECORD_ID]"),
+    (re.compile(r"\b(?:patient_id|patient\s+id|patient\s*#)\s*[:=#]?\s*\d+\b", re.I), "patient_id: [PATIENT_ID]"),
+    (re.compile(r'("(?:patient_name|full_name)"\s*:\s*")([^"]+)(")', re.I), r'\1[PERSON]\3'),
+    (re.compile(r'("patient_id"\s*:\s*)(\d+)', re.I), r'\1"[PATIENT_ID]"'),
     (re.compile(r"\b(?:19|20)\d{2}[-/.](?:0?[1-9]|1[0-2])[-/.](?:0?[1-9]|[12]\d|3[01])\b"), "[DATE]"),
     (re.compile(r"\b(?:name|patient name)\s*[:=-]\s*[\w\u0600-\u06ff]+(?:\s+[\w\u0600-\u06ff]+){0,3}", re.I), "name: [PERSON]"),
     (re.compile(r"(?:اسم\s+المريض|المريض)\s*[:=-]?\s*[\u0600-\u06ff]+(?:\s+[\u0600-\u06ff]+){0,3}"), "اسم المريض: [PERSON]"),
@@ -35,6 +38,7 @@ _RESIDUAL_HIGH_RISK = (
     re.compile(r"(?<!\d)\d{10,14}(?!\d)"),
     re.compile(r"\b(?:MRN|national id|الرقم القومي)\b(?!\s*[:=-]?\s*\[(?:NID-\d+|NATIONAL_ID)\])", re.I),
     re.compile(r"(?:patient name|اسم المريض)(?!\s*[:=-]?\s*\[(?:PERSON|PATIENT-\d+)\])", re.I),
+    re.compile(r"\bpatient_id\s*[:=#]?\s*\d+\b", re.I),
 )
 
 

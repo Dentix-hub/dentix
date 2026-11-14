@@ -38,12 +38,27 @@ class RequestScrubber:
         r"\b(?:MRN|record|file|patient)[\s:#-]*(?:no\.?\s*)?[A-Z0-9-]{3,}\b",
         re.IGNORECASE,
     )
+    PATIENT_ID_REF_EN = re.compile(
+        r"\b(patient_id|patient\s+id|patient\s*#)\s*[:=#]?\s*(\d+)\b",
+        re.IGNORECASE,
+    )
+    PATIENT_ID_REF_AR = re.compile(
+        r"((?:المريض|مريض|ملف)\s*(?:رقم|كود|#)|(?:رقم\s+المريض|كود\s+المريض|رقم\s+الملف))\s*[:=#]?\s*(\d+)"
+    )
     NAMED_PERSON_EN = re.compile(
-        r"\b(?:patient\s+name|name)\s*[:=-]\s*([A-Za-z\u0600-\u06FF]+(?:\s+[A-Za-z\u0600-\u06FF]+){0,3})",
+        r"\b(?:patient_name|patient\s+name|full_name|name)\s*[:=-]\s*([A-Za-z\u0600-\u06FF]+(?:\s+[A-Za-z\u0600-\u06FF]+){0,3})",
         re.IGNORECASE,
     )
     NAMED_PERSON_AR = re.compile(
-        r"(?:اسم\s+المريض|المريضة|المريض)\s*[:=-]\s*([\u0600-\u06FF]+(?:\s+[\u0600-\u06FF]+){0,3})"
+        r"(?:اسم[_\s]+المريض|المريضة|المريض)\s*[:=-]\s*([\u0600-\u06FF]+(?:\s+[\u0600-\u06FF]+){0,3})"
+    )
+    JSON_NAME_KV = re.compile(
+        r'("(?:patient_name|full_name|name|اسم_المريض|اسم المريض)"\s*:\s*")([^"]+)(")',
+        re.IGNORECASE,
+    )
+    JSON_ID_KV = re.compile(
+        r'("(?:patient_id|national_id|nid|mrn)"\s*:\s*)(\d+|"[^"]+")',
+        re.IGNORECASE,
     )
     ADDRESS_PATTERN = re.compile(
         r"(?:\b(?:address|lives?\s+at)|(?:العنوان|يسكن\s+في))\s*[:=-]?\s*([^\n،,;]{3,80})",
@@ -106,7 +121,15 @@ class RequestScrubber:
                     token = self._register_alias("PATIENT", name)
                     safe_text = safe_text.replace(name, token)
 
-        # 2. Named person labels
+        # 2. Structured JSON / key-value PII fields and named person labels
+        safe_text = self.JSON_NAME_KV.sub(
+            lambda m: f'{m.group(1)}{self._register_alias("PATIENT", m.group(2))}{m.group(3)}',
+            safe_text,
+        )
+        safe_text = self.JSON_ID_KV.sub(
+            lambda m: f'{m.group(1)}"{self._register_alias("PATIENT_ID", m.group(2).strip(chr(34)))}"',
+            safe_text,
+        )
         safe_text = self.NAMED_PERSON_EN.sub(
             lambda m: f"name: {self._register_alias('PATIENT', m.group(1))}",
             safe_text,
@@ -115,6 +138,9 @@ class RequestScrubber:
             lambda m: f"اسم المريض: {self._register_alias('PATIENT', m.group(1))}",
             safe_text,
         )
+
+        # 2b. Explicit patient ID references (English & Arabic, including Arabic-Indic digits)
+        safe_text = self._scrub_patient_id_refs(safe_text)
 
         # 3. Emails & Addresses & MRN
         safe_text = self.EMAIL_PATTERN.sub(
@@ -139,6 +165,28 @@ class RequestScrubber:
             safe_text = self._scrub_numeric_direct(safe_text)
 
         return safe_text
+
+    def _scrub_patient_id_refs(self, text: str) -> str:
+        """Scrub explicit patient_id / Arabic patient number references without touching tooth numbers."""
+        norm = normalize_digits(text)
+        spans: list[tuple[int, int, str, str]] = []
+        for pattern in (self.PATIENT_ID_REF_EN, self.PATIENT_ID_REF_AR):
+            for match in pattern.finditer(norm):
+                s, e = match.span()
+                val_s, val_e = match.span(2)
+                if not any(not (e <= os_ or s >= oe) for os_, oe, _, _ in spans):
+                    spans.append((s, e, text[s:val_s], text[val_s:val_e]))
+        if not spans:
+            return text
+        spans.sort(key=lambda item: item[0])
+        parts: list[str] = []
+        cursor = 0
+        for s, e, prefix_txt, raw_id in spans:
+            parts.append(text[cursor:s])
+            parts.append(f"{prefix_txt}{self._register_alias('PATIENT_ID', raw_id)}")
+            cursor = e
+        parts.append(text[cursor:])
+        return "".join(parts)
 
     def _scrub_numeric_direct(self, text: str) -> str:
         out = self.NID_PATTERN.sub(lambda m: self._register_alias("NID", m.group(0)), text)

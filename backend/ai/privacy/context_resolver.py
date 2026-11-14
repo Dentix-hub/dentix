@@ -14,6 +14,7 @@ Responsibilities (T016):
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
@@ -55,13 +56,58 @@ _EXPLICIT_PATIENT_ID_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 _ARABIC_NAME_REF_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"(?:افتح\s+ملف|ملف\s+المريض|ملف|حساب\s+المريض|المريض|المريضة)\s+([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,}){0,3})"
+        r"(?:افتح|راجع|اعرض|عرض|هات|شوف)\s+(?:ملف|حساب|بيانات)\s+(?:المريض|المريضة\s+)?([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,}){0,3})"
     ),
     re.compile(
-        r"(?:patient|for\s+patient)\s+([A-Za-z]{2,}(?:\s+[A-Za-z]{2,}){0,3})",
+        r"(?:ملف\s+المريض|ملف|حساب\s+المريض|بيانات\s+المريض|المريض|المريضة)\s+([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,}){0,3})"
+    ),
+    re.compile(
+        r"(?:open|show|review|check|get)\s+(?:the\s+)?(?:patient\s+file|file|record|profile)\s+(?:for\s+|of\s+)?([A-Za-z]{2,}(?:\s+[A-Za-z]{2,}){0,3})",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:for\s+patient|patient\s+name\s*[:=]?|patient)\s+([A-Za-z]{2,}(?:\s+[A-Za-z]{2,}){0,3})",
         re.IGNORECASE,
     ),
 )
+
+_SENSITIVE_STRUCTURED_KEYS = {
+    "patient_name",
+    "name",
+    "full_name",
+    "patient_id",
+    "phone",
+    "mobile",
+    "national_id",
+    "nid",
+    "email",
+    "address",
+    "mrn",
+    "اسم_المريض",
+    "اسم المريض",
+    "الهاتف",
+    "الرقم_القومي",
+}
+
+_CLINICAL_NON_NAME_WORDS = {
+    "سعر",
+    "تكلفة",
+    "كشف",
+    "حشو",
+    "عصب",
+    "خلع",
+    "تنظيف",
+    "تقويم",
+    "أشعة",
+    "اشعة",
+    "العيادة",
+    "اليوم",
+    "أمس",
+    "غدا",
+    "غداً",
+    "ملاحظات",
+    "حساسية",
+}
 
 
 @dataclass
@@ -137,8 +183,10 @@ class ContextResolver:
             match = pattern.search(text)
             if match:
                 candidate = match.group(1).strip()
-                if len(candidate) >= 2 and not candidate.isdigit():
-                    return candidate
+                words = [w for w in candidate.split() if w not in _CLINICAL_NON_NAME_WORDS]
+                cleaned = " ".join(words).strip()
+                if len(cleaned) >= 2 and not cleaned.isdigit():
+                    return cleaned
         return None
 
     async def resolve_patient(
@@ -186,7 +234,18 @@ class ContextResolver:
                 patient_name=patient.name,
             )
 
-        # 2. Active session patient_id if already bound
+        # 2. Explicit patient name in the current request ALWAYS takes priority
+        # over any previously active session patient.
+        explicit_name = self.extract_candidate_name(text)
+        if explicit_name:
+            return await self._resolve_by_name(
+                vis_service=vis_service,
+                candidate_name=explicit_name,
+                explicit=True,
+            )
+
+        # 3. Continuation of allowed active session context ONLY when the current
+        # request contains no explicit patient ID or name reference.
         if active_patient_id is not None:
             if await vis_service.can_view_patient(active_patient_id):
                 stmt = select(models.Patient).where(
@@ -202,15 +261,23 @@ class ContextResolver:
                         patient_name=patient.name,
                     )
 
-        # 3. Name-based lookup (last_patient_name / active_patient_name / extracted name)
-        candidate_name = (
-            self.extract_candidate_name(text)
-            or last_patient_name
-            or active_patient_name
-        )
-        if not candidate_name:
+        fallback_name = last_patient_name or active_patient_name
+        if not fallback_name:
             return PatientResolution(status="none")
 
+        return await self._resolve_by_name(
+            vis_service=vis_service,
+            candidate_name=fallback_name,
+            explicit=False,
+        )
+
+    async def _resolve_by_name(
+        self,
+        *,
+        vis_service: Any,
+        candidate_name: str,
+        explicit: bool,
+    ) -> PatientResolution:
         clean_name = candidate_name.strip()
         normalized_name = normalize_patient_name_for_search(clean_name)
         pattern = escaped_like_pattern(normalized_name)
@@ -229,6 +296,14 @@ class ContextResolver:
         )
         patients = (await self.db.execute(stmt)).scalars().all()
         if not patients:
+            if explicit:
+                return PatientResolution(
+                    status="unresolved_explicit",
+                    clarification_message=(
+                        "لم يتم العثور على مريض مطابق لهذا الاسم ضمن صلاحياتك. "
+                        "من فضلك حدد رقم المريض (ID) أو الاسم الكامل بدقة."
+                    ),
+                )
             return PatientResolution(status="none")
 
         if len(patients) == 1:
@@ -249,8 +324,29 @@ class ContextResolver:
             ),
         )
 
-    @staticmethod
+    @classmethod
+    def _scrub_history_content(
+        cls,
+        content_str: str,
+        scrubber: RequestScrubber,
+        extra_names: Optional[Sequence[str]] = None,
+    ) -> str:
+        """Scrub plain text and any structured JSON tool payloads inside history messages."""
+        stripped = content_str.strip()
+        if stripped.startswith(("{", "[")):
+            try:
+                parsed = json.loads(stripped)
+                cleaned_obj = cls.sanitize_tool_output(
+                    parsed, scrubber, extra_names=extra_names
+                )
+                return json.dumps(cleaned_obj, ensure_ascii=False)
+            except (ValueError, TypeError):
+                pass
+        return scrubber.scrub(content_str, extra_names=extra_names)
+
+    @classmethod
     def sanitize_history(
+        cls,
         history: Optional[Sequence[Dict[str, Any]]],
         scrubber: RequestScrubber,
         extra_names: Optional[Sequence[str]] = None,
@@ -283,7 +379,9 @@ class ContextResolver:
             sanitized.append(
                 {
                     "role": role,
-                    "content": scrubber.scrub(content_str, extra_names=extra_names),
+                    "content": cls._scrub_history_content(
+                        content_str, scrubber, extra_names=extra_names
+                    ),
                 }
             )
         return sanitized
@@ -335,10 +433,24 @@ class ContextResolver:
             ]
             return scrubber.scrub("\n".join(cleaned_lines), extra_names=extra_names)
         if isinstance(output, dict):
-            return {
-                k: cls.sanitize_tool_output(v, scrubber, extra_names=extra_names)
-                for k, v in output.items()
-            }
+            cleaned: Dict[Any, Any] = {}
+            for k, v in output.items():
+                key_l = str(k).strip().lower()
+                if key_l in _SENSITIVE_STRUCTURED_KEYS and v is not None and not isinstance(v, (dict, list)):
+                    raw_val = str(v).strip()
+                    if raw_val:
+                        prefix = (
+                            "PATIENT_ID" if key_l in {"patient_id", "mrn"}
+                            else "PHONE" if key_l in {"phone", "mobile", "الهاتف"}
+                            else "NID" if key_l in {"national_id", "nid", "الرقم_القومي"}
+                            else "EMAIL" if key_l == "email"
+                            else "ADDRESS" if key_l == "address"
+                            else "PATIENT"
+                        )
+                        cleaned[k] = scrubber._register_alias(prefix, raw_val)
+                        continue
+                cleaned[k] = cls.sanitize_tool_output(v, scrubber, extra_names=extra_names)
+            return cleaned
         if isinstance(output, list):
             return [
                 cls.sanitize_tool_output(item, scrubber, extra_names=extra_names)
