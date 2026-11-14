@@ -902,3 +902,226 @@ async def test_postgres_context_resolver_authorized_ids_and_ambiguity(t016_pg_db
             assert cross_res.patient_id is None
     finally:
         await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pg_real_patient_adapter_output_in_rag_and_user_and_tool_outputs(
+    t016_pg_db, monkeypatch
+):
+    """Regression for T016_REVIEW_a40062c1 Finding 1:
+    Real PatientToolAdapter.get_patient_file JSON entering via RAG, history, user_input,
+    or direct tool output sanitization must strip/mask patient.id, name, and phone
+    while preserving non-PII clinical identifiers (recent_treatments[*].id), costs,
+    teeth numbers, and clinical descriptions up to the external transport boundary.
+    """
+    from backend.ai.adapters.patient_adapter import PatientToolAdapter
+    from backend.ai.privacy.context_resolver import ContextResolver
+    from backend.ai.privacy.scrubber import RequestScrubber
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("SUBSCRIPTION_ENFORCEMENT_MODE", "enforce")
+    monkeypatch.setenv("AI_DISABLED", "false")
+    monkeypatch.setattr(rate_limiter, "check_limit", lambda *args, **kwargs: True)
+
+    _, _, b_id, b_name = _setup_pg_tenant_and_plan(t016_pg_db)
+
+    sync_engine = create_engine(t016_pg_db.url)
+    scoped_sync = sync_engine.execution_options(schema_translate_map={None: t016_pg_db.schema})
+    try:
+        with Session(scoped_sync) as sdb:
+            tr = models.Treatment(
+                patient_id=b_id,
+                tenant_id=t016_pg_db.t1_id,
+                procedure="حشو كومبوزيت السن 46",
+                diagnosis="تسوس سطحي بدون ألم",
+                cost=800.0,
+            )
+            sdb.add(tr)
+            sdb.commit()
+            sdb.refresh(tr)
+            treatment_id = tr.id
+    finally:
+        sync_engine.dispose()
+
+    async_url = t016_pg_db.url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    async_engine = create_async_engine(
+        async_url,
+        execution_options={"schema_translate_map": {None: t016_pg_db.schema}},
+    )
+    try:
+        async with AsyncSession(async_engine, expire_on_commit=False) as adb:
+            doc1_row = (
+                await adb.execute(
+                    models.User.__table__.select().where(models.User.id == t016_pg_db.doc1_id)
+                )
+            ).first()
+            user_obj = SimpleNamespace(
+                id=doc1_row.id,
+                tenant_id=doc1_row.tenant_id,
+                role=doc1_row.role,
+                username=doc1_row.username,
+                patient_visibility_mode="all_assigned",
+            )
+            adapter = PatientToolAdapter(
+                service=SimpleNamespace(tenant_id=t016_pg_db.t1_id),
+                user=user_obj,
+                db=adb,
+            )
+            adapter_result = await adapter.get_patient_file({"patient_name": b_name})
+            assert adapter_result["patient"]["id"] == b_id
+            assert adapter_result["recent_treatments"][0]["id"] == treatment_id
+            raw_json = json.dumps(adapter_result, ensure_ascii=False, default=str)
+
+            # 0. Direct tool output contract preserves treatment id & masks patient.id
+            scrubber = RequestScrubber()
+            sanitized_tool = ContextResolver.sanitize_tool_output(adapter_result, scrubber=scrubber)
+            assert sanitized_tool["patient"]["id"] != b_id
+            assert sanitized_tool["recent_treatments"][0]["id"] == treatment_id
+
+            # 1. Inject exact real PatientToolAdapter JSON via RAG
+            monkeypatch.setattr(
+                knowledge_store,
+                "search",
+                lambda *args, **kwargs: [{"text": raw_json, "score": 0.99}],
+            )
+            captured_rag: list[list[dict]] = []
+            service = AIService(db=adb, user=user_obj)
+            service.agent.mock_mode = False
+            service.agent.client = _make_fake_openai_transport(captured_rag)
+
+            state_manager.update_session(
+                t016_pg_db.t1_id,
+                user_obj.id,
+                {"active_patient_id": None, "active_patient_name": None},
+            )
+            try:
+                res_rag = await service.process_query("ما هي الخطة المناسبة؟")
+                assert res_rag.success is True
+                assert len(captured_rag) == 1
+                outbound_rag = "\n".join(str(m.get("content") or "") for m in captured_rag[-1])
+                assert b_name not in outbound_rag
+                assert "01010000012" not in outbound_rag
+                assert f'"id": {b_id}' not in outbound_rag
+                assert f'"id":{b_id}' not in outbound_rag
+                assert "800" in outbound_rag
+                assert "حشو كومبوزيت" in outbound_rag
+                assert str(treatment_id) in outbound_rag
+
+                # 2. Inject exact same real adapter JSON via history + embedded in user_input
+                monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+                captured_mix: list[list[dict]] = []
+                service.agent.client = _make_fake_openai_transport(captured_mix)
+                res_mix = await service.process_query(
+                    f"راجع البيانات التالية للسن 46:\n{raw_json}",
+                    context=[{"role": "assistant", "content": raw_json}],
+                )
+                assert res_mix.success is True
+                assert len(captured_mix) == 1
+                outbound_mix = "\n".join(str(m.get("content") or "") for m in captured_mix[-1])
+                assert b_name not in outbound_mix
+                assert "01010000012" not in outbound_mix
+                assert f'"id": {b_id}' not in outbound_mix
+                assert f'"id":{b_id}' not in outbound_mix
+                assert "800" in outbound_mix
+                assert "السن 46" in outbound_mix
+                assert str(treatment_id) in outbound_mix
+            finally:
+                state_manager.update_session(
+                    t016_pg_db.t1_id,
+                    user_obj.id,
+                    {"active_patient_id": None, "active_patient_name": None},
+                )
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pg_clinical_meaning_preserved_ar_and_en_with_positive_controls(
+    t016_pg_db, monkeypatch
+):
+    """Regression for T016_REVIEW_a40062c1 Finding 2:
+    Preserve clinical negation, suspicion, symptoms, tooth numbers, measurements,
+    and costs in both Arabic and English across scrubber + egress policy, while
+    continuing to mask names, explicit identity labels, MRN/record IDs, and phones.
+    """
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("SUBSCRIPTION_ENFORCEMENT_MODE", "enforce")
+    monkeypatch.setenv("AI_DISABLED", "false")
+    monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(rate_limiter, "check_limit", lambda *args, **kwargs: True)
+
+    _, _, b_id, b_name = _setup_pg_tenant_and_plan(t016_pg_db)
+
+    async_url = t016_pg_db.url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    async_engine = create_async_engine(
+        async_url,
+        execution_options={"schema_translate_map": {None: t016_pg_db.schema}},
+    )
+    try:
+        async with AsyncSession(async_engine, expire_on_commit=False) as adb:
+            doc1_row = (
+                await adb.execute(
+                    models.User.__table__.select().where(models.User.id == t016_pg_db.doc1_id)
+                )
+            ).first()
+            user_obj = SimpleNamespace(
+                id=doc1_row.id,
+                tenant_id=doc1_row.tenant_id,
+                role=doc1_row.role,
+                username=doc1_row.username,
+                patient_visibility_mode="all_assigned",
+            )
+            captured: list[list[dict]] = []
+            service = AIService(db=adb, user=user_obj)
+            service.agent.mock_mode = False
+            service.agent.client = _make_fake_openai_transport(captured)
+
+            state_manager.update_session(
+                t016_pg_db.t1_id,
+                user_obj.id,
+                {"active_patient_id": b_id, "active_patient_name": b_name},
+            )
+            try:
+                # 1. Arabic clinical meaning (negation + suspicion + symptom + tooth + measurement + cost)
+                res_ar = await service.process_query(
+                    "المريض لا يعاني من ألم، اشتباه التهاب في السن 46، عمق الجيب 4 مم، التكلفة 460 جنيه"
+                )
+                assert res_ar.success is True
+                outbound_ar = json.dumps(captured[-1], ensure_ascii=False)
+                assert "المريض لا يعاني من ألم" in outbound_ar
+                assert "اشتباه التهاب" in outbound_ar
+                assert "السن 46" in outbound_ar
+                assert "4 مم" in outbound_ar
+                assert "460 جنيه" in outbound_ar
+
+                # 2. English clinical meaning (negation via 'patient denies' + suspicion + symptom + tooth + cost)
+                res_en = await service.process_query(
+                    "The patient denies diabetes, suspected abscess on tooth 46, pocket depth 4 mm, cost 460 EGP"
+                )
+                assert res_en.success is True
+                outbound_en = json.dumps(captured[-1], ensure_ascii=False)
+                assert "patient denies diabetes" in outbound_en
+                assert "suspected abscess" in outbound_en
+                assert "tooth 46" in outbound_en
+                assert "4 mm" in outbound_en
+                assert "460 EGP" in outbound_en
+
+                # 3. Positive controls: identity labels, MRN/record IDs, names, phones still masked
+                res_ctrl = await service.process_query(
+                    "اسم المريض: نادر عصام فؤاد، المريض: كريم منصور، MRN-9988، file no. AB-123، هاتف 01099887766"
+                )
+                assert res_ctrl.success is True
+                outbound_ctrl = json.dumps(captured[-1], ensure_ascii=False)
+                assert "نادر عصام فؤاد" not in outbound_ctrl
+                assert "كريم منصور" not in outbound_ctrl
+                assert "MRN-9988" not in outbound_ctrl
+                assert "AB-123" not in outbound_ctrl
+                assert "01099887766" not in outbound_ctrl
+            finally:
+                state_manager.update_session(
+                    t016_pg_db.t1_id,
+                    user_obj.id,
+                    {"active_patient_id": None, "active_patient_name": None},
+                )
+    finally:
+        await async_engine.dispose()

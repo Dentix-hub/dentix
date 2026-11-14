@@ -334,24 +334,123 @@ class ContextResolver:
         )
 
     @classmethod
+    def _sanitize_plain_segment(
+        cls,
+        text: str,
+        scrubber: RequestScrubber,
+        extra_names: Optional[Sequence[str]] = None,
+        *,
+        strip_injections: bool = False,
+        strip_rag_spoof: bool = False,
+        line_join: str = " ",
+    ) -> str:
+        if not text:
+            return text
+        if not strip_injections and not strip_rag_spoof:
+            return scrubber.scrub(text, extra_names=extra_names)
+        cleaned_lines: List[str] = []
+        for line in text.splitlines():
+            line_stripped = line.strip()
+            if not line_stripped:
+                continue
+            if strip_injections and contains_prompt_injection(line_stripped):
+                continue
+            if strip_rag_spoof and _RAG_TOOL_SPOOF_PATTERN.search(line_stripped):
+                continue
+            cleaned_lines.append(scrubber.scrub(line_stripped, extra_names=extra_names))
+        return line_join.join(cleaned_lines)
+
+    @classmethod
+    def sanitize_source_text(
+        cls,
+        text: str,
+        scrubber: RequestScrubber,
+        extra_names: Optional[Sequence[str]] = None,
+        *,
+        strip_injections: bool = False,
+        strip_rag_spoof: bool = False,
+        line_join: str = " ",
+        _depth: int = 0,
+    ) -> str:
+        """Unified structural + text sanitization for user, history, RAG, and tool strings."""
+        if not text:
+            return text
+        if _depth >= 3 or ("{" not in text and "[" not in text):
+            return cls._sanitize_plain_segment(
+                text,
+                scrubber,
+                extra_names=extra_names,
+                strip_injections=strip_injections,
+                strip_rag_spoof=strip_rag_spoof,
+                line_join=line_join,
+            )
+        decoder = json.JSONDecoder()
+        names_pool: List[str] = list(extra_names or [])
+        tokens: List[tuple[bool, Any]] = []
+        idx = 0
+        n = len(text)
+        while idx < n:
+            nb = text.find("{", idx)
+            nk = text.find("[", idx)
+            cands = [pos for pos in (nb, nk) if pos != -1]
+            if not cands:
+                tokens.append((False, text[idx:]))
+                break
+            start = min(cands)
+            if start > idx:
+                tokens.append((False, text[idx:start]))
+            try:
+                parsed, end_idx = decoder.raw_decode(text, start)
+            except (ValueError, TypeError):
+                tokens.append((False, text[start]))
+                idx = start + 1
+                continue
+            if isinstance(parsed, (dict, list)):
+                is_spoofed_tool = strip_rag_spoof and (
+                    (isinstance(parsed, dict) and "tool" in {str(k).strip().lower() for k in parsed})
+                    or bool(_RAG_TOOL_SPOOF_PATTERN.search(text[start:end_idx]))
+                )
+                if is_spoofed_tool:
+                    idx = end_idx
+                    continue
+                for collected in cls._collect_entity_names(parsed):
+                    if collected not in names_pool:
+                        names_pool.append(collected)
+                tokens.append((True, parsed))
+                idx = end_idx
+            else:
+                tokens.append((False, text[start:end_idx]))
+                idx = end_idx
+
+        out_parts: List[str] = []
+        for is_json, payload in tokens:
+            if is_json:
+                cleaned_obj = cls.sanitize_tool_output(
+                    payload, scrubber, extra_names=names_pool, _depth=_depth + 1
+                )
+                out_parts.append(json.dumps(cleaned_obj, ensure_ascii=False))
+            else:
+                out_parts.append(
+                    cls._sanitize_plain_segment(
+                        payload,
+                        scrubber,
+                        extra_names=names_pool,
+                        strip_injections=strip_injections,
+                        strip_rag_spoof=strip_rag_spoof,
+                        line_join=line_join,
+                    )
+                )
+        return "".join(out_parts)
+
+    @classmethod
     def _scrub_history_content(
         cls,
         content_str: str,
         scrubber: RequestScrubber,
         extra_names: Optional[Sequence[str]] = None,
     ) -> str:
-        """Scrub plain text and any structured JSON tool payloads inside history messages."""
-        stripped = content_str.strip()
-        if stripped.startswith(("{", "[")):
-            try:
-                parsed = json.loads(stripped)
-                cleaned_obj = cls.sanitize_tool_output(
-                    parsed, scrubber, extra_names=extra_names
-                )
-                return json.dumps(cleaned_obj, ensure_ascii=False)
-            except (ValueError, TypeError):
-                pass
-        return scrubber.scrub(content_str, extra_names=extra_names)
+        """Scrub plain text and any standalone/embedded JSON payloads inside history messages."""
+        return cls.sanitize_source_text(content_str, scrubber, extra_names=extra_names)
 
     @classmethod
     def sanitize_history(
@@ -395,13 +494,14 @@ class ContextResolver:
             )
         return sanitized
 
-    @staticmethod
+    @classmethod
     def sanitize_rag_snippets(
+        cls,
         results: Optional[Sequence[Dict[str, Any]]],
         scrubber: RequestScrubber,
         extra_names: Optional[Sequence[str]] = None,
     ) -> Optional[str]:
-        """Strip prompt-injection lines and scrub PII from RAG knowledge snippets."""
+        """Strip prompt-injection lines and scrub PII/structured JSON from RAG knowledge snippets."""
         if not results:
             return None
         safe_lines: List[str] = []
@@ -409,16 +509,16 @@ class ContextResolver:
             raw_text = str((item or {}).get("text") or "").strip()
             if not raw_text:
                 continue
-            cleaned_parts: List[str] = []
-            for line in raw_text.splitlines():
-                line_stripped = line.strip()
-                if not line_stripped:
-                    continue
-                if contains_prompt_injection(line_stripped) or _RAG_TOOL_SPOOF_PATTERN.search(line_stripped):
-                    continue
-                cleaned_parts.append(scrubber.scrub(line_stripped, extra_names=extra_names))
-            if cleaned_parts:
-                safe_lines.append("- " + " ".join(cleaned_parts))
+            cleaned = cls.sanitize_source_text(
+                raw_text,
+                scrubber,
+                extra_names=extra_names,
+                strip_injections=True,
+                strip_rag_spoof=True,
+                line_join=" ",
+            ).strip()
+            if cleaned:
+                safe_lines.append("- " + cleaned)
         if not safe_lines:
             return None
         return (
@@ -462,15 +562,18 @@ class ContextResolver:
         extra_names: Optional[Sequence[str]] = None,
         *,
         entity_context: Optional[str] = None,
+        _depth: int = 0,
     ) -> Any:
         """Recursively scrub PII and strip injection markers using entity-aware contracts."""
         if isinstance(output, str):
-            cleaned_lines = [
-                line
-                for line in output.splitlines()
-                if not contains_prompt_injection(line)
-            ]
-            return scrubber.scrub("\n".join(cleaned_lines), extra_names=extra_names)
+            return cls.sanitize_source_text(
+                output,
+                scrubber,
+                extra_names=extra_names,
+                strip_injections=True,
+                line_join="\n",
+                _depth=_depth,
+            )
         if isinstance(output, dict):
             merged_names = list(extra_names or [])
             if entity_context is None:
@@ -482,12 +585,12 @@ class ContextResolver:
                 key_l = str(k).strip().lower()
                 if key_l in _PATIENT_CONTAINER_KEYS:
                     cleaned[k] = cls.sanitize_tool_output(
-                        v, scrubber, extra_names=merged_names, entity_context="patient"
+                        v, scrubber, extra_names=merged_names, entity_context="patient", _depth=_depth
                     )
                     continue
                 if key_l in _NON_PATIENT_ENTITY_KEYS:
                     cleaned[k] = cls.sanitize_tool_output(
-                        v, scrubber, extra_names=merged_names, entity_context="clinical"
+                        v, scrubber, extra_names=merged_names, entity_context="clinical", _depth=_depth
                     )
                     continue
                 is_patient_id_field = key_l in {"patient_id", "mrn"} or (
@@ -516,12 +619,13 @@ class ContextResolver:
                     scrubber,
                     extra_names=merged_names,
                     entity_context=entity_context,
+                    _depth=_depth,
                 )
             return cleaned
         if isinstance(output, list):
             return [
                 cls.sanitize_tool_output(
-                    item, scrubber, extra_names=extra_names, entity_context=entity_context
+                    item, scrubber, extra_names=extra_names, entity_context=entity_context, _depth=_depth
                 )
                 for item in output
             ]
@@ -562,7 +666,7 @@ class ContextResolver:
         if patient_resolution and patient_resolution.patient_name:
             names_to_mask.append(patient_resolution.patient_name)
 
-        safe_user_input = scrubber.scrub(user_input, extra_names=names_to_mask)
+        safe_user_input = cls.sanitize_source_text(user_input, scrubber, extra_names=names_to_mask)
         safe_history = cls.sanitize_history(history, scrubber, extra_names=names_to_mask)
         safe_rag = cls.sanitize_rag_snippets(rag_results, scrubber, extra_names=names_to_mask)
         safe_entity_alias = (

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -18,19 +19,54 @@ class AIEgressDenied(RuntimeError):
 
 
 _TRUE = {"1", "true", "yes"}
+_PATIENT_CONTAINERS = {"patient", "patients"}
+_NON_PATIENT_CONTAINERS = {"recent_treatments", "treatments", "appointments", "payments"}
+_PATIENT_NAME_KEYS = {"patient_name", "full_name", "اسم_المريض", "اسم المريض"}
 _REDACTIONS = (
     (re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"), "[EMAIL]"),
     (re.compile(r"(?<!\d)(?:\+?20)?01[0125]\d{8}(?!\d)"), "[PHONE]"),
     (re.compile(r"(?<!\d)\d{14}(?!\d)"), "[NATIONAL_ID]"),
-    (re.compile(r"\b(?:MRN|record|file|patient)[\s:#-]*(?:no\.?\s*)?[A-Z0-9-]{3,}\b", re.I), "[RECORD_ID]"),
+    (
+        re.compile(
+            r"\b(?:"
+            r"MRN[\s:#-]*(?:(?:no\.?|number|id)\s*[:=#-]?\s*)?"
+            r"|(?:record|file|patient)(?:\s+(?:no\.?|number|id)|[\s:#-]*#|\s*[:#-])"
+            r")\s*(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{2,}\b",
+            re.I,
+        ),
+        "[RECORD_ID]",
+    ),
     (re.compile(r"\b(?:patient_id|patient\s+id|patient\s*#)\s*[:=#]?\s*\d+\b", re.I), "patient_id: [PATIENT_ID]"),
+    (
+        re.compile(
+            r"(?:(?:المريض|مريض|ملف)\s*(?:رقم|كود|#)|(?:رقم\s+المريض|كود\s+المريض|رقم\s+الملف))\s*[:=#]?\s*\d+"
+        ),
+        "patient_id: [PATIENT_ID]",
+    ),
     (re.compile(r'("(?:patient_name|full_name)"\s*:\s*")([^"]+)(")', re.I), r'\1[PERSON]\3'),
     (re.compile(r'("patient_id"\s*:\s*)(\d+)', re.I), r'\1"[PATIENT_ID]"'),
     (re.compile(r"\b(?:19|20)\d{2}[-/.](?:0?[1-9]|1[0-2])[-/.](?:0?[1-9]|[12]\d|3[01])\b"), "[DATE]"),
-    (re.compile(r"\b(?:name|patient name)\s*[:=-]\s*[\w\u0600-\u06ff]+(?:\s+[\w\u0600-\u06ff]+){0,3}", re.I), "name: [PERSON]"),
-    (re.compile(r"(?:اسم\s+المريض|المريض)\s*[:=-]?\s*[\u0600-\u06ff]+(?:\s+[\u0600-\u06ff]+){0,3}"), "اسم المريض: [PERSON]"),
-    (re.compile(r"\b(?:address|lives? at)\s*[:=-]\s*[^\n,;]{3,80}", re.I), "address: [ADDRESS]"),
-    (re.compile(r"(?:العنوان|يسكن في)\s*[:=-]?\s*[^\n،;]{3,80}"), "العنوان: [ADDRESS]"),
+    (
+        re.compile(
+            r"\b(?:name|patient name)\s*[:=-]\s*(?!\[)[\w\u0621-\u065f\u0670-\u06d3]+(?:\s+[\w\u0621-\u065f\u0670-\u06d3]+){0,3}",
+            re.I,
+        ),
+        "name: [PERSON]",
+    ),
+    (
+        re.compile(
+            r"(?:اسم[_\s]+المريض|اسم[_\s]+المريضة)\s*[:=-]?\s*(?!\[)[\u0621-\u065f\u0670-\u06d3]+(?:\s+[\u0621-\u065f\u0670-\u06d3]+){0,3}"
+        ),
+        "اسم المريض: [PERSON]",
+    ),
+    (
+        re.compile(
+            r"(?:المريض|المريضة)\s*[:=-]\s*(?!\[)[\u0621-\u065f\u0670-\u06d3]+(?:\s+[\u0621-\u065f\u0670-\u06d3]+){0,3}"
+        ),
+        "اسم المريض: [PERSON]",
+    ),
+    (re.compile(r"\b(?:address|lives? at)\s*[:=-]\s*(?!\[)[^\n,;]{3,80}", re.I), "address: [ADDRESS]"),
+    (re.compile(r"(?:العنوان|يسكن في)\s*[:=-]?\s*(?!\[)[^\n،;]{3,80}"), "العنوان: [ADDRESS]"),
 )
 _RESIDUAL_HIGH_RISK = (
     re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"),
@@ -42,10 +78,87 @@ _RESIDUAL_HIGH_RISK = (
 )
 
 
+def _scrub_patient_json_obj(obj: Any, *, in_patient: bool = False) -> Any:
+    """Defense-in-depth structured redaction for patient containers at egress."""
+    if isinstance(obj, dict):
+        cleaned: dict[Any, Any] = {}
+        for k, v in obj.items():
+            key_l = str(k).strip().lower()
+            if key_l in _PATIENT_CONTAINERS:
+                cleaned[k] = _scrub_patient_json_obj(v, in_patient=True)
+            elif key_l in _NON_PATIENT_CONTAINERS:
+                cleaned[k] = _scrub_patient_json_obj(v, in_patient=False)
+            elif v is not None and not isinstance(v, (dict, list)):
+                sval = str(v).strip()
+                is_masked = sval.startswith("[") and sval.endswith("]")
+                if not is_masked and (
+                    key_l == "patient_id" or (in_patient and key_l == "id")
+                ):
+                    cleaned[k] = "[PATIENT_ID]"
+                elif not is_masked and (
+                    key_l in _PATIENT_NAME_KEYS or (in_patient and key_l == "name")
+                ):
+                    cleaned[k] = "[PERSON]"
+                elif not is_masked and key_l in {"phone", "mobile", "الهاتف"}:
+                    cleaned[k] = "[PHONE]"
+                elif not is_masked and key_l in {"national_id", "nid", "الرقم_القومي"}:
+                    cleaned[k] = "[NATIONAL_ID]"
+                elif not is_masked and key_l == "email":
+                    cleaned[k] = "[EMAIL]"
+                elif not is_masked and key_l == "address":
+                    cleaned[k] = "[ADDRESS]"
+                else:
+                    cleaned[k] = v
+            else:
+                cleaned[k] = _scrub_patient_json_obj(v, in_patient=in_patient)
+        return cleaned
+    if isinstance(obj, list):
+        return [_scrub_patient_json_obj(item, in_patient=in_patient) for item in obj]
+    return obj
+
+
+def _redact_patient_json_containers(text: str) -> str:
+    """Redact unmasked patient-container identities in embedded JSON without disturbing clinical IDs."""
+    if "{" not in text and "[" not in text:
+        return text
+    decoder = json.JSONDecoder()
+    parts: list[str] = []
+    idx = 0
+    n = len(text)
+    changed = False
+    while idx < n:
+        nb = text.find("{", idx)
+        nk = text.find("[", idx)
+        cands = [pos for pos in (nb, nk) if pos != -1]
+        if not cands:
+            parts.append(text[idx:])
+            break
+        start = min(cands)
+        if start > idx:
+            parts.append(text[idx:start])
+        try:
+            parsed, end_idx = decoder.raw_decode(text, start)
+        except (ValueError, TypeError):
+            parts.append(text[start])
+            idx = start + 1
+            continue
+        if isinstance(parsed, (dict, list)):
+            scrubbed = _scrub_patient_json_obj(parsed)
+            if scrubbed != parsed:
+                changed = True
+                parts.append(json.dumps(scrubbed, ensure_ascii=False))
+            else:
+                parts.append(text[start:end_idx])
+        else:
+            parts.append(text[start:end_idx])
+        idx = end_idx
+    return "".join(parts) if changed else text
+
+
 def _deidentify(text: str, known_pii: list[str] | None = None) -> str:
     from backend.ai.privacy.scrubber import normalize_digits
 
-    sanitized = text
+    sanitized = _redact_patient_json_containers(text)
     if known_pii:
         for secret in sorted(
             {s.strip() for s in known_pii if isinstance(s, str) and len(s.strip()) >= 2},

@@ -35,7 +35,10 @@ class RequestScrubber:
     )
     LONG_NUMBER_ID_PATTERN = re.compile(r"(?<!\d)\d{10,14}(?!\d)")
     MRN_PATTERN = re.compile(
-        r"\b(?:MRN|record|file|patient)[\s:#-]*(?:no\.?\s*)?[A-Z0-9-]{3,}\b",
+        r"\b(?:"
+        r"MRN[\s:#-]*(?:(?:no\.?|number|id)\s*[:=#-]?\s*)?"
+        r"|(?:record|file|patient)(?:\s+(?:no\.?|number|id)|[\s:#-]*#|\s*[:#-])"
+        r")\s*(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{2,}\b",
         re.IGNORECASE,
     )
     PATIENT_ID_REF_EN = re.compile(
@@ -46,11 +49,11 @@ class RequestScrubber:
         r"((?:المريض|مريض|ملف)\s*(?:رقم|كود|#)|(?:رقم\s+المريض|كود\s+المريض|رقم\s+الملف))\s*[:=#]?\s*(\d+)"
     )
     NAMED_PERSON_EN = re.compile(
-        r"\b(?:patient_name|patient\s+name|full_name|name)\s*[:=-]\s*([A-Za-z\u0600-\u06FF]+(?:\s+[A-Za-z\u0600-\u06FF]+){0,3})",
+        r"\b(?:patient_name|patient\s+name|full_name|name)\s*[:=-]\s*(?!\[)([A-Za-z\u0621-\u065F\u0670-\u06D3]+(?:\s+[A-Za-z\u0621-\u065F\u0670-\u06D3]+){0,3})",
         re.IGNORECASE,
     )
     NAMED_PERSON_AR = re.compile(
-        r"(?:اسم[_\s]+المريض|المريضة|المريض)\s*[:=-]\s*([\u0600-\u06FF]+(?:\s+[\u0600-\u06FF]+){0,3})"
+        r"(?:اسم[_\s]+المريض|اسم[_\s]+المريضة|المريضة|المريض)\s*[:=-]\s*(?!\[)([\u0621-\u065F\u0670-\u06D3]+(?:\s+[\u0621-\u065F\u0670-\u06D3]+){0,3})"
     )
     JSON_NAME_KV = re.compile(
         r'("(?:patient_name|full_name|name|اسم_المريض|اسم المريض)"\s*:\s*")([^"]+)(")',
