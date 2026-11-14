@@ -23,7 +23,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T010](T010.md) | A02 | صلح ظهور المساعد بمفاتيح الإتاحة الفعلية | T001 | — | ACCEPTED | `a7931912eff84de9abe5e90ba04e2a8371b0efc8` / [قبول Codex](results/T010_REVIEW.md)؛ بطاقات A02 مكتملة محليًا |
 | [T011](T011.md) | A03 | أضف تخزين المحادثات والرسائل بعزل المالك | T008 | — | ACCEPTED | `2c53ab53f33e331d87b0b68a6faea57100343ee8` / [قبول Codex](results/T011_REVIEW_2c53ab53.md)؛ live persistence غير مفعّل |
 | [T012](T012.md) | A03 | أضف مخزن المسودات وإيصالات التنفيذ | T011 | — | ACCEPTED | `2de7b92522bc9ef60729909361f03b17175eb99a` / [قبول Codex](results/T012_REVIEW.md)؛ schema فقط، لا writers |
-| [T013](T013.md) | A03 | أضف request runs وإجمالي سعة المزوّد | T011 | — | CHANGES_REQUIRED | `f0818f08c99292e5561cddfd72a01d9cb99661f7` / [مراجعة Codex](results/T013_REVIEW.md)؛ HIGH: runtime system ACL، MEDIUM: NULL reservation actor |
+| [T013](T013.md) | A03 | أضف request runs وإجمالي سعة المزوّد | T011 | — | READY_FOR_REVIEW | [تقرير T013](results/T013.md) — تم تصحيح عزل صلاحيات `assistant_provider_windows` ورفض `AIReservation.user_id IS NULL` بانتظار مراجعة Codex |
 | [T014](T014.md) | A03 | أضف سجل الحذف وتشفير المحتوى المستقر | T011, T012 | — | NOT_STARTED | — |
 | [T015](T015.md) | A03 | نفّذ API محادثات المالك والاسترجاع والحذف | T011, T012, T014 | — | NOT_STARTED | — |
 | [T016](T016.md) | A04 | حل الهوية محليًا ونقّح كل مصادر السياق | T007, T015 | — | NOT_STARTED | — |

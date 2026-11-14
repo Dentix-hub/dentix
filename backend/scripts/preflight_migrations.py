@@ -730,10 +730,16 @@ def _install_postgresql_assistant_ref_triggers(connection) -> None:
                 DO $do$
                 BEGIN
                     IF NOT EXISTS (
-                        SELECT 1 FROM pg_proc WHERE proname = 'dentix_assert_assistant_request_run_refs'
+                        SELECT 1 FROM pg_proc p
+                        JOIN pg_namespace n ON n.oid = p.pronamespace
+                        WHERE n.nspname = current_schema()
+                          AND p.proname = 'dentix_assert_assistant_request_run_refs'
+                          AND lower(pg_get_functiondef(p.oid)) NOT LIKE '%r.user_id is null or%'
+                          AND lower(pg_get_functiondef(p.oid)) LIKE '%r.user_id is not null%'
+                          AND lower(pg_get_functiondef(p.oid)) LIKE '%r.user_id = new.owner_user_id%'
                     ) THEN
                         EXECUTE $create_func$
-                            CREATE FUNCTION dentix_assert_assistant_request_run_refs()
+                            CREATE OR REPLACE FUNCTION dentix_assert_assistant_request_run_refs()
                             RETURNS trigger LANGUAGE plpgsql AS $$
                             BEGIN
                                 IF NEW.conversation_id IS NOT NULL AND (
@@ -764,7 +770,8 @@ def _install_postgresql_assistant_ref_triggers(connection) -> None:
                                         FROM ai_reservations r
                                         WHERE r.reservation_id = NEW.ai_reservation_id
                                           AND r.tenant_id = NEW.tenant_id
-                                          AND (r.user_id IS NULL OR r.user_id = NEW.owner_user_id)
+                                          AND r.user_id IS NOT NULL
+                                          AND r.user_id = NEW.owner_user_id
                                     ) THEN
                                         RAISE EXCEPTION 'Request run AIReservation tenant/owner mismatch on %', TG_TABLE_NAME;
                                     END IF;
@@ -791,6 +798,48 @@ def _install_postgresql_assistant_ref_triggers(connection) -> None:
                     ON "assistant_request_runs"
                     FOR EACH ROW EXECUTE FUNCTION dentix_assert_assistant_request_run_refs()'''
             )
+        )
+
+
+def _install_postgresql_provider_windows_isolation(connection) -> None:
+    """Enforce default-deny FORCE RLS and revoke non-system privileges on assistant_provider_windows."""
+    if connection.dialect.name != "postgresql":
+        return
+
+    exists = connection.execute(
+        text(
+            "SELECT 1 FROM pg_tables WHERE schemaname = current_schema() "
+            "AND tablename = 'assistant_provider_windows'"
+        )
+    ).scalar()
+    if not exists:
+        return
+
+    connection.execute(text('ALTER TABLE "assistant_provider_windows" ENABLE ROW LEVEL SECURITY'))
+    connection.execute(text('ALTER TABLE "assistant_provider_windows" FORCE ROW LEVEL SECURITY'))
+    _drop_postgresql_table_policies(connection, "assistant_provider_windows")
+    connection.execute(text('REVOKE ALL ON "assistant_provider_windows" FROM PUBLIC'))
+
+    non_system_grantees = list(
+        connection.execute(
+            text(
+                """
+                SELECT DISTINCT r.rolname
+                  FROM pg_class c
+                  CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+                  JOIN pg_roles r ON r.oid = a.grantee
+                 WHERE c.oid = 'assistant_provider_windows'::regclass
+                   AND a.grantee <> 0
+                   AND a.grantee <> c.relowner
+                   AND NOT r.rolsuper
+                   AND NOT r.rolbypassrls
+                """
+            )
+        ).scalars()
+    )
+    for role_name in non_system_grantees:
+        connection.execute(
+            text(f'REVOKE ALL ON "assistant_provider_windows" FROM {_quote_ident(str(role_name))}')
         )
 
 
@@ -843,8 +892,7 @@ def _install_postgresql_rls(connection) -> None:
         )
     )
 
-    if "assistant_provider_windows" in existing_tables:
-        connection.execute(text('REVOKE ALL ON "assistant_provider_windows" FROM PUBLIC'))
+    _install_postgresql_provider_windows_isolation(connection)
 
     _install_postgresql_assistant_owner_policies(connection)
     _install_postgresql_assistant_ref_triggers(connection)
@@ -1232,6 +1280,10 @@ def _repair_postgresql_child_tenant_triggers(connection) -> None:
         connection.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
 
     existing_tables = set(inspect(connection).get_table_names())
+    if existing_tables.intersection(
+        {"assistant_action_drafts", "assistant_executions", "assistant_request_runs"}
+    ):
+        _install_postgresql_assistant_ref_triggers(connection)
     expected = {
         _child_tenant_trigger_name(table, key): (table, key, parent, allow_null)
         for table, key, parent, allow_null in CHILD_TENANT_RELATIONSHIPS
@@ -1673,6 +1725,14 @@ def _sync_postgresql_runtime_privileges(engine, migration_url: str) -> None:
                             conn.execute(text(stmt))
                     except Exception:
                         pass
+            try:
+                with conn.begin_nested():
+                    _install_postgresql_provider_windows_isolation(conn)
+            except Exception as exc:
+                logger.warning(
+                    "[PREFLIGHT] Could not enforce assistant_provider_windows isolation: %s",
+                    exc,
+                )
     except Exception as exc:
         logger.debug("[PREFLIGHT] Post-migration privilege sync skipped: %s", exc)
 
@@ -1850,6 +1910,28 @@ def run_alembic_upgrade():
                     )
                     return False
 
+            system_table_failures = _verify_postgresql_system_table_isolation(engine)
+            if system_table_failures:
+                logger.warning(
+                    "[PREFLIGHT] System table isolation drift detected (%s); repairing: %s",
+                    len(system_table_failures),
+                    system_table_failures,
+                )
+                _prepare_postgresql_migration_privileges(engine, db_url)
+                with engine.begin() as connection:
+                    set_role = os.getenv("DENTIX_MIGRATION_SET_ROLE")
+                    if set_role:
+                        connection.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
+                    _install_postgresql_provider_windows_isolation(connection)
+                _sync_postgresql_runtime_privileges(engine, db_url)
+                remaining_sys_failures = _verify_postgresql_system_table_isolation(engine)
+                if remaining_sys_failures:
+                    logger.error(
+                        "[PREFLIGHT] System table isolation repair failed: %s",
+                        remaining_sys_failures,
+                    )
+                    return False
+
         return _verify_alembic_heads(engine, alembic_cfg)
     except BaseException as exc:
         logger.error(
@@ -1972,7 +2054,159 @@ def _verify_postgresql_child_tenant_triggers(engine) -> list[str]:
                 {"names": list(expected)},
             ).scalars()
         )
-    return sorted(expected - present)
+        failures = sorted(expected - present)
+        if "assistant_request_runs" in existing_tables:
+            func_def = connection.execute(
+                text(
+                    """
+                    SELECT pg_get_functiondef(p.oid)
+                      FROM pg_proc p
+                      JOIN pg_namespace n ON n.oid = p.pronamespace
+                     WHERE n.nspname = current_schema()
+                       AND p.proname = 'dentix_assert_assistant_request_run_refs'
+                    """
+                )
+            ).scalar()
+            if not func_def:
+                failures.append("dentix_assert_assistant_request_run_refs:missing")
+            else:
+                normalized_def = " ".join(str(func_def).lower().split())
+                if (
+                    "r.user_id is null or" in normalized_def
+                    or "r.user_id is not null" not in normalized_def
+                    or "r.user_id = new.owner_user_id" not in normalized_def
+                ):
+                    failures.append("dentix_assert_assistant_request_run_refs:stale_null_actor")
+    return failures
+
+
+def _verify_postgresql_system_table_isolation(engine) -> list[str]:
+    """Verify assistant_provider_windows cannot be accessed by non-system runtime roles."""
+    if engine.name != "postgresql":
+        return []
+
+    failures: list[str] = []
+    with engine.connect() as connection:
+        existing_tables = set(inspect(connection).get_table_names())
+        if "assistant_provider_windows" not in existing_tables:
+            return []
+
+        rls_row = connection.execute(
+            text(
+                """
+                SELECT c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner)
+                  FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = current_schema()
+                   AND c.relname = 'assistant_provider_windows'
+                """
+            )
+        ).first()
+        if not rls_row or not bool(rls_row[0]) or not bool(rls_row[1]):
+            failures.append("assistant_provider_windows:rls_not_forced")
+        table_owner = str(rls_row[2]) if rls_row else ""
+
+        policy_count = int(
+            connection.execute(
+                text(
+                    """
+                    SELECT COUNT(*)
+                      FROM pg_policies
+                     WHERE schemaname = current_schema()
+                       AND tablename = 'assistant_provider_windows'
+                    """
+                )
+            ).scalar()
+            or 0
+        )
+        if policy_count > 0:
+            failures.append(f"assistant_provider_windows:unexpected_policies:{policy_count}")
+
+        public_acl = connection.execute(
+            text(
+                """
+                SELECT 1
+                  FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                  CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+                 WHERE n.nspname = current_schema()
+                   AND c.relname = 'assistant_provider_windows'
+                   AND a.grantee = 0
+                 LIMIT 1
+                """
+            )
+        ).scalar()
+        if public_acl:
+            failures.append("assistant_provider_windows:public_privilege_granted")
+
+        non_system_roles = list(
+            connection.execute(
+                text(
+                    """
+                    SELECT DISTINCT r.rolname
+                      FROM pg_class c
+                      JOIN pg_namespace n ON n.oid = c.relnamespace
+                      CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+                      JOIN pg_roles r ON r.oid = a.grantee
+                     WHERE n.nspname = current_schema()
+                       AND c.relname = 'assistant_provider_windows'
+                       AND a.grantee <> 0
+                       AND a.grantee <> c.relowner
+                       AND NOT r.rolsuper
+                       AND NOT r.rolbypassrls
+                    """
+                )
+            ).scalars()
+        )
+        for role_name in non_system_roles:
+            failures.append(f"assistant_provider_windows:non_system_grant:{role_name}")
+
+        ref_url = str(engine.url.render_as_string(hide_password=False))
+        app_url = _normalize_db_url(os.getenv("DATABASE_URL"))
+        if app_url and _same_database_target(ref_url, app_url):
+            probe = _probe_postgresql_candidate(app_url)
+            app_user = str((probe or {}).get("current_user") or "")
+            if app_user:
+                role_flags = connection.execute(
+                    text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = :r"),
+                    {"r": app_user},
+                ).first()
+                if (
+                    role_flags
+                    and not bool(role_flags[0])
+                    and not bool(role_flags[1])
+                    and app_user != table_owner
+                ):
+                    for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                        has_priv = connection.execute(
+                            text(
+                                "SELECT has_table_privilege(:u, 'assistant_provider_windows', :p)"
+                            ),
+                            {"u": app_user, "p": priv},
+                        ).scalar()
+                        if bool(has_priv):
+                            failures.append(
+                                f"assistant_provider_windows:app_role_has_{priv.lower()}:{app_user}"
+                            )
+
+        sys_url = _normalize_db_url(os.getenv("SYSTEM_DATABASE_URL"))
+        if sys_url and _same_database_target(ref_url, sys_url):
+            probe = _probe_postgresql_candidate(sys_url)
+            sys_user = str((probe or {}).get("current_user") or "")
+            if sys_user:
+                for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                    has_priv = connection.execute(
+                        text(
+                            "SELECT has_table_privilege(:u, 'assistant_provider_windows', :p)"
+                        ),
+                        {"u": sys_user, "p": priv},
+                    ).scalar()
+                    if not bool(has_priv):
+                        failures.append(
+                            f"assistant_provider_windows:system_role_missing_{priv.lower()}:{sys_user}"
+                        )
+
+    return failures
 
 
 def _verify_postgresql_child_patient_triggers(engine) -> list[str]:
@@ -2166,6 +2400,14 @@ def run_migration_health_check():
             logger.error(
                 "[PREFLIGHT] CRITICAL: restore write gates missing: %s",
                 gate_failures,
+            )
+            return False
+
+        system_table_failures = _verify_postgresql_system_table_isolation(engine)
+        if system_table_failures:
+            logger.error(
+                "[PREFLIGHT] CRITICAL: system table isolation failures: %s",
+                system_table_failures,
             )
             return False
 

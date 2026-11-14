@@ -777,3 +777,287 @@ def test_user_facing_entitlements_never_leak_other_clinic_or_provider_windows(
             s1.close()
     finally:
         engine.dispose()
+
+
+def _role_login_url(base_db_url: str, role: str, password: str) -> str:
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit(base_db_url)
+    host = parts.hostname or "127.0.0.1"
+    port = f":{parts.port}" if parts.port else ""
+    return urlunsplit(
+        (parts.scheme, f"{role}:{password}@{host}{port}", parts.path, parts.query, parts.fragment)
+    )
+
+
+def test_postgres_provider_windows_isolated_after_runtime_privilege_sync(
+    pg_server: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify DATABASE_URL cannot access assistant_provider_windows after preflight privilege sync."""
+    db_url = _create_temp_db(pg_server, "dentix_t013_runtime_privs")
+    uid = uuid.uuid4().hex[:8]
+    app_role = f"t013_app_{uid}"
+    sys_role = f"t013_sys_{uid}"
+    password = "synthetic-t013-password"
+
+    admin_engine = create_engine(db_url)
+    try:
+        with admin_engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"CREATE ROLE {app_role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD :pw"
+                ),
+                {"pw": password},
+            )
+            conn.execute(
+                text(
+                    f"CREATE ROLE {sys_role} LOGIN NOSUPERUSER BYPASSRLS PASSWORD :pw"
+                ),
+                {"pw": password},
+            )
+            conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {app_role}"))
+            conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {sys_role}"))
+
+        app_url = _role_login_url(db_url, app_role, password)
+        sys_url = _role_login_url(db_url, sys_role, password)
+        monkeypatch.setenv("MIGRATION_DATABASE_URL", db_url)
+        monkeypatch.setenv("DATABASE_URL", app_url)
+        monkeypatch.setenv("SYSTEM_DATABASE_URL", sys_url)
+
+        # Case 1: Non-owner app_role + separate BYPASSRLS system_role + migration owner
+        assert preflight_migrations.run_alembic_upgrade() is True
+        # Repeated runtime privilege sync must preserve isolation
+        assert preflight_migrations.run_alembic_upgrade() is True
+        assert preflight_migrations.run_migration_health_check() is True
+
+        # SYSTEM_DATABASE_URL can write & read assistant_provider_windows
+        sys_engine = create_engine(sys_url)
+        try:
+            with sys_engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO assistant_provider_windows "
+                        "(id, provider_profile_id, limit_group, window_kind, window_start_utc, "
+                        "window_end_utc, actual_requests) "
+                        "VALUES ('pw-sys-1', 'groq_free', 'gpt-oss-20b', 'minute', "
+                        "'2026-11-14T00:00:00Z', '2026-11-14T00:01:00Z', 123)"
+                    )
+                )
+                assert (
+                    conn.execute(
+                        text(
+                            "SELECT actual_requests FROM assistant_provider_windows "
+                            "WHERE id = 'pw-sys-1'"
+                        )
+                    ).scalar_one()
+                    == 123
+                )
+        finally:
+            sys_engine.dispose()
+
+        # DATABASE_URL (non-owner app_role) must be denied SELECT/INSERT/UPDATE/DELETE
+        app_engine = create_engine(app_url)
+        try:
+            for stmt in (
+                "SELECT actual_requests FROM assistant_provider_windows",
+                "INSERT INTO assistant_provider_windows "
+                "(id, provider_profile_id, limit_group, window_kind, window_start_utc, window_end_utc) "
+                "VALUES ('pw-app-bad', 'p', 'g', 'minute', '2026-11-14T01:00:00Z', '2026-11-14T01:01:00Z')",
+                "UPDATE assistant_provider_windows SET actual_requests = 999",
+                "DELETE FROM assistant_provider_windows",
+            ):
+                with pytest.raises((ProgrammingError, psycopg2.Error)):
+                    with app_engine.begin() as conn:
+                        conn.execute(text("SELECT set_config('rls.tenant_id', '1', true)"))
+                        conn.execute(text("SELECT set_config('rls.user_id', '101', true)"))
+                        conn.execute(text("SELECT set_config('rls.bypass_rls', 'true', true)"))
+                        conn.execute(text(stmt))
+        finally:
+            app_engine.dispose()
+
+        # Health check must fail if a stray GRANT is added, and upgrade must repair it
+        with admin_engine.begin() as conn:
+            conn.execute(text(f'GRANT SELECT ON "assistant_provider_windows" TO {app_role}'))
+        assert preflight_migrations.run_migration_health_check() is False
+        assert preflight_migrations.run_alembic_upgrade() is True
+        assert preflight_migrations.run_migration_health_check() is True
+
+        # Case 2: Table-owning app_role (supported by bootstrap / OWNER_DATABASE_URL)
+        with admin_engine.begin() as conn:
+            conn.execute(text(f'ALTER TABLE "assistant_provider_windows" OWNER TO {app_role}'))
+        assert preflight_migrations.run_migration_health_check() is True
+        app_owner_engine = create_engine(app_url)
+        try:
+            with app_owner_engine.begin() as conn:
+                assert (
+                    conn.execute(
+                        text("SELECT COUNT(*) FROM assistant_provider_windows")
+                    ).scalar_one()
+                    == 0
+                )
+                with pytest.raises((ProgrammingError, psycopg2.Error)):
+                    conn.execute(
+                        text(
+                            "INSERT INTO assistant_provider_windows "
+                            "(id, provider_profile_id, limit_group, window_kind, "
+                            "window_start_utc, window_end_utc) "
+                            "VALUES ('pw-owner-bad', 'p', 'g', 'minute', "
+                            "'2026-11-14T02:00:00Z', '2026-11-14T02:01:00Z')"
+                        )
+                    )
+        finally:
+            app_owner_engine.dispose()
+    finally:
+        with admin_engine.begin() as conn:
+            conn.execute(text('ALTER TABLE "assistant_provider_windows" OWNER TO CURRENT_USER'))
+            conn.execute(text(f"REVOKE ALL ON SCHEMA public FROM {app_role}, {sys_role}"))
+            conn.execute(text(f"REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM {app_role}, {sys_role}"))
+            conn.execute(text(f"REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM {app_role}, {sys_role}"))
+            conn.execute(text(f"DROP ROLE IF EXISTS {app_role}"))
+            conn.execute(text(f"DROP ROLE IF EXISTS {sys_role}"))
+        admin_engine.dispose()
+
+
+def test_postgres_request_run_rejects_null_reservation_actor_and_upgrades_stale_trigger(
+    pg_server: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify ai_reservation_id with user_id=NULL is rejected on INSERT/UPDATE and stale triggers are repaired."""
+    db_url = _create_temp_db(pg_server, "dentix_t013_null_res_actor")
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    assert preflight_migrations.run_alembic_upgrade() is True
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            _seed_clinics_and_quota(conn, include_second_clinic=True)
+            conn.execute(
+                text(
+                    "INSERT INTO ai_reservations "
+                    "(id, reservation_id, tenant_id, window_id, user_id, operation, "
+                    "request_fingerprint, idempotency_key, status, units, created_at, updated_at) "
+                    "VALUES (404, 'res-null-actor', 1, 301, NULL, 'assistant_chat', "
+                    "'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd', "
+                    "'idem-null-actor', 'RESERVED', 1, now(), now())"
+                )
+            )
+
+        # INSERT with NULL-actor reservation must fail for any owner
+        for owner_id in (101, 102):
+            with pytest.raises((IntegrityError, InternalError, psycopg2.Error)):
+                with engine.begin() as conn:
+                    conn.execute(text("SELECT set_config('rls.tenant_id', '1', true)"))
+                    conn.execute(
+                        text("SELECT set_config('rls.user_id', :u, true)"),
+                        {"u": str(owner_id)},
+                    )
+                    conn.execute(
+                        text(
+                            "INSERT INTO assistant_request_runs "
+                            "(id, tenant_id, owner_user_id, client_request_id, ai_reservation_id, "
+                            "provider_profile_id, limit_group, model_name, diagnostic_expires_at) "
+                            "VALUES (:id, 1, :u, :cid, 'res-null-actor', 'p', 'g', 'm', "
+                            "now() + interval '90 days')"
+                        ),
+                        {
+                            "id": f"rr-null-{owner_id}",
+                            "u": owner_id,
+                            "cid": f"creq-null-{owner_id}",
+                        },
+                    )
+
+        # Unlinked request_run (ai_reservation_id=NULL) is allowed, then UPDATE to NULL-actor/wrong-owner/cross-tenant fails
+        with engine.begin() as conn:
+            conn.execute(text("SET LOCAL rls.tenant_id = '1'"))
+            conn.execute(text("SET LOCAL rls.user_id = '101'"))
+            conn.execute(
+                text(
+                    "INSERT INTO assistant_request_runs "
+                    "(id, tenant_id, owner_user_id, client_request_id, ai_reservation_id, "
+                    "provider_profile_id, limit_group, model_name, diagnostic_expires_at) "
+                    "VALUES ('rr-unlinked', 1, 101, 'creq-unlinked', NULL, 'p', 'g', 'm', "
+                    "now() + interval '90 days')"
+                )
+            )
+
+        for bad_res_id in ("res-null-actor", "res-c1-u2", "res-c2-u1"):
+            with pytest.raises((IntegrityError, InternalError, psycopg2.Error)):
+                with engine.begin() as conn:
+                    conn.execute(text("SET LOCAL rls.tenant_id = '1'"))
+                    conn.execute(text("SET LOCAL rls.user_id = '101'"))
+                    conn.execute(
+                        text(
+                            "UPDATE assistant_request_runs SET ai_reservation_id = :rid "
+                            "WHERE id = 'rr-unlinked'"
+                        ),
+                        {"rid": bad_res_id},
+                    )
+
+        # UPDATE to known matching actor reservation succeeds
+        with engine.begin() as conn:
+            conn.execute(text("SET LOCAL rls.tenant_id = '1'"))
+            conn.execute(text("SET LOCAL rls.user_id = '101'"))
+            conn.execute(
+                text(
+                    "UPDATE assistant_request_runs SET ai_reservation_id = 'res-c1-u1' "
+                    "WHERE id = 'rr-unlinked'"
+                )
+            )
+
+        # Historical NULL-actor reservation remains NULL and quota counters untouched
+        with engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text("SELECT user_id FROM ai_reservations WHERE reservation_id = 'res-null-actor'")
+                ).scalar_one()
+                is None
+            )
+            q_row = conn.execute(
+                text(
+                    "SELECT reserved_count, consumed_count, uncertain_count "
+                    "FROM ai_quota_windows WHERE id = 301"
+                )
+            ).one()
+            assert tuple(q_row) == (1, 2, 0)
+
+        # Simulate stale locally pre-upgraded trigger function with r.user_id IS NULL
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE OR REPLACE FUNCTION dentix_assert_assistant_request_run_refs()
+                    RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        IF NEW.ai_reservation_id IS NOT NULL THEN
+                            IF NOT EXISTS (
+                                SELECT 1 FROM ai_reservations r
+                                WHERE r.reservation_id = NEW.ai_reservation_id
+                                  AND r.tenant_id = NEW.tenant_id
+                                  AND (r.user_id IS NULL OR r.user_id = NEW.owner_user_id)
+                            ) THEN
+                                RAISE EXCEPTION 'Request run AIReservation tenant/owner mismatch on %', TG_TABLE_NAME;
+                            END IF;
+                        END IF;
+                        RETURN NEW;
+                    END;
+                    $$;
+                    """
+                )
+            )
+        assert preflight_migrations.run_migration_health_check() is False
+        assert preflight_migrations.run_alembic_upgrade() is True
+        assert preflight_migrations.run_migration_health_check() is True
+        with pytest.raises((IntegrityError, InternalError, psycopg2.Error)):
+            with engine.begin() as conn:
+                conn.execute(text("SET LOCAL rls.tenant_id = '1'"))
+                conn.execute(text("SET LOCAL rls.user_id = '101'"))
+                conn.execute(
+                    text(
+                        "INSERT INTO assistant_request_runs "
+                        "(id, tenant_id, owner_user_id, client_request_id, ai_reservation_id, "
+                        "provider_profile_id, limit_group, model_name, diagnostic_expires_at) "
+                        "VALUES ('rr-after-repair', 1, 101, 'creq-after-repair', 'res-null-actor', "
+                        "'p', 'g', 'm', now() + interval '90 days')"
+                    )
+                )
+    finally:
+        engine.dispose()

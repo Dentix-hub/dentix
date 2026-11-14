@@ -223,6 +223,8 @@ def upgrade() -> None:
 
     if is_postgres:
         op.execute('REVOKE ALL ON "assistant_provider_windows" FROM PUBLIC')
+        op.execute('ALTER TABLE "assistant_provider_windows" ENABLE ROW LEVEL SECURITY')
+        op.execute('ALTER TABLE "assistant_provider_windows" FORCE ROW LEVEL SECURITY')
 
         tenant_expr = (
             "tenant_id = NULLIF(current_setting('rls.tenant_id', true), '')::integer"
@@ -292,10 +294,16 @@ def upgrade() -> None:
                 END IF;
 
                 IF NOT EXISTS (
-                    SELECT 1 FROM pg_proc WHERE proname = 'dentix_assert_assistant_request_run_refs'
+                    SELECT 1 FROM pg_proc p
+                    JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE n.nspname = current_schema()
+                      AND p.proname = 'dentix_assert_assistant_request_run_refs'
+                      AND lower(pg_get_functiondef(p.oid)) NOT LIKE '%r.user_id is null or%'
+                      AND lower(pg_get_functiondef(p.oid)) LIKE '%r.user_id is not null%'
+                      AND lower(pg_get_functiondef(p.oid)) LIKE '%r.user_id = new.owner_user_id%'
                 ) THEN
                     EXECUTE $create_func$
-                        CREATE FUNCTION dentix_assert_assistant_request_run_refs()
+                        CREATE OR REPLACE FUNCTION dentix_assert_assistant_request_run_refs()
                         RETURNS trigger LANGUAGE plpgsql AS $$
                         BEGIN
                             IF NEW.conversation_id IS NOT NULL AND (
@@ -326,7 +334,8 @@ def upgrade() -> None:
                                     FROM ai_reservations r
                                     WHERE r.reservation_id = NEW.ai_reservation_id
                                       AND r.tenant_id = NEW.tenant_id
-                                      AND (r.user_id IS NULL OR r.user_id = NEW.owner_user_id)
+                                      AND r.user_id IS NOT NULL
+                                      AND r.user_id = NEW.owner_user_id
                                 ) THEN
                                     RAISE EXCEPTION 'Request run AIReservation tenant/owner mismatch on %', TG_TABLE_NAME;
                                 END IF;
