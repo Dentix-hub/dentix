@@ -504,6 +504,263 @@ async def test_pg_egress_boundaries_local_id_unresolved_name_history_json_and_cl
         await async_engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_pg_real_patient_adapter_output_in_history_scrubs_patient_id_and_preserves_clinical(
+    t016_pg_db, monkeypatch
+):
+    """Regression for T016_REVIEW_1b4e6020 Finding 1:
+    Real PatientToolAdapter.get_patient_file JSON in history must scrub patient.id,
+    patient.name, message, and phone while preserving treatment cost/procedure.
+    """
+    from backend.ai.adapters.patient_adapter import PatientToolAdapter
+    from backend.services.visibility_service import get_visibility_service
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("SUBSCRIPTION_ENFORCEMENT_MODE", "enforce")
+    monkeypatch.setenv("AI_DISABLED", "false")
+    monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(rate_limiter, "check_limit", lambda *args, **kwargs: True)
+
+    _, _, b_id, b_name = _setup_pg_tenant_and_plan(t016_pg_db)
+
+    # Seed a treatment for B so recent_treatments is populated
+    sync_engine = create_engine(t016_pg_db.url)
+    scoped_sync = sync_engine.execution_options(schema_translate_map={None: t016_pg_db.schema})
+    try:
+        with Session(scoped_sync) as sdb:
+            sdb.add(
+                models.Treatment(
+                    patient_id=b_id,
+                    tenant_id=t016_pg_db.t1_id,
+                    procedure="حشو كومبوزيت",
+                    diagnosis="تسوس سطحي",
+                    cost=800.0,
+                )
+            )
+            sdb.commit()
+    finally:
+        sync_engine.dispose()
+
+    async_url = t016_pg_db.url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    async_engine = create_async_engine(
+        async_url,
+        execution_options={"schema_translate_map": {None: t016_pg_db.schema}},
+    )
+    try:
+        async with AsyncSession(async_engine, expire_on_commit=False) as adb:
+            doc1_row = (
+                await adb.execute(
+                    models.User.__table__.select().where(models.User.id == t016_pg_db.doc1_id)
+                )
+            ).first()
+            user_obj = SimpleNamespace(
+                id=doc1_row.id,
+                tenant_id=doc1_row.tenant_id,
+                role=doc1_row.role,
+                username=doc1_row.username,
+                patient_visibility_mode="all_assigned",
+            )
+            adapter = PatientToolAdapter(
+                service=SimpleNamespace(tenant_id=t016_pg_db.t1_id),
+                user=user_obj,
+                db=adb,
+            )
+            adapter_result = await adapter.get_patient_file({"patient_name": b_name})
+            assert adapter_result["patient"]["id"] == b_id
+
+            captured: list[list[dict]] = []
+            service = AIService(db=adb, user=user_obj)
+            service.agent.mock_mode = False
+            service.agent.client = _make_fake_openai_transport(captured)
+
+            state_manager.update_session(
+                t016_pg_db.t1_id,
+                user_obj.id,
+                {"active_patient_id": None, "active_patient_name": None},
+            )
+            try:
+                res = await service.process_query(
+                    "ما هي الخطة المناسبة؟",
+                    context=[
+                        {
+                            "role": "assistant",
+                            "content": json.dumps(adapter_result, ensure_ascii=False, default=str),
+                        }
+                    ],
+                )
+                assert res.success is True
+                assert len(captured) == 1
+                outbound = json.dumps(captured[-1], ensure_ascii=False)
+                assert b_name not in outbound
+                assert "01010000012" not in outbound
+                assert f'"id": {b_id}' not in outbound
+                assert f'"id":{b_id}' not in outbound
+                assert "800" in outbound
+                assert "حشو كومبوزيت" in outbound
+            finally:
+                state_manager.update_session(
+                    t016_pg_db.t1_id,
+                    user_obj.id,
+                    {"active_patient_id": None, "active_patient_name": None},
+                )
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pg_bare_numeric_patient_id_46_preserves_tooth_46_and_cost_460(
+    t016_pg_db, monkeypatch
+):
+    """Regression for T016_REVIEW_1b4e6020 Finding 2:
+    Resolving patient_id=46 must mask the ID in identity position without corrupting
+    tooth number 46, cost 460, measurement 4 مم, or negation لا تخلع.
+    """
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("SUBSCRIPTION_ENFORCEMENT_MODE", "enforce")
+    monkeypatch.setenv("AI_DISABLED", "false")
+    monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(rate_limiter, "check_limit", lambda *args, **kwargs: True)
+
+    _setup_pg_tenant_and_plan(t016_pg_db)
+
+    # Insert an explicit patient with id=46 in the isolated test schema
+    sync_engine = create_engine(t016_pg_db.url)
+    scoped_sync = sync_engine.execution_options(schema_translate_map={None: t016_pg_db.schema})
+    try:
+        with Session(scoped_sync) as sdb:
+            p46 = models.Patient(
+                id=46,
+                name="نادر عصام فؤاد",
+                name_search_normalized=normalize_patient_name_for_search("نادر عصام فؤاد"),
+                phone="01010000046",
+                tenant_id=t016_pg_db.t1_id,
+                assigned_doctor_id=t016_pg_db.doc1_id,
+            )
+            sdb.add(p46)
+            sdb.commit()
+    finally:
+        sync_engine.dispose()
+
+    async_url = t016_pg_db.url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    async_engine = create_async_engine(
+        async_url,
+        execution_options={"schema_translate_map": {None: t016_pg_db.schema}},
+    )
+    try:
+        async with AsyncSession(async_engine, expire_on_commit=False) as adb:
+            doc1_row = (
+                await adb.execute(
+                    models.User.__table__.select().where(models.User.id == t016_pg_db.doc1_id)
+                )
+            ).first()
+            user_obj = SimpleNamespace(
+                id=doc1_row.id,
+                tenant_id=doc1_row.tenant_id,
+                role=doc1_row.role,
+                username=doc1_row.username,
+                patient_visibility_mode="all_assigned",
+            )
+            captured: list[list[dict]] = []
+            service = AIService(db=adb, user=user_obj)
+            service.agent.mock_mode = False
+            service.agent.client = _make_fake_openai_transport(captured)
+
+            state_manager.update_session(
+                t016_pg_db.t1_id,
+                user_obj.id,
+                {"active_patient_id": None, "active_patient_name": None},
+            )
+            try:
+                res = await service.process_query(
+                    "راجع patient_id: 46؛ لا تخلع السن 46، عمق الجيب 4 مم والتكلفة 460 جنيه"
+                )
+                assert res.success is True
+                assert len(captured) == 1
+                outbound = json.dumps(captured[-1], ensure_ascii=False)
+                assert "patient_id: 46" not in outbound
+                assert "نادر عصام فؤاد" not in outbound
+                assert "السن 46" in outbound
+                assert "460 جنيه" in outbound
+                assert "4 مم" in outbound
+                assert "لا تخلع" in outbound
+            finally:
+                state_manager.update_session(
+                    t016_pg_db.t1_id,
+                    user_obj.id,
+                    {"active_patient_id": None, "active_patient_name": None},
+                )
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pg_clinical_followup_with_negation_continues_active_patient(
+    t016_pg_db, monkeypatch
+):
+    """Regression for T016_REVIEW_1b4e6020 Finding 3:
+    'المريض لا يعاني من ألم' / 'The patient has no pain' with an active patient
+    is a clinical follow-up on the active patient, not an unresolved patient name.
+    """
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("SUBSCRIPTION_ENFORCEMENT_MODE", "enforce")
+    monkeypatch.setenv("AI_DISABLED", "false")
+    monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(rate_limiter, "check_limit", lambda *args, **kwargs: True)
+
+    _, _, b_id, b_name = _setup_pg_tenant_and_plan(t016_pg_db)
+
+    async_url = t016_pg_db.url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    async_engine = create_async_engine(
+        async_url,
+        execution_options={"schema_translate_map": {None: t016_pg_db.schema}},
+    )
+    try:
+        async with AsyncSession(async_engine, expire_on_commit=False) as adb:
+            doc1_row = (
+                await adb.execute(
+                    models.User.__table__.select().where(models.User.id == t016_pg_db.doc1_id)
+                )
+            ).first()
+            user_obj = SimpleNamespace(
+                id=doc1_row.id,
+                tenant_id=doc1_row.tenant_id,
+                role=doc1_row.role,
+                username=doc1_row.username,
+                patient_visibility_mode="all_assigned",
+            )
+            captured: list[list[dict]] = []
+            service = AIService(db=adb, user=user_obj)
+            service.agent.mock_mode = False
+            service.agent.client = _make_fake_openai_transport(captured)
+
+            state_manager.update_session(
+                t016_pg_db.t1_id,
+                user_obj.id,
+                {"active_patient_id": b_id, "active_patient_name": b_name},
+            )
+            try:
+                res_ar = await service.process_query("المريض لا يعاني من ألم")
+                assert res_ar.success is True
+                assert not (res_ar.data or {}).get("clarification_needed")
+                assert len(captured) == 1
+                assert b_name not in json.dumps(captured[-1], ensure_ascii=False)
+                assert state_manager.get_session(t016_pg_db.t1_id, user_obj.id).active_patient_id == b_id
+
+                res_en = await service.process_query("The patient has no pain")
+                assert res_en.success is True
+                assert not (res_en.data or {}).get("clarification_needed")
+                assert len(captured) == 2
+                assert b_name not in json.dumps(captured[-1], ensure_ascii=False)
+            finally:
+                state_manager.update_session(
+                    t016_pg_db.t1_id,
+                    user_obj.id,
+                    {"active_patient_id": None, "active_patient_name": None},
+                )
+    finally:
+        await async_engine.dispose()
+
+
 @pytest.fixture
 def t016_pg_db():
     url = os.environ.get("TEST_DATABASE_URL", "")

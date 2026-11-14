@@ -98,6 +98,24 @@ class RequestScrubber:
     def known_values(self) -> list[str]:
         return list(self._aliases.values())
 
+    def known_pii_values(self) -> list[str]:
+        """Return only non-bare-numeric identity secrets for egress defense-in-depth.
+
+        Excludes PATIENT_ID and short/bare numbers so local IDs (e.g. 46) never
+        trigger global string replacement across tooth numbers or financial amounts.
+        """
+        result: list[str] = []
+        for token, val in self._aliases.items():
+            if token.startswith("[PATIENT_ID-"):
+                continue
+            clean = (val or "").strip()
+            if not clean:
+                continue
+            if clean.isdigit() and len(clean) < 7:
+                continue
+            result.append(val)
+        return result
+
     def scrub(
         self,
         text: str,

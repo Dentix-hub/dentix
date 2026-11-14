@@ -54,22 +54,35 @@ _EXPLICIT_PATIENT_ID_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?:رقم\s+المريض|كود\s+المريض|رقم\s+الملف)\s*[:=#]?\s*(\d+)"),
 )
 
-_ARABIC_NAME_REF_PATTERNS: tuple[re.Pattern[str], ...] = (
+_EXPLICIT_NAME_MARKERS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"(?:افتح|راجع|اعرض|عرض|هات|شوف)\s+(?:ملف|حساب|بيانات)\s+(?:المريض|المريضة\s+)?([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,}){0,3})"
     ),
     re.compile(
-        r"(?:ملف\s+المريض|ملف|حساب\s+المريض|بيانات\s+المريض|المريض|المريضة)\s+([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,}){0,3})"
+        r"(?:ملف\s+المريض|حساب\s+المريض|بيانات\s+المريض)\s+([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,}){0,3})"
     ),
     re.compile(
         r"(?:open|show|review|check|get)\s+(?:the\s+)?(?:patient\s+file|file|record|profile)\s+(?:for\s+|of\s+)?([A-Za-z]{2,}(?:\s+[A-Za-z]{2,}){0,3})",
         re.IGNORECASE,
     ),
     re.compile(
-        r"(?:for\s+patient|patient\s+name\s*[:=]?|patient)\s+([A-Za-z]{2,}(?:\s+[A-Za-z]{2,}){0,3})",
+        r"(?:for\s+patient|patient\s+name\s*[:=]?)\s+([A-Za-z]{2,}(?:\s+[A-Za-z]{2,}){0,3})",
         re.IGNORECASE,
     ),
 )
+
+_BARE_SUBJECT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?:المريض|المريضة)\s+([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,}){0,3})"
+    ),
+    re.compile(
+        r"\b(?:the\s+patient|patient)\s+([A-Za-z]{2,}(?:\s+[A-Za-z]{2,}){0,3})",
+        re.IGNORECASE,
+    ),
+)
+
+_PATIENT_CONTAINER_KEYS = {"patient", "patients"}
+_NON_PATIENT_ENTITY_KEYS = {"recent_treatments", "treatments", "appointments", "payments"}
 
 _SENSITIVE_STRUCTURED_KEYS = {
     "patient_name",
@@ -87,26 +100,6 @@ _SENSITIVE_STRUCTURED_KEYS = {
     "اسم المريض",
     "الهاتف",
     "الرقم_القومي",
-}
-
-_CLINICAL_NON_NAME_WORDS = {
-    "سعر",
-    "تكلفة",
-    "كشف",
-    "حشو",
-    "عصب",
-    "خلع",
-    "تنظيف",
-    "تقويم",
-    "أشعة",
-    "اشعة",
-    "العيادة",
-    "اليوم",
-    "أمس",
-    "غدا",
-    "غداً",
-    "ملاحظات",
-    "حساسية",
 }
 
 
@@ -175,19 +168,29 @@ class ContextResolver:
         return None
 
     @staticmethod
-    def extract_candidate_name(text: str) -> Optional[str]:
-        """Extract an explicit patient name reference for local disambiguation."""
+    def extract_candidate_reference(text: str) -> Optional[tuple[str, bool]]:
+        """Extract a candidate patient name and whether it used an explicit file/identity marker."""
         if not text:
             return None
-        for pattern in _ARABIC_NAME_REF_PATTERNS:
+        for pattern in _EXPLICIT_NAME_MARKERS:
             match = pattern.search(text)
             if match:
                 candidate = match.group(1).strip()
-                words = [w for w in candidate.split() if w not in _CLINICAL_NON_NAME_WORDS]
-                cleaned = " ".join(words).strip()
-                if len(cleaned) >= 2 and not cleaned.isdigit():
-                    return cleaned
+                if len(candidate) >= 2 and not candidate.isdigit():
+                    return candidate, True
+        for pattern in _BARE_SUBJECT_PATTERNS:
+            match = pattern.search(text)
+            if match:
+                candidate = match.group(1).strip()
+                if len(candidate) >= 2 and not candidate.isdigit():
+                    return candidate, False
         return None
+
+    @classmethod
+    def extract_candidate_name(cls, text: str) -> Optional[str]:
+        """Extract an explicit patient name reference for local disambiguation."""
+        ref = cls.extract_candidate_reference(text)
+        return ref[0] if ref else None
 
     async def resolve_patient(
         self,
@@ -236,13 +239,19 @@ class ContextResolver:
 
         # 2. Explicit patient name in the current request ALWAYS takes priority
         # over any previously active session patient.
-        explicit_name = self.extract_candidate_name(text)
-        if explicit_name:
-            return await self._resolve_by_name(
+        # Bare subject phrases (e.g. "المريض لا يعاني من ألم") only override if they
+        # actually match visible patient(s) in the clinic; otherwise they are clinical
+        # follow-ups on the active patient.
+        ref = self.extract_candidate_reference(text)
+        if ref:
+            candidate_name, is_explicit_marker = ref
+            name_res = await self._resolve_by_name(
                 vis_service=vis_service,
-                candidate_name=explicit_name,
-                explicit=True,
+                candidate_name=candidate_name,
+                explicit=is_explicit_marker,
             )
+            if is_explicit_marker or name_res.status in {"resolved", "ambiguous"}:
+                return name_res
 
         # 3. Continuation of allowed active session context ONLY when the current
         # request contains no explicit patient ID or name reference.
@@ -418,13 +427,43 @@ class ContextResolver:
         )
 
     @classmethod
+    def _collect_entity_names(
+        cls,
+        obj: Any,
+        *,
+        entity_context: Optional[str] = None,
+    ) -> List[str]:
+        """Collect patient/person names from structured tool outputs before string scrubbing."""
+        names: List[str] = []
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                key_l = str(k).strip().lower()
+                if key_l in _PATIENT_CONTAINER_KEYS:
+                    names.extend(cls._collect_entity_names(v, entity_context="patient"))
+                elif key_l in _NON_PATIENT_ENTITY_KEYS:
+                    continue
+                elif (
+                    key_l in {"patient_name", "full_name", "اسم_المريض", "اسم المريض"}
+                    or (key_l == "name" and entity_context in {None, "patient"})
+                ) and isinstance(v, str) and v.strip():
+                    names.append(v.strip())
+                elif isinstance(v, (dict, list)):
+                    names.extend(cls._collect_entity_names(v, entity_context=entity_context))
+        elif isinstance(obj, list):
+            for item in obj:
+                names.extend(cls._collect_entity_names(item, entity_context=entity_context))
+        return names
+
+    @classmethod
     def sanitize_tool_output(
         cls,
         output: Any,
         scrubber: RequestScrubber,
         extra_names: Optional[Sequence[str]] = None,
+        *,
+        entity_context: Optional[str] = None,
     ) -> Any:
-        """Recursively scrub PII and strip injection markers from tool outputs."""
+        """Recursively scrub PII and strip injection markers using entity-aware contracts."""
         if isinstance(output, str):
             cleaned_lines = [
                 line
@@ -433,14 +472,37 @@ class ContextResolver:
             ]
             return scrubber.scrub("\n".join(cleaned_lines), extra_names=extra_names)
         if isinstance(output, dict):
+            merged_names = list(extra_names or [])
+            if entity_context is None:
+                for collected in cls._collect_entity_names(output):
+                    if collected not in merged_names:
+                        merged_names.append(collected)
             cleaned: Dict[Any, Any] = {}
             for k, v in output.items():
                 key_l = str(k).strip().lower()
-                if key_l in _SENSITIVE_STRUCTURED_KEYS and v is not None and not isinstance(v, (dict, list)):
+                if key_l in _PATIENT_CONTAINER_KEYS:
+                    cleaned[k] = cls.sanitize_tool_output(
+                        v, scrubber, extra_names=merged_names, entity_context="patient"
+                    )
+                    continue
+                if key_l in _NON_PATIENT_ENTITY_KEYS:
+                    cleaned[k] = cls.sanitize_tool_output(
+                        v, scrubber, extra_names=merged_names, entity_context="clinical"
+                    )
+                    continue
+                is_patient_id_field = key_l in {"patient_id", "mrn"} or (
+                    key_l == "id" and entity_context == "patient"
+                )
+                is_sensitive_key = (
+                    is_patient_id_field
+                    or (key_l in _SENSITIVE_STRUCTURED_KEYS and key_l != "name")
+                    or (key_l == "name" and entity_context in {None, "patient"})
+                )
+                if is_sensitive_key and v is not None and not isinstance(v, (dict, list)):
                     raw_val = str(v).strip()
                     if raw_val:
                         prefix = (
-                            "PATIENT_ID" if key_l in {"patient_id", "mrn"}
+                            "PATIENT_ID" if is_patient_id_field
                             else "PHONE" if key_l in {"phone", "mobile", "الهاتف"}
                             else "NID" if key_l in {"national_id", "nid", "الرقم_القومي"}
                             else "EMAIL" if key_l == "email"
@@ -449,11 +511,18 @@ class ContextResolver:
                         )
                         cleaned[k] = scrubber._register_alias(prefix, raw_val)
                         continue
-                cleaned[k] = cls.sanitize_tool_output(v, scrubber, extra_names=extra_names)
+                cleaned[k] = cls.sanitize_tool_output(
+                    v,
+                    scrubber,
+                    extra_names=merged_names,
+                    entity_context=entity_context,
+                )
             return cleaned
         if isinstance(output, list):
             return [
-                cls.sanitize_tool_output(item, scrubber, extra_names=extra_names)
+                cls.sanitize_tool_output(
+                    item, scrubber, extra_names=extra_names, entity_context=entity_context
+                )
                 for item in output
             ]
         return output
@@ -500,9 +569,9 @@ class ContextResolver:
             scrubber.scrub(last_entity, extra_names=names_to_mask) if last_entity else None
         )
 
-        known_pii = scrubber.known_values()
+        known_pii = scrubber.known_pii_values()
         for name in names_to_mask:
-            if name and name not in known_pii:
+            if name and not name.strip().isdigit() and name not in known_pii:
                 known_pii.append(name)
 
         return SanitizedContext(
