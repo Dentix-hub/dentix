@@ -78,19 +78,29 @@ _RESIDUAL_HIGH_RISK = (
 )
 
 
-def _scrub_patient_json_obj(obj: Any, *, in_patient: bool = False) -> Any:
-    """Defense-in-depth structured redaction for patient containers at egress."""
+_MASKED_TOKEN_RE = re.compile(r"^\[[A-Z0-9_:-]+\]$")
+
+
+def _scrub_patient_json_obj(
+    obj: Any,
+    *,
+    in_patient: bool = False,
+    _depth: int = 0,
+) -> Any:
+    """Defense-in-depth structured redaction for patient containers and encoded strings at egress."""
     if isinstance(obj, dict):
         cleaned: dict[Any, Any] = {}
         for k, v in obj.items():
             key_l = str(k).strip().lower()
             if key_l in _PATIENT_CONTAINERS:
-                cleaned[k] = _scrub_patient_json_obj(v, in_patient=True)
+                cleaned[k] = _scrub_patient_json_obj(v, in_patient=True, _depth=_depth)
             elif key_l in _NON_PATIENT_CONTAINERS:
-                cleaned[k] = _scrub_patient_json_obj(v, in_patient=False)
-            elif v is not None and not isinstance(v, (dict, list)):
+                cleaned[k] = _scrub_patient_json_obj(v, in_patient=False, _depth=_depth)
+            elif isinstance(v, (dict, list)):
+                cleaned[k] = _scrub_patient_json_obj(v, in_patient=in_patient, _depth=_depth)
+            elif v is not None:
                 sval = str(v).strip()
-                is_masked = sval.startswith("[") and sval.endswith("]")
+                is_masked = bool(_MASKED_TOKEN_RE.match(sval))
                 if not is_masked and (
                     key_l == "patient_id" or (in_patient and key_l == "id")
                 ):
@@ -107,20 +117,36 @@ def _scrub_patient_json_obj(obj: Any, *, in_patient: bool = False) -> Any:
                     cleaned[k] = "[EMAIL]"
                 elif not is_masked and key_l == "address":
                     cleaned[k] = "[ADDRESS]"
+                elif isinstance(v, str) and ("{" in v or "[" in v):
+                    cleaned[k] = _redact_patient_json_containers(v, _depth=_depth)
                 else:
                     cleaned[k] = v
             else:
-                cleaned[k] = _scrub_patient_json_obj(v, in_patient=in_patient)
+                cleaned[k] = v
         return cleaned
     if isinstance(obj, list):
-        return [_scrub_patient_json_obj(item, in_patient=in_patient) for item in obj]
+        return [_scrub_patient_json_obj(item, in_patient=in_patient, _depth=_depth) for item in obj]
+    if isinstance(obj, str) and ("{" in obj or "[" in obj):
+        return _redact_patient_json_containers(obj, _depth=_depth)
     return obj
 
 
-def _redact_patient_json_containers(text: str) -> str:
-    """Redact unmasked patient-container identities in embedded JSON without disturbing clinical IDs."""
+def _redact_patient_json_containers(text: str, *, _depth: int = 0) -> str:
+    """Redact unmasked patient-container identities (incl. nested encoded JSON) within depth budget."""
     if "{" not in text and "[" not in text:
         return text
+    from backend.ai.privacy.scrubber import (
+        DEFAULT_MAX_JSON_DECODE_DEPTH,
+        contains_decodable_json_payload,
+    )
+
+    if _depth >= DEFAULT_MAX_JSON_DECODE_DEPTH:
+        if contains_decodable_json_payload(text):
+            raise AIEgressDenied(
+                "AI de-identification confidence gate rejected deeply nested encoded payload"
+            )
+        return text
+
     decoder = json.JSONDecoder()
     parts: list[str] = []
     idx = 0
@@ -143,7 +169,7 @@ def _redact_patient_json_containers(text: str) -> str:
             idx = start + 1
             continue
         if isinstance(parsed, (dict, list)):
-            scrubbed = _scrub_patient_json_obj(parsed)
+            scrubbed = _scrub_patient_json_obj(parsed, _depth=_depth + 1)
             if scrubbed != parsed:
                 changed = True
                 parts.append(json.dumps(scrubbed, ensure_ascii=False))

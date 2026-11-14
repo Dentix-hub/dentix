@@ -7,12 +7,14 @@ users, or clinics, and never sent plaintext to external AI providers.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from typing import Dict, Iterable, Optional, Tuple
 
 
 _ARABIC_INDIC_TRANS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+DEFAULT_MAX_JSON_DECODE_DEPTH = 3
 
 
 def normalize_digits(text: str) -> str:
@@ -20,6 +22,44 @@ def normalize_digits(text: str) -> str:
     if not text:
         return text
     return text.translate(_ARABIC_INDIC_TRANS)
+
+
+def _contains_structured_json_element(value: object) -> bool:
+    """Return True if decoded JSON holds an object or payload-bearing array."""
+    if isinstance(value, dict):
+        return True
+    if isinstance(value, list):
+        return any(
+            isinstance(item, (dict, str))
+            or (isinstance(item, list) and _contains_structured_json_element(item))
+            for item in value
+        )
+    return False
+
+
+def contains_decodable_json_payload(text: str) -> bool:
+    """Detect whether text still embeds decodable JSON dict/payload-array structures."""
+    if not text or ("{" not in text and "[" not in text):
+        return False
+    decoder = json.JSONDecoder()
+    idx = 0
+    n = len(text)
+    while idx < n:
+        nb = text.find("{", idx)
+        nk = text.find("[", idx)
+        cands = [pos for pos in (nb, nk) if pos != -1]
+        if not cands:
+            return False
+        start = min(cands)
+        try:
+            parsed, end_idx = decoder.raw_decode(text, start)
+        except (ValueError, TypeError):
+            idx = start + 1
+            continue
+        if _contains_structured_json_element(parsed):
+            return True
+        idx = end_idx
+    return False
 
 
 class RequestScrubber:

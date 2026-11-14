@@ -1125,3 +1125,254 @@ async def test_pg_clinical_meaning_preserved_ar_and_en_with_positive_controls(
                 )
     finally:
         await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pg_nested_json_depth_budget_boundary_and_fail_closed_release(
+    t016_pg_db, monkeypatch
+):
+    """Regression for T016_REVIEW_f87b546d:
+    - Real PatientToolAdapter JSON wrapped below (1x) and at (2x -> 3 decode layers)
+      MAX_JSON_DECODE_DEPTH succeeds across RAG/history/user/tool strings with all
+      nested layers masked for patient.id/name/phone and clinical meaning preserved.
+    - Payloads exceeding MAX_JSON_DECODE_DEPTH (3x and 4x wrappers) MUST fail closed
+      with a typed error before provider dispatch across user/history/RAG/tool strings,
+      leave provider dispatch at 0, and finalize AIReservation as RELEASED with 0 units used.
+    - Direct prepare_ai_messages egress defense also decodes within limit and fails
+      closed with AIEgressDenied when nested encoded JSON exceeds the limit.
+    """
+    from sqlalchemy import select
+    from backend.ai.adapters.patient_adapter import PatientToolAdapter
+    from backend.ai.privacy.context_resolver import ContextResolver
+    from backend.ai.privacy.scrubber import RequestScrubber
+    from backend.models.ai_accounting import AIQuotaWindow, AIReservation, ReservationStatus
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("SUBSCRIPTION_ENFORCEMENT_MODE", "enforce")
+    monkeypatch.setenv("AI_DISABLED", "false")
+    monkeypatch.setattr(rate_limiter, "check_limit", lambda *args, **kwargs: True)
+
+    _, _, b_id, b_name = _setup_pg_tenant_and_plan(t016_pg_db)
+
+    sync_engine = create_engine(t016_pg_db.url)
+    scoped_sync = sync_engine.execution_options(schema_translate_map={None: t016_pg_db.schema})
+    try:
+        with Session(scoped_sync) as sdb:
+            tr = models.Treatment(
+                patient_id=b_id,
+                tenant_id=t016_pg_db.t1_id,
+                procedure="حشو كومبوزيت السن 46",
+                diagnosis="المريض لا يعاني من ألم، عمق الجيب 4 مم",
+                cost=460.0,
+            )
+            sdb.add(tr)
+            sdb.commit()
+            sdb.refresh(tr)
+            treatment_id = tr.id
+    finally:
+        sync_engine.dispose()
+
+    def _wrap(payload_str: str, depth: int) -> str:
+        out = payload_str
+        for _ in range(depth):
+            out = json.dumps({"payload": out}, ensure_ascii=False)
+        return out
+
+    def _unwrap_layers(encoded_json_str: str, depth: int) -> dict:
+        cur = json.loads(encoded_json_str)
+        for _ in range(depth):
+            cur = json.loads(cur["payload"])
+        return cur
+
+    async_url = t016_pg_db.url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    async_engine = create_async_engine(
+        async_url,
+        execution_options={"schema_translate_map": {None: t016_pg_db.schema}},
+    )
+    try:
+        async with AsyncSession(async_engine, expire_on_commit=False) as adb:
+            doc1_row = (
+                await adb.execute(
+                    models.User.__table__.select().where(models.User.id == t016_pg_db.doc1_id)
+                )
+            ).first()
+            user_obj = SimpleNamespace(
+                id=doc1_row.id,
+                tenant_id=doc1_row.tenant_id,
+                role=doc1_row.role,
+                username=doc1_row.username,
+                patient_visibility_mode="all_assigned",
+            )
+            adapter = PatientToolAdapter(
+                service=SimpleNamespace(tenant_id=t016_pg_db.t1_id),
+                user=user_obj,
+                db=adb,
+            )
+            adapter_result = await adapter.get_patient_file({"patient_name": b_name})
+            assert adapter_result["patient"]["id"] == b_id
+            base_json = json.dumps(adapter_result, ensure_ascii=False, default=str)
+
+            # A. Below limit (1 wrapper) & At exact limit (2 wrappers = 3 JSON decode layers)
+            for wrapper_depth in (1, 2):
+                wrapped = _wrap(base_json, wrapper_depth)
+
+                # Tool string helper respects limit & masks inner patient.id
+                tool_scrubber = RequestScrubber()
+                cleaned_tool_str = ContextResolver.sanitize_tool_output(wrapped, scrubber=tool_scrubber)
+                decoded_tool = _unwrap_layers(cleaned_tool_str, wrapper_depth)
+                assert decoded_tool["patient"]["id"] != b_id
+                assert decoded_tool["recent_treatments"][0]["id"] == treatment_id
+
+                # Direct egress policy decodes within limit & masks inner patient.id
+                prepared = prepare_ai_messages(
+                    [{"role": "user", "content": wrapped}],
+                    tenant_id=t016_pg_db.t1_id,
+                )
+                decoded_egress = _unwrap_layers(prepared[0]["content"], wrapper_depth)
+                assert decoded_egress["patient"]["id"] != b_id
+                assert decoded_egress["recent_treatments"][0]["id"] == treatment_id
+                assert "460" in str(decoded_egress["recent_treatments"][0]["cost"])
+
+                # Full process_query via RAG + history + user_input
+                monkeypatch.setattr(
+                    knowledge_store,
+                    "search",
+                    lambda *args, w=wrapped, **kwargs: [{"text": w, "score": 0.99}],
+                )
+                captured_ok: list[list[dict]] = []
+                service = AIService(db=adb, user=user_obj)
+                service.agent.mock_mode = False
+                service.agent.client = _make_fake_openai_transport(captured_ok)
+                state_manager.update_session(
+                    t016_pg_db.t1_id,
+                    user_obj.id,
+                    {"active_patient_id": None, "active_patient_name": None},
+                )
+                try:
+                    res_ok = await service.process_query(
+                        f"المريض لا يعاني من ألم، السن 46، عمق الجيب 4 مم، التكلفة 460 جنيه:\n{wrapped}",
+                        context=[{"role": "assistant", "content": wrapped}],
+                    )
+                    assert res_ok.success is True
+                    assert len(captured_ok) == 1
+                    sys_msg = str(captured_ok[0][0]["content"])
+                    user_msg = str(captured_ok[0][-1]["content"])
+                    hist_msg = str(captured_ok[0][1]["content"])
+
+                    # Extract RAG JSON line from system prompt and verify all wrapped layers masked
+                    rag_json_line = next(
+                        ln[2:] for ln in sys_msg.splitlines() if ln.startswith("- {")
+                    )
+                    decoded_rag = _unwrap_layers(rag_json_line, wrapper_depth)
+                    assert decoded_rag["patient"]["id"] != b_id
+                    assert decoded_rag["recent_treatments"][0]["id"] == treatment_id
+
+                    # Verify history JSON masked too
+                    decoded_hist = _unwrap_layers(hist_msg, wrapper_depth)
+                    assert decoded_hist["patient"]["id"] != b_id
+
+                    # Verify clinical meaning in user prompt preserved
+                    assert "المريض لا يعاني من ألم" in user_msg
+                    assert "السن 46" in user_msg
+                    assert "4 مم" in user_msg
+                    assert "460 جنيه" in user_msg
+                    assert b_name not in sys_msg + hist_msg + user_msg
+                finally:
+                    state_manager.update_session(
+                        t016_pg_db.t1_id,
+                        user_obj.id,
+                        {"active_patient_id": None, "active_patient_name": None},
+                    )
+
+            # Record quota baseline before fail-closed overload checks
+            adb.expire_all()
+            window_before = (
+                await adb.execute(
+                    select(AIQuotaWindow).where(AIQuotaWindow.tenant_id == t016_pg_db.t1_id)
+                )
+            ).scalars().first()
+            consumed_before = window_before.consumed_count if window_before else 0
+            reserved_before = window_before.reserved_count if window_before else 0
+            uncertain_before = window_before.uncertain_count if window_before else 0
+
+            # B. Above limit (3 wrappers and Codex's exact 4 wrappers) -> FAIL CLOSED across all 4 sources + egress
+            for excess_depth in (3, 4):
+                excess_payload = _wrap(base_json, excess_depth)
+
+                # Tool string raises AIValidationError
+                with pytest.raises(AIValidationError):
+                    ContextResolver.sanitize_tool_output(excess_payload, scrubber=RequestScrubber())
+
+                # Direct egress policy raises AIEgressDenied
+                with pytest.raises(AIEgressDenied):
+                    prepare_ai_messages(
+                        [{"role": "user", "content": excess_payload}],
+                        tenant_id=t016_pg_db.t1_id,
+                    )
+
+                for source_mode in ("rag", "history", "user"):
+                    captured_blocked: list[list[dict]] = []
+                    service = AIService(db=adb, user=user_obj)
+                    service.agent.mock_mode = False
+                    service.agent.client = _make_fake_openai_transport(captured_blocked)
+
+                    if source_mode == "rag":
+                        monkeypatch.setattr(
+                            knowledge_store,
+                            "search",
+                            lambda *args, ep=excess_payload, **kwargs: [{"text": ep, "score": 0.99}],
+                        )
+                        q_text = "ما هي الخطة العلاجية؟"
+                        q_ctx = None
+                    elif source_mode == "history":
+                        monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+                        q_text = "ما هي الخطة العلاجية؟"
+                        q_ctx = [{"role": "assistant", "content": excess_payload}]
+                    else:
+                        monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+                        q_text = excess_payload
+                        q_ctx = None
+
+                    state_manager.update_session(
+                        t016_pg_db.t1_id,
+                        user_obj.id,
+                        {"active_patient_id": None, "active_patient_name": None},
+                    )
+                    try:
+                        res_blocked = await service.process_query(q_text, context=q_ctx)
+                        assert res_blocked.success is False
+                        assert res_blocked.error == "context_sanitization_depth_exceeded"
+                        assert str(b_id) not in (res_blocked.message or "")
+                        assert b_name not in (res_blocked.message or "")
+                        assert len(captured_blocked) == 0
+
+                        latest_res = (
+                            await adb.execute(
+                                select(AIReservation)
+                                .where(AIReservation.tenant_id == t016_pg_db.t1_id)
+                                .order_by(AIReservation.id.desc())
+                            )
+                        ).scalars().first()
+                        assert latest_res is not None
+                        assert latest_res.status == ReservationStatus.RELEASED.value
+                    finally:
+                        state_manager.update_session(
+                            t016_pg_db.t1_id,
+                            user_obj.id,
+                            {"active_patient_id": None, "active_patient_name": None},
+                        )
+
+            adb.expire_all()
+            window_after = (
+                await adb.execute(
+                    select(AIQuotaWindow).where(AIQuotaWindow.tenant_id == t016_pg_db.t1_id)
+                )
+            ).scalars().first()
+            consumed_after = window_after.consumed_count if window_after else 0
+            reserved_after = window_after.reserved_count if window_after else 0
+            uncertain_after = window_after.uncertain_count if window_after else 0
+            assert consumed_after == consumed_before
+            assert reserved_after == reserved_before
+            assert uncertain_after == uncertain_before
+    finally:
+        await async_engine.dispose()

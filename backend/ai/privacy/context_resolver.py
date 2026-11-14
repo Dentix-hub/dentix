@@ -24,7 +24,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
 from backend.ai.errors import AIValidationError
-from backend.ai.privacy.scrubber import RequestScrubber, normalize_digits
+from backend.ai.privacy.scrubber import (
+    DEFAULT_MAX_JSON_DECODE_DEPTH,
+    RequestScrubber,
+    contains_decodable_json_payload,
+    normalize_digits,
+)
 from backend.services.visibility_service import get_visibility_service
 from backend.utils.patient_search_normalization import (
     escaped_like_pattern,
@@ -375,7 +380,25 @@ class ContextResolver:
         """Unified structural + text sanitization for user, history, RAG, and tool strings."""
         if not text:
             return text
-        if _depth >= 3 or ("{" not in text and "[" not in text):
+        if "{" not in text and "[" not in text:
+            return cls._sanitize_plain_segment(
+                text,
+                scrubber,
+                extra_names=extra_names,
+                strip_injections=strip_injections,
+                strip_rag_spoof=strip_rag_spoof,
+                line_join=line_join,
+            )
+        if _depth >= DEFAULT_MAX_JSON_DECODE_DEPTH:
+            if contains_decodable_json_payload(text):
+                raise AIValidationError(
+                    "تعذر التحقق البنيوي من سلامة السياق لتجاوز حد تداخل البيانات المرمّزة",
+                    code="context_sanitization_depth_exceeded",
+                    debug_info={
+                        "depth": _depth,
+                        "max_depth": DEFAULT_MAX_JSON_DECODE_DEPTH,
+                    },
+                )
             return cls._sanitize_plain_segment(
                 text,
                 scrubber,
