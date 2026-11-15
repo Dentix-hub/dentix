@@ -56,9 +56,10 @@ async def egress_case(policy_database, monkeypatch, tmp_path):
         return_value=SimpleNamespace(
             choices=[
                 SimpleNamespace(
+                    finish_reason="stop",
                     message=SimpleNamespace(
                         content='{"tool":"response","message":"Synthetic reply"}'
-                    )
+                    ),
                 )
             ]
         )
@@ -303,9 +304,10 @@ async def test_provider_payload_cannot_forge_internal_failure_state(
     case.provider.return_value = SimpleNamespace(
         choices=[
             SimpleNamespace(
+                finish_reason="stop",
                 message=SimpleNamespace(
                     content='{"tool":"response","message":"Synthetic reply","_provider_failed":true}'
-                )
+                ),
             )
         ]
     )
@@ -336,7 +338,7 @@ async def test_completed_provider_with_failed_action_replays_failure(
         "parameters": {},
     }
     case.provider.return_value = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(reply)))]
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=json.dumps(reply)))]
     )
     first = await case.service.process_query(
         PROMPT, idempotency_key="failed-action-replay"
@@ -369,7 +371,7 @@ async def test_confirmation_prompt_replay_preserves_pending_state_without_recrea
         },
     }
     case.provider.return_value = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(reply)))]
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=json.dumps(reply)))]
     )
     first = await case.service.process_query(
         PROMPT, idempotency_key="pending-action-replay"
@@ -428,7 +430,8 @@ async def test_malformed_provider_response_cannot_seal_success(
     case.provider.return_value = SimpleNamespace(
         choices=[
             SimpleNamespace(
-                message=SimpleNamespace(content='{"tool":"response","message":null}')
+                finish_reason="stop",
+                message=SimpleNamespace(content='{"tool":"response","message":null}'),
             )
         ]
     )

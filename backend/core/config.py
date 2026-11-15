@@ -161,4 +161,3 @@ def get_ai_provider_profile_sha256() -> Optional[str]:
     val = os.getenv("AI_PROVIDER_PROFILE_SHA256", "").strip().lower()
     return val or None
 
-

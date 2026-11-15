@@ -43,6 +43,7 @@ def _make_fake_openai_transport(captured_payloads: list[list[dict]]):
         return SimpleNamespace(
             choices=[
                 SimpleNamespace(
+                    finish_reason="stop",
                     message=SimpleNamespace(
                         content=json.dumps(
                             {
@@ -51,7 +52,7 @@ def _make_fake_openai_transport(captured_payloads: list[list[dict]]):
                             },
                             ensure_ascii=False,
                         )
-                    )
+                    ),
                 )
             ],
             usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),

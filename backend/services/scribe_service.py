@@ -125,6 +125,8 @@ RULES:
             temperature=0.0,
             response_format={"type": "json_object"},
             expect_json=True,
+            endpoint=self.gateway.default_endpoint,
+            timeout_seconds=self.gateway.default_timeout_seconds,
         )
 
         try:

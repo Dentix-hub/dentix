@@ -60,7 +60,10 @@ def test_scribe_replay_dispatches_once(db_session, sample, monkeypatch, tmp_path
     transport = Mock(
         return_value=SimpleNamespace(
             choices=[
-                SimpleNamespace(message=SimpleNamespace(content='{"procedures":[]}'))
+                SimpleNamespace(
+                    finish_reason="stop",
+                    message=SimpleNamespace(content='{"procedures":[]}'),
+                )
             ]
         )
     )
@@ -317,7 +320,10 @@ def test_scribe_child_retry_keeps_cached_result(db_session, sample, monkeypatch,
     transport = Mock(
         return_value=SimpleNamespace(
             choices=[
-                SimpleNamespace(message=SimpleNamespace(content='{"procedures":[]}'))
+                SimpleNamespace(
+                    finish_reason="stop",
+                    message=SimpleNamespace(content='{"procedures":[]}'),
+                )
             ]
         )
     )

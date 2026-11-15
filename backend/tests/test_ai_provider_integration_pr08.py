@@ -20,6 +20,7 @@ import random
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Dict, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -604,13 +605,18 @@ def test_scribe_service_commercial_gating_and_quota_sharing(monkeypatch, db_sess
 
     # Mock groq client completion
     mock_choice = MagicMock()
+    mock_choice.finish_reason = "stop"
     mock_choice.message.content = '{"procedures": [{"tooth_fdi": 16, "diagnosis": "Caries", "treatment": "Restoration"}]}'
     mock_completion = MagicMock(choices=[mock_choice])
 
     with tempfile.TemporaryDirectory() as tmpdir, pytest.MonkeyPatch.context() as mp:
         configure_synthetic_provider_env(mp, Path(tmpdir))
-        with patch.object(service, "client") as mock_groq_client:
-            mock_groq_client.chat.completions.create.return_value = mock_completion
+        provider_double = SimpleNamespace(
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(create=MagicMock(return_value=mock_completion))
+            )
+        )
+        with patch.object(service, "client", provider_double):
 
             # Call 1: Admitted (consumes 1 unit)
             res1 = service.analyze_dictation(

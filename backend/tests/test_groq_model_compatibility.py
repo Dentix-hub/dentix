@@ -89,7 +89,7 @@ def test_scribe_uses_shared_complex_selection(monkeypatch, tmp_path, override, e
         monkeypatch.setenv("GROQ_COMPLEX_MODEL", override)
     service = ScribeService()
     provider = Mock(return_value=SimpleNamespace(choices=[
-        SimpleNamespace(message=SimpleNamespace(content='{"procedures": []}')),
+        SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"procedures": []}')),
     ]))
     service.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=provider)))
 

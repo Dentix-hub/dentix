@@ -9,6 +9,9 @@ import ast
 import asyncio
 from collections import defaultdict
 import json
+import socket
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -22,8 +25,10 @@ from groq import (
     APIResponseValidationError,
     APIStatusError,
     APITimeoutError,
+    AsyncGroq,
     AuthenticationError,
     BadRequestError,
+    Groq,
     InternalServerError,
     RateLimitError,
 )
@@ -63,9 +68,22 @@ def _make_httpx_response(status_code: int, body: dict | None = None, headers: di
     )
 
 
-def _make_completion(content: str, *, prompt_tokens: int = 12, completion_tokens: int = 8, total_tokens: int = 20):
+_OMIT = object()
+
+
+def _make_completion(
+    content: str,
+    *,
+    prompt_tokens: int = 12,
+    completion_tokens: int = 8,
+    total_tokens: int = 20,
+    finish_reason: object = "stop",
+):
+    choice_kwargs = {"message": SimpleNamespace(content=content)}
+    if finish_reason is not _OMIT:
+        choice_kwargs["finish_reason"] = finish_reason
     return SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+        choices=[SimpleNamespace(**choice_kwargs)],
         usage=SimpleNamespace(
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
@@ -742,3 +760,343 @@ async def test_all_three_paths_dispatch_through_gateway_and_classify_outcomes(
     usage = AIQuotaService.get_window_usage(db_session, sample.tenant.id)
     assert usage["consumed_count"] == 3
     assert usage["uncertain_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_sdk_request_binding_blocks_env_and_injected_client_overrides_sync_and_async(
+    monkeypatch, tmp_path
+):
+    """Final SDK sync/async httpx.Request URL and Authorization must match profile & key."""
+    import backend.ai.provider_gateway as pg_mod
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    api_key = "gsk_verified_binding_key_0001"
+    configure_synthetic_provider_env(monkeypatch, tmp_path, api_key=api_key)
+
+    captured_requests: list[httpx.Request] = []
+
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        body = {
+            "id": "chatcmpl-test",
+            "object": "chat.completion",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": '{"ok": true}'},
+                }
+            ],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 4, "total_tokens": 9},
+        }
+        return httpx.Response(200, json=body, request=request)
+
+    sync_mock_transport = httpx.MockTransport(_mock_handler)
+    async_mock_transport = httpx.MockTransport(_mock_handler)
+
+    orig_sync_client = pg_mod.httpx.Client
+    orig_async_client = pg_mod.httpx.AsyncClient
+
+    class _MockSyncClient(orig_sync_client):
+        def __init__(self, **kw):
+            super().__init__(**{**kw, "transport": sync_mock_transport})
+
+    class _MockAsyncClient(orig_async_client):
+        def __init__(self, **kw):
+            super().__init__(**{**kw, "transport": async_mock_transport})
+
+    monkeypatch.setattr(pg_mod.httpx, "Client", _MockSyncClient)
+    monkeypatch.setattr(pg_mod.httpx, "AsyncClient", _MockAsyncClient)
+
+    gw = ProviderGateway()
+
+    # 1. GROQ_BASE_URL override rejected pre-dispatch with 0 MockTransport hits (sync & async)
+    monkeypatch.setenv("GROQ_BASE_URL", "https://unapproved-review.invalid")
+    sync_bad_url = gw.execute_sync(
+        ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe")
+    )
+    async_bad_url = await gw.execute_async(
+        ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat")
+    )
+    assert sync_bad_url.outcome == ProviderOutcome.NOT_DISPATCHED
+    assert async_bad_url.outcome == ProviderOutcome.NOT_DISPATCHED
+    assert len(captured_requests) == 0
+    monkeypatch.delenv("GROQ_BASE_URL", raising=False)
+
+    # 2. GROQ_CUSTOM_HEADERS Authorization override rejected pre-dispatch (sync & async)
+    monkeypatch.setenv(
+        "GROQ_CUSTOM_HEADERS",
+        "authorization: Bearer synthetic-unverified-header-key\nX-Extra: 1",
+    )
+    sync_bad_hdr = gw.execute_sync(
+        ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe")
+    )
+    async_bad_hdr = await gw.execute_async(
+        ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat")
+    )
+    assert sync_bad_hdr.outcome == ProviderOutcome.NOT_DISPATCHED
+    assert async_bad_hdr.outcome == ProviderOutcome.NOT_DISPATCHED
+    assert len(captured_requests) == 0
+    monkeypatch.delenv("GROQ_CUSTOM_HEADERS", raising=False)
+
+    # 3. Injected SDK client with mismatched base_url or Authorization header rejected (sync & async)
+    spoof_sync_sdk = Groq(
+        api_key=api_key,
+        base_url="https://unapproved-review.invalid",
+        http_client=_MockSyncClient(),
+        max_retries=0,
+    )
+    spoof_async_sdk = AsyncGroq(
+        api_key=api_key,
+        base_url="https://api.groq.com",
+        default_headers={"Authorization": "Bearer synthetic-wrong-injected"},
+        http_client=_MockAsyncClient(),
+        max_retries=0,
+    )
+    try:
+        inj_sync = gw.execute_sync(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe"),
+            transport_client=spoof_sync_sdk,
+        )
+        inj_async = await gw.execute_async(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat"),
+            transport_client=spoof_async_sdk,
+        )
+        assert inj_sync.outcome == ProviderOutcome.NOT_DISPATCHED
+        assert inj_async.outcome == ProviderOutcome.NOT_DISPATCHED
+        assert len(captured_requests) == 0
+    finally:
+        spoof_sync_sdk.close()
+        await spoof_async_sdk.close()
+
+    # 3b. Injected SDK client with valid base_url & key reaches MockTransport when clean
+    valid_sync_sdk = Groq(
+        api_key=api_key,
+        base_url="https://api.groq.com",
+        http_client=_MockSyncClient(),
+        max_retries=0,
+    )
+    try:
+        inj_ok = gw.execute_sync(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe"),
+            transport_client=valid_sync_sdk,
+        )
+        assert inj_ok.outcome == ProviderOutcome.SUCCEEDED
+        assert inj_ok.finish_reason == "stop"
+        assert len(captured_requests) == 1
+        assert str(captured_requests[0].url) == DEFAULT_GROQ_ENDPOINT
+        assert captured_requests[0].headers.get("authorization") == f"Bearer {api_key}"
+    finally:
+        valid_sync_sdk.close()
+    captured_requests.clear()
+
+    # 4. Clean verified request produces exact certified URL and Authorization in both sync and async
+    ok_sync = gw.execute_sync(
+        ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe")
+    )
+    ok_async = await gw.execute_async(
+        ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat")
+    )
+    assert ok_sync.outcome == ProviderOutcome.SUCCEEDED
+    assert ok_async.outcome == ProviderOutcome.SUCCEEDED
+    assert len(captured_requests) == 2
+    for req in captured_requests:
+        assert str(req.url) == DEFAULT_GROQ_ENDPOINT
+        assert req.headers.get("authorization") == f"Bearer {api_key}"
+
+
+@pytest.mark.asyncio
+async def test_finish_reason_validation_sync_async_and_caller_paths(
+    db_session, async_db_session, t017_sample, monkeypatch, tmp_path
+):
+    """Incomplete, filtered, missing, or unsupported finish_reason MUST NOT succeed even with valid JSON."""
+    _enable_ai_for_tenant(db_session, t017_sample.tenant.id, limit=10)
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    configure_synthetic_provider_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(state_manager, "_sessions", {})
+    monkeypatch.setattr(rate_limiter, "_requests", defaultdict(list))
+
+    gw = ProviderGateway()
+
+    bad_reasons = [
+        ("length", "response_truncated"),
+        ("content_filter", "response_content_filtered"),
+        ("tool_calls", "unsupported_finish_reason"),
+        ("unexpected_reason", "unsupported_finish_reason"),
+        (None, "missing_finish_reason"),
+        (_OMIT, "missing_finish_reason"),
+    ]
+    for reason_val, expected_err in bad_reasons:
+        completion = _make_completion(
+            '{"tool": "response", "message": "partial", "procedures": []}',
+            prompt_tokens=30,
+            completion_tokens=11,
+            total_tokens=41,
+            finish_reason=reason_val,
+        )
+        async_res = await gw.execute_async(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat"),
+            transport_client=_make_async_transport(completion)[0],
+        )
+        sync_res = gw.execute_sync(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe"),
+            transport_client=_make_sync_transport(completion)[0],
+        )
+        for res in (async_res, sync_res):
+            assert res.outcome == ProviderOutcome.CONFIRMED_FAILURE
+            assert res.dispatched is True
+            assert res.error_code == expected_err
+            assert res.usage == ProviderUsage(30, 11, 41)
+            expected_finish = reason_val if isinstance(reason_val, str) else None
+            assert res.finish_reason == expected_finish
+
+    # Verify caller paths (AIService chat + ScribeService) refuse length/tool_calls without consuming quota
+    agent = AIAgent()
+    agent.client = _make_async_transport(
+        _make_completion(
+            '{"tool": "response", "message": "truncated"}',
+            finish_reason="length",
+        )
+    )[0]
+    monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
+    ai_service = AIService(async_db_session, t017_sample.user)
+    chat_resp = await ai_service.process_query("اختبار البتر", idempotency_key="t017-chat-length")
+    assert chat_resp.success is False
+    assert agent.last_provider_result is not None
+    assert agent.last_provider_result.outcome == ProviderOutcome.CONFIRMED_FAILURE
+    assert agent.last_provider_result.finish_reason == "length"
+
+    scribe = ScribeService()
+    scribe.client = _make_sync_transport(
+        _make_completion('{"procedures": []}', finish_reason="content_filter")
+    )[0]
+    with pytest.raises(ProviderDispatchError) as exc_info:
+        scribe.analyze_dictation(
+            "Truncated scribe note.",
+            tenant_id=t017_sample.tenant.id,
+            user_id=t017_sample.user.id,
+            idempotency_key="t017-scribe-filter",
+            session=db_session,
+        )
+    assert exc_info.value.result.outcome == ProviderOutcome.CONFIRMED_FAILURE
+    assert exc_info.value.result.finish_reason == "content_filter"
+
+    db_session.expire_all()
+    usage = AIQuotaService.get_window_usage(db_session, t017_sample.tenant.id)
+    assert usage["consumed_count"] == 0
+    assert usage["uncertain_count"] == 2
+
+
+def test_sync_drip_response_enforces_total_deadline_and_closes_transport(
+    db_session, t017_sample, monkeypatch, tmp_path
+):
+    """Sync, invoke_sync, and ScribeService must enforce total wall-clock deadline against drip responses."""
+    _enable_ai_for_tenant(db_session, t017_sample.tenant.id, limit=5)
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(3)
+    port = server.getsockname()[1]
+    endpoint = f"http://127.0.0.1:{port}/openai/v1/chat/completions"
+
+    configure_synthetic_provider_env(
+        monkeypatch,
+        tmp_path,
+        allowed_endpoint=endpoint,
+    )
+
+    body_bytes = json.dumps(
+        {
+            "id": "chatcmpl-drip",
+            "object": "chat.completion",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": '{"procedures": []}'},
+                }
+            ],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+        }
+    ).encode("utf-8")
+
+    server_handler_done = threading.Event()
+    server_saw_abort = threading.Event()
+
+    def _serve_once():
+        conn, _ = server.accept()
+        try:
+            conn.recv(4096)
+            conn.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+            )
+            for idx in range(len(body_bytes)):
+                chunk = body_bytes[idx : idx + 1]
+                frame = f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n"
+                conn.sendall(frame)
+                time.sleep(0.02)
+            conn.sendall(b"0\r\n\r\n")
+        except OSError:
+            server_saw_abort.set()
+        finally:
+            conn.close()
+            server_handler_done.set()
+
+    t1 = threading.Thread(target=_serve_once, daemon=True)
+    t1.start()
+
+    gw = ProviderGateway()
+    start = time.monotonic()
+    res = gw.execute_sync(
+        ProviderRequest(
+            messages=_sample_messages("Describe dental checkup."),
+            model="openai/gpt-oss-120b",
+            scope="scribe",
+            endpoint=endpoint,
+            timeout_seconds=0.1,
+        )
+    )
+    elapsed = time.monotonic() - start
+    try:
+        assert res.outcome == ProviderOutcome.MAYBE_DISPATCHED
+        assert res.dispatched is True
+        assert res.error_code == "provider_timeout"
+        assert elapsed < 0.35
+        assert server_handler_done.wait(timeout=0.5), "Drip worker/socket kept running past deadline"
+        assert server_saw_abort.is_set()
+
+        # Also prove ScribeService -> invoke_sync enforces total deadline and marks quota UNCERTAIN
+        server_handler_done.clear()
+        server_saw_abort.clear()
+        t2 = threading.Thread(target=_serve_once, daemon=True)
+        t2.start()
+
+        scribe = ScribeService()
+        scribe.gateway = ProviderGateway(
+            default_endpoint=endpoint,
+            default_timeout_seconds=0.1,
+        )
+        start2 = time.monotonic()
+        with pytest.raises(ProviderDispatchError) as exc_info:
+            scribe.analyze_dictation(
+                "Routine checkup drip timeout probe.",
+                tenant_id=t017_sample.tenant.id,
+                user_id=t017_sample.user.id,
+                idempotency_key="t017-scribe-drip-timeout",
+                session=db_session,
+            )
+        elapsed2 = time.monotonic() - start2
+        assert exc_info.value.result.outcome == ProviderOutcome.MAYBE_DISPATCHED
+        assert exc_info.value.result.error_code == "provider_timeout"
+        assert elapsed2 < 0.35
+        assert server_handler_done.wait(timeout=0.5)
+        assert server_saw_abort.is_set()
+
+        db_session.expire_all()
+        usage = AIQuotaService.get_window_usage(db_session, t017_sample.tenant.id)
+        assert usage["consumed_count"] == 0
+        assert usage["uncertain_count"] == 1
+    finally:
+        server.close()
