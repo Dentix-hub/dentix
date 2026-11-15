@@ -597,7 +597,10 @@ def test_scribe_service_commercial_gating_and_quota_sharing(monkeypatch, db_sess
     db_session.add(user)
     db_session.commit()
 
-    from backend.tests.provider_profile_test_helper import configure_synthetic_provider_env
+    from backend.tests.provider_profile_test_helper import (
+        configure_synthetic_provider_env,
+        make_sync_test_double,
+    )
     from pathlib import Path
     import tempfile
 
@@ -611,11 +614,7 @@ def test_scribe_service_commercial_gating_and_quota_sharing(monkeypatch, db_sess
 
     with tempfile.TemporaryDirectory() as tmpdir, pytest.MonkeyPatch.context() as mp:
         configure_synthetic_provider_env(mp, Path(tmpdir))
-        provider_double = SimpleNamespace(
-            chat=SimpleNamespace(
-                completions=SimpleNamespace(create=MagicMock(return_value=mock_completion))
-            )
-        )
+        provider_double = make_sync_test_double(MagicMock(return_value=mock_completion))
         with patch.object(service, "client", provider_double):
 
             # Call 1: Admitted (consumes 1 unit)

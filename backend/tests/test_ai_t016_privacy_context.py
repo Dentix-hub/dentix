@@ -58,9 +58,10 @@ def _make_fake_openai_transport(captured_payloads: list[list[dict]]):
             usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),
         )
 
+    from backend.tests.provider_profile_test_helper import make_async_test_double
+
     completions = SimpleNamespace(create=AsyncMock(side_effect=_create))
-    chat = SimpleNamespace(completions=completions)
-    return SimpleNamespace(chat=chat)
+    return make_async_test_double(completions.create)
 
 
 @pytest.mark.asyncio

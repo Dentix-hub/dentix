@@ -10,7 +10,27 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
+
+from backend.ai.provider_gateway import ProviderTestTransportDouble
+
+
+def make_async_test_double(create_fn: Callable[..., Any]) -> ProviderTestTransportDouble:
+    """Wrap an async test completion callable in the explicit non-production seam."""
+    return ProviderTestTransportDouble(create_fn=create_fn, is_async=True)
+
+
+def make_sync_test_double(
+    create_fn: Callable[..., Any],
+    *,
+    abort_fn: Optional[Callable[[], None]] = None,
+) -> ProviderTestTransportDouble:
+    """Wrap a sync test completion callable in the explicit non-production seam."""
+    return ProviderTestTransportDouble(
+        create_fn=create_fn,
+        is_async=False,
+        abort_fn=abort_fn if abort_fn is not None else (lambda: None),
+    )
 
 
 def configure_synthetic_provider_env(

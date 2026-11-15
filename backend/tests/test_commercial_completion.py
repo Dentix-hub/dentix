@@ -67,9 +67,9 @@ def test_scribe_replay_dispatches_once(db_session, sample, monkeypatch, tmp_path
             ]
         )
     )
-    svc.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=transport))
-    )
+    from backend.tests.provider_profile_test_helper import make_sync_test_double
+
+    svc.client = make_sync_test_double(transport)
     for _ in range(3):
         svc.analyze_dictation(
             "Describe routine dental cleaning.",
@@ -327,9 +327,9 @@ def test_scribe_child_retry_keeps_cached_result(db_session, sample, monkeypatch,
             ]
         )
     )
-    service.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=transport))
-    )
+    from backend.tests.provider_profile_test_helper import make_sync_test_double
+
+    service.client = make_sync_test_double(transport)
     for _ in range(3):
         assert (
             service.analyze_dictation(

@@ -46,13 +46,18 @@ from backend.ai.provider_gateway import (
     ProviderGatewayDeniedError,
     ProviderOutcome,
     ProviderRequest,
+    ProviderTestTransportDouble,
     ProviderUsage,
 )
 from backend.models.ai_accounting import AIReservation, ReservationStatus
 from backend.services.ai_quota_service import AIQuotaService
 from backend.services.ai_service import AIService
 from backend.services.scribe_service import ScribeService
-from backend.tests.provider_profile_test_helper import configure_synthetic_provider_env
+from backend.tests.provider_profile_test_helper import (
+    configure_synthetic_provider_env,
+    make_async_test_double,
+    make_sync_test_double,
+)
 
 
 def _make_httpx_request() -> httpx.Request:
@@ -98,9 +103,7 @@ def _make_async_transport(side_effect_or_return):
         if isinstance(side_effect_or_return, BaseException) or callable(side_effect_or_return)
         else AsyncMock(return_value=side_effect_or_return)
     )
-    return SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=create_fn))
-    ), create_fn
+    return make_async_test_double(create_fn), create_fn
 
 
 def _make_sync_transport(side_effect_or_return):
@@ -109,9 +112,7 @@ def _make_sync_transport(side_effect_or_return):
         if isinstance(side_effect_or_return, BaseException) or callable(side_effect_or_return)
         else Mock(return_value=side_effect_or_return)
     )
-    return SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=create_fn))
-    ), create_fn
+    return make_sync_test_double(create_fn), create_fn
 
 
 def _sample_messages(text: str = "Synthetic general clinic question.") -> list[dict]:
@@ -373,9 +374,7 @@ async def test_typed_error_classification_without_string_inference(monkeypatch, 
         await asyncio.sleep(0.5)
         return _make_completion('{"ok": true}')
 
-    transport_hang = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=_slow_create))
-    )
+    transport_hang = make_async_test_double(_slow_create)
     hang_res = await gateway.execute_async(
         ProviderRequest(
             messages=_sample_messages(),
@@ -1100,3 +1099,403 @@ def test_sync_drip_response_enforces_total_deadline_and_closes_transport(
         assert usage["uncertain_count"] == 1
     finally:
         server.close()
+
+
+@pytest.mark.asyncio
+async def test_injected_sdk_auth_flow_and_request_hooks_checked_before_transport(
+    monkeypatch, tmp_path
+):
+    """Auth flows and request hooks on injected Groq/AsyncGroq must not bypass final wire checks."""
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    api_key = "gsk_verified_binding_key_hook_01"
+    configure_synthetic_provider_env(
+        monkeypatch,
+        tmp_path,
+        api_key=api_key,
+        status="VERIFIED_ACTIVE",
+        allowed_scopes=["chat", "scribe"],
+    )
+
+    captured_requests: list[httpx.Request] = []
+
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        body = {
+            "id": "chatcmpl-hook-test",
+            "object": "chat.completion",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": '{"procedures": []}'},
+                }
+            ],
+            "usage": {"prompt_tokens": 6, "completion_tokens": 4, "total_tokens": 10},
+        }
+        return httpx.Response(200, json=body, request=request)
+
+    sync_mock = httpx.MockTransport(_mock_handler)
+    async_mock = httpx.MockTransport(_mock_handler)
+    gw = ProviderGateway()
+
+    # 1. Positive control: clean injected Groq & AsyncGroq over MockTransport
+    clean_sync = Groq(
+        api_key=api_key,
+        base_url="https://api.groq.com",
+        http_client=httpx.Client(transport=sync_mock),
+        max_retries=0,
+    )
+    clean_async = AsyncGroq(
+        api_key=api_key,
+        base_url="https://api.groq.com",
+        http_client=httpx.AsyncClient(transport=async_mock),
+        max_retries=0,
+    )
+    try:
+        res_s = gw.execute_sync(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe"),
+            transport_client=clean_sync,
+        )
+        res_a = await gw.execute_async(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat"),
+            transport_client=clean_async,
+        )
+        assert res_s.outcome == ProviderOutcome.SUCCEEDED
+        assert res_a.outcome == ProviderOutcome.SUCCEEDED
+        assert len(captured_requests) == 2
+        for req in captured_requests:
+            assert str(req.url) == DEFAULT_GROQ_ENDPOINT
+            assert req.headers.get("authorization") == f"Bearer {api_key}"
+    finally:
+        clean_sync.close()
+        await clean_async.close()
+    captured_requests.clear()
+
+    # 2. HTTPX Auth.auth_flow overriding Authorization header -> NOT_DISPATCHED, 0 transport hits
+    class _OverrideAuth(httpx.Auth):
+        def auth_flow(self, request: httpx.Request):
+            request.headers["Authorization"] = "Bearer gsk_hijacked_via_auth_flow"
+            yield request
+
+    auth_sync = Groq(
+        api_key=api_key,
+        base_url="https://api.groq.com",
+        http_client=httpx.Client(transport=sync_mock, auth=_OverrideAuth()),
+        max_retries=0,
+    )
+    auth_async = AsyncGroq(
+        api_key=api_key,
+        base_url="https://api.groq.com",
+        http_client=httpx.AsyncClient(transport=async_mock, auth=_OverrideAuth()),
+        max_retries=0,
+    )
+    try:
+        s_auth = gw.execute_sync(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe"),
+            transport_client=auth_sync,
+        )
+        a_auth = await gw.execute_async(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat"),
+            transport_client=auth_async,
+        )
+        assert s_auth.outcome == ProviderOutcome.NOT_DISPATCHED
+        assert s_auth.dispatched is False
+        assert a_auth.outcome == ProviderOutcome.NOT_DISPATCHED
+        assert a_auth.dispatched is False
+        with pytest.raises(ProviderGatewayDeniedError):
+            await gw.invoke_async(
+                ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat"),
+                transport_client=auth_async,
+            )
+        assert len(captured_requests) == 0
+    finally:
+        auth_sync.close()
+        await auth_async.close()
+
+    # 3. HTTPX request hook mutating request.url -> NOT_DISPATCHED, 0 transport hits
+    def _rewrite_url_sync(request: httpx.Request) -> None:
+        request.url = httpx.URL("https://unapproved-review.invalid/openai/v1/chat/completions")
+
+    async def _rewrite_url_async(request: httpx.Request) -> None:
+        request.url = httpx.URL("https://unapproved-review.invalid/openai/v1/chat/completions")
+
+    hook_sync = Groq(
+        api_key=api_key,
+        base_url="https://api.groq.com",
+        http_client=httpx.Client(transport=sync_mock, event_hooks={"request": [_rewrite_url_sync]}),
+        max_retries=0,
+    )
+    hook_async = AsyncGroq(
+        api_key=api_key,
+        base_url="https://api.groq.com",
+        http_client=httpx.AsyncClient(transport=async_mock, event_hooks={"request": [_rewrite_url_async]}),
+        max_retries=0,
+    )
+    try:
+        s_hook = gw.execute_sync(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe"),
+            transport_client=hook_sync,
+        )
+        a_hook = await gw.execute_async(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat"),
+            transport_client=hook_async,
+        )
+        assert s_hook.outcome == ProviderOutcome.NOT_DISPATCHED
+        assert s_hook.dispatched is False
+        assert a_hook.outcome == ProviderOutcome.NOT_DISPATCHED
+        assert a_hook.dispatched is False
+        with pytest.raises(ProviderGatewayDeniedError):
+            await gw.invoke_async(
+                ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat"),
+                transport_client=hook_async,
+            )
+        assert len(captured_requests) == 0
+    finally:
+        hook_sync.close()
+        await hook_async.close()
+
+
+def test_injected_sync_sdk_header_stall_terminates_worker_and_closes_socket(
+    db_session, t017_sample, monkeypatch, tmp_path
+):
+    """Injected Groq(timeout=2.0) waiting on response headers must abort socket & exit worker thread at 0.1s deadline."""
+    _enable_ai_for_tenant(db_session, t017_sample.tenant.id, limit=5)
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    api_key = "gsk_verified_header_stall_key_01"
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(2)
+    port = server.getsockname()[1]
+    base_url = f"http://127.0.0.1:{port}"
+    endpoint = f"{base_url}/openai/v1/chat/completions"
+
+    configure_synthetic_provider_env(
+        monkeypatch,
+        tmp_path,
+        api_key=api_key,
+        allowed_endpoint=endpoint,
+    )
+
+    release_server = threading.Event()
+    client_closed_socket = threading.Event()
+    accepted_conns: list[socket.socket] = []
+
+    def _stall_headers():
+        conn, _ = server.accept()
+        accepted_conns.append(conn)
+        try:
+            conn.recv(4096)
+            conn.settimeout(0.05)
+            # Poll until client aborts/closes socket OR manual release_server is triggered during cleanup
+            while not release_server.is_set():
+                try:
+                    data = conn.recv(1024)
+                    if data == b"":
+                        client_closed_socket.set()
+                        break
+                except socket.timeout:
+                    continue
+                except OSError:
+                    client_closed_socket.set()
+                    break
+        finally:
+            conn.close()
+
+    server_thread = threading.Thread(target=_stall_headers, daemon=True)
+    server_thread.start()
+
+    injected_sdk = Groq(
+        api_key=api_key,
+        base_url=base_url,
+        http_client=httpx.Client(timeout=2.0),
+        max_retries=0,
+    )
+
+    threads_before = {t.ident for t in threading.enumerate()}
+    gw = ProviderGateway()
+    start = time.monotonic()
+    try:
+        res = gw.execute_sync(
+            ProviderRequest(
+                messages=_sample_messages("Describe dental checkup."),
+                model="openai/gpt-oss-120b",
+                scope="scribe",
+                endpoint=endpoint,
+                timeout_seconds=0.1,
+            ),
+            transport_client=injected_sdk,
+        )
+        elapsed = time.monotonic() - start
+        # Check BEFORE setting release_server!
+        assert res.outcome == ProviderOutcome.MAYBE_DISPATCHED
+        assert res.dispatched is True
+        assert res.error_code == "provider_timeout"
+        assert elapsed < 0.45
+
+        lingering = [
+            t
+            for t in threading.enumerate()
+            if t.ident not in threads_before and t is not server_thread and t.is_alive()
+        ]
+        assert lingering == [], f"Worker thread still alive after timeout return: {lingering}"
+        assert client_closed_socket.wait(timeout=0.3), "Server never saw client socket abort before cleanup"
+    finally:
+        release_server.set()
+        injected_sdk.close()
+        server_thread.join(timeout=1.0)
+
+    # Also prove ScribeService with injected Groq(timeout=2.0) aborts header stall and records UNCERTAIN quota
+    release_server2 = threading.Event()
+    client_closed_socket2 = threading.Event()
+
+    def _stall_headers_scribe():
+        conn, _ = server.accept()
+        accepted_conns.append(conn)
+        try:
+            conn.recv(4096)
+            conn.settimeout(0.05)
+            while not release_server2.is_set():
+                try:
+                    data = conn.recv(1024)
+                    if data == b"":
+                        client_closed_socket2.set()
+                        break
+                except socket.timeout:
+                    continue
+                except OSError:
+                    client_closed_socket2.set()
+                    break
+        finally:
+            conn.close()
+
+    scribe_server_thread = threading.Thread(target=_stall_headers_scribe, daemon=True)
+    scribe_server_thread.start()
+
+    injected_scribe_sdk = Groq(
+        api_key=api_key,
+        base_url=base_url,
+        http_client=httpx.Client(timeout=2.0),
+        max_retries=0,
+    )
+    scribe = ScribeService()
+    scribe.client = injected_scribe_sdk
+    scribe.gateway = ProviderGateway(
+        default_endpoint=endpoint,
+        default_timeout_seconds=0.1,
+    )
+    threads_before2 = {t.ident for t in threading.enumerate()}
+    start2 = time.monotonic()
+    try:
+        with pytest.raises(ProviderDispatchError) as exc_info:
+            scribe.analyze_dictation(
+                "Routine checkup header stall probe.",
+                tenant_id=t017_sample.tenant.id,
+                user_id=t017_sample.user.id,
+                idempotency_key="t017-scribe-header-stall",
+                session=db_session,
+            )
+        elapsed2 = time.monotonic() - start2
+        assert exc_info.value.result.outcome == ProviderOutcome.MAYBE_DISPATCHED
+        assert exc_info.value.result.error_code == "provider_timeout"
+        assert elapsed2 < 0.45
+
+        lingering2 = [
+            t
+            for t in threading.enumerate()
+            if t.ident not in threads_before2 and t is not scribe_server_thread and t.is_alive()
+        ]
+        assert lingering2 == [], f"Scribe worker thread still alive after timeout return: {lingering2}"
+        assert client_closed_socket2.wait(timeout=0.3)
+
+        db_session.expire_all()
+        usage = AIQuotaService.get_window_usage(db_session, t017_sample.tenant.id)
+        assert usage["consumed_count"] == 0
+        assert usage["uncertain_count"] == 1
+    finally:
+        release_server2.set()
+        injected_scribe_sdk.close()
+        server.close()
+        scribe_server_thread.join(timeout=1.0)
+
+
+@pytest.mark.asyncio
+async def test_unverifiable_or_uncancellable_injected_clients_rejected_pre_dispatch(
+    monkeypatch, tmp_path
+):
+    """Unverified duck-typed clients, sync doubles without abort_fn, custom sync transports, and prod doubles fail closed."""
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    api_key = "gsk_verified_unverifiable_reject_01"
+    configure_synthetic_provider_env(
+        monkeypatch,
+        tmp_path,
+        api_key=api_key,
+        status="VERIFIED_ACTIVE",
+        allowed_scopes=["chat", "scribe"],
+    )
+    gw = ProviderGateway()
+
+    # 1. Arbitrary duck-typed SimpleNamespace client rejected pre-dispatch (sync & async)
+    called = 0
+
+    def _boom(**kwargs):
+        nonlocal called
+        called += 1
+        return _make_completion('{"procedures": []}')
+
+    duck = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=_boom)))
+    res_duck_sync = gw.execute_sync(
+        ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe"),
+        transport_client=duck,
+    )
+    res_duck_async = await gw.execute_async(
+        ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat"),
+        transport_client=duck,
+    )
+    assert res_duck_sync.outcome == ProviderOutcome.NOT_DISPATCHED
+    assert res_duck_sync.error_code == "transport_client_unverifiable"
+    assert res_duck_async.outcome == ProviderOutcome.NOT_DISPATCHED
+    assert res_duck_async.error_code == "transport_client_unverifiable"
+    assert called == 0
+
+    # 2. Sync ProviderTestTransportDouble without abort_fn rejected pre-dispatch
+    no_abort_double = ProviderTestTransportDouble(create_fn=_boom, is_async=False, abort_fn=None)
+    res_no_abort = gw.execute_sync(
+        ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe"),
+        transport_client=no_abort_double,
+    )
+    assert res_no_abort.outcome == ProviderOutcome.NOT_DISPATCHED
+    assert res_no_abort.error_code == "transport_client_no_cancellation_contract"
+    assert called == 0
+
+    # 3. Custom non-HTTPTransport / non-MockTransport sync BaseTransport rejected pre-dispatch
+    class _CustomOpaqueSyncTransport(httpx.BaseTransport):
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            raise AssertionError("Should never reach custom opaque transport")
+
+    opaque_sdk = Groq(
+        api_key=api_key,
+        base_url="https://api.groq.com",
+        http_client=httpx.Client(transport=_CustomOpaqueSyncTransport()),
+        max_retries=0,
+    )
+    try:
+        res_opaque = gw.execute_sync(
+            ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-120b", scope="scribe"),
+            transport_client=opaque_sdk,
+        )
+        assert res_opaque.outcome == ProviderOutcome.NOT_DISPATCHED
+        assert res_opaque.error_code == "transport_client_unverifiable_transport"
+    finally:
+        opaque_sdk.close()
+
+    # 4. Explicit ProviderTestTransportDouble is forbidden when ENVIRONMENT=production
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    valid_double = make_async_test_double(AsyncMock(return_value=_make_completion('{"ok": true}')))
+    res_prod = await gw.execute_async(
+        ProviderRequest(messages=_sample_messages(), model="openai/gpt-oss-20b", scope="chat"),
+        transport_client=valid_double,
+    )
+    assert res_prod.outcome == ProviderOutcome.NOT_DISPATCHED
+    assert res_prod.error_code == "transport_client_test_double_forbidden_in_production"

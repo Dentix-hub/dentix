@@ -91,7 +91,9 @@ def test_scribe_uses_shared_complex_selection(monkeypatch, tmp_path, override, e
     provider = Mock(return_value=SimpleNamespace(choices=[
         SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"procedures": []}')),
     ]))
-    service.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=provider)))
+    from backend.tests.provider_profile_test_helper import make_sync_test_double
+
+    service.client = make_sync_test_double(provider)
 
     assert service.analyze_dictation("Synthetic technical test; no clinical content") == []
     assert provider.call_count == 1

@@ -52,6 +52,11 @@ async def egress_case(policy_database, monkeypatch, tmp_path):
         user_id = user.id
     agent = AIAgent()
     agent.mock_mode = False
+    from backend.tests.provider_profile_test_helper import (
+        make_async_test_double,
+        make_sync_test_double,
+    )
+
     provider = AsyncMock(
         return_value=SimpleNamespace(
             choices=[
@@ -64,9 +69,7 @@ async def egress_case(policy_database, monkeypatch, tmp_path):
             ]
         )
     )
-    agent.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=provider))
-    )
+    agent.client = make_async_test_double(provider)
     monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
     monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
     # Fresh synthetic session and coarse limiter state, without changing their rules.
@@ -191,11 +194,11 @@ async def test_scribe_policy_denial_happens_before_any_reservation(
 ):
     case = egress_case
     monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", mode)
+    from backend.tests.provider_profile_test_helper import make_sync_test_double
+
     scribe = ScribeService()
     transport = Mock()
-    scribe.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=transport))
-    )
+    scribe.client = make_sync_test_double(transport)
     with Session(case.database.engine) as db:
         for _ in range(2):
             with pytest.raises(AIEgressDenied):

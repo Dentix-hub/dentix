@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import threading
 import time
 from collections.abc import Mapping
@@ -18,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -170,6 +172,28 @@ class _PreSendWireViolation(RuntimeError):
     def __init__(self, error_code: str, message: str):
         super().__init__(message)
         self.error_code = error_code
+
+
+class ProviderTestTransportDouble:
+    """Explicit non-production in-memory test double for ProviderGateway dispatch tests.
+
+    Always rejected when ENVIRONMENT == "production". Sync doubles must provide a
+    callable abort_fn so the deadline cancellation contract remains verifiable.
+    """
+
+    def __init__(
+        self,
+        *,
+        create_fn: Callable[..., Any],
+        is_async: bool,
+        abort_fn: Optional[Callable[[], None]] = None,
+    ):
+        self.create_fn = create_fn
+        self.is_async = bool(is_async)
+        self.abort_fn = abort_fn
+        self.chat = SimpleNamespace(
+            completions=SimpleNamespace(create=create_fn)
+        )
 
 
 def _sanitize_diagnostic_text(text: Optional[str], *, secret: Optional[str] = None) -> str:
@@ -340,7 +364,11 @@ class _DeadlineSyncTransport(httpx.BaseTransport):
             )
 
         request.extensions["timeout"] = httpx.Timeout(
-            remaining, connect=min(remaining, 10.0)
+            remaining,
+            connect=min(remaining, 10.0),
+            read=remaining,
+            write=remaining,
+            pool=remaining,
         ).as_dict()
         response = self._inner.handle_request(request)
 
@@ -362,6 +390,77 @@ class _DeadlineSyncTransport(httpx.BaseTransport):
 
     def close(self) -> None:
         self._inner.close()
+
+
+class _GuardedAsyncTransport(httpx.AsyncBaseTransport):
+    """HTTPX async transport enforcing verified request binding right before wire send."""
+
+    def __init__(
+        self,
+        inner: httpx.AsyncBaseTransport,
+        *,
+        request_verifier: Callable[[httpx.Request], None],
+    ):
+        self._inner = inner
+        self._request_verifier = request_verifier
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self._request_verifier(request)
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+def _collect_http_transports(http_client: Any) -> List[Any]:
+    """Return primary transport and mounted transports configured on an httpx client."""
+    transports: List[Any] = []
+    primary = getattr(http_client, "_transport", None)
+    if primary is not None:
+        transports.append(primary)
+    mounts = getattr(http_client, "_mounts", None)
+    if isinstance(mounts, Mapping):
+        for mount_transport in mounts.values():
+            if mount_transport is not None:
+                transports.append(mount_transport)
+    return transports
+
+
+def _unwrap_sync_transport(transport: Any) -> Any:
+    current = transport
+    while isinstance(current, _DeadlineSyncTransport):
+        current = current._inner
+    return current
+
+
+def _unwrap_async_transport(transport: Any) -> Any:
+    current = transport
+    while isinstance(current, _GuardedAsyncTransport):
+        current = current._inner
+    return current
+
+
+def _shutdown_http_client_sockets(http_client: Any) -> None:
+    """Actively shutdown live sockets in httpcore pools to unblock stalled sync I/O."""
+    for transport in _collect_http_transports(http_client):
+        inner = _unwrap_sync_transport(transport)
+        pool = getattr(inner, "_pool", None)
+        if pool is None:
+            continue
+        connections = list(getattr(pool, "_connections", None) or ())
+        for conn in connections:
+            inner_conn = getattr(conn, "_connection", None)
+            net_stream = getattr(inner_conn, "_network_stream", None)
+            sock = getattr(net_stream, "_sock", None)
+            if isinstance(sock, socket.socket):
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                try:
+                    sock.close()
+                except OSError:
+                    pass
 
 
 @dataclass(frozen=True)
@@ -806,8 +905,9 @@ class ProviderGateway:
         profile: _VerifiedProfile,
         api_key: str,
         transport_client: Any = None,
+        is_async: bool = False,
     ) -> Optional[Tuple[str, str]]:
-        """Reject SDK environment overrides and uncertified injected transport clients."""
+        """Reject SDK env overrides and enforce verifiable, cancellable client contracts."""
         env_base_url = os.environ.get("GROQ_BASE_URL")
         if env_base_url is not None and env_base_url.strip():
             return (
@@ -825,22 +925,114 @@ class ProviderGateway:
         if transport_client is None:
             return None
 
-        client_key = getattr(transport_client, "api_key", None)
-        if isinstance(client_key, str) and client_key.strip():
-            if _sha256_text(client_key.strip()) != _sha256_text(api_key):
+        env_name = (os.environ.get("ENVIRONMENT") or "development").strip().lower()
+        if isinstance(transport_client, ProviderTestTransportDouble):
+            if env_name == "production":
                 return (
-                    "transport_client_key_mismatch",
-                    "Injected transport client API key does not match verified key.",
+                    "transport_client_test_double_forbidden_in_production",
+                    "Test transport double is forbidden in production.",
+                )
+            if transport_client.is_async != is_async:
+                return (
+                    "transport_client_mode_mismatch",
+                    "Test transport double async/sync mode does not match gateway call.",
+                )
+            if not callable(transport_client.create_fn):
+                return (
+                    "transport_client_invalid",
+                    "Test transport double create_fn must be callable.",
+                )
+            if not is_async and not callable(transport_client.abort_fn):
+                return (
+                    "transport_client_no_cancellation_contract",
+                    "Synchronous transport double must declare an explicit abort_fn for deadline enforcement.",
+                )
+            return None
+
+        if not isinstance(transport_client, (Groq, AsyncGroq)):
+            return (
+                "transport_client_unverifiable",
+                "Injected transport_client does not implement verified Groq SDK or explicit test double contract.",
+            )
+
+        if is_async and not isinstance(transport_client, AsyncGroq):
+            return (
+                "transport_client_mode_mismatch",
+                "Injected transport client must be AsyncGroq for async execution.",
+            )
+        if not is_async and not isinstance(transport_client, Groq):
+            return (
+                "transport_client_mode_mismatch",
+                "Injected transport client must be Groq for synchronous execution.",
+            )
+
+        if getattr(transport_client, "max_retries", None) != 0:
+            return (
+                "transport_client_retries_forbidden",
+                "Injected SDK client must configure max_retries=0.",
+            )
+
+        http_client = getattr(transport_client, "_client", None)
+        expected_http_cls = httpx.AsyncClient if is_async else httpx.Client
+        if not isinstance(http_client, expected_http_cls):
+            return (
+                "transport_client_invalid_http_client",
+                "Injected SDK client must expose a verifiable httpx client.",
+            )
+
+        primary_transport = getattr(http_client, "_transport", None)
+        mounts = getattr(http_client, "_mounts", {})
+        if mounts is not None and not isinstance(mounts, Mapping):
+            return (
+                "transport_client_unverifiable_transport",
+                "Injected HTTP client exposes non-mapping mounts.",
+            )
+
+        transports_to_check: List[Any] = [primary_transport]
+        if isinstance(mounts, Mapping):
+            transports_to_check.extend(v for v in mounts.values() if v is not None)
+
+        if is_async:
+            if not all(
+                isinstance(_unwrap_async_transport(t), httpx.AsyncBaseTransport)
+                for t in transports_to_check
+            ):
+                return (
+                    "transport_client_unverifiable_transport",
+                    "Injected AsyncGroq HTTP client transport is not wrappable for wire verification.",
+                )
+        else:
+            if not all(
+                isinstance(
+                    _unwrap_sync_transport(t),
+                    (httpx.HTTPTransport, httpx.MockTransport),
+                )
+                for t in transports_to_check
+            ):
+                return (
+                    "transport_client_unverifiable_transport",
+                    "Injected Groq HTTP client must use cancellable HTTPTransport or MockTransport.",
                 )
 
-        if hasattr(transport_client, "base_url"):
-            raw_base = getattr(transport_client, "base_url", None)
-            base_str = str(raw_base or "").strip().rstrip("/")
-            if base_str != profile.base_url:
-                return (
-                    "transport_client_endpoint_mismatch",
-                    "Injected transport client base_url does not match verified profile endpoint.",
-                )
+        client_key = getattr(transport_client, "api_key", None)
+        if not isinstance(client_key, str) or not client_key.strip():
+            return (
+                "transport_client_key_mismatch",
+                "Injected transport client API key is missing.",
+            )
+        if _sha256_text(client_key.strip()) != _sha256_text(api_key):
+            return (
+                "transport_client_key_mismatch",
+                "Injected transport client API key does not match verified key.",
+            )
+
+        raw_base = getattr(transport_client, "base_url", None)
+        base_str = str(raw_base or "").strip().rstrip("/")
+        if base_str != profile.base_url:
+            return (
+                "transport_client_endpoint_mismatch",
+                "Injected transport client base_url does not match verified profile endpoint.",
+            )
 
         expected_auth = f"Bearer {api_key}"
         for header_attr in ("_custom_headers", "default_headers"):
@@ -873,8 +1065,7 @@ class ProviderGateway:
                     "Injected transport client auth_headers do not match verified key.",
                 )
 
-        inner_http = getattr(transport_client, "_client", None)
-        inner_headers = getattr(inner_http, "headers", None)
+        inner_headers = getattr(http_client, "headers", None)
         if isinstance(inner_headers, Mapping):
             for hdr_name, hdr_val in inner_headers.items():
                 lname = str(hdr_name).strip().lower()
@@ -896,6 +1087,7 @@ class ProviderGateway:
         request: ProviderRequest,
         *,
         transport_client: Any = None,
+        is_async: bool = False,
     ) -> Tuple[Optional[_ValidatedDispatchPlan], Optional[ProviderResult], Optional[AIEgressDenied]]:
         # 1. Request structural & safety bounds
         bound_err = self._validate_request_bounds(request)
@@ -948,6 +1140,7 @@ class ProviderGateway:
             profile=profile,
             api_key=api_key,
             transport_client=transport_client,
+            is_async=is_async,
         )
         if transport_err is not None:
             code, msg = transport_err
@@ -1155,6 +1348,18 @@ class ProviderGateway:
         )
 
     @staticmethod
+    def _unwrap_pre_send_wire_violation(exc: BaseException) -> Optional[_PreSendWireViolation]:
+        """Return _PreSendWireViolation if it caused an SDK wrapper exception (e.g. APIConnectionError)."""
+        seen: set[int] = set()
+        current: Optional[BaseException] = exc
+        while current is not None and id(current) not in seen:
+            if isinstance(current, _PreSendWireViolation):
+                return current
+            seen.add(id(current))
+            current = current.__cause__ or current.__context__
+        return None
+
+    @staticmethod
     def _classify_exception(
         request: ProviderRequest,
         plan: _ValidatedDispatchPlan,
@@ -1164,11 +1369,12 @@ class ProviderGateway:
 
         NEVER infer success, rate limiting, or policy state from arbitrary message text.
         """
-        if isinstance(exc, _PreSendWireViolation):
+        wire_violation = ProviderGateway._unwrap_pre_send_wire_violation(exc)
+        if wire_violation is not None:
             return ProviderGateway._build_denied_result(
                 request,
-                error_code=exc.error_code,
-                error_message=str(exc),
+                error_code=wire_violation.error_code,
+                error_message=str(wire_violation),
                 error_type="PreSendWireViolation",
                 profile_sha256=plan.profile.profile_sha256,
                 account_ref=plan.profile.account_ref,
@@ -1295,7 +1501,7 @@ class ProviderGateway:
 
     @staticmethod
     def _verify_wire_request(plan: _ValidatedDispatchPlan, httpx_req: httpx.Request) -> None:
-        """Final pre-send check asserting outbound HTTP URL & Authorization match the verified cert."""
+        """Final pre-send check asserting outbound HTTP URL & headers match verified cert."""
         if str(httpx_req.url) != plan.profile.allowed_endpoint:
             raise _PreSendWireViolation(
                 "wire_endpoint_mismatch",
@@ -1308,23 +1514,107 @@ class ProviderGateway:
                 "wire_auth_header_mismatch",
                 "Outbound Authorization header does not match verified key.",
             )
+        if httpx_req.headers.get_list("proxy-authorization"):
+            raise _PreSendWireViolation(
+                "wire_auth_header_mismatch",
+                "Outbound Proxy-Authorization header is forbidden.",
+            )
+        if httpx_req.headers.get_list("x-forwarded-host"):
+            raise _PreSendWireViolation(
+                "wire_host_override_forbidden",
+                "Outbound X-Forwarded-Host header is forbidden.",
+            )
+        expected_host = urlsplit(plan.profile.allowed_endpoint).netloc.lower()
+        host_values = httpx_req.headers.get_list("host")
+        if host_values and any(h.strip().lower() != expected_host for h in host_values):
+            raise _PreSendWireViolation(
+                "wire_host_override_forbidden",
+                "Outbound Host header does not match verified profile host.",
+            )
+
+    @classmethod
+    def _install_async_wire_guards(
+        cls,
+        http_client: httpx.AsyncClient,
+        plan: _ValidatedDispatchPlan,
+    ) -> Callable[[], None]:
+        """Wrap AsyncClient _transport and _mounts right before dispatch; return restore fn."""
+        orig_transport = http_client._transport
+        orig_mounts = dict(getattr(http_client, "_mounts", {}) or {})
+
+        def _verifier(req: httpx.Request) -> None:
+            cls._verify_wire_request(plan, req)
+
+        http_client._transport = _GuardedAsyncTransport(
+            _unwrap_async_transport(orig_transport),
+            request_verifier=_verifier,
+        )
+        for pattern, mount_t in orig_mounts.items():
+            if mount_t is not None:
+                http_client._mounts[pattern] = _GuardedAsyncTransport(
+                    _unwrap_async_transport(mount_t),
+                    request_verifier=_verifier,
+                )
+
+        def _restore() -> None:
+            http_client._transport = orig_transport
+            if isinstance(getattr(http_client, "_mounts", None), dict):
+                http_client._mounts.clear()
+                http_client._mounts.update(orig_mounts)
+
+        return _restore
+
+    @classmethod
+    def _install_sync_deadline_guards(
+        cls,
+        http_client: httpx.Client,
+        plan: _ValidatedDispatchPlan,
+        *,
+        deadline_monotonic: float,
+        timed_out_event: threading.Event,
+    ) -> Callable[[], None]:
+        """Wrap sync Client _transport and _mounts with wire + deadline guards; return restore fn."""
+        orig_transport = http_client._transport
+        orig_mounts = dict(getattr(http_client, "_mounts", {}) or {})
+
+        def _verifier(req: httpx.Request) -> None:
+            cls._verify_wire_request(plan, req)
+
+        http_client._transport = _DeadlineSyncTransport(
+            _unwrap_sync_transport(orig_transport),
+            deadline_monotonic=deadline_monotonic,
+            timed_out_event=timed_out_event,
+            request_verifier=_verifier,
+        )
+        for pattern, mount_t in orig_mounts.items():
+            if mount_t is not None:
+                http_client._mounts[pattern] = _DeadlineSyncTransport(
+                    _unwrap_sync_transport(mount_t),
+                    deadline_monotonic=deadline_monotonic,
+                    timed_out_event=timed_out_event,
+                    request_verifier=_verifier,
+                )
+
+        def _restore() -> None:
+            http_client._transport = orig_transport
+            if isinstance(getattr(http_client, "_mounts", None), dict):
+                http_client._mounts.clear()
+                http_client._mounts.update(orig_mounts)
+
+        return _restore
 
     @classmethod
     def _build_async_sdk_client(
         cls, plan: _ValidatedDispatchPlan
     ) -> Tuple[AsyncGroq, httpx.AsyncClient]:
         bounded_timeout = min(float(plan.timeout_seconds), MAX_TIMEOUT_SECONDS)
-
-        async def _async_guard(req: httpx.Request) -> None:
-            cls._verify_wire_request(plan, req)
-
         http_client = httpx.AsyncClient(
             verify=certifi.where(),
             http2=False,
             limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
             timeout=httpx.Timeout(bounded_timeout, connect=min(10.0, bounded_timeout)),
-            event_hooks={"request": [_async_guard]},
         )
+        cls._install_async_wire_guards(http_client, plan)
         sdk_client = AsyncGroq(
             api_key=plan.api_key,
             base_url=plan.profile.base_url,
@@ -1343,27 +1633,24 @@ class ProviderGateway:
         timed_out_event: Optional[threading.Event] = None,
     ) -> Tuple[Groq, httpx.Client]:
         bounded_timeout = min(float(plan.timeout_seconds), MAX_TIMEOUT_SECONDS)
-        base_http_kwargs: Dict[str, Any] = {
-            "verify": certifi.where(),
-            "http2": False,
-            "limits": httpx.Limits(max_keepalive_connections=5, max_connections=10),
-            "timeout": httpx.Timeout(bounded_timeout, connect=min(10.0, bounded_timeout)),
-        }
-        if deadline_monotonic is not None and timed_out_event is not None:
-            http_client = httpx.Client(**base_http_kwargs)
-            base_transport = http_client._transport
-            if isinstance(base_transport, httpx.BaseTransport):
-                http_client._transport = _DeadlineSyncTransport(
-                    base_transport,
-                    deadline_monotonic=deadline_monotonic,
-                    timed_out_event=timed_out_event,
-                    request_verifier=lambda req: cls._verify_wire_request(plan, req),
-                )
-        else:
-            http_client = httpx.Client(
-                **base_http_kwargs,
-                event_hooks={"request": [lambda req: cls._verify_wire_request(plan, req)]},
-            )
+        http_client = httpx.Client(
+            verify=certifi.where(),
+            http2=False,
+            limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
+            timeout=httpx.Timeout(bounded_timeout, connect=min(10.0, bounded_timeout)),
+        )
+        effective_deadline = (
+            deadline_monotonic
+            if deadline_monotonic is not None
+            else (time.monotonic() + bounded_timeout)
+        )
+        effective_event = timed_out_event if timed_out_event is not None else threading.Event()
+        cls._install_sync_deadline_guards(
+            http_client,
+            plan,
+            deadline_monotonic=effective_deadline,
+            timed_out_event=effective_event,
+        )
         sdk_client = Groq(
             api_key=plan.api_key,
             base_url=plan.profile.base_url,
@@ -1380,20 +1667,32 @@ class ProviderGateway:
         *,
         transport_client: Any = None,
     ) -> ProviderResult:
-        """Execute sync completion under an enforced total wall-clock deadline."""
+        """Execute sync completion under an enforced total wall-clock deadline and I/O abort."""
         kwargs = self._build_completion_kwargs(request, plan)
         deadline_monotonic = time.monotonic() + plan.timeout_seconds
         timed_out_event = threading.Event()
 
         owned_http: Optional[httpx.Client] = None
+        injected_http: Optional[httpx.Client] = None
+        restore_guards: Optional[Callable[[], None]] = None
         client = transport_client
+
         if client is None:
             client, owned_http = self._build_sync_sdk_client(
                 plan,
                 deadline_monotonic=deadline_monotonic,
                 timed_out_event=timed_out_event,
             )
+        elif isinstance(client, Groq):
+            injected_http = client._client
+            restore_guards = self._install_sync_deadline_guards(
+                injected_http,
+                plan,
+                deadline_monotonic=deadline_monotonic,
+                timed_out_event=timed_out_event,
+            )
 
+        target_http = owned_http if owned_http is not None else injected_http
         outcome_holder: Dict[str, Any] = {}
         done_event = threading.Event()
 
@@ -1407,14 +1706,20 @@ class ProviderGateway:
 
         def _abort_transport() -> None:
             timed_out_event.set()
-            if owned_http is not None:
+            if target_http is not None:
+                _shutdown_http_client_sockets(target_http)
                 try:
-                    owned_http.close()
+                    target_http.close()
                 except Exception:
                     pass
-            elif isinstance(client, Groq):
+            if isinstance(client, Groq):
                 try:
                     client.close()
+                except Exception:
+                    pass
+            elif isinstance(client, ProviderTestTransportDouble) and callable(client.abort_fn):
+                try:
+                    client.abort_fn()
                 except Exception:
                     pass
 
@@ -1429,7 +1734,14 @@ class ProviderGateway:
             finished = done_event.wait(timeout=remaining)
             if not finished or timed_out_event.is_set() or time.monotonic() > deadline_monotonic:
                 _abort_transport()
-                worker.join(timeout=0.2)
+                worker.join(timeout=0.5)
+                if worker.is_alive():
+                    _abort_transport()
+                    worker.join(timeout=0.5)
+                if worker.is_alive():
+                    raise RuntimeError(
+                        "Sync provider worker thread did not terminate after transport abort."
+                    )
                 return self._classify_exception(
                     request,
                     plan,
@@ -1438,6 +1750,7 @@ class ProviderGateway:
                     ),
                 )
 
+            worker.join(timeout=0.2)
             if "exc" in outcome_holder:
                 exc = outcome_holder["exc"]
                 if isinstance(exc, Exception):
@@ -1449,31 +1762,31 @@ class ProviderGateway:
             )
         finally:
             timer.cancel()
+            if restore_guards is not None:
+                restore_guards()
             if owned_http is not None:
                 try:
                     owned_http.close()
                 except Exception:
                     pass
 
-    async def execute_async(
+    async def _dispatch_async_bounded(
         self,
         request: ProviderRequest,
+        plan: _ValidatedDispatchPlan,
         *,
         transport_client: Any = None,
     ) -> ProviderResult:
-        """Verify policy & profile fail-closed, dispatch async if valid, return ProviderResult."""
-        plan, denied_result, _egress_exc = self._prepare_dispatch(
-            request, transport_client=transport_client
-        )
-        if denied_result is not None:
-            return denied_result
-        assert plan is not None
-
+        """Execute async completion with wire guards applied after auth/hooks."""
         kwargs = self._build_completion_kwargs(request, plan)
         owned_http: Optional[httpx.AsyncClient] = None
+        restore_guards: Optional[Callable[[], None]] = None
         client = transport_client
+
         if client is None:
             client, owned_http = self._build_async_sdk_client(plan)
+        elif isinstance(client, AsyncGroq):
+            restore_guards = self._install_async_wire_guards(client._client, plan)
 
         deadline_monotonic = time.monotonic() + plan.timeout_seconds
         try:
@@ -1491,8 +1804,27 @@ class ProviderGateway:
         except Exception as exc:
             return self._classify_exception(request, plan, exc)
         finally:
+            if restore_guards is not None:
+                restore_guards()
             if owned_http is not None:
                 await owned_http.aclose()
+
+    async def execute_async(
+        self,
+        request: ProviderRequest,
+        *,
+        transport_client: Any = None,
+    ) -> ProviderResult:
+        """Verify policy & profile fail-closed, dispatch async if valid, return ProviderResult."""
+        plan, denied_result, _egress_exc = self._prepare_dispatch(
+            request, transport_client=transport_client, is_async=True
+        )
+        if denied_result is not None:
+            return denied_result
+        assert plan is not None
+        return await self._dispatch_async_bounded(
+            request, plan, transport_client=transport_client
+        )
 
     def execute_sync(
         self,
@@ -1502,7 +1834,7 @@ class ProviderGateway:
     ) -> ProviderResult:
         """Verify policy & profile fail-closed, dispatch sync if valid, return ProviderResult."""
         plan, denied_result, _egress_exc = self._prepare_dispatch(
-            request, transport_client=transport_client
+            request, transport_client=transport_client, is_async=False
         )
         if denied_result is not None:
             return denied_result
@@ -1519,7 +1851,7 @@ class ProviderGateway:
     ) -> ProviderResult:
         """Execute async request, raising AIEgressDenied or ProviderGatewayError on failure."""
         plan, denied_result, egress_exc = self._prepare_dispatch(
-            request, transport_client=transport_client
+            request, transport_client=transport_client, is_async=True
         )
         if egress_exc is not None:
             raise egress_exc
@@ -1530,31 +1862,9 @@ class ProviderGateway:
             )
         assert plan is not None
 
-        kwargs = self._build_completion_kwargs(request, plan)
-        owned_http: Optional[httpx.AsyncClient] = None
-        client = transport_client
-        if client is None:
-            client, owned_http = self._build_async_sdk_client(plan)
-
-        deadline_monotonic = time.monotonic() + plan.timeout_seconds
-        try:
-            response = await asyncio.wait_for(
-                client.chat.completions.create(**kwargs),
-                timeout=plan.timeout_seconds,
-            )
-            if time.monotonic() > deadline_monotonic:
-                result = self._classify_exception(
-                    request,
-                    plan,
-                    TimeoutError("Total async request deadline exceeded."),
-                )
-            else:
-                result = self._validate_and_build_success(request, plan, response)
-        except Exception as exc:
-            result = self._classify_exception(request, plan, exc)
-        finally:
-            if owned_http is not None:
-                await owned_http.aclose()
+        result = await self._dispatch_async_bounded(
+            request, plan, transport_client=transport_client
+        )
 
         if result.outcome == ProviderOutcome.NOT_DISPATCHED:
             raise ProviderGatewayDeniedError(
@@ -1576,7 +1886,7 @@ class ProviderGateway:
     ) -> ProviderResult:
         """Execute sync request, raising AIEgressDenied or ProviderGatewayError on failure."""
         plan, denied_result, egress_exc = self._prepare_dispatch(
-            request, transport_client=transport_client
+            request, transport_client=transport_client, is_async=False
         )
         if egress_exc is not None:
             raise egress_exc
