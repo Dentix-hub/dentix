@@ -596,6 +596,10 @@ def test_scribe_service_commercial_gating_and_quota_sharing(monkeypatch, db_sess
     db_session.add(user)
     db_session.commit()
 
+    from backend.tests.provider_profile_test_helper import configure_synthetic_provider_env
+    from pathlib import Path
+    import tempfile
+
     service = ScribeService()
 
     # Mock groq client completion
@@ -603,27 +607,29 @@ def test_scribe_service_commercial_gating_and_quota_sharing(monkeypatch, db_sess
     mock_choice.message.content = '{"procedures": [{"tooth_fdi": 16, "diagnosis": "Caries", "treatment": "Restoration"}]}'
     mock_completion = MagicMock(choices=[mock_choice])
 
-    with patch.object(service, "client") as mock_groq_client:
-        mock_groq_client.chat.completions.create.return_value = mock_completion
+    with tempfile.TemporaryDirectory() as tmpdir, pytest.MonkeyPatch.context() as mp:
+        configure_synthetic_provider_env(mp, Path(tmpdir))
+        with patch.object(service, "client") as mock_groq_client:
+            mock_groq_client.chat.completions.create.return_value = mock_completion
 
-        # Call 1: Admitted (consumes 1 unit)
-        res1 = service.analyze_dictation(
-            "خلع ضرس 16", tenant_id=tenant.id, user_id=user.id, session=db_session
-        )
-        assert len(res1) == 1
-        assert res1[0]["tooth_fdi"] == 16
-
-        # Call 2: Admitted (consumes 2nd unit)
-        res2 = service.analyze_dictation(
-            "حشو عصب ضرس 24", tenant_id=tenant.id, user_id=user.id, session=db_session
-        )
-        assert len(res2) == 1
-
-        # Call 3: Daily quota exhausted! Raises AIQuotaExhaustedError
-        with pytest.raises(AIQuotaExhaustedError):
-            service.analyze_dictation(
-                "تنظيف جير", tenant_id=tenant.id, user_id=user.id, session=db_session
+            # Call 1: Admitted (consumes 1 unit)
+            res1 = service.analyze_dictation(
+                "خلع ضرس 16", tenant_id=tenant.id, user_id=user.id, session=db_session
             )
+            assert len(res1) == 1
+            assert res1[0]["tooth_fdi"] == 16
+
+            # Call 2: Admitted (consumes 2nd unit)
+            res2 = service.analyze_dictation(
+                "حشو عصب ضرس 24", tenant_id=tenant.id, user_id=user.id, session=db_session
+            )
+            assert len(res2) == 1
+
+            # Call 3: Daily quota exhausted! Raises AIQuotaExhaustedError
+            with pytest.raises(AIQuotaExhaustedError):
+                service.analyze_dictation(
+                    "تنظيف جير", tenant_id=tenant.id, user_id=user.id, session=db_session
+                )
 
 
 # ==============================================================================

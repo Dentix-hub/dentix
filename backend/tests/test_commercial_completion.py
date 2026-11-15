@@ -50,8 +50,11 @@ def test_chat_http_replay_dispatches_once(db_session, client, sample, provider):
     )
 
 
-def test_scribe_replay_dispatches_once(db_session, sample, monkeypatch):
+def test_scribe_replay_dispatches_once(db_session, sample, monkeypatch, tmp_path):
+    from backend.tests.provider_profile_test_helper import configure_synthetic_provider_env
+
     _essential(db_session, sample)
+    configure_synthetic_provider_env(monkeypatch, tmp_path)
     monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
     svc = ScribeService()
     transport = Mock(
@@ -302,7 +305,10 @@ async def test_explicit_reconciliation_rejects_stale_revision_without_writes(
     assert db_session.get(models.Tenant, sample.tenant.id).plan_id is None
 
 
-def test_scribe_child_retry_keeps_cached_result(db_session, sample, monkeypatch):
+def test_scribe_child_retry_keeps_cached_result(db_session, sample, monkeypatch, tmp_path):
+    from backend.tests.provider_profile_test_helper import configure_synthetic_provider_env
+
+    configure_synthetic_provider_env(monkeypatch, tmp_path)
     monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
     parent = AIQuotaService.reserve_quota(
         db_session, sample.tenant.id, sample.user.id, "ai_chat", "synthetic parent"

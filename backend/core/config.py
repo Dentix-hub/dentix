@@ -1,5 +1,5 @@
 import os
-from typing import Literal
+from typing import Literal, Optional
 
 API_V1_STR = "/api/v1"
 APP_VERSION = "2026.8.0"
@@ -148,4 +148,17 @@ def is_clinical_treatment_plans_enabled() -> bool:
     """Control clinical treatment plans feature globally via env var. Default False."""
     val = os.getenv("CLINICAL_TREATMENT_PLANS_ENABLED", "false").lower().strip()
     return val in {"true", "1", "yes"}
+
+
+def get_ai_provider_profile_path() -> Optional[str]:
+    """Return configured external AI provider verification profile JSON path."""
+    val = os.getenv("AI_PROVIDER_PROFILE_PATH", "").strip()
+    return val or None
+
+
+def get_ai_provider_profile_sha256() -> Optional[str]:
+    """Return expected SHA-256 digest for AI_PROVIDER_PROFILE_PATH."""
+    val = os.getenv("AI_PROVIDER_PROFILE_SHA256", "").strip().lower()
+    return val or None
+
 

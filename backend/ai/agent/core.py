@@ -4,20 +4,24 @@ Orchestration layer for LLM interaction.
 """
 
 from typing import Dict, List, Optional, Any
-import os
 import json
 import logging
-import httpx
-import certifi
-from groq import AsyncGroq
 from .limiter import rate_limiter
 from .prompt import build_system_prompt
 from .router import SmartModelRouter
 from ...rag.store import knowledge_store
 from ..config import get_fast_model
+from ..provider_gateway import (
+    ProviderDispatchError,
+    ProviderGatewayDeniedError,
+    ProviderGatewayError,
+    ProviderRequest,
+    ProviderResult,
+    get_provider_gateway,
+)
 from .circuit_breaker import ai_circuit_breaker
 from backend.ai.privacy.scrubber import scrubber
-from backend.services.ai_egress_policy import AIEgressDenied, prepare_ai_messages
+from backend.services.ai_egress_policy import AIEgressDenied
 
 # Logger Setup
 logger = logging.getLogger(__name__)
@@ -25,25 +29,11 @@ logger = logging.getLogger(__name__)
 
 class AIAgent:
     def __init__(self):
-        # Initialize Groq client
-        api_key = os.getenv("GROQ_API_KEY")
-        if api_key:
-            api_key = api_key.strip()
+        # Transport is exclusively managed fail-closed by ProviderGateway.
         self.mock_mode = False
-
-        if not api_key:
-            logger.warning("WARNING: GROQ_API_KEY not found. Switching to MOCK MODE.")
-            self.mock_mode = True
-            self.client = None
-        else:
-            http_client = httpx.AsyncClient(
-                verify=certifi.where(),
-                http2=False,
-                limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
-                timeout=httpx.Timeout(60.0, connect=15.0)
-            )
-            self.client = AsyncGroq(api_key=api_key, http_client=http_client, max_retries=2)
-
+        self.client = None
+        self.gateway = get_provider_gateway()
+        self.last_provider_result: Optional[ProviderResult] = None
         self.model = get_fast_model()
 
     async def _call_llm_safe(
@@ -53,21 +43,34 @@ class AIAgent:
         *,
         tenant_id: int | None = None,
         known_pii: Optional[List[str]] = None,
+        scope: str = "chat",
     ) -> Any:
-        # Wrapper for circuit breaker
+        # Wrapper for circuit breaker; mock_mode only applies if explicitly enabled.
         if self.mock_mode:
             logger.info("MOCK MODE: Returning simulated AI response.")
             return self._generate_mock_response(messages)
 
-        provider_messages = prepare_ai_messages(
-            messages, tenant_id=tenant_id, known_pii=known_pii
-        )
-        return await self.client.chat.completions.create(
+        self.last_provider_result = None
+        expect_json = scope in {"chat", "scribe"}
+        request = ProviderRequest(
+            messages=messages,
             model=model,
-            messages=provider_messages,
-            temperature=0,
-            response_format={"type": "json_object"},
+            scope=scope,
+            tenant_id=tenant_id,
+            known_pii=known_pii,
+            temperature=0.0,
+            response_format={"type": "json_object"} if expect_json else None,
+            expect_json=expect_json,
         )
+        try:
+            result = await self.gateway.invoke_async(
+                request, transport_client=self.client
+            )
+        except ProviderGatewayError as exc:
+            self.last_provider_result = exc.result
+            raise
+        self.last_provider_result = result
+        return result.raw_response
 
     def _generate_mock_response(self, messages: List[Dict]) -> Any:
         """Generate a convincing mock response for UI testing"""
@@ -265,21 +268,51 @@ class AIAgent:
                 "error": "ai_egress_denied",
                 "_provider_dispatched": False,
             }
+        except ProviderGatewayDeniedError as exc:
+            logger.info(
+                "External AI request denied pre-dispatch by ProviderGateway",
+                extra={"tenant_id": tenant_id, "error_code": exc.result.error_code},
+            )
+            return {
+                "tool": "response",
+                "message": exc.result.error_message or str(exc),
+                "error": exc.result.error_code or "provider_denied",
+                "provider_outcome": exc.result.outcome.value,
+                "_provider_dispatched": False,
+            }
+        except ProviderDispatchError as exc:
+            logger.error(
+                "Provider dispatch error (%s / status=%s): %s",
+                exc.result.outcome.value,
+                exc.result.status_code,
+                exc.result.error_code,
+            )
+            if exc.result.status_code == 429 or exc.result.error_code == "rate_limited":
+                msg = "الخادم مشغول حالياً، يرجى المحاولة لاحقاً."
+            else:
+                from backend.ai.utils.error_explainer import error_explainer
+
+                msg = error_explainer.explain(exc.result.error_message or str(exc))
+            return {
+                "tool": "response",
+                "message": msg,
+                "error": exc.result.error_code or str(exc),
+                "provider_outcome": exc.result.outcome.value,
+                "is_soft_error": True,
+                "_provider_failed": True,
+                "_provider_dispatched": True,
+            }
         except Exception as e:
             root_cause = getattr(e, "__cause__", None)
             cause_str = f" | Cause: {str(root_cause)}" if root_cause else ""
-            msg = f"DEBUG ERROR: {str(e)}{cause_str}"
             logger.error(f"AI Failed: {e}{cause_str}", exc_info=True)
 
-            if "429" in str(e):
+            if getattr(e, "status_code", None) == 429:
                 msg = "الخادم مشغول حالياً، يرجى المحاولة لاحقاً."
             else:
                 # Use Smart Explainer
                 from backend.ai.utils.error_explainer import error_explainer
 
-                # Try to guess tool name from context if possible, or just pass None
-                # We can't easily know tool name here unless we parse it from partial response,
-                # but let's pass generic error.
                 msg = error_explainer.explain(f"{str(e)}{cause_str}")
 
             # Graceful Error Object

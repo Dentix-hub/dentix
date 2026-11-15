@@ -1,10 +1,15 @@
 import logging
-import os
 import json
-from typing import Dict, Any, List
-from groq import Groq
+from typing import Dict, Any, List, Optional
 from backend import models
 from backend.ai.config import get_complex_model
+from backend.ai.provider_gateway import (
+    ProviderGatewayDeniedError,
+    ProviderGatewayError,
+    ProviderRequest,
+    ProviderResult,
+    get_provider_gateway,
+)
 from backend.services.ai_egress_policy import prepare_ai_messages
 from backend.services.commercial_ai_guard import evaluate_commercial_ai_access
 from backend.services.ai_quota_service import (
@@ -44,8 +49,9 @@ RULES:
 """
 
     def __init__(self):
-        self.api_key = os.environ.get("GROQ_API_KEY")
-        self.client = Groq(api_key=self.api_key) if self.api_key else None
+        self.client = None
+        self.gateway = get_provider_gateway()
+        self.last_provider_result: Optional[ProviderResult] = None
 
     def analyze_dictation(
         self,
@@ -110,28 +116,24 @@ RULES:
             # Re-execution is unsafe even when a previous provider result was lost.
             raise ValueError("request_already_processed" if reservation.status == ReservationStatus.CONSUMED.value else "request_pending")
 
-        if not self.client:
-            if reservation:
-                if session is not None:
-                    AIQuotaService.finalize_reservation(session, reservation.reservation_id,
-                        ReservationStatus.RELEASED, error_reason="Provider client unavailable before dispatch")
-                else:
-                    with isolated_accounting_session(tenant_id=tenant_id) as acct_session:
-                        AIQuotaService.finalize_reservation(acct_session, reservation.reservation_id,
-                            ReservationStatus.RELEASED, error_reason="Provider client unavailable before dispatch")
-            raise ValueError("Groq API Key not configured")
+        self.last_provider_result = None
+        request = ProviderRequest(
+            messages=messages,
+            model=get_complex_model(),
+            scope="scribe",
+            tenant_id=tenant_id,
+            temperature=0.0,
+            response_format={"type": "json_object"},
+            expect_json=True,
+        )
 
         try:
-            completion = self.client.chat.completions.create(
-                messages=messages,
-                model=get_complex_model(),
-                temperature=0,
-                response_format={"type": "json_object"},
-            )
-
-            result_json = completion.choices[0].message.content
-            parsed = json.loads(result_json)
+            result = self.gateway.invoke_sync(request, transport_client=self.client)
+            self.last_provider_result = result
+            parsed = result.parsed_json or {}
             procedures = parsed.get("procedures", [])
+            if not isinstance(procedures, list):
+                raise ValueError("Scribe provider response 'procedures' must be a list.")
 
             if reservation:
                 if session is not None:
@@ -147,12 +149,38 @@ RULES:
                             acct_session,
                             reservation_id=reservation.reservation_id,
                             status=ReservationStatus.CONSUMED,
-                        reconciliation_notes=json.dumps({"kind": "scribe_result_v1", "procedures": procedures}),
+                            reconciliation_notes=json.dumps({"kind": "scribe_result_v1", "procedures": procedures}),
                         )
 
             return procedures
 
+        except ProviderGatewayDeniedError as exc:
+            self.last_provider_result = exc.result
+            if reservation:
+                reason = exc.result.error_message or exc.result.error_code or "Provider denied before dispatch"
+                try:
+                    if session is not None:
+                        AIQuotaService.finalize_reservation(
+                            session,
+                            reservation.reservation_id,
+                            ReservationStatus.RELEASED,
+                            error_reason=reason,
+                        )
+                    else:
+                        with isolated_accounting_session(tenant_id=tenant_id) as acct_session:
+                            AIQuotaService.finalize_reservation(
+                                acct_session,
+                                reservation.reservation_id,
+                                ReservationStatus.RELEASED,
+                                error_reason=reason,
+                            )
+                except Exception:
+                    pass
+            raise
+
         except Exception as e:
+            if isinstance(e, ProviderGatewayError):
+                self.last_provider_result = e.result
             logger.error("Scribe LLM Error: %s", e, exc_info=True)
             if reservation:
                 try:

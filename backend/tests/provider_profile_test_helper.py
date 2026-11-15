@@ -1,0 +1,73 @@
+"""Isolated synthetic provider profile helper for transport-double tests.
+
+This helper MUST NEVER be wired globally in conftest.py so default runtime/test
+configurations remain fail-closed when no verified profile is configured.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Iterable, Optional
+
+
+def configure_synthetic_provider_env(
+    monkeypatch,
+    tmp_path: Path,
+    *,
+    api_key: str = "gsk_synthetic_test_key_0001",
+    allowlist: Iterable[str] = ("openai/gpt-oss-20b", "openai/gpt-oss-120b"),
+    allowed_scopes: Iterable[str] = ("chat", "direct_analysis", "scribe"),
+    status: str = "VERIFIED_FOR_SYNTHETIC_TEST_ONLY",
+    scope: str = "synthetic_test_runtime",
+    tier: str = "free",
+    inference_apis_zdr: bool = True,
+    allowed_endpoint: str = "https://api.groq.com/openai/v1/chat/completions",
+    account_ref: str = "org_synthetic_test",
+    verified_at_utc: Optional[datetime] = None,
+    valid_until_utc: Optional[datetime] = None,
+    tamper_expected_sha256: Optional[str] = None,
+    env_override_key: Optional[str] = None,
+) -> dict:
+    """Write a temporary synthetic provider profile and configure env vars via monkeypatch."""
+    now = datetime.now(timezone.utc)
+    verified_dt = verified_at_utc or (now - timedelta(minutes=5))
+    valid_until_dt = valid_until_utc or (now + timedelta(hours=1))
+    key_sha256 = hashlib.sha256(api_key.encode("utf-8")).hexdigest().lower()
+
+    payload = {
+        "schema": "dentix-provider-profile/v1",
+        "provider": "groq",
+        "tier": tier,
+        "account_ref": account_ref,
+        "status": status,
+        "scope": scope,
+        "allowed_scopes": list(allowed_scopes),
+        "allowlist": list(allowlist),
+        "allowed_endpoint": allowed_endpoint,
+        "inference_apis_zdr": inference_apis_zdr,
+        "key_sha256": key_sha256,
+        "key_sha256_prefix12": key_sha256[:12],
+        "verified_at_utc": verified_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "valid_until_utc": valid_until_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+    profile_file = tmp_path / "synthetic-provider-profile.json"
+    raw = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
+    profile_file.write_bytes(raw)
+    actual_sha256 = hashlib.sha256(raw).hexdigest().lower()
+
+    monkeypatch.setenv("GROQ_API_KEY", env_override_key if env_override_key is not None else api_key)
+    monkeypatch.setenv("AI_PROVIDER_PROFILE_PATH", str(profile_file))
+    monkeypatch.setenv(
+        "AI_PROVIDER_PROFILE_SHA256",
+        tamper_expected_sha256 if tamper_expected_sha256 is not None else actual_sha256,
+    )
+    return {
+        "path": profile_file,
+        "sha256": actual_sha256,
+        "key_sha256": key_sha256,
+        "payload": payload,
+    }

@@ -1,6 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, or_, select
 from datetime import datetime
+import inspect
 import json
 import logging
 import re
@@ -13,6 +14,7 @@ from backend import models
 from backend.schemas.ai import AIQueryResponse
 from backend.ai.agent.core import get_agent
 from backend.ai.config import get_fast_model
+from backend.ai.provider_gateway import ProviderGatewayDeniedError
 from backend.ai.executor import ToolExecutor
 from backend.ai.tools.security import get_tool_risk
 from backend.ai.validation_layer import AIValidationLayer
@@ -241,24 +243,41 @@ class AIService:
                     if hasattr(self.db, "rollback"):
                         await self.db.rollback()
 
+            call_kwargs: Dict[str, Any] = {"tenant_id": self.user.tenant_id}
+            try:
+                sig = inspect.signature(self.agent._call_llm_safe)
+                if "scope" in sig.parameters:
+                    call_kwargs["scope"] = "direct_analysis"
+            except (TypeError, ValueError):
+                pass
             response = await self.agent._call_llm_safe(
                 get_fast_model(),
                 messages,
-                tenant_id=self.user.tenant_id,
+                **call_kwargs,
             )
             content = response.choices[0].message.content
             await self._finalize_reservation(reservation_id, ReservationStatus.CONSUMED, reconciliation_notes=json.dumps({"kind": "analysis_result_v1", "message": content}))
             return AIQueryResponse(
                 success=True, message=content, tool="response", risk_level="SAFE"
             )
-        except AIEgressDenied as exc:
+        except (AIEgressDenied, ProviderGatewayDeniedError) as exc:
+            err_code = (
+                exc.result.error_code
+                if isinstance(exc, ProviderGatewayDeniedError) and exc.result.error_code
+                else "ai_egress_denied"
+            )
+            err_msg = (
+                exc.result.error_message
+                if isinstance(exc, ProviderGatewayDeniedError) and exc.result.error_message
+                else str(exc)
+            )
             await self._finalize_reservation(
                 reservation_id,
                 ReservationStatus.RELEASED,
-                error_reason=str(exc),
+                error_reason=err_msg,
             )
             return AIQueryResponse(
-                success=False, error="ai_egress_denied", message=str(exc)
+                success=False, error=err_code, message=err_msg
             )
         except Exception as e:
             logger.error(f"Direct Analysis Failed: {e}")

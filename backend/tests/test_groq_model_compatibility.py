@@ -14,6 +14,7 @@ from backend.ai.agent.router import SmartModelRouter
 from backend.ai.analytics.service import AIAnalyticsService
 from backend.services.ai_service import AIService
 from backend.services.scribe_service import ScribeService
+from backend.tests.provider_profile_test_helper import configure_synthetic_provider_env
 
 
 @pytest.fixture(autouse=True)
@@ -78,7 +79,12 @@ async def test_direct_analysis_uses_shared_fast_selection(monkeypatch, override,
     (None, "openai/gpt-oss-120b"),
     ("enterprise-complex", "enterprise-complex"),
 ])
-def test_scribe_uses_shared_complex_selection(monkeypatch, override, expected):
+def test_scribe_uses_shared_complex_selection(monkeypatch, tmp_path, override, expected):
+    configure_synthetic_provider_env(
+        monkeypatch,
+        tmp_path,
+        allowlist=("openai/gpt-oss-20b", "openai/gpt-oss-120b", "enterprise-complex"),
+    )
     if override:
         monkeypatch.setenv("GROQ_COMPLEX_MODEL", override)
     service = ScribeService()

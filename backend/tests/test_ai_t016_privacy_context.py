@@ -26,6 +26,13 @@ from backend.ai.validation_layer import AIValidationLayer
 from backend.services.ai_egress_policy import AIEgressDenied, prepare_ai_messages
 from backend.services.ai_service import AIService
 from backend.utils.patient_search_normalization import normalize_patient_name_for_search
+from backend.tests.provider_profile_test_helper import configure_synthetic_provider_env
+
+
+@pytest.fixture(autouse=True)
+def _t016_synthetic_provider_profile(monkeypatch, tmp_path):
+    """Attach an isolated synthetic verified profile for transport doubles in T016 tests."""
+    configure_synthetic_provider_env(monkeypatch, tmp_path)
 
 
 def _make_fake_openai_transport(captured_payloads: list[list[dict]]):

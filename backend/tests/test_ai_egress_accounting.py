@@ -32,9 +32,11 @@ def privacy_probe(mode):
 
 
 @pytest.fixture
-async def egress_case(policy_database, monkeypatch):
+async def egress_case(policy_database, monkeypatch, tmp_path):
+    from backend.tests.provider_profile_test_helper import configure_synthetic_provider_env
+
     case = policy_database
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    configure_synthetic_provider_env(monkeypatch, tmp_path)
     monkeypatch.setenv("EXTERNAL_AI_CONTRACT_APPROVED", "false")
     with Session(case.engine, expire_on_commit=False) as db:
         user = models.User(
