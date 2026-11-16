@@ -30,10 +30,11 @@ from email.utils import parsedate_to_datetime
 import math
 import re
 import threading
+import time
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 import uuid
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError, SQLAlchemyError
@@ -59,13 +60,9 @@ DEFAULT_REQUEST_EST_OVERHEAD_TOKENS = 16
 DEFAULT_MESSAGE_OVERHEAD_TOKENS = 4
 DEFAULT_CHARS_PER_TOKEN = 2.5
 DEFAULT_MAX_OUTPUT_TOKENS = 1024
-DEFAULT_RPM_LIMIT = 30
-DEFAULT_RPD_LIMIT = 1000
-DEFAULT_TPM_LIMIT = 8000
-DEFAULT_TPD_LIMIT = 200000
-DEFAULT_MAX_CONCURRENCY = 4
 _STALE_INFLIGHT_SECONDS = 90
 _ADVISORY_LOCK_NAMESPACE = 720018
+_DEFAULT_DB_TIMEOUT_SECONDS = MAX_PROVIDER_WAIT_SECONDS
 
 _DURATION_PART_PATTERN = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)", re.IGNORECASE)
 _TERMINAL_RUN_STATES = frozenset({"succeeded", "failed", "uncertain", "cancelled"})
@@ -168,15 +165,15 @@ def parse_retry_after_seconds(raw_value: Any, *, now_utc: Optional[datetime] = N
 class LimitGroupSpec:
     """Resolved conservative capacity specification for a profile limit group."""
 
+    rpm: int
+    rpd: int
+    tpm: int
+    tpd: int
+    max_concurrency: int
+    max_concurrency_per_clinic: int
+    max_concurrency_per_user: int
+    max_output_tokens: int
     limit_group: str = DEFAULT_SHARED_LIMIT_GROUP
-    rpm: int = DEFAULT_RPM_LIMIT
-    rpd: int = DEFAULT_RPD_LIMIT
-    tpm: int = DEFAULT_TPM_LIMIT
-    tpd: int = DEFAULT_TPD_LIMIT
-    max_concurrency: int = DEFAULT_MAX_CONCURRENCY
-    max_concurrency_per_clinic: int = 2
-    max_concurrency_per_user: int = 2
-    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     limit_group_verified: bool = False
 
 
@@ -185,7 +182,7 @@ def resolve_limit_specs_from_profile_data(
     *,
     allowlist: Sequence[str],
 ) -> Tuple[LimitGroupSpec, Dict[str, LimitGroupSpec]]:
-    """Extract conservative shared-or-verified limit specs from verified profile JSON."""
+    """Extract verified shared-or-grouped limit specs fail-closed (no hardcoded defaults)."""
     raw_limits = (
         data.get("capacity_limits")
         if data.get("capacity_limits") is not None
@@ -194,40 +191,56 @@ def resolve_limit_specs_from_profile_data(
         else data.get("limits_per_displayed_model")
     )
 
+    def _pick_first(src: Mapping[str, Any], *keys: str) -> Any:
+        for key in keys:
+            if key in src and src[key] is not None:
+                return src[key]
+        return None
+
     def _parse_limit_dict(src: Mapping[str, Any]) -> Dict[str, int]:
         rpm = _coerce_positive_int(
-            src.get("requests_per_minute", src.get("rpm", DEFAULT_RPM_LIMIT)),
+            _pick_first(src, "requests_per_minute", "rpm"),
             field_name="requests_per_minute",
         )
         rpd = _coerce_positive_int(
-            src.get("requests_per_day", src.get("rpd", DEFAULT_RPD_LIMIT)),
+            _pick_first(src, "requests_per_day", "rpd"),
             field_name="requests_per_day",
         )
         tpm = _coerce_positive_int(
-            src.get("tokens_per_minute", src.get("tpm", DEFAULT_TPM_LIMIT)),
+            _pick_first(src, "tokens_per_minute", "tpm"),
             field_name="tokens_per_minute",
         )
         tpd = _coerce_positive_int(
-            src.get("tokens_per_day", src.get("tpd", DEFAULT_TPD_LIMIT)),
+            _pick_first(src, "tokens_per_day", "tpd"),
             field_name="tokens_per_day",
         )
         max_conc = _coerce_positive_int(
-            src.get("max_concurrency", DEFAULT_MAX_CONCURRENCY),
+            _pick_first(src, "max_concurrency"),
             field_name="max_concurrency",
         )
         default_per_clinic = max(1, max_conc // 2) if max_conc >= 2 else 1
-        max_per_clinic = _coerce_positive_int(
-            src.get("max_concurrency_per_clinic", default_per_clinic),
-            field_name="max_concurrency_per_clinic",
+        raw_per_clinic = _pick_first(src, "max_concurrency_per_clinic")
+        max_per_clinic = (
+            _coerce_positive_int(
+                raw_per_clinic,
+                field_name="max_concurrency_per_clinic",
+            )
+            if raw_per_clinic is not None
+            else default_per_clinic
         )
         max_per_clinic = min(max_conc, max_per_clinic)
-        max_per_user = _coerce_positive_int(
-            src.get("max_concurrency_per_user", max_per_clinic),
-            field_name="max_concurrency_per_user",
+        raw_per_user = _pick_first(src, "max_concurrency_per_user")
+        max_per_user = (
+            _coerce_positive_int(
+                raw_per_user,
+                field_name="max_concurrency_per_user",
+            )
+            if raw_per_user is not None
+            else max_per_clinic
         )
         max_per_user = min(max_per_clinic, max_per_user)
         max_out = _coerce_positive_int(
-            src.get("max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS),
+            _pick_first(src, "max_output_tokens"),
             field_name="max_output_tokens",
         )
         return {
@@ -241,9 +254,30 @@ def resolve_limit_specs_from_profile_data(
             "max_output_tokens": max_out,
         }
 
-    base_vals: Dict[str, int]
+    cross_note = str(data.get("cross_model_limit_groups") or "").strip().upper()
+    limit_groups_verified = (
+        data.get("limit_groups_verified") is True
+        and not cross_note.startswith("UNKNOWN")
+    )
+    raw_groups = data.get("limit_groups")
+    has_complete_verified_groups = (
+        limit_groups_verified
+        and isinstance(raw_groups, Mapping)
+        and bool(allowlist)
+        and all(
+            isinstance(raw_groups.get(m), Mapping)
+            and isinstance(raw_groups[m].get("limit_group"), str)
+            and bool(raw_groups[m]["limit_group"].strip())
+            for m in allowlist
+        )
+    )
+
+    base_vals: Optional[Dict[str, int]] = None
     if raw_limits is None:
-        base_vals = _parse_limit_dict({})
+        if not has_complete_verified_groups:
+            raise ValueError(
+                "Provider profile is missing explicit verified capacity limits."
+            )
     elif isinstance(raw_limits, Mapping):
         nested_model_dicts = [
             v
@@ -262,28 +296,13 @@ def resolve_limit_specs_from_profile_data(
     else:
         raise ValueError("Profile limits configuration must be an object.")
 
-    cross_note = str(data.get("cross_model_limit_groups") or "").strip().upper()
-    limit_groups_verified = (
-        data.get("limit_groups_verified") is True
-        and not cross_note.startswith("UNKNOWN")
-    )
-    raw_groups = data.get("limit_groups")
     model_specs: Dict[str, LimitGroupSpec] = {}
 
-    if (
-        limit_groups_verified
-        and isinstance(raw_groups, Mapping)
-        and allowlist
-        and all(
-            isinstance(raw_groups.get(m), Mapping)
-            and isinstance(raw_groups[m].get("limit_group"), str)
-            and raw_groups[m]["limit_group"].strip()
-            for m in allowlist
-        )
-    ):
+    if has_complete_verified_groups:
+        assert isinstance(raw_groups, Mapping)
         for model_name in allowlist:
             entry = raw_groups[model_name]
-            merged = dict(base_vals)
+            merged: Dict[str, Any] = dict(base_vals) if base_vals is not None else {}
             for k in (
                 "requests_per_minute",
                 "rpm",
@@ -308,6 +327,9 @@ def resolve_limit_specs_from_profile_data(
             )
         default_spec = model_specs[allowlist[0]]
         return default_spec, model_specs
+
+    if base_vals is None:
+        raise ValueError("Provider profile is missing explicit verified capacity limits.")
 
     shared_spec = LimitGroupSpec(
         limit_group=DEFAULT_SHARED_LIMIT_GROUP,
@@ -416,6 +438,7 @@ class ProviderCapacityLease:
     client_request_id: Optional[str] = None
     request_run_id: Optional[str] = None
     reconciled: bool = False
+    _reconcile_inflight: bool = field(default=False, repr=False, compare=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
 
@@ -488,17 +511,60 @@ def _resolve_sync_system_session(
         yield session, True
 
 
+def _compute_deadline_monotonic(timeout_budget_seconds: Optional[float]) -> Optional[float]:
+    if timeout_budget_seconds is None:
+        return None
+    budget = min(float(timeout_budget_seconds), _DEFAULT_DB_TIMEOUT_SECONDS)
+    return time.monotonic() + budget
+
+
+def _remaining_timeout_ms(deadline_monotonic: Optional[float]) -> Optional[int]:
+    if deadline_monotonic is None:
+        return None
+    remaining = deadline_monotonic - time.monotonic()
+    if remaining <= 0.0:
+        raise ProviderCapacityUnavailableError(
+            retry_after_seconds=1,
+            reason="capacity_lock_timeout",
+        )
+    return max(1, min(int(math.ceil(remaining * 1000.0)), int(_DEFAULT_DB_TIMEOUT_SECONDS * 1000)))
+
+
+def _apply_pg_timeouts_sync(
+    session: Session,
+    *,
+    deadline_monotonic: Optional[float] = None,
+) -> Optional[int]:
+    """Apply bounded PostgreSQL lock_timeout and statement_timeout for this transaction."""
+    timeout_ms = _remaining_timeout_ms(deadline_monotonic)
+    dialect_name = getattr(getattr(session.get_bind(), "dialect", None), "name", "")
+    if dialect_name == "postgresql":
+        effective_ms = timeout_ms if timeout_ms is not None else int(_DEFAULT_DB_TIMEOUT_SECONDS * 1000)
+        ms_val = f"{effective_ms}ms"
+        session.execute(
+            text(
+                "SELECT set_config('lock_timeout', :lt, true), "
+                "set_config('statement_timeout', :st, true)"
+            ),
+            {"lt": ms_val, "st": ms_val},
+        )
+    return timeout_ms
+
+
 def _upsert_and_lock_windows_sync(
     session: Session,
     *,
     provider_profile_id: str,
     limit_group: str,
     window_specs: Sequence[Tuple[str, datetime, datetime]],
-) -> Dict[Tuple[str, datetime], AssistantProviderWindow]:
+    include_active_concurrency: bool = False,
+    deadline_monotonic: Optional[float] = None,
+) -> Tuple[Dict[Tuple[str, datetime], AssistantProviderWindow], List[AssistantProviderWindow]]:
     """Upsert and FOR-UPDATE lock window rows in canonical sorted order."""
     ordered = sorted(window_specs, key=lambda item: (item[0], item[1]))
     dialect_name = getattr(getattr(session.get_bind(), "dialect", None), "name", "")
     is_postgres = dialect_name == "postgresql"
+    _apply_pg_timeouts_sync(session, deadline_monotonic=deadline_monotonic)
 
     if is_postgres:
         for kind, w_start, w_end in ordered:
@@ -552,7 +618,52 @@ def _upsert_and_lock_windows_sync(
                 except IntegrityError:
                     pass
 
-    rows_by_key: Dict[Tuple[str, datetime], AssistantProviderWindow] = {}
+    day_starts = [w_start for kind, w_start, _ in ordered if kind == "day"]
+    min_starts = [w_start for kind, w_start, _ in ordered if kind == "minute"]
+
+    if include_active_concurrency:
+        clauses = []
+        if day_starts:
+            clauses.append(
+                and_(
+                    AssistantProviderWindow.window_kind == "day",
+                    AssistantProviderWindow.window_start_utc.in_(day_starts),
+                )
+            )
+        minute_pred = AssistantProviderWindow.reserved_concurrency > 0
+        if min_starts:
+            minute_pred = or_(
+                AssistantProviderWindow.window_start_utc.in_(min_starts),
+                AssistantProviderWindow.reserved_concurrency > 0,
+            )
+        clauses.append(
+            and_(
+                AssistantProviderWindow.window_kind == "minute",
+                minute_pred,
+            )
+        )
+        query = (
+            select(AssistantProviderWindow)
+            .where(
+                AssistantProviderWindow.provider_profile_id == provider_profile_id,
+                AssistantProviderWindow.limit_group == limit_group,
+                or_(*clauses),
+            )
+            .order_by(
+                AssistantProviderWindow.window_kind.asc(),
+                AssistantProviderWindow.window_start_utc.asc(),
+            )
+        )
+        if is_postgres:
+            query = query.with_for_update()
+        locked_rows = list(session.execute(query).scalars().all())
+        rows_by_key: Dict[Tuple[str, datetime], AssistantProviderWindow] = {
+            (r.window_kind, _as_utc(r.window_start_utc)): r for r in locked_rows
+        }
+        active_minute_rows = [r for r in locked_rows if r.window_kind == "minute"]
+        return rows_by_key, active_minute_rows
+
+    rows_by_key = {}
     for kind, w_start, _w_end in ordered:
         query = select(AssistantProviderWindow).where(
             AssistantProviderWindow.provider_profile_id == provider_profile_id,
@@ -564,7 +675,9 @@ def _upsert_and_lock_windows_sync(
             query = query.with_for_update()
         row = session.execute(query).scalar_one()
         rows_by_key[(kind, _as_utc(w_start))] = row
-    return rows_by_key
+    return rows_by_key, [
+        r for (k, _), r in rows_by_key.items() if k == "minute"
+    ]
 
 
 def _bind_request_run_rls_sync(
@@ -572,8 +685,10 @@ def _bind_request_run_rls_sync(
     *,
     tenant_id: int,
     user_id: int,
+    deadline_monotonic: Optional[float] = None,
 ) -> None:
     dialect_name = getattr(getattr(session.get_bind(), "dialect", None), "name", "")
+    _apply_pg_timeouts_sync(session, deadline_monotonic=deadline_monotonic)
     if dialect_name == "postgresql":
         session.execute(
             text(
@@ -602,10 +717,16 @@ def _acquire_request_run_slot_sync(
     estimate: ProviderTokenEstimate,
     limit_spec: LimitGroupSpec,
     now_utc: datetime,
+    deadline_monotonic: Optional[float] = None,
 ) -> str:
     """Enforce per-clinic/per-user fairness and prevent duplicate active request runs."""
     now = _as_utc(now_utc)
-    _bind_request_run_rls_sync(session, tenant_id=tenant_id, user_id=user_id)
+    _bind_request_run_rls_sync(
+        session,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        deadline_monotonic=deadline_monotonic,
+    )
 
     existing = session.execute(
         select(AssistantRequestRun).where(
@@ -706,10 +827,16 @@ def _update_request_run_state_sync(
     provider_request_ref: Optional[str] = None,
     safe_error_code: Optional[str] = None,
     now_utc: Optional[datetime] = None,
+    deadline_monotonic: Optional[float] = None,
 ) -> Optional[str]:
     """Update an existing tenant/owner request_run and return its prior dispatch_state."""
     now = _as_utc(now_utc)
-    _bind_request_run_rls_sync(session, tenant_id=tenant_id, user_id=user_id)
+    _bind_request_run_rls_sync(
+        session,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        deadline_monotonic=deadline_monotonic,
+    )
     query = select(AssistantRequestRun).where(
         AssistantRequestRun.id == run_id,
         AssistantRequestRun.tenant_id == tenant_id,
@@ -753,6 +880,118 @@ def _update_request_run_state_sync(
     return prior_state
 
 
+def _prepare_reconcile_run_sync(
+    session: Session,
+    *,
+    tenant_id: int,
+    user_id: int,
+    run_id: str,
+    lease_id: str,
+    dispatch_state: str,
+    actual_input_tokens: Optional[int] = None,
+    actual_output_tokens: Optional[int] = None,
+    actual_total_tokens: Optional[int] = None,
+    latency_ms: Optional[int] = None,
+    provider_request_ref: Optional[str] = None,
+    safe_error_code: Optional[str] = None,
+    now_utc: Optional[datetime] = None,
+    deadline_monotonic: Optional[float] = None,
+) -> bool:
+    """Lock request_run FOR UPDATE and persist terminal state while checking durable window completion.
+
+    Returns True if window reconciliation still needs to execute, False if already durably completed.
+    """
+    now = _as_utc(now_utc)
+    _bind_request_run_rls_sync(
+        session,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        deadline_monotonic=deadline_monotonic,
+    )
+    query = select(AssistantRequestRun).where(
+        AssistantRequestRun.id == run_id,
+        AssistantRequestRun.tenant_id == tenant_id,
+        AssistantRequestRun.owner_user_id == user_id,
+    )
+    dialect_name = getattr(getattr(session.get_bind(), "dialect", None), "name", "")
+    if dialect_name == "postgresql":
+        query = query.with_for_update()
+    run = session.execute(query).scalar_one_or_none()
+    if run is None:
+        return True
+
+    refs = (
+        dict(run.execution_receipt_refs)
+        if isinstance(run.execution_receipt_refs, dict)
+        else {}
+    )
+    if refs.get("window_reconciled") is True:
+        return False
+
+    if run.dispatch_state not in _TERMINAL_RUN_STATES:
+        run.dispatch_state = dispatch_state
+        completed = now
+        if run.dispatched_at is not None and _as_utc(run.dispatched_at) > completed:
+            completed = _as_utc(run.dispatched_at)
+        run.completed_at = completed
+    run.updated_at = now
+    flag_modified(run, "updated_at")
+    if actual_input_tokens is not None and run.actual_input_tokens is None:
+        run.actual_input_tokens = max(0, int(actual_input_tokens))
+    if actual_output_tokens is not None and run.actual_output_tokens is None:
+        run.actual_output_tokens = max(0, int(actual_output_tokens))
+    if actual_total_tokens is not None and run.actual_total_tokens is None:
+        run.actual_total_tokens = max(0, int(actual_total_tokens))
+    if latency_ms is not None and run.latency_ms is None:
+        run.latency_ms = max(0, int(latency_ms))
+    if provider_request_ref and not run.provider_request_ref:
+        run.provider_request_ref = str(provider_request_ref)[:128]
+    if safe_error_code and not run.safe_error_code:
+        run.safe_error_code = str(safe_error_code)[:64]
+
+    refs["capacity_lease_id"] = lease_id
+    refs.setdefault("window_reconciled", False)
+    run.execution_receipt_refs = refs
+    flag_modified(run, "execution_receipt_refs")
+    session.flush()
+    return True
+
+
+def _mark_reconcile_run_complete_sync(
+    session: Session,
+    *,
+    tenant_id: int,
+    user_id: int,
+    run_id: str,
+    lease_id: str,
+    now_utc: Optional[datetime] = None,
+) -> None:
+    """Persist durable window_reconciled=True receipt after sys_sess commits."""
+    now = _as_utc(now_utc)
+    _bind_request_run_rls_sync(session, tenant_id=tenant_id, user_id=user_id)
+    run = session.execute(
+        select(AssistantRequestRun).where(
+            AssistantRequestRun.id == run_id,
+            AssistantRequestRun.tenant_id == tenant_id,
+            AssistantRequestRun.owner_user_id == user_id,
+        )
+    ).scalar_one_or_none()
+    if run is None:
+        return
+    refs = (
+        dict(run.execution_receipt_refs)
+        if isinstance(run.execution_receipt_refs, dict)
+        else {}
+    )
+    refs["capacity_lease_id"] = lease_id
+    refs["window_reconciled"] = True
+    run.execution_receipt_refs = refs
+    flag_modified(run, "execution_receipt_refs")
+    run.updated_at = now
+    flag_modified(run, "updated_at")
+    session.flush()
+
+
 class ProviderCapacityService:
     """Atomic shared-provider reserve/reconcile engine backed by PostgreSQL."""
 
@@ -770,6 +1009,7 @@ class ProviderCapacityService:
         user_id: Optional[int] = None,
         client_request_id: Optional[str] = None,
         request_run_id: Optional[str] = None,
+        deadline_monotonic: Optional[float] = None,
     ) -> ProviderCapacityLease:
         now = _as_utc(now_utc)
         windows_meta = _window_bounds(now)
@@ -785,11 +1025,13 @@ class ProviderCapacityService:
                 reason="request_exceeds_window_limit",
             )
 
-        rows = _upsert_and_lock_windows_sync(
+        rows, active_minute_rows = _upsert_and_lock_windows_sync(
             sys_session,
             provider_profile_id=provider_profile_id,
             limit_group=limit_spec.limit_group,
             window_specs=windows_meta,
+            include_active_concurrency=True,
+            deadline_monotonic=deadline_monotonic,
         )
         day_row = rows[("day", day_start)]
         min_row = rows[("minute", min_start)]
@@ -827,8 +1069,10 @@ class ProviderCapacityService:
                 reason="tpd_exhausted",
             )
 
-        # 3. Check minute concurrency, requests, and tokens
-        min_conc = int(min_row.reserved_concurrency)
+        # 3. Check total active in-flight concurrency across ALL minute windows, plus RPM & TPM
+        total_active_concurrency = sum(
+            max(0, int(r.reserved_concurrency)) for r in active_minute_rows
+        )
         min_used_req = int(min_row.estimated_requests) + int(min_row.actual_requests)
         min_used_tok = (
             int(min_row.estimated_input_tokens)
@@ -840,7 +1084,7 @@ class ProviderCapacityService:
         if min_row.reset_at_utc is not None and _as_utc(min_row.reset_at_utc) > now:
             min_retry = max(1, math.ceil((_as_utc(min_row.reset_at_utc) - now).total_seconds()))
 
-        if min_conc + 1 > limit_spec.max_concurrency:
+        if total_active_concurrency + 1 > limit_spec.max_concurrency:
             raise ProviderCapacityUnavailableError(
                 retry_after_seconds=1,
                 reason="concurrency_exhausted",
@@ -929,17 +1173,20 @@ class ProviderCapacityService:
         usage: Optional[Any],
         headers: Optional[Mapping[str, Any]],
         now_utc: datetime,
+        deadline_monotonic: Optional[float] = None,
     ) -> None:
         now = _as_utc(now_utc)
         windows_meta = (
             ("day", lease.day_start_utc, lease.day_end_utc),
             ("minute", lease.minute_start_utc, lease.minute_end_utc),
         )
-        rows = _upsert_and_lock_windows_sync(
+        rows, _active_mins = _upsert_and_lock_windows_sync(
             sys_session,
             provider_profile_id=lease.provider_profile_id,
             limit_group=lease.limit_group,
             window_specs=windows_meta,
+            include_active_concurrency=False,
+            deadline_monotonic=deadline_monotonic,
         )
         day_row = rows[("day", _as_utc(lease.day_start_utc))]
         min_row = rows[("minute", _as_utc(lease.minute_start_utc))]
@@ -1044,12 +1291,14 @@ class ProviderCapacityService:
             now_utc=now_utc,
         )
 
-        # Synchronize floor from header usage (without ever lowering counters below local actuals).
+        # Synchronize floor from header usage strictly preserving Groq RPD vs TPM windows:
+        # - x-ratelimit-*-requests reflects RPD (day window), NEVER minute RPM.
+        # - x-ratelimit-*-tokens reflects TPM (minute window).
         if lim_req is not None and rem_req is not None and lim_req >= rem_req:
-            ext_used_req = lim_req - rem_req
-            min_needed = max(0, ext_used_req - int(min_row.estimated_requests))
-            if min_needed > int(min_row.actual_requests):
-                min_row.actual_requests = min_needed
+            ext_used_req_day = lim_req - rem_req
+            day_needed = max(0, ext_used_req_day - int(day_row.estimated_requests))
+            if day_needed > int(day_row.actual_requests):
+                day_row.actual_requests = day_needed
 
         if lim_tok is not None and rem_tok is not None and lim_tok >= rem_tok:
             ext_used_tok = lim_tok - rem_tok
@@ -1065,32 +1314,53 @@ class ProviderCapacityService:
                     0, int(min_row.actual_input_tokens) + delta_tok
                 )
 
-        # Only enforce reset_at_utc cooldown when explicitly rate-limited (429) or exhausted (rem==0)
-        cooldown_candidates: List[float] = []
+        def _raise_reset(row: AssistantProviderWindow, backoff_sec: float) -> None:
+            candidate_reset = now_utc + timedelta(seconds=backoff_sec)
+            existing_reset = _as_utc(row.reset_at_utc) if row.reset_at_utc else None
+            if existing_reset is None or candidate_reset > existing_reset:
+                row.reset_at_utc = candidate_reset
+
+        applied_reset = False
+        if rem_req == 0 and reset_req_s is not None and reset_req_s > 0:
+            _raise_reset(day_row, reset_req_s)
+            applied_reset = True
+        if rem_tok == 0 and reset_tok_s is not None and reset_tok_s > 0:
+            _raise_reset(min_row, reset_tok_s)
+            applied_reset = True
+
         if status_code == 429:
             if retry_after_s is not None and retry_after_s > 0:
-                cooldown_candidates.append(retry_after_s)
-            if reset_req_s is not None and reset_req_s > 0:
-                cooldown_candidates.append(reset_req_s)
-            if reset_tok_s is not None and reset_tok_s > 0:
-                cooldown_candidates.append(reset_tok_s)
-            if not cooldown_candidates:
-                cooldown_candidates.append(1.0)
-        else:
-            if rem_req == 0 and reset_req_s is not None and reset_req_s > 0:
-                cooldown_candidates.append(reset_req_s)
-            if rem_tok == 0 and reset_tok_s is not None and reset_tok_s > 0:
-                cooldown_candidates.append(reset_tok_s)
+                target_row = (
+                    day_row
+                    if (rem_req == 0 or retry_after_s > 3600.0)
+                    else min_row
+                )
+                _raise_reset(target_row, retry_after_s)
+                applied_reset = True
+            if not applied_reset:
+                if reset_tok_s is not None and reset_tok_s > 0:
+                    _raise_reset(min_row, reset_tok_s)
+                elif reset_req_s is not None and reset_req_s > 0:
+                    _raise_reset(
+                        day_row if reset_req_s > 60.0 else min_row,
+                        reset_req_s,
+                    )
+                else:
+                    _raise_reset(min_row, 1.0)
 
-        if cooldown_candidates:
-            backoff_sec = max(cooldown_candidates)
-            candidate_reset = now_utc + timedelta(seconds=backoff_sec)
-            target_row = min_row
-            if backoff_sec > 3600.0 or (lim_req is not None and lim_req >= limit_spec.rpd):
-                target_row = day_row
-            existing_reset = _as_utc(target_row.reset_at_utc) if target_row.reset_at_utc else None
-            if existing_reset is None or candidate_reset > existing_reset:
-                target_row.reset_at_utc = candidate_reset
+    @staticmethod
+    def _classify_db_unavailable_error(exc: BaseException) -> ProviderCapacityUnavailableError:
+        orig = getattr(exc, "orig", exc)
+        pgcode = str(getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None) or "")
+        if pgcode in {"55P03", "57014"} or "lock_timeout" in str(orig).lower() or "statement timeout" in str(orig).lower():
+            return ProviderCapacityUnavailableError(
+                retry_after_seconds=1,
+                reason="capacity_lock_timeout",
+            )
+        return ProviderCapacityUnavailableError(
+            retry_after_seconds=1,
+            reason="capacity_store_unavailable",
+        )
 
     @classmethod
     def reserve_capacity(
@@ -1111,8 +1381,12 @@ class ProviderCapacityService:
         system_bind: Any = None,
         app_session: Optional[Session] = None,
         app_bind: Any = None,
+        timeout_budget_seconds: Optional[float] = None,
     ) -> ProviderCapacityLease:
         """Atomically reserve global provider capacity (and optional clinic run fairness) synchronously."""
+        deadline_monotonic = _compute_deadline_monotonic(timeout_budget_seconds)
+        _remaining_timeout_ms(deadline_monotonic)
+
         now = _as_utc(now_utc)
         profile_id = _clamp_window_id(account_ref)
         estimate = estimate_request_tokens(
@@ -1156,6 +1430,7 @@ class ProviderCapacityService:
                     estimate=estimate,
                     limit_spec=limit_spec,
                     now_utc=now,
+                    deadline_monotonic=deadline_monotonic,
                 )
                 if app_session is None:
                     app_sess.commit()
@@ -1166,15 +1441,13 @@ class ProviderCapacityService:
             except (OperationalError, SQLAlchemyError, RuntimeError) as exc:
                 if app_session is None:
                     app_sess.rollback()
-                raise ProviderCapacityUnavailableError(
-                    retry_after_seconds=1,
-                    reason="capacity_store_unavailable",
-                ) from exc
+                raise cls._classify_db_unavailable_error(exc) from exc
             finally:
                 if owns_app_session and app_sess is not None:
                     app_sess.close()
 
         try:
+            _remaining_timeout_ms(deadline_monotonic)
             with _resolve_sync_system_session(
                 system_session=system_session,
                 system_bind=system_bind,
@@ -1192,6 +1465,7 @@ class ProviderCapacityService:
                         user_id=user_id,
                         client_request_id=effective_req_id,
                         request_run_id=run_id,
+                        deadline_monotonic=deadline_monotonic,
                     )
                     if sys_owned:
                         sys_sess.commit()
@@ -1202,22 +1476,23 @@ class ProviderCapacityService:
                 except (OperationalError, SQLAlchemyError, RuntimeError) as exc:
                     if sys_owned:
                         sys_sess.rollback()
-                    raise ProviderCapacityUnavailableError(
-                        retry_after_seconds=1,
-                        reason="capacity_store_unavailable",
-                    ) from exc
+                    raise cls._classify_db_unavailable_error(exc) from exc
         except ProviderCapacityUnavailableError as exc:
             if run_id is not None and tenant_id is not None and user_id is not None:
-                cls._finalize_request_run_sync(
-                    tenant_id=int(tenant_id),
-                    user_id=int(user_id),
-                    run_id=run_id,
-                    dispatch_state="capacity_blocked",
-                    safe_error_code=exc.error_code,
-                    now_utc=now,
-                    app_session=app_session,
-                    app_bind=app_bind,
-                )
+                try:
+                    cls._finalize_request_run_sync(
+                        tenant_id=int(tenant_id),
+                        user_id=int(user_id),
+                        run_id=run_id,
+                        dispatch_state="capacity_blocked",
+                        safe_error_code=exc.error_code,
+                        now_utc=now,
+                        app_session=app_session,
+                        app_bind=app_bind,
+                        deadline_monotonic=time.monotonic() + 2.0,
+                    )
+                except Exception:
+                    pass
             raise
 
         if run_id is not None and tenant_id is not None and user_id is not None:
@@ -1230,6 +1505,7 @@ class ProviderCapacityService:
                 now_utc=now,
                 app_session=app_session,
                 app_bind=app_bind,
+                deadline_monotonic=deadline_monotonic,
             )
 
         return lease
@@ -1252,6 +1528,7 @@ class ProviderCapacityService:
         now_utc: Optional[datetime] = None,
         app_session: Optional[Session] = None,
         app_bind: Any = None,
+        deadline_monotonic: Optional[float] = None,
     ) -> Optional[str]:
         owns_sess = False
         sess: Optional[Session] = None
@@ -1279,6 +1556,7 @@ class ProviderCapacityService:
                 provider_request_ref=provider_request_ref,
                 safe_error_code=safe_error_code,
                 now_utc=now_utc,
+                deadline_monotonic=deadline_monotonic,
             )
             if app_session is None:
                 sess.commit()
@@ -1309,21 +1587,21 @@ class ProviderCapacityService:
         system_bind: Any = None,
         app_session: Optional[Session] = None,
         app_bind: Any = None,
+        timeout_budget_seconds: Optional[float] = None,
     ) -> bool:
-        """Idempotently reconcile an active capacity lease with actual usage/headers."""
+        """Durably and idempotently reconcile an active capacity lease across app + system DBs."""
         with lease._lock:
             if lease.reconciled:
                 return False
-            lease.reconciled = True
+            if lease._reconcile_inflight:
+                return False
+            lease._reconcile_inflight = True
 
+        committed = False
         now = _as_utc(now_utc)
+        deadline_monotonic = _compute_deadline_monotonic(timeout_budget_seconds)
 
-        if (
-            lease.request_run_id is not None
-            and lease.tenant_id is not None
-            and lease.user_id is not None
-            and (app_session is not None or _is_usable_sqlalchemy_bind(app_bind))
-        ):
+        try:
             target_state = (
                 "cancelled"
                 if not dispatched
@@ -1337,48 +1615,155 @@ class ProviderCapacityService:
             comp_tok = getattr(usage, "completion_tokens", None) if usage is not None else None
             tot_tok = getattr(usage, "total_tokens", None) if usage is not None else None
             req_ref = (headers or {}).get("x-request-id")
-            prior = cls._finalize_request_run_sync(
-                tenant_id=int(lease.tenant_id),
-                user_id=int(lease.user_id),
-                run_id=lease.request_run_id,
-                dispatch_state=target_state,
-                actual_input_tokens=prompt_tok,
-                actual_output_tokens=comp_tok,
-                actual_total_tokens=tot_tok,
-                latency_ms=latency_ms,
-                provider_request_ref=str(req_ref) if req_ref else None,
-                safe_error_code=safe_error_code,
-                now_utc=now,
-                app_session=app_session,
-                app_bind=app_bind,
-            )
-            if prior in _TERMINAL_RUN_STATES:
-                return False
 
-        with _resolve_sync_system_session(
-            system_session=system_session,
-            system_bind=system_bind,
-            app_bind=app_bind or app_session,
-        ) as (sys_sess, sys_owned):
-            try:
-                cls._reconcile_windows_core_sync(
-                    sys_sess,
-                    lease=lease,
-                    dispatched=dispatched,
-                    succeeded=succeeded,
-                    uncertain=uncertain,
-                    status_code=status_code,
-                    usage=usage,
-                    headers=headers,
-                    now_utc=now,
+            owns_app_session = False
+            app_sess: Optional[Session] = None
+            if (
+                lease.request_run_id is not None
+                and lease.tenant_id is not None
+                and lease.user_id is not None
+            ):
+                if app_session is not None:
+                    app_sess = app_session
+                elif isinstance(app_bind, Session):
+                    app_sess = app_bind
+                elif isinstance(app_bind, Engine):
+                    app_sess = sessionmaker(
+                        bind=app_bind, autoflush=False, autocommit=False
+                    )()
+                    owns_app_session = True
+
+            if app_sess is not None:
+                is_app_postgres = (
+                    getattr(getattr(app_sess.get_bind(), "dialect", None), "name", "")
+                    == "postgresql"
                 )
-                if sys_owned:
-                    sys_sess.commit()
-            except Exception:
-                if sys_owned:
-                    sys_sess.rollback()
-                raise
-        return True
+                try:
+                    needs_window_reconcile = _prepare_reconcile_run_sync(
+                        app_sess,
+                        tenant_id=int(lease.tenant_id),
+                        user_id=int(lease.user_id),
+                        run_id=str(lease.request_run_id),
+                        lease_id=lease.lease_id,
+                        dispatch_state=target_state,
+                        actual_input_tokens=prompt_tok,
+                        actual_output_tokens=comp_tok,
+                        actual_total_tokens=tot_tok,
+                        latency_ms=latency_ms,
+                        provider_request_ref=str(req_ref) if req_ref else None,
+                        safe_error_code=safe_error_code,
+                        now_utc=now,
+                        deadline_monotonic=deadline_monotonic,
+                    )
+                    if not needs_window_reconcile:
+                        if app_session is None:
+                            app_sess.commit()
+                        committed = True
+                        return False
+
+                    if is_app_postgres:
+                        # Hold AssistantRequestRun FOR UPDATE lock on PG while sys_sess updates windows.
+                        with _resolve_sync_system_session(
+                            system_session=system_session,
+                            system_bind=system_bind,
+                            app_bind=app_bind or app_session,
+                        ) as (sys_sess, sys_owned):
+                            try:
+                                cls._reconcile_windows_core_sync(
+                                    sys_sess,
+                                    lease=lease,
+                                    dispatched=dispatched,
+                                    succeeded=succeeded,
+                                    uncertain=uncertain,
+                                    status_code=status_code,
+                                    usage=usage,
+                                    headers=headers,
+                                    now_utc=now,
+                                    deadline_monotonic=deadline_monotonic,
+                                )
+                                if sys_owned:
+                                    sys_sess.commit()
+                            except Exception:
+                                if sys_owned:
+                                    sys_sess.rollback()
+                                raise
+                        _mark_reconcile_run_complete_sync(
+                            app_sess,
+                            tenant_id=int(lease.tenant_id),
+                            user_id=int(lease.user_id),
+                            run_id=str(lease.request_run_id),
+                            lease_id=lease.lease_id,
+                            now_utc=now,
+                        )
+                        if app_session is None:
+                            app_sess.commit()
+                        committed = True
+                        return True
+                    else:
+                        # SQLite: avoid holding two concurrent write connections across commit.
+                        if app_session is None:
+                            app_sess.commit()
+                except Exception:
+                    if app_session is None:
+                        app_sess.rollback()
+                    raise
+                finally:
+                    if is_app_postgres and owns_app_session:
+                        app_sess.close()
+
+            # SQLite with run_id OR system-only path without app run
+            with _resolve_sync_system_session(
+                system_session=system_session,
+                system_bind=system_bind,
+                app_bind=app_bind or app_session,
+            ) as (sys_sess, sys_owned):
+                try:
+                    cls._reconcile_windows_core_sync(
+                        sys_sess,
+                        lease=lease,
+                        dispatched=dispatched,
+                        succeeded=succeeded,
+                        uncertain=uncertain,
+                        status_code=status_code,
+                        usage=usage,
+                        headers=headers,
+                        now_utc=now,
+                        deadline_monotonic=deadline_monotonic,
+                    )
+                    if sys_owned:
+                        sys_sess.commit()
+                except Exception:
+                    if sys_owned:
+                        sys_sess.rollback()
+                    raise
+
+            if app_sess is not None:
+                try:
+                    _mark_reconcile_run_complete_sync(
+                        app_sess,
+                        tenant_id=int(lease.tenant_id),
+                        user_id=int(lease.user_id),
+                        run_id=str(lease.request_run_id),
+                        lease_id=lease.lease_id,
+                        now_utc=now,
+                    )
+                    if app_session is None:
+                        app_sess.commit()
+                except Exception:
+                    if app_session is None:
+                        app_sess.rollback()
+                    raise
+                finally:
+                    if owns_app_session:
+                        app_sess.close()
+
+            committed = True
+            return True
+        finally:
+            with lease._lock:
+                lease._reconcile_inflight = False
+                if committed:
+                    lease.reconciled = True
 
     @classmethod
     async def async_reserve_capacity(
@@ -1397,8 +1782,12 @@ class ProviderCapacityService:
         conversation_id: Optional[str] = None,
         system_bind: Any = None,
         app_bind: Any = None,
+        timeout_budget_seconds: Optional[float] = None,
     ) -> ProviderCapacityLease:
-        """Async wrapper reserving shared provider capacity cleanly without open locks."""
+        """Async wrapper reserving shared provider capacity cleanly within request budget."""
+        deadline_monotonic = _compute_deadline_monotonic(timeout_budget_seconds)
+        _remaining_timeout_ms(deadline_monotonic)
+
         now = _as_utc(now_utc)
         profile_id = _clamp_window_id(account_ref)
         estimate = estimate_request_tokens(
@@ -1436,6 +1825,7 @@ class ProviderCapacityService:
                             estimate=estimate,
                             limit_spec=limit_spec,
                             now_utc=now,
+                            deadline_monotonic=deadline_monotonic,
                         )
                     )
                     await app_sess.commit()
@@ -1444,13 +1834,11 @@ class ProviderCapacityService:
                     raise
                 except (OperationalError, SQLAlchemyError, RuntimeError) as exc:
                     await app_sess.rollback()
-                    raise ProviderCapacityUnavailableError(
-                        retry_after_seconds=1,
-                        reason="capacity_store_unavailable",
-                    ) from exc
+                    raise cls._classify_db_unavailable_error(exc) from exc
 
         async def _reserve_via_sys_session(sys_sess: AsyncSession) -> ProviderCapacityLease:
             try:
+                _remaining_timeout_ms(deadline_monotonic)
                 lease_obj = await sys_sess.run_sync(
                     lambda s: cls._reserve_windows_core_sync(
                         s,
@@ -1463,6 +1851,7 @@ class ProviderCapacityService:
                         user_id=user_id,
                         client_request_id=effective_req_id,
                         request_run_id=run_id,
+                        deadline_monotonic=deadline_monotonic,
                     )
                 )
                 await sys_sess.commit()
@@ -1472,15 +1861,13 @@ class ProviderCapacityService:
                 raise
             except (OperationalError, SQLAlchemyError, RuntimeError) as exc:
                 await sys_sess.rollback()
-                raise ProviderCapacityUnavailableError(
-                    retry_after_seconds=1,
-                    reason="capacity_store_unavailable",
-                ) from exc
+                raise cls._classify_db_unavailable_error(exc) from exc
 
         effective_sys_bind = _resolve_schema_scoped_test_system_bind(
             system_bind, app_bind
         )
         try:
+            _remaining_timeout_ms(deadline_monotonic)
             if isinstance(effective_sys_bind, AsyncEngine):
                 async with AsyncSession(bind=effective_sys_bind, expire_on_commit=False) as sys_sess:
                     lease = await _reserve_via_sys_session(sys_sess)
@@ -1500,6 +1887,7 @@ class ProviderCapacityService:
                             user_id=user_id,
                             client_request_id=effective_req_id,
                             request_run_id=run_id,
+                            deadline_monotonic=deadline_monotonic,
                         )
                         if sys_owned:
                             sys_sess.commit()
@@ -1507,6 +1895,10 @@ class ProviderCapacityService:
                         if sys_owned:
                             sys_sess.rollback()
                         raise
+                    except (OperationalError, SQLAlchemyError, RuntimeError) as exc:
+                        if sys_owned:
+                            sys_sess.rollback()
+                        raise cls._classify_db_unavailable_error(exc) from exc
             else:
                 try:
                     async with system_session_scope() as sys_sess:
@@ -1519,19 +1911,24 @@ class ProviderCapacityService:
         except ProviderCapacityUnavailableError as exc:
             err_code = exc.error_code
             if run_id is not None and tenant_id is not None and user_id is not None and target_app_engine is not None:
-                async with AsyncSession(bind=target_app_engine, expire_on_commit=False) as app_sess:
-                    await app_sess.run_sync(
-                        lambda s: _update_request_run_state_sync(
-                            s,
-                            tenant_id=int(tenant_id),
-                            user_id=int(user_id),
-                            run_id=run_id,
-                            dispatch_state="capacity_blocked",
-                            safe_error_code=err_code,
-                            now_utc=now,
+                try:
+                    cleanup_deadline = time.monotonic() + 2.0
+                    async with AsyncSession(bind=target_app_engine, expire_on_commit=False) as app_sess:
+                        await app_sess.run_sync(
+                            lambda s: _update_request_run_state_sync(
+                                s,
+                                tenant_id=int(tenant_id),
+                                user_id=int(user_id),
+                                run_id=run_id,
+                                dispatch_state="capacity_blocked",
+                                safe_error_code=err_code,
+                                now_utc=now,
+                                deadline_monotonic=cleanup_deadline,
+                            )
                         )
-                    )
-                    await app_sess.commit()
+                        await app_sess.commit()
+                except Exception:
+                    pass
             raise
 
         if run_id is not None and tenant_id is not None and user_id is not None and target_app_engine is not None:
@@ -1545,6 +1942,7 @@ class ProviderCapacityService:
                         dispatch_state="dispatched",
                         provider_window_id=lease.minute_window_id,
                         now_utc=now,
+                        deadline_monotonic=deadline_monotonic,
                     )
                 )
                 await app_sess.commit()
@@ -1567,59 +1965,40 @@ class ProviderCapacityService:
         now_utc: Optional[datetime] = None,
         system_bind: Any = None,
         app_bind: Any = None,
+        timeout_budget_seconds: Optional[float] = None,
     ) -> bool:
-        """Async idempotent reconciliation for an active capacity lease."""
+        """Async durable and idempotent reconciliation for an active capacity lease."""
         with lease._lock:
             if lease.reconciled:
                 return False
-            lease.reconciled = True
 
         now = _as_utc(now_utc)
+        deadline_monotonic = _compute_deadline_monotonic(timeout_budget_seconds)
         target_app_engine = None
         if isinstance(app_bind, AsyncSession):
             target_app_engine = app_bind.bind
         elif isinstance(app_bind, AsyncEngine):
             target_app_engine = app_bind
 
-        if (
+        has_app_run = (
             lease.request_run_id is not None
             and lease.tenant_id is not None
             and lease.user_id is not None
             and target_app_engine is not None
-        ):
-            target_state = (
-                "cancelled"
-                if not dispatched
-                else "succeeded"
-                if succeeded
-                else "uncertain"
-                if uncertain
-                else "failed"
-            )
-            prompt_tok = getattr(usage, "prompt_tokens", None) if usage is not None else None
-            comp_tok = getattr(usage, "completion_tokens", None) if usage is not None else None
-            tot_tok = getattr(usage, "total_tokens", None) if usage is not None else None
-            req_ref = (headers or {}).get("x-request-id")
-            async with AsyncSession(bind=target_app_engine, expire_on_commit=False) as app_sess:
-                prior = await app_sess.run_sync(
-                    lambda s: _update_request_run_state_sync(
-                        s,
-                        tenant_id=int(lease.tenant_id),
-                        user_id=int(lease.user_id),
-                        run_id=lease.request_run_id,
-                        dispatch_state=target_state,
-                        actual_input_tokens=prompt_tok,
-                        actual_output_tokens=comp_tok,
-                        actual_total_tokens=tot_tok,
-                        latency_ms=latency_ms,
-                        provider_request_ref=str(req_ref) if req_ref else None,
-                        safe_error_code=safe_error_code,
-                        now_utc=now,
-                    )
-                )
-                await app_sess.commit()
-            if prior in _TERMINAL_RUN_STATES:
-                return False
+        )
+        target_state = (
+            "cancelled"
+            if not dispatched
+            else "succeeded"
+            if succeeded
+            else "uncertain"
+            if uncertain
+            else "failed"
+        )
+        prompt_tok = getattr(usage, "prompt_tokens", None) if usage is not None else None
+        comp_tok = getattr(usage, "completion_tokens", None) if usage is not None else None
+        tot_tok = getattr(usage, "total_tokens", None) if usage is not None else None
+        req_ref = (headers or {}).get("x-request-id")
 
         async def _reconcile_via_sys_session(sys_sess: AsyncSession) -> None:
             try:
@@ -1634,6 +2013,7 @@ class ProviderCapacityService:
                         usage=usage,
                         headers=headers,
                         now_utc=now,
+                        deadline_monotonic=deadline_monotonic,
                     )
                 )
                 await sys_sess.commit()
@@ -1641,35 +2021,120 @@ class ProviderCapacityService:
                 await sys_sess.rollback()
                 raise
 
-        effective_sys_bind = _resolve_schema_scoped_test_system_bind(
-            system_bind, app_bind
+        async def _execute_sys_reconcile() -> None:
+            effective_sys_bind = _resolve_schema_scoped_test_system_bind(
+                system_bind, app_bind
+            )
+            if isinstance(effective_sys_bind, AsyncEngine):
+                async with AsyncSession(bind=effective_sys_bind, expire_on_commit=False) as sys_sess:
+                    await _reconcile_via_sys_session(sys_sess)
+            elif isinstance(effective_sys_bind, AsyncSession):
+                await _reconcile_via_sys_session(effective_sys_bind)
+            elif isinstance(effective_sys_bind, Engine):
+                with _resolve_sync_system_session(system_bind=effective_sys_bind) as (sys_sess, sys_owned):
+                    try:
+                        cls._reconcile_windows_core_sync(
+                            sys_sess,
+                            lease=lease,
+                            dispatched=dispatched,
+                            succeeded=succeeded,
+                            uncertain=uncertain,
+                            status_code=status_code,
+                            usage=usage,
+                            headers=headers,
+                            now_utc=now,
+                            deadline_monotonic=deadline_monotonic,
+                        )
+                        if sys_owned:
+                            sys_sess.commit()
+                    except Exception:
+                        if sys_owned:
+                            sys_sess.rollback()
+                        raise
+            else:
+                async with system_session_scope() as sys_sess:
+                    await _reconcile_via_sys_session(sys_sess)
+
+        is_app_postgres = (
+            getattr(getattr(target_app_engine, "dialect", None), "name", "")
+            == "postgresql"
+            if target_app_engine is not None
+            else False
         )
-        if isinstance(effective_sys_bind, AsyncEngine):
-            async with AsyncSession(bind=effective_sys_bind, expire_on_commit=False) as sys_sess:
-                await _reconcile_via_sys_session(sys_sess)
-        elif isinstance(effective_sys_bind, AsyncSession):
-            await _reconcile_via_sys_session(effective_sys_bind)
-        elif isinstance(effective_sys_bind, Engine):
-            with _resolve_sync_system_session(system_bind=effective_sys_bind) as (sys_sess, sys_owned):
+
+        if has_app_run:
+            async with AsyncSession(bind=target_app_engine, expire_on_commit=False) as app_sess:
                 try:
-                    cls._reconcile_windows_core_sync(
-                        sys_sess,
-                        lease=lease,
-                        dispatched=dispatched,
-                        succeeded=succeeded,
-                        uncertain=uncertain,
-                        status_code=status_code,
-                        usage=usage,
-                        headers=headers,
-                        now_utc=now,
+                    needs_window_reconcile = await app_sess.run_sync(
+                        lambda s: _prepare_reconcile_run_sync(
+                            s,
+                            tenant_id=int(lease.tenant_id),
+                            user_id=int(lease.user_id),
+                            run_id=str(lease.request_run_id),
+                            lease_id=lease.lease_id,
+                            dispatch_state=target_state,
+                            actual_input_tokens=prompt_tok,
+                            actual_output_tokens=comp_tok,
+                            actual_total_tokens=tot_tok,
+                            latency_ms=latency_ms,
+                            provider_request_ref=str(req_ref) if req_ref else None,
+                            safe_error_code=safe_error_code,
+                            now_utc=now,
+                            deadline_monotonic=deadline_monotonic,
+                        )
                     )
-                    if sys_owned:
-                        sys_sess.commit()
+                    if not needs_window_reconcile:
+                        await app_sess.commit()
+                        with lease._lock:
+                            lease.reconciled = True
+                        return False
+
+                    if is_app_postgres:
+                        # Hold AssistantRequestRun FOR UPDATE lock while sys_sess commits windows.
+                        await _execute_sys_reconcile()
+                        await app_sess.run_sync(
+                            lambda s: _mark_reconcile_run_complete_sync(
+                                s,
+                                tenant_id=int(lease.tenant_id),
+                                user_id=int(lease.user_id),
+                                run_id=str(lease.request_run_id),
+                                lease_id=lease.lease_id,
+                                now_utc=now,
+                            )
+                        )
+                        await app_sess.commit()
+                        with lease._lock:
+                            lease.reconciled = True
+                        return True
+                    else:
+                        await app_sess.commit()
                 except Exception:
-                    if sys_owned:
-                        sys_sess.rollback()
+                    await app_sess.rollback()
                     raise
-        else:
-            async with system_session_scope() as sys_sess:
-                await _reconcile_via_sys_session(sys_sess)
+
+            # Non-PostgreSQL (SQLite) path after app_sess committed pending run update
+            await _execute_sys_reconcile()
+            async with AsyncSession(bind=target_app_engine, expire_on_commit=False) as app_sess:
+                try:
+                    await app_sess.run_sync(
+                        lambda s: _mark_reconcile_run_complete_sync(
+                            s,
+                            tenant_id=int(lease.tenant_id),
+                            user_id=int(lease.user_id),
+                            run_id=str(lease.request_run_id),
+                            lease_id=lease.lease_id,
+                            now_utc=now,
+                        )
+                    )
+                    await app_sess.commit()
+                except Exception:
+                    await app_sess.rollback()
+                    raise
+            with lease._lock:
+                lease.reconciled = True
+            return True
+
+        await _execute_sys_reconcile()
+        with lease._lock:
+            lease.reconciled = True
         return True

@@ -899,7 +899,7 @@ class _VerifiedProfile:
     verified_at_utc: datetime
     valid_until_utc: datetime
     profile_sha256: str
-    default_limit_spec: LimitGroupSpec = field(default_factory=LimitGroupSpec)
+    default_limit_spec: LimitGroupSpec
     model_limit_groups: Mapping[str, LimitGroupSpec] = field(default_factory=dict)
 
     def resolve_limit_spec(self, model: str) -> LimitGroupSpec:
@@ -2165,10 +2165,16 @@ class ProviderGateway:
         plan: _ValidatedDispatchPlan,
         *,
         transport_client: Any = None,
+        total_deadline_monotonic: Optional[float] = None,
     ) -> ProviderResult:
         """Execute sync completion under an enforced total wall-clock deadline and I/O abort."""
         kwargs = self._build_completion_kwargs(request, plan)
-        deadline_monotonic = time.monotonic() + plan.timeout_seconds
+        own_deadline = time.monotonic() + plan.timeout_seconds
+        deadline_monotonic = (
+            min(own_deadline, total_deadline_monotonic)
+            if total_deadline_monotonic is not None
+            else own_deadline
+        )
         timed_out_event = threading.Event()
 
         def _verify_wire(req: httpx.Request) -> None:
@@ -2236,7 +2242,10 @@ class ProviderGateway:
             name="dentix-sync-provider-worker",
             daemon=True,
         )
-        timer = threading.Timer(plan.timeout_seconds, _abort_transport)
+        timer = threading.Timer(
+            max(0.001, deadline_monotonic - time.monotonic()),
+            _abort_transport,
+        )
         timer.name = "dentix-sync-deadline-timer"
         timer.daemon = True
 
@@ -2288,6 +2297,7 @@ class ProviderGateway:
         plan: _ValidatedDispatchPlan,
         *,
         transport_client: Any = None,
+        total_deadline_monotonic: Optional[float] = None,
     ) -> ProviderResult:
         """Execute async completion with wire guards applied after auth/hooks."""
         kwargs = self._build_completion_kwargs(request, plan)
@@ -2305,7 +2315,12 @@ class ProviderGateway:
         if target_http is not None:
             restore_guards, _lease = self._acquire_async_wire_lease(target_http)
 
-        deadline_monotonic = time.monotonic() + plan.timeout_seconds
+        own_deadline = time.monotonic() + plan.timeout_seconds
+        deadline_monotonic = (
+            min(own_deadline, total_deadline_monotonic)
+            if total_deadline_monotonic is not None
+            else own_deadline
+        )
         async_timed_out_event = threading.Event()
 
         def _verify_wire(req: httpx.Request) -> None:
@@ -2320,7 +2335,7 @@ class ProviderGateway:
         try:
             response = await asyncio.wait_for(
                 client.chat.completions.create(**kwargs),
-                timeout=plan.timeout_seconds,
+                timeout=max(0.001, deadline_monotonic - time.monotonic()),
             )
             if time.monotonic() > deadline_monotonic:
                 return self._classify_exception(
@@ -2403,20 +2418,59 @@ class ProviderGateway:
                 request, plan, transport_client=transport_client
             )
 
-        limit_spec = plan.profile.resolve_limit_spec(request.model)
-        total_deadline = time.monotonic() + min(float(request.timeout_seconds), MAX_TIMEOUT_SECONDS)
-        wait_deadline = time.monotonic() + self._compute_capacity_wait_budget(request)
+        active_plan = plan
+        limit_spec = active_plan.profile.resolve_limit_spec(request.model)
+        admit_start = time.monotonic()
+        total_deadline = admit_start + min(float(request.timeout_seconds), MAX_TIMEOUT_SECONDS)
+        wait_deadline = admit_start + self._compute_capacity_wait_budget(request)
 
         lease: Optional[ProviderCapacityLease] = None
-        waited = False
+        attempt = 0
         while lease is None:
+            now_mono = time.monotonic()
+            remaining_total = total_deadline - now_mono
+            if remaining_total <= 0.005:
+                return ProviderResult(
+                    outcome=ProviderOutcome.NOT_DISPATCHED,
+                    dispatched=False,
+                    provider="groq",
+                    model=request.model or "",
+                    scope=request.scope or "",
+                    account_ref=active_plan.profile.account_ref,
+                    profile_sha256=active_plan.profile.profile_sha256,
+                    error_code="provider_timeout",
+                    error_type="DeadlineExceededBeforeDispatch",
+                    error_message="Request deadline exhausted while waiting for provider capacity.",
+                    retryable=False,
+                    headers={"retry-after": "1"},
+                )
+
+            if attempt > 0:
+                re_plan, re_denial, _re_egress = self._prepare_dispatch(
+                    request, transport_client=transport_client, is_async=True
+                )
+                if re_denial is not None or re_plan is None:
+                    return re_denial or ProviderResult(
+                        outcome=ProviderOutcome.NOT_DISPATCHED,
+                        dispatched=False,
+                        provider="groq",
+                        model=request.model or "",
+                        scope=request.scope or "",
+                        error_code="profile_revalidation_failed",
+                        error_type="ProfileValidationError",
+                        error_message="Provider authority revalidation failed during capacity wait.",
+                        retryable=False,
+                    )
+                active_plan = re_plan
+                limit_spec = active_plan.profile.resolve_limit_spec(request.model)
+
             now_utc = self._now_utc()
             try:
                 lease = await ProviderCapacityService.async_reserve_capacity(
-                    account_ref=plan.profile.account_ref,
+                    account_ref=active_plan.profile.account_ref,
                     limit_spec=limit_spec,
                     model_name=request.model,
-                    messages=plan.sanitized_messages,
+                    messages=active_plan.sanitized_messages,
                     max_tokens=request.max_tokens,
                     now_utc=now_utc,
                     tenant_id=request.tenant_id,
@@ -2426,37 +2480,109 @@ class ProviderGateway:
                     conversation_id=request.conversation_id,
                     system_bind=request.system_bind,
                     app_bind=request.app_bind,
+                    timeout_budget_seconds=max(0.001, total_deadline - time.monotonic()),
                 )
             except ProviderCapacityUnavailableError as exc:
+                now_after = time.monotonic()
                 remaining_wait = min(
-                    wait_deadline - time.monotonic(),
-                    total_deadline - time.monotonic() - MIN_TIMEOUT_SECONDS,
+                    wait_deadline - now_after,
+                    total_deadline - now_after - 0.02,
                 )
                 sleep_for = self._should_retry_capacity_wait(
                     exc, remaining_wait=remaining_wait
                 )
                 if sleep_for is None or sleep_for <= 0:
-                    return self._build_capacity_denied_result(request, plan, exc)
-                waited = True
+                    return self._build_capacity_denied_result(request, active_plan, exc)
+                attempt += 1
                 await asyncio.sleep(sleep_for)
 
-        remaining_timeout = (
-            max(MIN_TIMEOUT_SECONDS, total_deadline - time.monotonic())
-            if waited
-            else float(plan.timeout_seconds)
+        # Unconditionally revalidate verified profile/key/expiry right after capacity acquisition
+        # AND unconditionally subtract admission/lock/wait duration from total_deadline.
+        reverified_plan, post_denial, _post_egress = self._prepare_dispatch(
+            request, transport_client=transport_client, is_async=True
+        )
+        if post_denial is not None or reverified_plan is None:
+            denial_code = post_denial.error_code if post_denial else "profile_revalidation_failed"
+            await ProviderCapacityService.async_reconcile_capacity(
+                lease,
+                dispatched=False,
+                succeeded=False,
+                uncertain=False,
+                status_code=None,
+                usage=None,
+                headers={},
+                safe_error_code=denial_code,
+                now_utc=self._now_utc(),
+                system_bind=request.system_bind,
+                app_bind=request.app_bind,
+                timeout_budget_seconds=min(5.0, max(1.0, float(request.timeout_seconds))),
+            )
+            return post_denial or ProviderResult(
+                outcome=ProviderOutcome.NOT_DISPATCHED,
+                dispatched=False,
+                provider="groq",
+                model=request.model or "",
+                scope=request.scope or "",
+                error_code="profile_revalidation_failed",
+                error_type="ProfileValidationError",
+                error_message="Provider authority revalidation failed prior to dispatch.",
+                retryable=False,
+            )
+
+        now_after_admit = time.monotonic()
+        remaining_timeout = total_deadline - now_after_admit
+        if remaining_timeout <= 0.005:
+            await ProviderCapacityService.async_reconcile_capacity(
+                lease,
+                dispatched=False,
+                succeeded=False,
+                uncertain=False,
+                status_code=None,
+                usage=None,
+                headers={},
+                safe_error_code="provider_timeout",
+                now_utc=self._now_utc(),
+                system_bind=request.system_bind,
+                app_bind=request.app_bind,
+                timeout_budget_seconds=min(5.0, max(1.0, float(request.timeout_seconds))),
+            )
+            return ProviderResult(
+                outcome=ProviderOutcome.NOT_DISPATCHED,
+                dispatched=False,
+                provider="groq",
+                model=request.model or "",
+                scope=request.scope or "",
+                account_ref=reverified_plan.profile.account_ref,
+                profile_sha256=reverified_plan.profile.profile_sha256,
+                error_code="provider_timeout",
+                error_type="DeadlineExceededBeforeDispatch",
+                error_message="Request deadline exhausted before provider dispatch.",
+                retryable=False,
+                headers={"retry-after": "1"},
+            )
+
+        admission_elapsed = now_after_admit - admit_start
+        sdk_timeout = (
+            min(float(reverified_plan.timeout_seconds), remaining_timeout)
+            if (attempt > 0 or admission_elapsed >= 0.5 or remaining_timeout < float(reverified_plan.timeout_seconds) * 0.5)
+            else float(reverified_plan.timeout_seconds)
         )
         effective_plan = _ValidatedDispatchPlan(
-            sanitized_messages=plan.sanitized_messages,
-            profile=plan.profile,
-            api_key=plan.api_key,
-            timeout_seconds=min(float(plan.timeout_seconds), remaining_timeout),
+            sanitized_messages=reverified_plan.sanitized_messages,
+            profile=reverified_plan.profile,
+            api_key=reverified_plan.api_key,
+            timeout_seconds=sdk_timeout,
         )
         t_start = time.monotonic()
         result: Optional[ProviderResult] = None
         reconciled = False
+        reconcile_budget = min(MAX_TIMEOUT_SECONDS, max(2.0, total_deadline - time.monotonic() + 2.0))
         try:
             result = await self._dispatch_async_bounded(
-                request, effective_plan, transport_client=transport_client
+                request,
+                effective_plan,
+                transport_client=transport_client,
+                total_deadline_monotonic=total_deadline,
             )
             elapsed_ms = max(0, int((time.monotonic() - t_start) * 1000))
             await ProviderCapacityService.async_reconcile_capacity(
@@ -2472,6 +2598,7 @@ class ProviderGateway:
                 now_utc=self._now_utc(),
                 system_bind=request.system_bind,
                 app_bind=request.app_bind,
+                timeout_budget_seconds=reconcile_budget,
             )
             reconciled = True
             return result
@@ -2492,6 +2619,7 @@ class ProviderGateway:
                         now_utc=self._now_utc(),
                         system_bind=request.system_bind,
                         app_bind=request.app_bind,
+                        timeout_budget_seconds=reconcile_budget,
                     )
                 )
             raise
@@ -2508,20 +2636,59 @@ class ProviderGateway:
                 request, plan, transport_client=transport_client
             )
 
-        limit_spec = plan.profile.resolve_limit_spec(request.model)
-        total_deadline = time.monotonic() + min(float(request.timeout_seconds), MAX_TIMEOUT_SECONDS)
-        wait_deadline = time.monotonic() + self._compute_capacity_wait_budget(request)
+        active_plan = plan
+        limit_spec = active_plan.profile.resolve_limit_spec(request.model)
+        admit_start = time.monotonic()
+        total_deadline = admit_start + min(float(request.timeout_seconds), MAX_TIMEOUT_SECONDS)
+        wait_deadline = admit_start + self._compute_capacity_wait_budget(request)
 
         lease: Optional[ProviderCapacityLease] = None
-        waited = False
+        attempt = 0
         while lease is None:
+            now_mono = time.monotonic()
+            remaining_total = total_deadline - now_mono
+            if remaining_total <= 0.005:
+                return ProviderResult(
+                    outcome=ProviderOutcome.NOT_DISPATCHED,
+                    dispatched=False,
+                    provider="groq",
+                    model=request.model or "",
+                    scope=request.scope or "",
+                    account_ref=active_plan.profile.account_ref,
+                    profile_sha256=active_plan.profile.profile_sha256,
+                    error_code="provider_timeout",
+                    error_type="DeadlineExceededBeforeDispatch",
+                    error_message="Request deadline exhausted while waiting for provider capacity.",
+                    retryable=False,
+                    headers={"retry-after": "1"},
+                )
+
+            if attempt > 0:
+                re_plan, re_denial, _re_egress = self._prepare_dispatch(
+                    request, transport_client=transport_client, is_async=False
+                )
+                if re_denial is not None or re_plan is None:
+                    return re_denial or ProviderResult(
+                        outcome=ProviderOutcome.NOT_DISPATCHED,
+                        dispatched=False,
+                        provider="groq",
+                        model=request.model or "",
+                        scope=request.scope or "",
+                        error_code="profile_revalidation_failed",
+                        error_type="ProfileValidationError",
+                        error_message="Provider authority revalidation failed during capacity wait.",
+                        retryable=False,
+                    )
+                active_plan = re_plan
+                limit_spec = active_plan.profile.resolve_limit_spec(request.model)
+
             now_utc = self._now_utc()
             try:
                 lease = ProviderCapacityService.reserve_capacity(
-                    account_ref=plan.profile.account_ref,
+                    account_ref=active_plan.profile.account_ref,
                     limit_spec=limit_spec,
                     model_name=request.model,
-                    messages=plan.sanitized_messages,
+                    messages=active_plan.sanitized_messages,
                     max_tokens=request.max_tokens,
                     now_utc=now_utc,
                     tenant_id=request.tenant_id,
@@ -2531,37 +2698,107 @@ class ProviderGateway:
                     conversation_id=request.conversation_id,
                     system_bind=request.system_bind,
                     app_bind=request.app_bind,
+                    timeout_budget_seconds=max(0.001, total_deadline - time.monotonic()),
                 )
             except ProviderCapacityUnavailableError as exc:
+                now_after = time.monotonic()
                 remaining_wait = min(
-                    wait_deadline - time.monotonic(),
-                    total_deadline - time.monotonic() - MIN_TIMEOUT_SECONDS,
+                    wait_deadline - now_after,
+                    total_deadline - now_after - 0.02,
                 )
                 sleep_for = self._should_retry_capacity_wait(
                     exc, remaining_wait=remaining_wait
                 )
                 if sleep_for is None or sleep_for <= 0:
-                    return self._build_capacity_denied_result(request, plan, exc)
-                waited = True
+                    return self._build_capacity_denied_result(request, active_plan, exc)
+                attempt += 1
                 time.sleep(sleep_for)
 
-        remaining_timeout = (
-            max(MIN_TIMEOUT_SECONDS, total_deadline - time.monotonic())
-            if waited
-            else float(plan.timeout_seconds)
+        reverified_plan, post_denial, _post_egress = self._prepare_dispatch(
+            request, transport_client=transport_client, is_async=False
+        )
+        if post_denial is not None or reverified_plan is None:
+            denial_code = post_denial.error_code if post_denial else "profile_revalidation_failed"
+            ProviderCapacityService.reconcile_capacity(
+                lease,
+                dispatched=False,
+                succeeded=False,
+                uncertain=False,
+                status_code=None,
+                usage=None,
+                headers={},
+                safe_error_code=denial_code,
+                now_utc=self._now_utc(),
+                system_bind=request.system_bind,
+                app_bind=request.app_bind,
+                timeout_budget_seconds=min(5.0, max(1.0, float(request.timeout_seconds))),
+            )
+            return post_denial or ProviderResult(
+                outcome=ProviderOutcome.NOT_DISPATCHED,
+                dispatched=False,
+                provider="groq",
+                model=request.model or "",
+                scope=request.scope or "",
+                error_code="profile_revalidation_failed",
+                error_type="ProfileValidationError",
+                error_message="Provider authority revalidation failed prior to dispatch.",
+                retryable=False,
+            )
+
+        now_after_admit = time.monotonic()
+        remaining_timeout = total_deadline - now_after_admit
+        if remaining_timeout <= 0.005:
+            ProviderCapacityService.reconcile_capacity(
+                lease,
+                dispatched=False,
+                succeeded=False,
+                uncertain=False,
+                status_code=None,
+                usage=None,
+                headers={},
+                safe_error_code="provider_timeout",
+                now_utc=self._now_utc(),
+                system_bind=request.system_bind,
+                app_bind=request.app_bind,
+                timeout_budget_seconds=min(5.0, max(1.0, float(request.timeout_seconds))),
+            )
+            return ProviderResult(
+                outcome=ProviderOutcome.NOT_DISPATCHED,
+                dispatched=False,
+                provider="groq",
+                model=request.model or "",
+                scope=request.scope or "",
+                account_ref=reverified_plan.profile.account_ref,
+                profile_sha256=reverified_plan.profile.profile_sha256,
+                error_code="provider_timeout",
+                error_type="DeadlineExceededBeforeDispatch",
+                error_message="Request deadline exhausted before provider dispatch.",
+                retryable=False,
+                headers={"retry-after": "1"},
+            )
+
+        admission_elapsed = now_after_admit - admit_start
+        sdk_timeout = (
+            min(float(reverified_plan.timeout_seconds), remaining_timeout)
+            if (attempt > 0 or admission_elapsed >= 0.5 or remaining_timeout < float(reverified_plan.timeout_seconds) * 0.5)
+            else float(reverified_plan.timeout_seconds)
         )
         effective_plan = _ValidatedDispatchPlan(
-            sanitized_messages=plan.sanitized_messages,
-            profile=plan.profile,
-            api_key=plan.api_key,
-            timeout_seconds=min(float(plan.timeout_seconds), remaining_timeout),
+            sanitized_messages=reverified_plan.sanitized_messages,
+            profile=reverified_plan.profile,
+            api_key=reverified_plan.api_key,
+            timeout_seconds=sdk_timeout,
         )
         t_start = time.monotonic()
         result: Optional[ProviderResult] = None
         reconciled = False
+        reconcile_budget = min(MAX_TIMEOUT_SECONDS, max(2.0, total_deadline - time.monotonic() + 2.0))
         try:
             result = self._dispatch_sync_bounded(
-                request, effective_plan, transport_client=transport_client
+                request,
+                effective_plan,
+                transport_client=transport_client,
+                total_deadline_monotonic=total_deadline,
             )
             elapsed_ms = max(0, int((time.monotonic() - t_start) * 1000))
             ProviderCapacityService.reconcile_capacity(
@@ -2577,6 +2814,7 @@ class ProviderGateway:
                 now_utc=self._now_utc(),
                 system_bind=request.system_bind,
                 app_bind=request.app_bind,
+                timeout_budget_seconds=reconcile_budget,
             )
             reconciled = True
             return result
@@ -2596,6 +2834,7 @@ class ProviderGateway:
                     now_utc=self._now_utc(),
                     system_bind=request.system_bind,
                     app_bind=request.app_bind,
+                    timeout_budget_seconds=reconcile_budget,
                 )
             raise
 

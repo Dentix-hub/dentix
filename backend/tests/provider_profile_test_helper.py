@@ -33,6 +33,18 @@ def make_sync_test_double(
     )
 
 
+_UNSET = object()
+
+SYNTHETIC_DEFAULT_LIMITS = {
+    "requests_per_minute": 30,
+    "requests_per_day": 1000,
+    "tokens_per_minute": 8000,
+    "tokens_per_day": 200000,
+    "max_concurrency": 4,
+    "max_output_tokens": 1024,
+}
+
+
 def configure_synthetic_provider_env(
     monkeypatch,
     tmp_path: Path,
@@ -50,6 +62,7 @@ def configure_synthetic_provider_env(
     valid_until_utc: Optional[datetime] = None,
     tamper_expected_sha256: Optional[str] = None,
     env_override_key: Optional[str] = None,
+    limits: Any = _UNSET,
 ) -> dict:
     """Write a temporary synthetic provider profile and configure env vars via monkeypatch."""
     now = datetime.now(timezone.utc)
@@ -73,6 +86,9 @@ def configure_synthetic_provider_env(
         "verified_at_utc": verified_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "valid_until_utc": valid_until_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    resolved_limits = dict(SYNTHETIC_DEFAULT_LIMITS) if limits is _UNSET else limits
+    if resolved_limits is not None:
+        payload["limits"] = resolved_limits
 
     profile_file = tmp_path / "synthetic-provider-profile.json"
     raw = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
