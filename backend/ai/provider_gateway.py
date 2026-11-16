@@ -45,6 +45,14 @@ from backend.core.config import (
     get_ai_provider_profile_sha256,
 )
 from backend.services.ai_egress_policy import AIEgressDenied, prepare_ai_messages
+from backend.services.provider_capacity_service import (
+    PROVIDER_CAPACITY_ERROR_CODE,
+    LimitGroupSpec,
+    ProviderCapacityLease,
+    ProviderCapacityService,
+    ProviderCapacityUnavailableError,
+    resolve_limit_specs_from_profile_data,
+)
 
 DEFAULT_GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_CHAT_COMPLETIONS_SUFFIX = "/openai/v1/chat/completions"
@@ -128,6 +136,14 @@ class ProviderRequest:
     api_key: Optional[str] = None
     profile_path: Optional[str] = None
     expected_profile_sha256: Optional[str] = None
+    user_id: Optional[int] = None
+    ai_reservation_id: Optional[str] = None
+    client_request_id: Optional[str] = None
+    conversation_id: Optional[str] = None
+    enforce_provider_capacity: bool = True
+    capacity_wait_seconds: Optional[float] = None
+    app_bind: Any = None
+    system_bind: Any = None
 
 
 @dataclass
@@ -883,6 +899,11 @@ class _VerifiedProfile:
     verified_at_utc: datetime
     valid_until_utc: datetime
     profile_sha256: str
+    default_limit_spec: LimitGroupSpec = field(default_factory=LimitGroupSpec)
+    model_limit_groups: Mapping[str, LimitGroupSpec] = field(default_factory=dict)
+
+    def resolve_limit_spec(self, model: str) -> LimitGroupSpec:
+        return self.model_limit_groups.get(model, self.default_limit_spec)
 
 
 @dataclass(frozen=True)
@@ -973,6 +994,16 @@ class ProviderGateway:
             or request.max_tokens <= 0
         ):
             return ("invalid_max_tokens", "max_tokens must be a positive integer.")
+        if request.capacity_wait_seconds is not None and (
+            not isinstance(request.capacity_wait_seconds, (int, float))
+            or isinstance(request.capacity_wait_seconds, bool)
+            or request.capacity_wait_seconds < 0.0
+            or request.capacity_wait_seconds > MAX_TIMEOUT_SECONDS
+        ):
+            return (
+                "capacity_wait_out_of_bounds",
+                f"capacity_wait_seconds must be between 0.0s and {MAX_TIMEOUT_SECONDS}s.",
+            )
         if not isinstance(request.messages, list) or len(request.messages) == 0:
             return ("invalid_messages", "Provider request requires non-empty messages.")
         if len(request.messages) > request.max_messages:
@@ -1281,6 +1312,19 @@ class ProviderGateway:
                 account_ref,
             )
 
+        try:
+            default_limit_spec, model_limit_groups = resolve_limit_specs_from_profile_data(
+                data,
+                allowlist=allowlist,
+            )
+        except ValueError as exc:
+            return None, (
+                "profile_invalid_limits",
+                f"Provider profile limits invalid: {exc}",
+                actual_sha256,
+                account_ref,
+            )
+
         return (
             _VerifiedProfile(
                 schema=schema,
@@ -1298,6 +1342,8 @@ class ProviderGateway:
                 verified_at_utc=verified_at,
                 valid_until_utc=valid_until,
                 profile_sha256=actual_sha256,
+                default_limit_spec=default_limit_spec,
+                model_limit_groups=model_limit_groups,
             ),
             None,
         )
@@ -1891,15 +1937,20 @@ class ProviderGateway:
         request: ProviderRequest,
         plan: _ValidatedDispatchPlan,
     ) -> Dict[str, Any]:
+        limit_spec = plan.profile.resolve_limit_spec(request.model)
+        max_out = (
+            min(request.max_tokens, limit_spec.max_output_tokens)
+            if request.max_tokens is not None
+            else limit_spec.max_output_tokens
+        )
         kwargs: Dict[str, Any] = {
             "model": request.model,
             "messages": plan.sanitized_messages,
             "temperature": request.temperature,
+            "max_tokens": max_out,
         }
         if request.response_format is not None:
             kwargs["response_format"] = request.response_format
-        if request.max_tokens is not None:
-            kwargs["max_tokens"] = request.max_tokens
         return kwargs
 
     @staticmethod
@@ -2288,6 +2339,266 @@ class ProviderGateway:
             if owned_http is not None:
                 await owned_http.aclose()
 
+    @staticmethod
+    def _build_capacity_denied_result(
+        request: ProviderRequest,
+        plan: _ValidatedDispatchPlan,
+        exc: ProviderCapacityUnavailableError,
+    ) -> ProviderResult:
+        return ProviderResult(
+            outcome=ProviderOutcome.NOT_DISPATCHED,
+            dispatched=False,
+            provider="groq",
+            model=request.model or "",
+            scope=request.scope or "",
+            account_ref=plan.profile.account_ref,
+            profile_sha256=plan.profile.profile_sha256,
+            status_code=429,
+            error_code=PROVIDER_CAPACITY_ERROR_CODE,
+            error_type="ProviderCapacityUnavailable",
+            error_message=exc.safe_message,
+            retryable=True,
+            headers={"retry-after": str(exc.retry_after_seconds)},
+        )
+
+    @staticmethod
+    def _compute_capacity_wait_budget(request: ProviderRequest) -> float:
+        max_headroom = max(0.0, min(float(request.timeout_seconds), MAX_TIMEOUT_SECONDS) - MIN_TIMEOUT_SECONDS)
+        if request.capacity_wait_seconds is not None:
+            return max(0.0, min(float(request.capacity_wait_seconds), max_headroom))
+        return min(1.5, max_headroom * 0.25)
+
+    @staticmethod
+    def _should_retry_capacity_wait(
+        exc: ProviderCapacityUnavailableError,
+        *,
+        remaining_wait: float,
+    ) -> Optional[float]:
+        if remaining_wait < 0.02:
+            return None
+        if exc.reason in {
+            "concurrency_exhausted",
+            "clinic_concurrency_fair_share",
+            "user_concurrency_fair_share",
+        }:
+            return min(0.1, remaining_wait)
+        exact_wait = max(0.0, float(getattr(exc, "exact_wait_seconds", exc.retry_after_seconds)))
+        if exc.reason in {
+            "rpm_exhausted",
+            "tpm_exhausted",
+            "provider_reset_cooldown_minute",
+        } and exact_wait <= remaining_wait:
+            return min(0.25, max(0.02, exact_wait + 0.01), remaining_wait)
+        return None
+
+    async def _execute_async_with_capacity(
+        self,
+        request: ProviderRequest,
+        plan: _ValidatedDispatchPlan,
+        *,
+        transport_client: Any = None,
+    ) -> ProviderResult:
+        if not request.enforce_provider_capacity:
+            return await self._dispatch_async_bounded(
+                request, plan, transport_client=transport_client
+            )
+
+        limit_spec = plan.profile.resolve_limit_spec(request.model)
+        total_deadline = time.monotonic() + min(float(request.timeout_seconds), MAX_TIMEOUT_SECONDS)
+        wait_deadline = time.monotonic() + self._compute_capacity_wait_budget(request)
+
+        lease: Optional[ProviderCapacityLease] = None
+        waited = False
+        while lease is None:
+            now_utc = self._now_utc()
+            try:
+                lease = await ProviderCapacityService.async_reserve_capacity(
+                    account_ref=plan.profile.account_ref,
+                    limit_spec=limit_spec,
+                    model_name=request.model,
+                    messages=plan.sanitized_messages,
+                    max_tokens=request.max_tokens,
+                    now_utc=now_utc,
+                    tenant_id=request.tenant_id,
+                    user_id=request.user_id,
+                    client_request_id=request.client_request_id,
+                    ai_reservation_id=request.ai_reservation_id,
+                    conversation_id=request.conversation_id,
+                    system_bind=request.system_bind,
+                    app_bind=request.app_bind,
+                )
+            except ProviderCapacityUnavailableError as exc:
+                remaining_wait = min(
+                    wait_deadline - time.monotonic(),
+                    total_deadline - time.monotonic() - MIN_TIMEOUT_SECONDS,
+                )
+                sleep_for = self._should_retry_capacity_wait(
+                    exc, remaining_wait=remaining_wait
+                )
+                if sleep_for is None or sleep_for <= 0:
+                    return self._build_capacity_denied_result(request, plan, exc)
+                waited = True
+                await asyncio.sleep(sleep_for)
+
+        remaining_timeout = (
+            max(MIN_TIMEOUT_SECONDS, total_deadline - time.monotonic())
+            if waited
+            else float(plan.timeout_seconds)
+        )
+        effective_plan = _ValidatedDispatchPlan(
+            sanitized_messages=plan.sanitized_messages,
+            profile=plan.profile,
+            api_key=plan.api_key,
+            timeout_seconds=min(float(plan.timeout_seconds), remaining_timeout),
+        )
+        t_start = time.monotonic()
+        result: Optional[ProviderResult] = None
+        reconciled = False
+        try:
+            result = await self._dispatch_async_bounded(
+                request, effective_plan, transport_client=transport_client
+            )
+            elapsed_ms = max(0, int((time.monotonic() - t_start) * 1000))
+            await ProviderCapacityService.async_reconcile_capacity(
+                lease,
+                dispatched=result.dispatched,
+                succeeded=(result.outcome == ProviderOutcome.SUCCEEDED),
+                uncertain=(result.outcome == ProviderOutcome.MAYBE_DISPATCHED),
+                status_code=result.status_code,
+                usage=result.usage,
+                headers=result.headers,
+                latency_ms=elapsed_ms,
+                safe_error_code=result.error_code,
+                now_utc=self._now_utc(),
+                system_bind=request.system_bind,
+                app_bind=request.app_bind,
+            )
+            reconciled = True
+            return result
+        except BaseException:
+            if not reconciled:
+                elapsed_ms = max(0, int((time.monotonic() - t_start) * 1000))
+                await asyncio.shield(
+                    ProviderCapacityService.async_reconcile_capacity(
+                        lease,
+                        dispatched=(result.dispatched if result is not None else True),
+                        succeeded=False,
+                        uncertain=True,
+                        status_code=(result.status_code if result is not None else None),
+                        usage=(result.usage if result is not None else None),
+                        headers=(result.headers if result is not None else {}),
+                        latency_ms=elapsed_ms,
+                        safe_error_code="dispatch_interrupted",
+                        now_utc=self._now_utc(),
+                        system_bind=request.system_bind,
+                        app_bind=request.app_bind,
+                    )
+                )
+            raise
+
+    def _execute_sync_with_capacity(
+        self,
+        request: ProviderRequest,
+        plan: _ValidatedDispatchPlan,
+        *,
+        transport_client: Any = None,
+    ) -> ProviderResult:
+        if not request.enforce_provider_capacity:
+            return self._dispatch_sync_bounded(
+                request, plan, transport_client=transport_client
+            )
+
+        limit_spec = plan.profile.resolve_limit_spec(request.model)
+        total_deadline = time.monotonic() + min(float(request.timeout_seconds), MAX_TIMEOUT_SECONDS)
+        wait_deadline = time.monotonic() + self._compute_capacity_wait_budget(request)
+
+        lease: Optional[ProviderCapacityLease] = None
+        waited = False
+        while lease is None:
+            now_utc = self._now_utc()
+            try:
+                lease = ProviderCapacityService.reserve_capacity(
+                    account_ref=plan.profile.account_ref,
+                    limit_spec=limit_spec,
+                    model_name=request.model,
+                    messages=plan.sanitized_messages,
+                    max_tokens=request.max_tokens,
+                    now_utc=now_utc,
+                    tenant_id=request.tenant_id,
+                    user_id=request.user_id,
+                    client_request_id=request.client_request_id,
+                    ai_reservation_id=request.ai_reservation_id,
+                    conversation_id=request.conversation_id,
+                    system_bind=request.system_bind,
+                    app_bind=request.app_bind,
+                )
+            except ProviderCapacityUnavailableError as exc:
+                remaining_wait = min(
+                    wait_deadline - time.monotonic(),
+                    total_deadline - time.monotonic() - MIN_TIMEOUT_SECONDS,
+                )
+                sleep_for = self._should_retry_capacity_wait(
+                    exc, remaining_wait=remaining_wait
+                )
+                if sleep_for is None or sleep_for <= 0:
+                    return self._build_capacity_denied_result(request, plan, exc)
+                waited = True
+                time.sleep(sleep_for)
+
+        remaining_timeout = (
+            max(MIN_TIMEOUT_SECONDS, total_deadline - time.monotonic())
+            if waited
+            else float(plan.timeout_seconds)
+        )
+        effective_plan = _ValidatedDispatchPlan(
+            sanitized_messages=plan.sanitized_messages,
+            profile=plan.profile,
+            api_key=plan.api_key,
+            timeout_seconds=min(float(plan.timeout_seconds), remaining_timeout),
+        )
+        t_start = time.monotonic()
+        result: Optional[ProviderResult] = None
+        reconciled = False
+        try:
+            result = self._dispatch_sync_bounded(
+                request, effective_plan, transport_client=transport_client
+            )
+            elapsed_ms = max(0, int((time.monotonic() - t_start) * 1000))
+            ProviderCapacityService.reconcile_capacity(
+                lease,
+                dispatched=result.dispatched,
+                succeeded=(result.outcome == ProviderOutcome.SUCCEEDED),
+                uncertain=(result.outcome == ProviderOutcome.MAYBE_DISPATCHED),
+                status_code=result.status_code,
+                usage=result.usage,
+                headers=result.headers,
+                latency_ms=elapsed_ms,
+                safe_error_code=result.error_code,
+                now_utc=self._now_utc(),
+                system_bind=request.system_bind,
+                app_bind=request.app_bind,
+            )
+            reconciled = True
+            return result
+        except BaseException:
+            if not reconciled:
+                elapsed_ms = max(0, int((time.monotonic() - t_start) * 1000))
+                ProviderCapacityService.reconcile_capacity(
+                    lease,
+                    dispatched=(result.dispatched if result is not None else True),
+                    succeeded=False,
+                    uncertain=True,
+                    status_code=(result.status_code if result is not None else None),
+                    usage=(result.usage if result is not None else None),
+                    headers=(result.headers if result is not None else {}),
+                    latency_ms=elapsed_ms,
+                    safe_error_code="dispatch_interrupted",
+                    now_utc=self._now_utc(),
+                    system_bind=request.system_bind,
+                    app_bind=request.app_bind,
+                )
+            raise
+
     async def execute_async(
         self,
         request: ProviderRequest,
@@ -2301,7 +2612,7 @@ class ProviderGateway:
         if denied_result is not None:
             return denied_result
         assert plan is not None
-        return await self._dispatch_async_bounded(
+        return await self._execute_async_with_capacity(
             request, plan, transport_client=transport_client
         )
 
@@ -2318,7 +2629,7 @@ class ProviderGateway:
         if denied_result is not None:
             return denied_result
         assert plan is not None
-        return self._dispatch_sync_bounded(
+        return self._execute_sync_with_capacity(
             request, plan, transport_client=transport_client
         )
 
@@ -2341,7 +2652,7 @@ class ProviderGateway:
             )
         assert plan is not None
 
-        result = await self._dispatch_async_bounded(
+        result = await self._execute_async_with_capacity(
             request, plan, transport_client=transport_client
         )
 
@@ -2376,7 +2687,7 @@ class ProviderGateway:
             )
         assert plan is not None
 
-        result = self._dispatch_sync_bounded(
+        result = self._execute_sync_with_capacity(
             request, plan, transport_client=transport_client
         )
 

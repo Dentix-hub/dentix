@@ -28,7 +28,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T015](T015.md) | A03 | نفّذ API محادثات المالك والاسترجاع والحذف | T011, T012, T014 | — | ACCEPTED | `3e8504203c5fa046589891306cbe910ce1f37cc5` / [قبول Codex](results/T015_REVIEW_3e850420.md)؛ بطاقات A03 مكتملة محليًا، بوابات live/purge باقية |
 | [T016](T016.md) | A04 | حل الهوية محليًا ونقّح كل مصادر السياق | T007, T015 | — | ACCEPTED | `87fdb63d3c0780e91c63eafa4a4fae23fede8654` / [قبول Codex](results/T016_REVIEW_87fdb63d.md)؛ T017 مؤهلة للتنفيذ المحلي بعد قبول تقرير T004 |
 | [T017](T017.md) | A04 | أنشئ بوابة مزوّد بملف Free موثق ونتائج typed | T002, T004, T007, T013, T016 | — | ACCEPTED | `cbc01945de38bac9facc62236ca2c2bb442620b0` / [قبول Codex](results/T017_REVIEW_cbc01945.md)؛ كل الملاحظات مغلقة، قبول محلي للكود دون تجديد شهادة/تشغيل حي؛ T018 مؤهلة محليًا |
-| [T018](T018.md) | A04 | نفّذ حجز سعة المزوّد المشتركة بين workers | T013, T017 | — | NOT_STARTED | — |
+| [T018](T018.md) | A04 | نفّذ حجز سعة المزوّد المشتركة بين workers | T013, T017 | — | READY_FOR_REVIEW | `feat/ai-assistant-a04-privacy-accounting` / [تقرير المنفذ](results/T018.md)؛ بانتظار مراجعة Codex |
 | [T019](T019.md) | A04 | طبّق مصفوفة الحصة والـreplay وتسوية الفشل | T017, T018 | — | NOT_STARTED | — |
 | [T020](T020.md) | A04 | اربط دورة المحادثة بالبوابة والتشخيص الآمن | T015, T016, T019 | — | NOT_STARTED | — |
 | [T021](T021.md) | A05 | نفّذ إصدار المسودة وتعديلها وإلغاءها والتأكيد المقيد | T012, T015, T020 | — | NOT_STARTED | — |

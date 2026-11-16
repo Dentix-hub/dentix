@@ -52,6 +52,7 @@ RULES:
         self.client = None
         self.gateway = get_provider_gateway()
         self.last_provider_result: Optional[ProviderResult] = None
+        self.system_bind: Any = None
 
     def analyze_dictation(
         self,
@@ -116,12 +117,18 @@ RULES:
             # Re-execution is unsafe even when a previous provider result was lost.
             raise ValueError("request_already_processed" if reservation.status == ReservationStatus.CONSUMED.value else "request_pending")
 
+        reservation_id = getattr(reservation, "reservation_id", None)
         self.last_provider_result = None
         request = ProviderRequest(
             messages=messages,
             model=get_complex_model(),
             scope="scribe",
             tenant_id=tenant_id,
+            user_id=user_id,
+            ai_reservation_id=reservation_id,
+            client_request_id=idempotency_key,
+            app_bind=session,
+            system_bind=getattr(self, "system_bind", None),
             temperature=0.0,
             response_format={"type": "json_object"},
             expect_json=True,

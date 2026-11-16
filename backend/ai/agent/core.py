@@ -4,6 +4,7 @@ Orchestration layer for LLM interaction.
 """
 
 from typing import Dict, List, Optional, Any
+import inspect
 import json
 import logging
 from .limiter import rate_limiter
@@ -42,6 +43,11 @@ class AIAgent:
         messages: List[Dict],
         *,
         tenant_id: int | None = None,
+        user_id: int | None = None,
+        ai_reservation_id: Optional[str] = None,
+        client_request_id: Optional[str] = None,
+        app_bind: Any = None,
+        system_bind: Any = None,
         known_pii: Optional[List[str]] = None,
         scope: str = "chat",
     ) -> Any:
@@ -57,6 +63,11 @@ class AIAgent:
             model=model,
             scope=scope,
             tenant_id=tenant_id,
+            user_id=user_id,
+            ai_reservation_id=ai_reservation_id,
+            client_request_id=client_request_id,
+            app_bind=app_bind,
+            system_bind=system_bind,
             known_pii=known_pii,
             temperature=0.0,
             response_format={"type": "json_object"} if expect_json else None,
@@ -103,6 +114,10 @@ class AIAgent:
         user_id: int = 1,
         scribe_mode: bool = False,
         authoritative_patient: Optional[Any] = None,
+        ai_reservation_id: Optional[str] = None,
+        client_request_id: Optional[str] = None,
+        app_bind: Any = None,
+        system_bind: Any = None,
     ) -> Dict[str, Any]:
         """
         Process natural language input and return structured command.
@@ -202,11 +217,27 @@ class AIAgent:
 
         # 5. Call LLM with Retry & Circuit Breaker
         try:
+            call_kwargs: Dict[str, Any] = {
+                "tenant_id": tenant_id,
+                "known_pii": sanitized_ctx.known_pii,
+            }
+            try:
+                sig = inspect.signature(self._call_llm_safe)
+                for opt_k, opt_v in (
+                    ("user_id", user_id),
+                    ("ai_reservation_id", ai_reservation_id),
+                    ("client_request_id", client_request_id),
+                    ("app_bind", app_bind),
+                    ("system_bind", system_bind),
+                ):
+                    if opt_k in sig.parameters and opt_v is not None:
+                        call_kwargs[opt_k] = opt_v
+            except (TypeError, ValueError):
+                pass
             response = await self._call_llm_safe(
                 model_name,
                 messages,
-                tenant_id=tenant_id,
-                known_pii=sanitized_ctx.known_pii,
+                **call_kwargs,
             )
             ai_circuit_breaker.record_success()
 

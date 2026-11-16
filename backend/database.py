@@ -10,10 +10,10 @@ import os
 import logging
 import re
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.orm import declarative_base, sessionmaker
 from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
@@ -162,10 +162,26 @@ if "sqlite" in SQLALCHEMY_DATABASE_URL:
 
 SYSTEM_ASYNC_DATABASE_URL: str | None = None
 system_connect_args_async: dict = {}
+SYSTEM_SYNC_DATABASE_URL: str | None = None
+system_connect_args_sync: dict = {}
 if _configured_system_database_url:
     SYSTEM_ASYNC_DATABASE_URL, system_connect_args_async = _prepare_async_database_url(
         _configured_system_database_url
     )
+    sys_sync_url = _configured_system_database_url.strip().strip("'").strip('"')
+    if sys_sync_url.startswith("postgres://"):
+        sys_sync_url = sys_sync_url.replace("postgres://", "postgresql://", 1)
+    if ":6543" in sys_sync_url and "?" not in sys_sync_url:
+        sys_sync_url += "?sslmode=require"
+    SYSTEM_SYNC_DATABASE_URL = sys_sync_url
+    if "postgresql" in sys_sync_url:
+        if ":6543" not in sys_sync_url:
+            system_connect_args_sync["sslmode"] = os.getenv("DB_SSL_MODE", "require")
+            stmt_timeout = os.getenv("DB_STATEMENT_TIMEOUT")
+            if stmt_timeout:
+                system_connect_args_sync["options"] = f"-c statement_timeout={stmt_timeout}"
+    elif "sqlite" in sys_sync_url:
+        system_connect_args_sync["check_same_thread"] = False
 
 # Create engines
 connect_args = {}
@@ -261,6 +277,7 @@ async_engine = create_async_engine(
 )
 
 system_async_engine = None
+system_engine = None
 if SYSTEM_ASYNC_DATABASE_URL:
     system_pool_args = {}
     if "sqlite" not in SYSTEM_ASYNC_DATABASE_URL:
@@ -279,6 +296,14 @@ if SYSTEM_ASYNC_DATABASE_URL:
         connect_args=system_connect_args_async,
         **system_pool_args,
     )
+    if SYSTEM_SYNC_DATABASE_URL:
+        system_engine = create_engine(
+            SYSTEM_SYNC_DATABASE_URL,
+            pool_pre_ping=_system_pre_ping,
+            echo=False,
+            connect_args=system_connect_args_sync,
+            **system_pool_args,
+        )
 
 
 def get_async_pool_status() -> dict[str, int | float | None]:
@@ -483,6 +508,17 @@ SystemAsyncSessionLocal = (
     else None
 )
 
+SystemSessionLocal = (
+    sessionmaker(
+        bind=system_engine,
+        expire_on_commit=False,
+        autoflush=False,
+        autocommit=False,
+    )
+    if system_engine is not None
+    else None
+)
+
 # Base for models
 Base = declarative_base()
 if "postgresql" in ASYNC_DATABASE_URL:
@@ -511,6 +547,20 @@ async def system_session_scope():
         )
     async with SystemAsyncSessionLocal() as session:
         yield session
+
+
+@contextmanager
+def sync_system_session_scope():
+    """Yield a synchronous BYPASSRLS session used only for system operations."""
+    if SystemSessionLocal is None:
+        raise RuntimeError(
+            "SYSTEM_DATABASE_URL is required for PostgreSQL system operations"
+        )
+    session = SystemSessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
 
 
 async def verify_system_database_role() -> None:

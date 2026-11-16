@@ -345,7 +345,8 @@ async def test_typed_error_classification_without_string_inference(monkeypatch, 
     """Gateway classifies errors strictly from exception classes & status codes, never error text."""
     monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
     configure_synthetic_provider_env(monkeypatch, tmp_path)
-    gateway = ProviderGateway()
+    clock_state = {"now": datetime.now(timezone.utc)}
+    gateway = ProviderGateway(clock=lambda: clock_state["now"])
     req_obj = _make_httpx_request()
 
     # 1. Runtime exception claiming "200 OK" and "disabled by privacy policy" is STILL MAYBE_DISPATCHED
@@ -430,6 +431,9 @@ async def test_typed_error_classification_without_string_inference(monkeypatch, 
         assert err_res.status_code == expected_status
         assert err_res.error_code == expected_code
         assert err_res.retryable is expected_retryable
+        if expected_status == 429:
+            # Advance past the 3s Retry-After cooldown enforced by T018 before probing 500/503
+            clock_state["now"] = clock_state["now"] + timedelta(seconds=4)
 
     # 5. APIResponseValidationError -> CONFIRMED_FAILURE
     t_val_err, _ = _make_async_transport(

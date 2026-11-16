@@ -46,9 +46,10 @@ logger = logging.getLogger(__name__)
 
 
 class AIService:
-    def __init__(self, db: AsyncSession, user: models.User):
+    def __init__(self, db: AsyncSession, user: models.User, *, system_bind: Any = None):
         self.db = db
         self.user = user
+        self.system_bind = system_bind
         if hasattr(user, "_sa_instance_state"):
             self.tenant = user.__dict__.get("tenant")
         else:
@@ -246,8 +247,16 @@ class AIService:
             call_kwargs: Dict[str, Any] = {"tenant_id": self.user.tenant_id}
             try:
                 sig = inspect.signature(self.agent._call_llm_safe)
-                if "scope" in sig.parameters:
-                    call_kwargs["scope"] = "direct_analysis"
+                for opt_k, opt_v in (
+                    ("scope", "direct_analysis"),
+                    ("user_id", getattr(self.user, "id", None)),
+                    ("ai_reservation_id", reservation_id),
+                    ("client_request_id", idempotency_key),
+                    ("app_bind", self.db),
+                    ("system_bind", getattr(self, "system_bind", None)),
+                ):
+                    if opt_k in sig.parameters and opt_v is not None:
+                        call_kwargs[opt_k] = opt_v
             except (TypeError, ValueError):
                 pass
             response = await self.agent._call_llm_safe(
@@ -452,15 +461,28 @@ class AIService:
                     if hasattr(self.db, "rollback"):
                         await self.db.rollback()
 
-            ai_result = await self.agent.process(
-                user_input=text,
-                history=context,
-                last_entity=last_patient_name,
-                tenant_id=self.user.tenant_id,
-                user_id=self.user.id,
-                scribe_mode=scribe_mode,
-                authoritative_patient=authoritative_resolution,
-            )
+            process_kwargs: Dict[str, Any] = {
+                "user_input": text,
+                "history": context,
+                "last_entity": last_patient_name,
+                "tenant_id": self.user.tenant_id,
+                "user_id": self.user.id,
+                "scribe_mode": scribe_mode,
+                "authoritative_patient": authoritative_resolution,
+            }
+            try:
+                proc_sig = inspect.signature(self.agent.process)
+                for opt_k, opt_v in (
+                    ("ai_reservation_id", getattr(reservation, "reservation_id", None)),
+                    ("client_request_id", idempotency_key or trace_id),
+                    ("app_bind", self.db),
+                    ("system_bind", getattr(self, "system_bind", None)),
+                ):
+                    if opt_k in proc_sig.parameters and opt_v is not None:
+                        process_kwargs[opt_k] = opt_v
+            except (TypeError, ValueError):
+                pass
+            ai_result = await self.agent.process(**process_kwargs)
 
             completion_status = (
                 ReservationStatus.RELEASED if ai_result.get("_provider_dispatched") is False
