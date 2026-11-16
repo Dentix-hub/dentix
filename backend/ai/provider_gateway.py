@@ -14,7 +14,9 @@ import re
 import socket
 import threading
 import time
+import weakref
 from collections.abc import Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -24,6 +26,8 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 import certifi
+import httpcore
+import httpcore._backends.sync
 import httpx
 from groq import (
     APIConnectionError,
@@ -336,28 +340,427 @@ class _DeadlineSyncByteStream(httpx.SyncByteStream):
         self._inner.close()
 
 
-class _DeadlineSyncTransport(httpx.BaseTransport):
-    """HTTPX sync transport enforcing verified request binding and total wall-clock deadline."""
+@dataclass
+class _ActiveCallGuard:
+    """Per-dispatch isolated wire guard, deadline state, and socket/DNS abort registry."""
 
-    def __init__(
-        self,
-        inner: httpx.BaseTransport,
-        *,
-        deadline_monotonic: float,
-        timed_out_event: threading.Event,
-        request_verifier: Callable[[httpx.Request], None],
-    ):
+    verifier: Callable[[httpx.Request], None]
+    deadline_monotonic: float
+    timed_out_event: threading.Event
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    wake_conditions: set[threading.Condition] = field(default_factory=set)
+    active_sockets: weakref.WeakSet[socket.socket] = field(default_factory=weakref.WeakSet)
+
+    def register_condition(self, cond: threading.Condition) -> None:
+        with self.lock:
+            self.wake_conditions.add(cond)
+
+    def unregister_condition(self, cond: threading.Condition) -> None:
+        with self.lock:
+            self.wake_conditions.discard(cond)
+
+    def register_socket(self, sock: socket.socket) -> None:
+        with self.lock:
+            self.active_sockets.add(sock)
+
+    def unregister_socket(self, sock: socket.socket) -> None:
+        with self.lock:
+            self.active_sockets.discard(sock)
+
+    def clear(self) -> None:
+        with self.lock:
+            self.wake_conditions.clear()
+            self.active_sockets.clear()
+
+    def abort(self) -> None:
+        self.timed_out_event.set()
+        with self.lock:
+            conditions = list(self.wake_conditions)
+            sockets = list(self.active_sockets)
+        for cond in conditions:
+            with cond:
+                cond.notify_all()
+        for sock in sockets:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
+_CURRENT_CALL_GUARD: ContextVar[Optional[_ActiveCallGuard]] = ContextVar(
+    "_CURRENT_CALL_GUARD",
+    default=None,
+)
+
+
+@dataclass
+class _ClientGuardLease:
+    """Ref-counted shared http_client guard installation state."""
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    ref_count: int = 0
+    is_async: bool = False
+    orig_transport: Any = None
+    orig_mounts: Dict[Any, Any] = field(default_factory=dict)
+    wrapped_backends: List[Tuple[Any, Any]] = field(default_factory=list)
+    wrapped_streams: List[Tuple[Any, Any, Any]] = field(default_factory=list)
+
+
+_CLIENT_GUARD_LEASES: "weakref.WeakKeyDictionary[Any, _ClientGuardLease]" = (
+    weakref.WeakKeyDictionary()
+)
+_CLIENT_GUARD_LEASES_LOCK = threading.Lock()
+
+
+def _get_client_lease(http_client: Any, *, is_async: bool) -> _ClientGuardLease:
+    with _CLIENT_GUARD_LEASES_LOCK:
+        lease = _CLIENT_GUARD_LEASES.get(http_client)
+        if lease is None:
+            lease = _ClientGuardLease(is_async=is_async)
+            _CLIENT_GUARD_LEASES[http_client] = lease
+        return lease
+
+
+def _extract_stream_socket(stream: Any) -> Optional[socket.socket]:
+    """Return the underlying socket for a sync httpcore stream when available."""
+    if stream is None:
+        return None
+    sock = getattr(stream, "_sock", None)
+    if isinstance(sock, socket.socket):
+        return sock
+    get_extra = getattr(stream, "get_extra_info", None)
+    if callable(get_extra):
+        try:
+            sock = get_extra("socket")
+        except Exception:
+            sock = None
+        if isinstance(sock, socket.socket):
+            return sock
+    return None
+
+
+class _CallBoundSyncStream(httpcore.NetworkStream):
+    """Wrap a sync httpcore stream so cached or fresh sockets bind to the active call guard."""
+
+    def __init__(self, inner: httpcore.NetworkStream) -> None:
         self._inner = inner
-        self._deadline_monotonic = deadline_monotonic
-        self._timed_out_event = timed_out_event
-        self._request_verifier = request_verifier
+
+    @property
+    def _sock(self) -> Any:
+        return getattr(self._inner, "_sock", None)
+
+    def _bind_to_guard(
+        self,
+        *,
+        for_write: bool,
+        timeout: Optional[float],
+    ) -> Tuple[Optional[_ActiveCallGuard], Optional[float]]:
+        guard = _CURRENT_CALL_GUARD.get()
+        if guard is None:
+            return None, timeout
+        sock = _extract_stream_socket(self._inner)
+        if sock is not None:
+            guard.register_socket(sock)
+        remaining = guard.deadline_monotonic - time.monotonic()
+        if guard.timed_out_event.is_set() or remaining <= 0:
+            guard.timed_out_event.set()
+            guard.abort()
+            exc_cls = httpcore.WriteTimeout if for_write else httpcore.ReadTimeout
+            raise exc_cls("Sync provider stream deadline exceeded.")
+        bounded_timeout = min(remaining, timeout) if timeout is not None else remaining
+        return guard, bounded_timeout
+
+    def read(self, max_bytes: int, timeout: Optional[float] = None) -> bytes:
+        guard, bounded_timeout = self._bind_to_guard(for_write=False, timeout=timeout)
+        try:
+            return self._inner.read(max_bytes, timeout=bounded_timeout)
+        except Exception as exc:
+            if guard is not None and (
+                guard.timed_out_event.is_set()
+                or time.monotonic() >= guard.deadline_monotonic
+            ):
+                guard.timed_out_event.set()
+                raise httpcore.ReadTimeout(
+                    "Sync provider read aborted at deadline."
+                ) from exc
+            raise
+
+    def write(self, buffer: bytes, timeout: Optional[float] = None) -> None:
+        guard, bounded_timeout = self._bind_to_guard(for_write=True, timeout=timeout)
+        try:
+            self._inner.write(buffer, timeout=bounded_timeout)
+        except Exception as exc:
+            if guard is not None and (
+                guard.timed_out_event.is_set()
+                or time.monotonic() >= guard.deadline_monotonic
+            ):
+                guard.timed_out_event.set()
+                raise httpcore.WriteTimeout(
+                    "Sync provider write aborted at deadline."
+                ) from exc
+            raise
+
+    def close(self) -> None:
+        guard = _CURRENT_CALL_GUARD.get()
+        if guard is not None:
+            sock = _extract_stream_socket(self._inner)
+            if sock is not None:
+                guard.unregister_socket(sock)
+        self._inner.close()
+
+    def start_tls(
+        self,
+        ssl_context: Any,
+        server_hostname: Optional[str] = None,
+        timeout: Optional[float] = None,
+    ) -> httpcore.NetworkStream:
+        guard, bounded_timeout = self._bind_to_guard(for_write=False, timeout=timeout)
+        try:
+            tls_stream = self._inner.start_tls(
+                ssl_context,
+                server_hostname=server_hostname,
+                timeout=bounded_timeout,
+            )
+        except Exception as exc:
+            if guard is not None and (
+                guard.timed_out_event.is_set()
+                or time.monotonic() >= guard.deadline_monotonic
+            ):
+                guard.timed_out_event.set()
+                raise httpcore.ConnectTimeout(
+                    "Sync provider TLS handshake aborted at deadline."
+                ) from exc
+            raise
+        if isinstance(tls_stream, _CallBoundSyncStream):
+            return tls_stream
+        wrapped = _CallBoundSyncStream(tls_stream)
+        if guard is not None:
+            tls_sock = _extract_stream_socket(tls_stream)
+            if tls_sock is not None:
+                guard.register_socket(tls_sock)
+        return wrapped
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._inner.get_extra_info(info)
+
+
+class _CancellableSyncNetworkBackend(httpcore.NetworkBackend):
+    """Wrap a sync httpcore backend so pre-socket DNS and TCP connect obey deadline & abort."""
+
+    def __init__(self, inner: httpcore.NetworkBackend) -> None:
+        self._inner = inner
+
+    @staticmethod
+    def _resolve_with_deadline(
+        host: str,
+        port: int,
+        *,
+        guard: _ActiveCallGuard,
+        timeout: Optional[float],
+    ) -> List[Any]:
+        remaining = guard.deadline_monotonic - time.monotonic()
+        effective_timeout = min(remaining, timeout) if timeout is not None else remaining
+        if guard.timed_out_event.is_set() or effective_timeout <= 0:
+            guard.timed_out_event.set()
+            raise httpcore.ConnectTimeout("Sync provider DNS resolution deadline exceeded.")
+
+        cond = threading.Condition()
+        done_event = threading.Event()
+        result_holder: Dict[str, Any] = {}
+
+        def _resolve() -> None:
+            try:
+                result_holder["addrs"] = socket.getaddrinfo(
+                    host, port, 0, socket.SOCK_STREAM
+                )
+            except BaseException as exc:
+                result_holder["exc"] = exc
+            finally:
+                done_event.set()
+                with cond:
+                    cond.notify_all()
+
+        guard.register_condition(cond)
+        resolver = threading.Thread(
+            target=_resolve,
+            name="dentix-dns-resolver",
+            daemon=True,
+        )
+        resolver.start()
+        try:
+            wait_deadline = time.monotonic() + effective_timeout
+            with cond:
+                while not done_event.is_set():
+                    if guard.timed_out_event.is_set():
+                        raise httpcore.ConnectTimeout(
+                            "Sync provider DNS resolution aborted by deadline."
+                        )
+                    left = min(
+                        wait_deadline - time.monotonic(),
+                        guard.deadline_monotonic - time.monotonic(),
+                    )
+                    if left <= 0:
+                        guard.timed_out_event.set()
+                        raise httpcore.ConnectTimeout(
+                            "Sync provider DNS resolution deadline exceeded."
+                        )
+                    cond.wait(timeout=left)
+        finally:
+            guard.unregister_condition(cond)
+            if done_event.is_set():
+                resolver.join(timeout=0.05)
+
+        if guard.timed_out_event.is_set() or time.monotonic() >= guard.deadline_monotonic:
+            guard.timed_out_event.set()
+            raise httpcore.ConnectTimeout(
+                "Sync provider DNS resolution deadline exceeded before connect."
+            )
+        if "exc" in result_holder:
+            exc = result_holder["exc"]
+            if isinstance(exc, OSError):
+                raise httpcore.ConnectError(str(exc)) from exc
+            raise exc
+        addrs = list(result_holder.get("addrs") or ())
+        if not addrs:
+            raise httpcore.ConnectError(f"getaddrinfo({host!r}, {port!r}) returned an empty list")
+        return addrs
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: Optional[float] = None,
+        local_address: Optional[str] = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        guard = _CURRENT_CALL_GUARD.get()
+        if guard is None:
+            return self._inner.connect_tcp(
+                host,
+                port,
+                timeout=timeout,
+                local_address=local_address,
+                socket_options=socket_options,
+            )
+
+        addrs = self._resolve_with_deadline(host, port, guard=guard, timeout=timeout)
+        last_err: Optional[OSError] = None
+        for af, socktype, proto, _canonname, sa in addrs:
+            if guard.timed_out_event.is_set() or time.monotonic() >= guard.deadline_monotonic:
+                guard.timed_out_event.set()
+                raise httpcore.ConnectTimeout(
+                    "Sync provider TCP connect aborted after deadline."
+                )
+            sock: Optional[socket.socket] = None
+            try:
+                sock = socket.socket(af, socktype, proto)
+                guard.register_socket(sock)
+                if guard.timed_out_event.is_set():
+                    raise httpcore.ConnectTimeout(
+                        "Sync provider TCP connect aborted before connect."
+                    )
+                remaining = guard.deadline_monotonic - time.monotonic()
+                step_timeout = min(remaining, timeout) if timeout is not None else remaining
+                if step_timeout <= 0:
+                    guard.timed_out_event.set()
+                    raise httpcore.ConnectTimeout(
+                        "Sync provider TCP connect deadline exceeded."
+                    )
+                sock.settimeout(step_timeout)
+                if local_address is not None:
+                    sock.bind((local_address, 0))
+                sock.connect(sa)
+                if guard.timed_out_event.is_set() or time.monotonic() >= guard.deadline_monotonic:
+                    guard.timed_out_event.set()
+                    raise httpcore.ConnectTimeout(
+                        "Sync provider TCP connect finished after deadline."
+                    )
+                for option in socket_options or ():
+                    sock.setsockopt(*option)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                return _CallBoundSyncStream(httpcore._backends.sync.SyncStream(sock))
+            except (httpcore.ConnectTimeout, httpcore.ConnectError):
+                if sock is not None:
+                    guard.unregister_socket(sock)
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                raise
+            except socket.timeout as exc:
+                last_err = exc
+                if sock is not None:
+                    guard.unregister_socket(sock)
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                if guard.timed_out_event.is_set() or time.monotonic() >= guard.deadline_monotonic:
+                    raise httpcore.ConnectTimeout(str(exc)) from exc
+            except OSError as exc:
+                last_err = exc
+                if sock is not None:
+                    guard.unregister_socket(sock)
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                if guard.timed_out_event.is_set():
+                    raise httpcore.ConnectTimeout(
+                        "Sync provider TCP connect aborted after deadline."
+                    ) from exc
+
+        if isinstance(last_err, socket.timeout):
+            raise httpcore.ConnectTimeout(str(last_err)) from last_err
+        if last_err is not None:
+            raise httpcore.ConnectError(str(last_err)) from last_err
+        raise httpcore.ConnectError(f"Failed to connect to {host}:{port}")
+
+    def connect_unix_socket(
+        self,
+        path: str,
+        timeout: Optional[float] = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        return self._inner.connect_unix_socket(
+            path,
+            timeout=timeout,
+            socket_options=socket_options,
+        )
+
+    def sleep(self, seconds: float) -> None:
+        guard = _CURRENT_CALL_GUARD.get()
+        if guard is None:
+            self._inner.sleep(seconds)
+            return
+        remaining = guard.deadline_monotonic - time.monotonic()
+        if guard.timed_out_event.is_set() or remaining <= 0:
+            raise httpcore.ConnectTimeout("Sync provider sleep interrupted by deadline.")
+        self._inner.sleep(min(seconds, remaining))
+
+
+class _DeadlineSyncTransport(httpx.BaseTransport):
+    """HTTPX sync transport delegating wire verification & deadline checks to per-call ContextVar."""
+
+    def __init__(self, inner: httpx.BaseTransport):
+        self._inner = inner
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        self._request_verifier(request)
+        guard = _CURRENT_CALL_GUARD.get()
+        if guard is None:
+            raise _PreSendWireViolation(
+                "wire_guard_missing_context",
+                "Sync wire guard invoked without an active per-call guard context.",
+            )
+        guard.verifier(request)
 
-        remaining = self._deadline_monotonic - time.monotonic()
-        if self._timed_out_event.is_set() or remaining <= 0:
-            self._timed_out_event.set()
+        remaining = guard.deadline_monotonic - time.monotonic()
+        if guard.timed_out_event.is_set() or remaining <= 0:
+            guard.timed_out_event.set()
             raise httpx.ReadTimeout(
                 "Total synchronous request deadline exceeded before dispatch.",
                 request=request,
@@ -372,8 +775,8 @@ class _DeadlineSyncTransport(httpx.BaseTransport):
         ).as_dict()
         response = self._inner.handle_request(request)
 
-        if self._timed_out_event.is_set() or time.monotonic() >= self._deadline_monotonic:
-            self._timed_out_event.set()
+        if guard.timed_out_event.is_set() or time.monotonic() >= guard.deadline_monotonic:
+            guard.timed_out_event.set()
             response.close()
             raise httpx.ReadTimeout(
                 "Total synchronous request deadline exceeded receiving headers.",
@@ -382,8 +785,8 @@ class _DeadlineSyncTransport(httpx.BaseTransport):
 
         response.stream = _DeadlineSyncByteStream(
             response.stream,
-            deadline_monotonic=self._deadline_monotonic,
-            timed_out_event=self._timed_out_event,
+            deadline_monotonic=guard.deadline_monotonic,
+            timed_out_event=guard.timed_out_event,
             request=request,
         )
         return response
@@ -393,19 +796,19 @@ class _DeadlineSyncTransport(httpx.BaseTransport):
 
 
 class _GuardedAsyncTransport(httpx.AsyncBaseTransport):
-    """HTTPX async transport enforcing verified request binding right before wire send."""
+    """HTTPX async transport delegating wire verification to per-call ContextVar."""
 
-    def __init__(
-        self,
-        inner: httpx.AsyncBaseTransport,
-        *,
-        request_verifier: Callable[[httpx.Request], None],
-    ):
+    def __init__(self, inner: httpx.AsyncBaseTransport):
         self._inner = inner
-        self._request_verifier = request_verifier
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        self._request_verifier(request)
+        guard = _CURRENT_CALL_GUARD.get()
+        if guard is None:
+            raise _PreSendWireViolation(
+                "wire_guard_missing_context",
+                "Async wire guard invoked without an active per-call guard context.",
+            )
+        guard.verifier(request)
         return await self._inner.handle_async_request(request)
 
     async def aclose(self) -> None:
@@ -1533,75 +1936,136 @@ class ProviderGateway:
             )
 
     @classmethod
-    def _install_async_wire_guards(
+    def _acquire_async_wire_lease(
         cls,
         http_client: httpx.AsyncClient,
-        plan: _ValidatedDispatchPlan,
-    ) -> Callable[[], None]:
-        """Wrap AsyncClient _transport and _mounts right before dispatch; return restore fn."""
-        orig_transport = http_client._transport
-        orig_mounts = dict(getattr(http_client, "_mounts", {}) or {})
-
-        def _verifier(req: httpx.Request) -> None:
-            cls._verify_wire_request(plan, req)
-
-        http_client._transport = _GuardedAsyncTransport(
-            _unwrap_async_transport(orig_transport),
-            request_verifier=_verifier,
-        )
-        for pattern, mount_t in orig_mounts.items():
-            if mount_t is not None:
-                http_client._mounts[pattern] = _GuardedAsyncTransport(
-                    _unwrap_async_transport(mount_t),
-                    request_verifier=_verifier,
+    ) -> Tuple[Callable[[], None], _ClientGuardLease]:
+        """Acquire ref-counted async wire guard wrapper on http_client._transport and _mounts."""
+        lease = _get_client_lease(http_client, is_async=True)
+        with lease.lock:
+            if lease.ref_count == 0:
+                lease.orig_transport = http_client._transport
+                mounts_obj = getattr(http_client, "_mounts", None)
+                lease.orig_mounts = (
+                    dict(mounts_obj) if isinstance(mounts_obj, dict) else {}
                 )
+                lease.wrapped_backends = []
+                http_client._transport = _GuardedAsyncTransport(
+                    _unwrap_async_transport(lease.orig_transport)
+                )
+                for pattern, mount_t in lease.orig_mounts.items():
+                    if mount_t is not None:
+                        http_client._mounts[pattern] = _GuardedAsyncTransport(
+                            _unwrap_async_transport(mount_t)
+                        )
+            lease.ref_count += 1
 
-        def _restore() -> None:
-            http_client._transport = orig_transport
-            if isinstance(getattr(http_client, "_mounts", None), dict):
-                http_client._mounts.clear()
-                http_client._mounts.update(orig_mounts)
+        released = False
 
-        return _restore
+        def _release() -> None:
+            nonlocal released
+            with lease.lock:
+                if released:
+                    return
+                released = True
+                lease.ref_count = max(0, lease.ref_count - 1)
+                if lease.ref_count == 0:
+                    http_client._transport = lease.orig_transport
+                    if isinstance(getattr(http_client, "_mounts", None), dict):
+                        http_client._mounts.clear()
+                        http_client._mounts.update(lease.orig_mounts)
+                    lease.orig_transport = None
+                    lease.orig_mounts = {}
+                    lease.wrapped_backends = []
+
+        return _release, lease
 
     @classmethod
-    def _install_sync_deadline_guards(
+    def _acquire_sync_deadline_lease(
         cls,
         http_client: httpx.Client,
-        plan: _ValidatedDispatchPlan,
-        *,
-        deadline_monotonic: float,
-        timed_out_event: threading.Event,
-    ) -> Callable[[], None]:
-        """Wrap sync Client _transport and _mounts with wire + deadline guards; return restore fn."""
-        orig_transport = http_client._transport
-        orig_mounts = dict(getattr(http_client, "_mounts", {}) or {})
+    ) -> Tuple[Callable[[], None], _ClientGuardLease]:
+        """Acquire ref-counted sync wire, deadline, and DNS/TCP cancel wrappers on http_client."""
+        lease = _get_client_lease(http_client, is_async=False)
 
-        def _verifier(req: httpx.Request) -> None:
-            cls._verify_wire_request(plan, req)
+        def _wrap_pool_resources(inner_transport: Any) -> None:
+            pool = getattr(inner_transport, "_pool", None)
+            if pool is None:
+                return
+            orig_backend = getattr(pool, "_network_backend", None)
+            if orig_backend is not None and not isinstance(
+                orig_backend, _CancellableSyncNetworkBackend
+            ):
+                lease.wrapped_backends.append((pool, orig_backend))
+                pool._network_backend = _CancellableSyncNetworkBackend(orig_backend)
+            for conn in list(getattr(pool, "_connections", None) or ()):
+                orig_conn_backend = getattr(conn, "_network_backend", None)
+                if orig_conn_backend is not None and not isinstance(
+                    orig_conn_backend, _CancellableSyncNetworkBackend
+                ):
+                    lease.wrapped_backends.append((conn, orig_conn_backend))
+                    conn._network_backend = _CancellableSyncNetworkBackend(
+                        orig_conn_backend
+                    )
+                inner_conn = getattr(conn, "_connection", None)
+                orig_stream = getattr(inner_conn, "_network_stream", None)
+                if (
+                    inner_conn is not None
+                    and orig_stream is not None
+                    and not isinstance(orig_stream, _CallBoundSyncStream)
+                ):
+                    wrapped_stream = _CallBoundSyncStream(orig_stream)
+                    lease.wrapped_streams.append((inner_conn, orig_stream, wrapped_stream))
+                    inner_conn._network_stream = wrapped_stream
 
-        http_client._transport = _DeadlineSyncTransport(
-            _unwrap_sync_transport(orig_transport),
-            deadline_monotonic=deadline_monotonic,
-            timed_out_event=timed_out_event,
-            request_verifier=_verifier,
-        )
-        for pattern, mount_t in orig_mounts.items():
-            if mount_t is not None:
-                http_client._mounts[pattern] = _DeadlineSyncTransport(
-                    _unwrap_sync_transport(mount_t),
-                    deadline_monotonic=deadline_monotonic,
-                    timed_out_event=timed_out_event,
-                    request_verifier=_verifier,
+        def _wrap_sync_transport(orig_transport: Any) -> _DeadlineSyncTransport:
+            inner_t = _unwrap_sync_transport(orig_transport)
+            _wrap_pool_resources(inner_t)
+            return _DeadlineSyncTransport(inner_t)
+
+        with lease.lock:
+            if lease.ref_count == 0:
+                lease.orig_transport = http_client._transport
+                mounts_obj = getattr(http_client, "_mounts", None)
+                lease.orig_mounts = (
+                    dict(mounts_obj) if isinstance(mounts_obj, dict) else {}
                 )
+                lease.wrapped_backends = []
+                lease.wrapped_streams = []
+                http_client._transport = _wrap_sync_transport(lease.orig_transport)
+                for pattern, mount_t in lease.orig_mounts.items():
+                    if mount_t is not None:
+                        http_client._mounts[pattern] = _wrap_sync_transport(mount_t)
+            else:
+                for transport in _collect_http_transports(http_client):
+                    _wrap_pool_resources(_unwrap_sync_transport(transport))
+            lease.ref_count += 1
 
-        def _restore() -> None:
-            http_client._transport = orig_transport
-            if isinstance(getattr(http_client, "_mounts", None), dict):
-                http_client._mounts.clear()
-                http_client._mounts.update(orig_mounts)
+        released = False
 
-        return _restore
+        def _release() -> None:
+            nonlocal released
+            with lease.lock:
+                if released:
+                    return
+                released = True
+                lease.ref_count = max(0, lease.ref_count - 1)
+                if lease.ref_count == 0:
+                    http_client._transport = lease.orig_transport
+                    if isinstance(getattr(http_client, "_mounts", None), dict):
+                        http_client._mounts.clear()
+                        http_client._mounts.update(lease.orig_mounts)
+                    for target, orig_stream, wrapped_stream in reversed(lease.wrapped_streams):
+                        if getattr(target, "_network_stream", None) is wrapped_stream:
+                            target._network_stream = orig_stream
+                    for target, orig_backend in reversed(lease.wrapped_backends):
+                        setattr(target, "_network_backend", orig_backend)
+                    lease.orig_transport = None
+                    lease.orig_mounts = {}
+                    lease.wrapped_backends = []
+                    lease.wrapped_streams = []
+
+        return _release, lease
 
     @classmethod
     def _build_async_sdk_client(
@@ -1614,7 +2078,6 @@ class ProviderGateway:
             limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
             timeout=httpx.Timeout(bounded_timeout, connect=min(10.0, bounded_timeout)),
         )
-        cls._install_async_wire_guards(http_client, plan)
         sdk_client = AsyncGroq(
             api_key=plan.api_key,
             base_url=plan.profile.base_url,
@@ -1628,9 +2091,6 @@ class ProviderGateway:
     def _build_sync_sdk_client(
         cls,
         plan: _ValidatedDispatchPlan,
-        *,
-        deadline_monotonic: Optional[float] = None,
-        timed_out_event: Optional[threading.Event] = None,
     ) -> Tuple[Groq, httpx.Client]:
         bounded_timeout = min(float(plan.timeout_seconds), MAX_TIMEOUT_SECONDS)
         http_client = httpx.Client(
@@ -1638,18 +2098,6 @@ class ProviderGateway:
             http2=False,
             limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
             timeout=httpx.Timeout(bounded_timeout, connect=min(10.0, bounded_timeout)),
-        )
-        effective_deadline = (
-            deadline_monotonic
-            if deadline_monotonic is not None
-            else (time.monotonic() + bounded_timeout)
-        )
-        effective_event = timed_out_event if timed_out_event is not None else threading.Event()
-        cls._install_sync_deadline_guards(
-            http_client,
-            plan,
-            deadline_monotonic=effective_deadline,
-            timed_out_event=effective_event,
         )
         sdk_client = Groq(
             api_key=plan.api_key,
@@ -1672,47 +2120,56 @@ class ProviderGateway:
         deadline_monotonic = time.monotonic() + plan.timeout_seconds
         timed_out_event = threading.Event()
 
+        def _verify_wire(req: httpx.Request) -> None:
+            self._verify_wire_request(plan, req)
+
+        call_guard = _ActiveCallGuard(
+            verifier=_verify_wire,
+            deadline_monotonic=deadline_monotonic,
+            timed_out_event=timed_out_event,
+        )
+
         owned_http: Optional[httpx.Client] = None
         injected_http: Optional[httpx.Client] = None
         restore_guards: Optional[Callable[[], None]] = None
+        lease: Optional[_ClientGuardLease] = None
         client = transport_client
 
         if client is None:
-            client, owned_http = self._build_sync_sdk_client(
-                plan,
-                deadline_monotonic=deadline_monotonic,
-                timed_out_event=timed_out_event,
-            )
+            client, owned_http = self._build_sync_sdk_client(plan)
         elif isinstance(client, Groq):
             injected_http = client._client
-            restore_guards = self._install_sync_deadline_guards(
-                injected_http,
-                plan,
-                deadline_monotonic=deadline_monotonic,
-                timed_out_event=timed_out_event,
-            )
 
         target_http = owned_http if owned_http is not None else injected_http
+        if target_http is not None:
+            restore_guards, lease = self._acquire_sync_deadline_lease(target_http)
+
         outcome_holder: Dict[str, Any] = {}
         done_event = threading.Event()
 
         def _worker() -> None:
+            token = _CURRENT_CALL_GUARD.set(call_guard)
             try:
                 outcome_holder["response"] = client.chat.completions.create(**kwargs)
             except BaseException as exc:
                 outcome_holder["exc"] = exc
             finally:
+                _CURRENT_CALL_GUARD.reset(token)
                 done_event.set()
 
         def _abort_transport() -> None:
-            timed_out_event.set()
-            if target_http is not None:
+            call_guard.abort()
+            sole_owner = owned_http is not None
+            if not sole_owner and lease is not None:
+                with lease.lock:
+                    sole_owner = lease.ref_count <= 1
+            if target_http is not None and sole_owner:
                 _shutdown_http_client_sockets(target_http)
                 try:
                     target_http.close()
                 except Exception:
                     pass
-            if isinstance(client, Groq):
+            if isinstance(client, Groq) and sole_owner:
                 try:
                     client.close()
                 except Exception:
@@ -1723,8 +2180,13 @@ class ProviderGateway:
                 except Exception:
                     pass
 
-        worker = threading.Thread(target=_worker, daemon=True)
+        worker = threading.Thread(
+            target=_worker,
+            name="dentix-sync-provider-worker",
+            daemon=True,
+        )
         timer = threading.Timer(plan.timeout_seconds, _abort_transport)
+        timer.name = "dentix-sync-deadline-timer"
         timer.daemon = True
 
         worker.start()
@@ -1738,10 +2200,6 @@ class ProviderGateway:
                 if worker.is_alive():
                     _abort_transport()
                     worker.join(timeout=0.5)
-                if worker.is_alive():
-                    raise RuntimeError(
-                        "Sync provider worker thread did not terminate after transport abort."
-                    )
                 return self._classify_exception(
                     request,
                     plan,
@@ -1762,8 +2220,11 @@ class ProviderGateway:
             )
         finally:
             timer.cancel()
+            if timer.is_alive() and timer.ident != threading.get_ident():
+                timer.join(timeout=0.5)
             if restore_guards is not None:
                 restore_guards()
+            call_guard.clear()
             if owned_http is not None:
                 try:
                     owned_http.close()
@@ -1780,15 +2241,31 @@ class ProviderGateway:
         """Execute async completion with wire guards applied after auth/hooks."""
         kwargs = self._build_completion_kwargs(request, plan)
         owned_http: Optional[httpx.AsyncClient] = None
+        injected_http: Optional[httpx.AsyncClient] = None
         restore_guards: Optional[Callable[[], None]] = None
         client = transport_client
 
         if client is None:
             client, owned_http = self._build_async_sdk_client(plan)
         elif isinstance(client, AsyncGroq):
-            restore_guards = self._install_async_wire_guards(client._client, plan)
+            injected_http = client._client
+
+        target_http = owned_http if owned_http is not None else injected_http
+        if target_http is not None:
+            restore_guards, _lease = self._acquire_async_wire_lease(target_http)
 
         deadline_monotonic = time.monotonic() + plan.timeout_seconds
+        async_timed_out_event = threading.Event()
+
+        def _verify_wire(req: httpx.Request) -> None:
+            self._verify_wire_request(plan, req)
+
+        call_guard = _ActiveCallGuard(
+            verifier=_verify_wire,
+            deadline_monotonic=deadline_monotonic,
+            timed_out_event=async_timed_out_event,
+        )
+        token = _CURRENT_CALL_GUARD.set(call_guard)
         try:
             response = await asyncio.wait_for(
                 client.chat.completions.create(**kwargs),
@@ -1804,6 +2281,8 @@ class ProviderGateway:
         except Exception as exc:
             return self._classify_exception(request, plan, exc)
         finally:
+            async_timed_out_event.set()
+            _CURRENT_CALL_GUARD.reset(token)
             if restore_guards is not None:
                 restore_guards()
             if owned_http is not None:

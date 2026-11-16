@@ -46,6 +46,7 @@ from backend.ai.provider_gateway import (
     ProviderGatewayDeniedError,
     ProviderOutcome,
     ProviderRequest,
+    ProviderResult,
     ProviderTestTransportDouble,
     ProviderUsage,
 )
@@ -1499,3 +1500,738 @@ async def test_unverifiable_or_uncancellable_injected_clients_rejected_pre_dispa
     )
     assert res_prod.outcome == ProviderOutcome.NOT_DISPATCHED
     assert res_prod.error_code == "transport_client_test_double_forbidden_in_production"
+
+
+@pytest.mark.asyncio
+async def test_shared_sdk_client_overlapping_requests_preserve_wire_guard_and_restore_transport(
+    monkeypatch, tmp_path
+):
+    """Overlapping calls on shared AsyncGroq & Groq must keep wire guards intact and restore originals."""
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    api_key = "gsk_shared_client_race_key_01"
+    configure_synthetic_provider_env(
+        monkeypatch,
+        tmp_path,
+        api_key=api_key,
+        status="VERIFIED_ACTIVE",
+        allowed_scopes=["chat", "scribe"],
+    )
+
+    def _ok_response(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-shared",
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": '{"procedures": []}'},
+                    }
+                ],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 4, "total_tokens": 9},
+            },
+            request=request,
+        )
+
+    gw = ProviderGateway()
+
+    # --- A. Shared AsyncGroq deterministic barrier overlap (auth override, URL override, clean control) ---
+    for attack_mode in ("auth", "url", "clean"):
+        call_tags: list[tuple[str, str, str]] = []
+        a_in_handler = asyncio.Event()
+        release_a_handler = asyncio.Event()
+        b_in_hook = asyncio.Event()
+        a_finished = asyncio.Event()
+        hook_active = False
+
+        async def _async_handler(request: httpx.Request) -> httpx.Response:
+            tag = request.headers.get("x-test-tag", "unknown")
+            call_tags.append((tag, str(request.url), request.headers.get("authorization", "")))
+            if tag == "req-a":
+                a_in_handler.set()
+                await release_a_handler.wait()
+            return _ok_response(request)
+
+        async def _async_hook(request: httpx.Request) -> None:
+            if not hook_active:
+                return
+            if request.headers.get("x-test-tag") == "req-b":
+                b_in_hook.set()
+                await a_finished.wait()
+                if attack_mode == "auth":
+                    request.headers["Authorization"] = "Bearer gsk_race_hijacked_auth"
+                elif attack_mode == "url":
+                    request.url = httpx.URL("https://unapproved-race.invalid/openai/v1/chat/completions")
+
+        orig_async_transport = httpx.MockTransport(_async_handler)
+        orig_async_mount = httpx.MockTransport(_async_handler)
+        orig_async_http = httpx.AsyncClient(
+            transport=orig_async_transport,
+            mounts={"https://unused-mount.invalid": orig_async_mount},
+            event_hooks={"request": [_async_hook]},
+        )
+        shared_async_sdk = AsyncGroq(
+            api_key=api_key,
+            base_url="https://api.groq.com",
+            http_client=orig_async_http,
+            max_retries=0,
+        )
+        try:
+            orig_async_http.headers["x-test-tag"] = "req-a"
+            task_a = asyncio.create_task(
+                gw.execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("Request A"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                    ),
+                    transport_client=shared_async_sdk,
+                )
+            )
+            await asyncio.wait_for(a_in_handler.wait(), timeout=2.0)
+
+            orig_async_http.headers["x-test-tag"] = "req-b"
+            hook_active = True
+            task_b = asyncio.create_task(
+                gw.execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("Request B"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                    ),
+                    transport_client=shared_async_sdk,
+                )
+            )
+            await asyncio.wait_for(b_in_hook.wait(), timeout=2.0)
+
+            # Complete A while B is paused inside request hook!
+            release_a_handler.set()
+            res_a = await task_a
+            assert res_a.outcome == ProviderOutcome.SUCCEEDED
+            a_finished.set()
+
+            res_b = await task_b
+            if attack_mode in ("auth", "url"):
+                assert res_b.outcome == ProviderOutcome.NOT_DISPATCHED
+                assert res_b.dispatched is False
+                assert len(call_tags) == 1, f"{attack_mode} race reached MockTransport: {call_tags}"
+            else:
+                assert res_b.outcome == ProviderOutcome.SUCCEEDED
+                assert len(call_tags) == 2
+
+            assert shared_async_sdk._client._transport is orig_async_transport
+            assert len(shared_async_sdk._client._mounts) == 1
+            assert next(iter(shared_async_sdk._client._mounts.values())) is orig_async_mount
+        finally:
+            release_a_handler.set()
+            a_finished.set()
+            await shared_async_sdk.close()
+
+    # --- B. Shared sync Groq deterministic barrier overlap ---
+    for attack_mode in ("auth", "url", "clean"):
+        sync_tags: list[str] = []
+        a_in_handler_s = threading.Event()
+        release_a_s = threading.Event()
+        b_in_hook_s = threading.Event()
+        a_finished_s = threading.Event()
+        b_tag_holder = {"active": False}
+
+        def _sync_handler(request: httpx.Request) -> httpx.Response:
+            tag = request.headers.get("x-test-sync-tag", "unknown")
+            sync_tags.append(tag)
+            if tag == "sync-a":
+                a_in_handler_s.set()
+                release_a_s.wait(timeout=2.0)
+            return _ok_response(request)
+
+        def _sync_hook(request: httpx.Request) -> None:
+            if not b_tag_holder["active"]:
+                return
+            if request.headers.get("x-test-sync-tag") == "sync-b":
+                b_in_hook_s.set()
+                a_finished_s.wait(timeout=2.0)
+                if attack_mode == "auth":
+                    request.headers["Authorization"] = "Bearer gsk_sync_race_hijacked_auth"
+                elif attack_mode == "url":
+                    request.url = httpx.URL("https://unapproved-sync-race.invalid/openai/v1/chat/completions")
+
+        orig_sync_transport = httpx.MockTransport(_sync_handler)
+        orig_sync_mount = httpx.MockTransport(_sync_handler)
+        orig_sync_http = httpx.Client(
+            transport=orig_sync_transport,
+            mounts={"https://unused-sync-mount.invalid": orig_sync_mount},
+            event_hooks={"request": [_sync_hook]},
+        )
+        shared_sync_sdk = Groq(
+            api_key=api_key,
+            base_url="https://api.groq.com",
+            http_client=orig_sync_http,
+            max_retries=0,
+        )
+        results_sync: dict[str, object] = {}
+        try:
+            orig_sync_http.headers["x-test-sync-tag"] = "sync-a"
+
+            def _run_a() -> None:
+                results_sync["a"] = gw.execute_sync(
+                    ProviderRequest(
+                        messages=_sample_messages("Sync A"),
+                        model="openai/gpt-oss-120b",
+                        scope="scribe",
+                    ),
+                    transport_client=shared_sync_sdk,
+                )
+
+            def _run_b() -> None:
+                results_sync["b"] = gw.execute_sync(
+                    ProviderRequest(
+                        messages=_sample_messages("Sync B"),
+                        model="openai/gpt-oss-120b",
+                        scope="scribe",
+                    ),
+                    transport_client=shared_sync_sdk,
+                )
+
+            t_a = threading.Thread(target=_run_a, daemon=True)
+            t_b = threading.Thread(target=_run_b, daemon=True)
+            t_a.start()
+            assert a_in_handler_s.wait(timeout=2.0)
+
+            orig_sync_http.headers["x-test-sync-tag"] = "sync-b"
+            b_tag_holder["active"] = True
+            t_b.start()
+            assert b_in_hook_s.wait(timeout=2.0)
+
+            release_a_s.set()
+            t_a.join(timeout=2.0)
+            assert results_sync["a"].outcome == ProviderOutcome.SUCCEEDED
+            a_finished_s.set()
+            t_b.join(timeout=2.0)
+
+            res_b = results_sync["b"]
+            if attack_mode in ("auth", "url"):
+                assert res_b.outcome == ProviderOutcome.NOT_DISPATCHED
+                assert res_b.dispatched is False
+                assert sync_tags == ["sync-a"]
+            else:
+                assert res_b.outcome == ProviderOutcome.SUCCEEDED
+                assert len(sync_tags) == 2
+
+            assert shared_sync_sdk._client._transport is orig_sync_transport
+            assert len(shared_sync_sdk._client._mounts) == 1
+            assert next(iter(shared_sync_sdk._client._mounts.values())) is orig_sync_mount
+        finally:
+            release_a_s.set()
+            a_finished_s.set()
+            shared_sync_sdk.close()
+
+
+def test_sync_dns_getaddrinfo_stall_enforces_deadline_cancels_worker_and_blocks_late_send(
+    db_session, t017_sample, monkeypatch, tmp_path
+):
+    """DNS/getaddrinfo stall before any socket exists must cancel SDK worker, return typed timeout, and block late send."""
+    _enable_ai_for_tenant(db_session, t017_sample.tenant.id, limit=5)
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    for proxy_var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(proxy_var, raising=False)
+
+    # Bind an actual local TCP listener so if late connect() ever happened after resolver unblocks, we catch it.
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(2)
+    port = server.getsockname()[1]
+    base_url = f"http://127.0.0.1:{port}"
+    endpoint = f"{base_url}/openai/v1/chat/completions"
+
+    configure_synthetic_provider_env(
+        monkeypatch,
+        tmp_path,
+        allowed_endpoint=endpoint,
+    )
+
+    late_server_accepted = threading.Event()
+    stop_accept = threading.Event()
+
+    def _watch_late_accept() -> None:
+        server.settimeout(0.05)
+        while not stop_accept.is_set():
+            try:
+                conn, _ = server.accept()
+                late_server_accepted.set()
+                conn.close()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+    accept_watcher = threading.Thread(target=_watch_late_accept, daemon=True)
+    accept_watcher.start()
+
+    resolver_entered = threading.Event()
+    release_resolver = threading.Event()
+    resolver_done = threading.Event()
+    resolver_calls = 0
+
+    def _stalled_getaddrinfo(host, port_arg, *args, **kwargs):
+        nonlocal resolver_calls
+        resolver_calls += 1
+        resolver_entered.set()
+        release_resolver.wait(timeout=5.0)
+        resolver_done.set()
+        return [
+            (
+                socket.AF_INET,
+                socket.SOCK_STREAM,
+                socket.IPPROTO_TCP,
+                "",
+                ("127.0.0.1", port),
+            )
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _stalled_getaddrinfo)
+
+    threads_before = {t.ident for t in threading.enumerate()}
+    gw = ProviderGateway()
+    start = time.monotonic()
+    try:
+        res = gw.execute_sync(
+            ProviderRequest(
+                messages=_sample_messages("DNS stall probe."),
+                model="openai/gpt-oss-120b",
+                scope="scribe",
+                endpoint=endpoint,
+                timeout_seconds=0.1,
+            )
+        )
+        elapsed = time.monotonic() - start
+        assert resolver_entered.is_set()
+        assert res.outcome == ProviderOutcome.MAYBE_DISPATCHED
+        assert res.dispatched is True
+        assert res.error_code == "provider_timeout"
+        assert elapsed < 0.45
+
+        lingering_sdk_workers = [
+            t
+            for t in threading.enumerate()
+            if t.ident not in threads_before
+            and t.is_alive()
+            and t is not accept_watcher
+            and "dns-resolver" not in t.name
+        ]
+        assert lingering_sdk_workers == [], f"SDK worker kept running past DNS deadline: {lingering_sdk_workers}"
+
+        # Unblock resolver now -> must NOT perform delayed connect or send
+        release_resolver.set()
+        assert resolver_done.wait(timeout=1.0)
+        time.sleep(0.05)
+        assert not late_server_accepted.is_set(), "Delayed TCP connect happened after resolver returned!"
+
+        # Also prove ScribeService -> invoke_sync handles DNS stall cleanly & marks quota UNCERTAIN
+        resolver_entered.clear()
+        release_resolver.clear()
+        resolver_done.clear()
+        scribe = ScribeService()
+        scribe.gateway = ProviderGateway(default_endpoint=endpoint, default_timeout_seconds=0.1)
+
+        threads_before2 = {t.ident for t in threading.enumerate()}
+        start2 = time.monotonic()
+        with pytest.raises(ProviderDispatchError) as exc_info:
+            scribe.analyze_dictation(
+                "Routine checkup DNS stall probe.",
+                tenant_id=t017_sample.tenant.id,
+                user_id=t017_sample.user.id,
+                idempotency_key="t017-scribe-dns-stall",
+                session=db_session,
+            )
+        elapsed2 = time.monotonic() - start2
+        assert resolver_entered.is_set()
+        assert exc_info.value.result.outcome == ProviderOutcome.MAYBE_DISPATCHED
+        assert exc_info.value.result.error_code == "provider_timeout"
+        assert elapsed2 < 0.45
+
+        lingering_sdk_workers2 = [
+            t
+            for t in threading.enumerate()
+            if t.ident not in threads_before2
+            and t.is_alive()
+            and t is not accept_watcher
+            and "dns-resolver" not in t.name
+        ]
+        assert lingering_sdk_workers2 == [], f"Scribe SDK worker kept running: {lingering_sdk_workers2}"
+
+        release_resolver.set()
+        assert resolver_done.wait(timeout=1.0)
+        time.sleep(0.05)
+        assert not late_server_accepted.is_set(), "Delayed TCP connect happened on Scribe path!"
+
+        db_session.expire_all()
+        usage = AIQuotaService.get_window_usage(db_session, t017_sample.tenant.id)
+        assert usage["consumed_count"] == 0
+        assert usage["uncertain_count"] == 1
+    finally:
+        release_resolver.set()
+        stop_accept.set()
+        server.close()
+        accept_watcher.join(timeout=1.0)
+
+
+def test_shared_sync_sdk_warm_cached_connection_timeout_aborts_worker_without_breaking_concurrent_call(
+    db_session, t017_sample, monkeypatch, tmp_path
+):
+    """Warm keep-alive cached connection timeout on shared Groq must abort its worker & socket cleanly while concurrent C continues and wrappers restore."""
+    _enable_ai_for_tenant(db_session, t017_sample.tenant.id, limit=5)
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    api_key = "gsk_verified_shared_warm_conn_key_01"
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", 0))
+    server.listen(8)
+    port = server.getsockname()[1]
+    base_url = f"http://127.0.0.1:{port}"
+    endpoint = f"{base_url}/openai/v1/chat/completions"
+
+    configure_synthetic_provider_env(
+        monkeypatch,
+        tmp_path,
+        api_key=api_key,
+        allowed_endpoint=endpoint,
+    )
+
+    stop_server = threading.Event()
+    b_on_cached = threading.Event()
+    c_in_flight = threading.Event()
+    release_c = threading.Event()
+    release_stalled = threading.Event()
+    conn_lock = threading.Lock()
+    conn_request_tags: list[list[str]] = []
+    handler_threads: list[threading.Thread] = []
+    client_sockets: list[socket.socket] = []
+
+    def _read_http_request(conn: socket.socket) -> str | None:
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = conn.recv(4096)
+            if not chunk:
+                return None
+            buf += chunk
+        header_bytes, rest = buf.split(b"\r\n\r\n", 1)
+        content_length = 0
+        for line in header_bytes.decode("latin-1").split("\r\n"):
+            if line.lower().startswith("content-length:"):
+                content_length = int(line.split(":", 1)[1].strip())
+        while len(rest) < content_length:
+            chunk = conn.recv(4096)
+            if not chunk:
+                return None
+            rest += chunk
+        return (header_bytes + b"\r\n\r\n" + rest[:content_length]).decode("utf-8", "replace")
+
+    def _json_http_response(content_text: str) -> bytes:
+        payload = json.dumps(
+            {
+                "id": "chatcmpl_warm_shared",
+                "object": "chat.completion",
+                "model": "openai/gpt-oss-120b",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": content_text},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20},
+            }
+        ).encode("utf-8")
+        headers = (
+            f"HTTP/1.1 200 OK\r\n"
+            f"Content-Type: application/json\r\n"
+            f"Content-Length: {len(payload)}\r\n"
+            f"Connection: keep-alive\r\n\r\n"
+        ).encode("ascii")
+        return headers + payload
+
+    def _serve_conn(conn: socket.socket, conn_idx: int) -> None:
+        try:
+            conn.settimeout(5.0)
+            while not stop_server.is_set():
+                try:
+                    raw_req = _read_http_request(conn)
+                except OSError:
+                    break
+                if raw_req is None:
+                    break
+                if "tag-drip" in raw_req:
+                    tag = "drip"
+                elif "tag-hold-c" in raw_req:
+                    tag = "hold-c"
+                else:
+                    tag = "warmup"
+                with conn_lock:
+                    while len(conn_request_tags) <= conn_idx:
+                        conn_request_tags.append([])
+                    conn_request_tags[conn_idx].append(tag)
+
+                if tag == "drip":
+                    b_on_cached.set()
+                    try:
+                        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n")
+                        i = 0
+                        while not release_stalled.is_set() and not stop_server.is_set():
+                            conn.sendall(f"X-Drip-{i}: hold\r\n".encode("ascii"))
+                            i += 1
+                            time.sleep(0.02)
+                    except OSError:
+                        pass
+                    break
+                elif tag == "hold-c":
+                    c_in_flight.set()
+                    release_c.wait(timeout=4.0)
+                    try:
+                        conn.sendall(_json_http_response('{"chief_complaint": "Concurrent C ok"}'))
+                    except OSError:
+                        pass
+                else:
+                    try:
+                        conn.sendall(_json_http_response('{"status": "warm"}'))
+                    except OSError:
+                        break
+        finally:
+            conn.close()
+
+    def _accept_loop() -> None:
+        idx = 0
+        server.settimeout(0.1)
+        while not stop_server.is_set():
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            client_sockets.append(conn)
+            t = threading.Thread(target=_serve_conn, args=(conn, idx), daemon=True)
+            handler_threads.append(t)
+            t.start()
+            idx += 1
+
+    acceptor = threading.Thread(target=_accept_loop, daemon=True)
+    acceptor.start()
+
+    orig_http = httpx.Client(timeout=2.0)
+    orig_transport = orig_http._transport
+    orig_mounts = dict(orig_http._mounts)
+    orig_backend = orig_transport._pool._network_backend
+    shared_sdk = Groq(
+        api_key=api_key,
+        base_url=base_url,
+        http_client=orig_http,
+        max_retries=0,
+    )
+    gw = ProviderGateway()
+
+    try:
+        # 1. Warm-up creates persistent keep-alive connection #0 in pool
+        warm_res = gw.execute_sync(
+            ProviderRequest(
+                messages=_sample_messages("tag-warmup"),
+                model="openai/gpt-oss-120b",
+                scope="scribe",
+                endpoint=endpoint,
+                timeout_seconds=1.5,
+            ),
+            transport_client=shared_sdk,
+        )
+        assert warm_res.outcome == ProviderOutcome.SUCCEEDED
+        assert orig_http._transport is orig_transport
+        assert orig_transport._pool._network_backend is orig_backend
+
+        # 2. Request B reuses warm connection #0 with 0.25s timeout; C starts while B holds conn #0 so C uses conn #1
+        threads_before_b = {t.ident for t in threading.enumerate()}
+        b_holder: dict[str, object] = {}
+
+        def _run_b() -> None:
+            t0 = time.monotonic()
+            b_holder["res"] = gw.execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("tag-drip"),
+                    model="openai/gpt-oss-120b",
+                    scope="scribe",
+                    endpoint=endpoint,
+                    timeout_seconds=0.25,
+                ),
+                transport_client=shared_sdk,
+            )
+            b_holder["elapsed"] = time.monotonic() - t0
+
+        thread_b = threading.Thread(target=_run_b)
+        thread_b.start()
+        assert b_on_cached.wait(timeout=1.0)
+
+        threads_before_c = {t.ident for t in threading.enumerate()}
+        c_holder: dict[str, object] = {}
+
+        def _run_c() -> None:
+            c_holder["res"] = gw.execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("tag-hold-c"),
+                    model="openai/gpt-oss-120b",
+                    scope="scribe",
+                    endpoint=endpoint,
+                    timeout_seconds=2.5,
+                ),
+                transport_client=shared_sdk,
+            )
+
+        thread_c = threading.Thread(target=_run_c)
+        thread_c.start()
+        assert c_in_flight.wait(timeout=0.15)
+
+        # Wait for B to return BEFORE releasing C or server stall
+        thread_b.join(timeout=1.0)
+        assert not thread_b.is_alive(), "Request B stayed alive past deadline on cached connection"
+        b_res = b_holder["res"]
+        b_elapsed = b_holder["elapsed"]
+        assert isinstance(b_res, ProviderResult)
+        assert b_res.outcome == ProviderOutcome.MAYBE_DISPATCHED
+        assert b_res.dispatched is True
+        assert b_res.error_code == "provider_timeout"
+        assert isinstance(b_elapsed, float) and b_elapsed < 0.65
+
+        # B's SDK worker & timer must ALREADY be dead (exclude threads created for C)
+        lingering_b_workers = [
+            t
+            for t in threading.enumerate()
+            if t.ident in (threads_before_c - threads_before_b) and t.is_alive()
+        ]
+        assert lingering_b_workers == [], f"B worker/timer survived deadline: {lingering_b_workers}"
+
+        # Now release C -> C must succeed cleanly despite B aborting
+        release_c.set()
+        thread_c.join(timeout=2.0)
+        assert not thread_c.is_alive()
+        c_res = c_holder["res"]
+        assert isinstance(c_res, ProviderResult)
+        assert c_res.outcome == ProviderOutcome.SUCCEEDED
+        assert orig_http._transport is orig_transport
+        assert dict(orig_http._mounts) == orig_mounts
+        assert orig_transport._pool._network_backend is orig_backend
+
+        # Confirm warm-up + drip truly shared cached connection #0, while C used connection #1
+        assert len(conn_request_tags) >= 2
+        assert conn_request_tags[0] == ["warmup", "drip"]
+        assert conn_request_tags[1] == ["hold-c"]
+
+        # 3. Verify ScribeService.analyze_dictation (invoke_sync) + concurrent C on a fresh warm client
+        b_on_cached.clear()
+        c_in_flight.clear()
+        release_c.clear()
+
+        scribe_http = httpx.Client(timeout=2.0)
+        scribe_orig_t = scribe_http._transport
+        scribe_orig_b = scribe_orig_t._pool._network_backend
+        scribe_sdk = Groq(
+            api_key=api_key,
+            base_url=base_url,
+            http_client=scribe_http,
+            max_retries=0,
+        )
+        try:
+            scribe = ScribeService()
+            scribe.client = scribe_sdk
+            scribe.gateway = ProviderGateway(
+                default_endpoint=endpoint,
+                default_timeout_seconds=0.25,
+            )
+            warm2 = gw.execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("tag-warmup"),
+                    model="openai/gpt-oss-120b",
+                    scope="scribe",
+                    endpoint=endpoint,
+                    timeout_seconds=1.5,
+                ),
+                transport_client=scribe_sdk,
+            )
+            assert warm2.outcome == ProviderOutcome.SUCCEEDED
+
+            threads_before_sb = {t.ident for t in threading.enumerate()}
+            threads_after_sc_ready: dict[str, set[int | None]] = {}
+            sc_holder: dict[str, object] = {}
+
+            def _run_scribe_c_once_b_holds_cached() -> None:
+                if not b_on_cached.wait(timeout=1.0):
+                    return
+                threads_after_sc_ready["before_sc"] = {t.ident for t in threading.enumerate()}
+                sc_holder["res"] = gw.execute_sync(
+                    ProviderRequest(
+                        messages=_sample_messages("tag-hold-c"),
+                        model="openai/gpt-oss-120b",
+                        scope="scribe",
+                        endpoint=endpoint,
+                        timeout_seconds=2.5,
+                    ),
+                    transport_client=scribe_sdk,
+                )
+
+            thread_sc = threading.Thread(target=_run_scribe_c_once_b_holds_cached)
+            thread_sc.start()
+
+            t_sb0 = time.monotonic()
+            with pytest.raises(ProviderDispatchError) as sb_exc:
+                scribe.analyze_dictation(
+                    "tag-drip patient reported tooth sensitivity.",
+                    tenant_id=t017_sample.tenant.id,
+                    user_id=t017_sample.user.id,
+                    idempotency_key="t017-scribe-warm-shared-b",
+                    session=db_session,
+                )
+            sb_elapsed = time.monotonic() - t_sb0
+            assert b_on_cached.is_set()
+            assert c_in_flight.wait(timeout=0.5)
+            assert sb_exc.value.result.outcome == ProviderOutcome.MAYBE_DISPATCHED
+            assert sb_exc.value.result.error_code == "provider_timeout"
+            assert sb_elapsed < 0.65
+
+            before_sc = threads_after_sc_ready.get("before_sc", threads_before_sb)
+            lingering_sb_workers = [
+                t
+                for t in threading.enumerate()
+                if t.ident in (before_sc - threads_before_sb)
+                and t is not thread_sc
+                and t.is_alive()
+            ]
+            assert lingering_sb_workers == [], f"Scribe worker survived deadline: {lingering_sb_workers}"
+
+            release_c.set()
+            thread_sc.join(timeout=2.0)
+            assert not thread_sc.is_alive()
+            assert isinstance(sc_holder.get("res"), ProviderResult)
+            assert sc_holder["res"].outcome == ProviderOutcome.SUCCEEDED
+            assert scribe_http._transport is scribe_orig_t
+            assert scribe_orig_t._pool._network_backend is scribe_orig_b
+
+            db_session.expire_all()
+            usage = AIQuotaService.get_window_usage(db_session, t017_sample.tenant.id)
+            assert usage["consumed_count"] == 0
+            assert usage["uncertain_count"] == 1
+        finally:
+            release_c.set()
+            scribe_sdk.close()
+    finally:
+        release_stalled.set()
+        release_c.set()
+        stop_server.set()
+        shared_sdk.close()
+        server.close()
+        acceptor.join(timeout=1.0)
+        for ht in handler_threads:
+            ht.join(timeout=1.0)
+        for cs in client_sockets:
+            try:
+                cs.close()
+            except OSError:
+                pass
