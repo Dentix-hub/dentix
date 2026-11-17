@@ -29,7 +29,7 @@ NOT_STARTED → READY_FOR_REVIEW → ACCEPTED، أو PARTIAL/BLOCKED من الم
 | [T016](T016.md) | A04 | حل الهوية محليًا ونقّح كل مصادر السياق | T007, T015 | — | ACCEPTED | `87fdb63d3c0780e91c63eafa4a4fae23fede8654` / [قبول Codex](results/T016_REVIEW_87fdb63d.md)؛ T017 مؤهلة للتنفيذ المحلي بعد قبول تقرير T004 |
 | [T017](T017.md) | A04 | أنشئ بوابة مزوّد بملف Free موثق ونتائج typed | T002, T004, T007, T013, T016 | — | ACCEPTED | `cbc01945de38bac9facc62236ca2c2bb442620b0` / [قبول Codex](results/T017_REVIEW_cbc01945.md)؛ كل الملاحظات مغلقة، قبول محلي للكود دون تجديد شهادة/تشغيل حي؛ T018 مؤهلة محليًا |
 | [T018](T018.md) | A04 | نفّذ حجز سعة المزوّد المشتركة بين workers | T013, T017 | — | ACCEPTED | `4e3aa7ef664847e73a56c09ae053bdf9069b36b8` / [قبول Codex](results/T018_REVIEW_4e3aa7ef.md)؛ durable system-only recovery، single deadline، headers/cooldowns عبر اليوم والدقيقة؛ 277 اختبارًا مستقلاً ناجحًا؛ قبول محلي دون تشغيل حي؛ T019 مؤهلة منفصلة |
-| [T019](T019.md) | A04 | طبّق مصفوفة الحصة والـreplay وتسوية الفشل | T017, T018 | — | NOT_STARTED | — |
+| [T019](T019.md) | A04 | طبّق مصفوفة الحصة والـreplay وتسوية الفشل | T017, T018 | — | ACCEPTED | `e5a502b830b9baf7077c99807b8a456a04cf16f2` / [قبول Codex](results/T019_REVIEW_e5a502b8.md)؛ مصفوفة الحصة والتسوية وreplay تشغيلي، تحقق PostgreSQL مستقل 299 اختبارًا؛ T020 مؤهلة |
 | [T020](T020.md) | A04 | اربط دورة المحادثة بالبوابة والتشخيص الآمن | T015, T016, T019 | — | NOT_STARTED | — |
 | [T021](T021.md) | A05 | نفّذ إصدار المسودة وتعديلها وإلغاءها والتأكيد المقيد | T012, T015, T020 | — | NOT_STARTED | — |
 | [T022](T022.md) | A05 | ثبت حجز التنفيذ وإيصال النتيجة في transaction واحدة | T021 | — | NOT_STARTED | — |
