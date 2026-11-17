@@ -1258,6 +1258,21 @@ def _bind_request_run_rls_sync(
         )
 
 
+def _format_attempt_client_request_id(base_id: str, attempt_number: int) -> str:
+    """Return a bounded (<= 64 char) distinct client_request_id for a retry attempt."""
+    clean = (base_id or "").strip()
+    if attempt_number <= 1:
+        return clean[:64]
+    suffix = f":a{int(attempt_number)}"
+    if clean.endswith(suffix):
+        return clean[:64]
+    if len(clean) + len(suffix) <= 64:
+        return f"{clean}{suffix}"
+    digest = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:16]
+    keep = max(1, 64 - len(suffix) - 1 - len(digest))
+    return f"{clean[:keep]}:{digest}{suffix}"
+
+
 def _acquire_request_run_slot_sync(
     session: Session,
     *,
@@ -1274,6 +1289,8 @@ def _acquire_request_run_slot_sync(
     now_utc: datetime,
     pending_lease_id: Optional[str] = None,
     deadline_monotonic: Optional[float] = None,
+    attempt_number: int = 1,
+    retry_number: int = 0,
 ) -> str:
     """Enforce per-clinic/per-user fairness and prevent duplicate active request runs."""
     now = _as_utc(now_utc)
@@ -1325,9 +1342,13 @@ def _acquire_request_run_slot_sync(
             reason="user_concurrency_fair_share",
         )
 
+    attempt_val = max(1, int(attempt_number))
+    retry_val = max(0, int(retry_number))
+
     if existing is not None:
         existing.dispatch_state = "pending"
-        existing.attempt_count = int(existing.attempt_count or 0) + 1
+        existing.attempt_count = max(attempt_val, int(existing.attempt_count or 0) + 1)
+        existing.retry_count = max(retry_val, int(existing.retry_count or 0))
         existing.estimated_input_tokens = estimate.estimated_input_tokens
         existing.estimated_output_tokens = estimate.estimated_output_tokens
         existing.provider_profile_id = provider_profile_id
@@ -1370,8 +1391,8 @@ def _acquire_request_run_slot_sync(
             limit_group=limit_group,
             model_name=model_name[:64],
             dispatch_state="pending",
-            attempt_count=1,
-            retry_count=0,
+            attempt_count=attempt_val,
+            retry_count=retry_val,
             estimated_input_tokens=estimate.estimated_input_tokens,
             estimated_output_tokens=estimate.estimated_output_tokens,
             execution_receipt_refs=initial_refs,
@@ -2708,6 +2729,8 @@ class ProviderCapacityService:
         app_bind: Any = None,
         timeout_budget_seconds: Optional[float] = None,
         deadline_monotonic: Optional[float] = None,
+        attempt_number: int = 1,
+        retry_number: int = 0,
     ) -> ProviderCapacityLease:
         """Atomically reserve global provider capacity (and optional clinic run fairness) synchronously."""
         deadline_monotonic = _compute_deadline_monotonic(
@@ -2723,11 +2746,12 @@ class ProviderCapacityService:
             profile_max_output_tokens=limit_spec.max_output_tokens,
         )
 
-        effective_req_id = (
+        raw_req_id = (
             client_request_id
             or (f"res:{ai_reservation_id}" if ai_reservation_id else None)
             or str(uuid.uuid4())
         )
+        effective_req_id = _format_attempt_client_request_id(raw_req_id, attempt_number)
         pending_lease_id = str(uuid.uuid4())
         run_id: Optional[str] = None
         candidate_lease_ids: List[str] = []
@@ -2760,6 +2784,8 @@ class ProviderCapacityService:
                             now_utc=now,
                             pending_lease_id=pending_lease_id,
                             deadline_monotonic=deadline_monotonic,
+                            attempt_number=attempt_number,
+                            retry_number=retry_number,
                         )
                         cand_ids = _find_caller_unreconciled_lease_ids_sync(
                             app_sess,
@@ -3591,6 +3617,8 @@ class ProviderCapacityService:
         app_bind: Any = None,
         timeout_budget_seconds: Optional[float] = None,
         deadline_monotonic: Optional[float] = None,
+        attempt_number: int = 1,
+        retry_number: int = 0,
     ) -> ProviderCapacityLease:
         """Async wrapper reserving shared provider capacity cleanly within request budget."""
         deadline_monotonic = _compute_deadline_monotonic(
@@ -3605,11 +3633,12 @@ class ProviderCapacityService:
             max_tokens=max_tokens,
             profile_max_output_tokens=limit_spec.max_output_tokens,
         )
-        effective_req_id = (
+        raw_req_id = (
             client_request_id
             or (f"res:{ai_reservation_id}" if ai_reservation_id else None)
             or str(uuid.uuid4())
         )
+        effective_req_id = _format_attempt_client_request_id(raw_req_id, attempt_number)
         pending_lease_id = str(uuid.uuid4())
         run_id: Optional[str] = None
         candidate_lease_ids: List[str] = []
@@ -3639,6 +3668,8 @@ class ProviderCapacityService:
                             now_utc=now,
                             pending_lease_id=pending_lease_id,
                             deadline_monotonic=deadline_monotonic,
+                            attempt_number=attempt_number,
+                            retry_number=retry_number,
                         )
                         cand = _find_caller_unreconciled_lease_ids_sync(
                             s,

@@ -652,6 +652,8 @@ async def analyze_clinic(
         )
 
     if getattr(reservation, "is_replay", False):
+        if reservation.status == ReservationStatus.RELEASED.value:
+            raise HTTPException(status_code=409, detail=reservation.error_reason or "request_released")
         if reservation.status != ReservationStatus.CONSUMED.value:
             raise HTTPException(status_code=409, detail="request_pending")
         cached_insights = AIQuotaService.cached_analysis(reservation)
@@ -710,9 +712,10 @@ async def analyze_clinic(
     await AIQuotaService.async_finalize_reservation(
         bind=db,
         tenant_id=current_user.tenant_id,
+        user_id=current_user.id,
         reservation_id=reservation.reservation_id,
         status=ReservationStatus.CONSUMED,
-        reconciliation_notes=json.dumps({"kind": "analysis_result_v1", "message": response.message}),
+        reconciliation_notes=json.dumps({"kind": "analysis_result_v1", "message": response.message}, ensure_ascii=False),
     )
 
     return success_response(data={"insights": response.message})

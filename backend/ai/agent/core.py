@@ -16,6 +16,7 @@ from ..provider_gateway import (
     ProviderDispatchError,
     ProviderGatewayDeniedError,
     ProviderGatewayError,
+    ProviderOutcome,
     ProviderRequest,
     ProviderResult,
     get_provider_gateway,
@@ -257,28 +258,60 @@ class AIAgent:
 
             result = self._parse_response(content_restored)
             # Strip server-reserved scribe/draft keys so freeform LLM JSON cannot spoof write or draft state
-            for reserved_key in ("_scribe_blocked", "_original_tool", "_draft_note"):
+            for reserved_key in (
+                "_scribe_blocked",
+                "_original_tool",
+                "_draft_note",
+                "_provider_dispatched",
+                "_provider_failed",
+                "_provider_confirmed_failure",
+                "_output_invalid",
+                "provider_outcome",
+            ):
                 result.pop(reserved_key, None)
             result["_provider_dispatched"] = not self.mock_mode
-            result.pop("_provider_failed", None)
+            result["provider_outcome"] = (
+                ProviderOutcome.SUCCEEDED.value
+                if not self.mock_mode
+                else ProviderOutcome.NOT_DISPATCHED.value
+            )
 
-            # 6. SECURITY: Scribe Mode Enforcement (Block Write Operations)
+            # Validate conversational/generic output shape before accepting result
+            parsed_tool = result.get("tool")
+            if parsed_tool is None or parsed_tool in {"response", "greeting"}:
+                msg_val = result.get("message")
+                if not isinstance(msg_val, str) or not msg_val.strip():
+                    return {
+                        "tool": "response",
+                        "message": "تعذر التحقق من صحة رد المساعد الذكي.",
+                        "error": "invalid_provider_output",
+                        "_provider_dispatched": not self.mock_mode,
+                        "_output_invalid": True,
+                        "provider_outcome": result["provider_outcome"],
+                    }
+
+            # 6. SECURITY: Scribe Mode Enforcement (Block Catalog Write Operations Only)
             if scribe_mode and "tool" in result and result["tool"] != "response":
                 blocked_result = self._enforce_scribe_mode(result)
                 if blocked_result:
+                    blocked_result.setdefault("_provider_dispatched", not self.mock_mode)
+                    blocked_result.setdefault("provider_outcome", result["provider_outcome"])
                     return blocked_result
 
-            # 7. SECURITY: Validate Parameters
+            # 7. SECURITY: Validate Parameters against authoritative ToolCatalog
             if "tool" in result and result["tool"] != "response":
                 try:
                     self._validate_tool_call(result)
                 except Exception as ve:
-                    # Soft Repair / Graceful Error
-                    logger.warning(f"Validation Error: {ve}")
+                    # Do not log untrusted raw model tool strings
+                    logger.warning("Validation Error (%s)", type(ve).__name__)
                     return {
                         "tool": "response",
                         "message": f"عذراً، البيانات غير مكتملة أو غير صحيحة لتنفيذ الأمر.\nالدليل: {str(ve)}",
                         "error": "validation_error",
+                        "_provider_dispatched": not self.mock_mode,
+                        "_output_invalid": True,
+                        "provider_outcome": result["provider_outcome"],
                     }
 
             result["_model_used"] = model_name
@@ -287,12 +320,24 @@ class AIAgent:
             if "parameters" in result and "patient_name" in result["parameters"]:
                 p_name = result["parameters"]["patient_name"]
                 if p_name:
+                    from backend.ai.tools.registry import tool_registry
+
+                    raw_intent = result.get("tool")
+                    safe_intent = (
+                        raw_intent
+                        if raw_intent in {"response", "greeting"}
+                        else (
+                            tool_registry.resolve_canonical_name(raw_intent)
+                            if isinstance(raw_intent, str) and tool_registry.get_definition(raw_intent) is not None
+                            else "unrecognized_tool"
+                        )
+                    )
                     state_manager.update_session(
                         tenant_id,
                         user_id,
                         {
                             "active_patient_name": p_name,
-                            "last_intent": result.get("tool"),
+                            "last_intent": safe_intent,
                         },
                     )
 
@@ -316,6 +361,7 @@ class AIAgent:
                 "message": exc.result.error_message or str(exc),
                 "error": exc.result.error_code or "provider_denied",
                 "provider_outcome": exc.result.outcome.value,
+                "_proven_not_executed": bool(exc.result.proven_not_executed),
                 "_provider_dispatched": False,
             }
         except ProviderDispatchError as exc:
@@ -331,13 +377,16 @@ class AIAgent:
                 from backend.ai.utils.error_explainer import error_explainer
 
                 msg = error_explainer.explain(exc.result.error_message or str(exc))
+            is_confirmed_failure = exc.result.outcome == ProviderOutcome.CONFIRMED_FAILURE
             return {
                 "tool": "response",
                 "message": msg,
-                "error": exc.result.error_code or str(exc),
+                "error": exc.result.error_code or "provider_dispatch_error",
                 "provider_outcome": exc.result.outcome.value,
+                "status_code": exc.result.status_code,
                 "is_soft_error": True,
                 "_provider_failed": True,
+                "_provider_confirmed_failure": is_confirmed_failure,
                 "_provider_dispatched": True,
             }
         except Exception as e:
@@ -357,69 +406,82 @@ class AIAgent:
             return {
                 "tool": "response",
                 "message": msg,
-                "error": str(e),
+                "error": "provider_transport_unknown",
+                "provider_outcome": ProviderOutcome.MAYBE_DISPATCHED.value,
                 "is_soft_error": True,
                 "_provider_failed": True,
+                "_provider_confirmed_failure": False,
+                "_provider_dispatched": True,
             }
 
     def _enforce_scribe_mode(self, result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
         Enforce scribe mode restrictions.
-        In scribe mode, only read operations and note recording are allowed.
-        Write operations (treatments, payments, appointments) are BLOCKED.
+        In scribe mode, only catalog-validated read operations and note recording are allowed.
+        Catalog write operations (treatments, payments, appointments) are BLOCKED;
+        unrecognized model tool names fall through to ToolCatalog validation.
         """
-        SCRIBE_ALLOWED_TOOLS = [
+        from backend.ai.tools.registry import tool_registry
+
+        SCRIBE_ALLOWED_TOOLS = {
             "record_medical_note",
             "response",
+            "greeting",
             "get_patient_file",
             "get_financial_record",
             "get_appointments",
             "get_dashboard_stats",
             "get_procedure_price",
             "search_patients",
-        ]
+        }
 
         tool_name = result.get("tool")
+        if not isinstance(tool_name, str) or tool_name in SCRIBE_ALLOWED_TOOLS:
+            return None
 
-        if tool_name not in SCRIBE_ALLOWED_TOOLS:
-            logger.warning(
-                f"Scribe Mode: Blocked tool '{tool_name}' - returning note recording suggestion"
-            )
+        defn = tool_registry.get_definition(tool_name)
+        canonical_tool = defn.canonical_name if defn is not None else "unrecognized_tool"
+        if canonical_tool in SCRIBE_ALLOWED_TOOLS:
+            return None
 
-            # Extract useful info for a note
-            params = result.get("parameters", {})
-            _patient_name = params.get("patient_name", "")
-            procedure = params.get("procedure", params.get("procedure_name", ""))
-            cost = params.get("cost", "")
-            paid = params.get("paid_amount", params.get("amount", ""))
+        logger.warning(
+            "Scribe Mode: Blocked tool '%s' - returning note recording suggestion",
+            canonical_tool,
+        )
 
-            # Build a note summary
-            note_parts = []
-            if procedure:
-                note_parts.append(f"الإجراء: {procedure}")
-            if cost:
-                note_parts.append(f"التكلفة: {cost}")
-            if paid:
-                note_parts.append(f"المدفوع: {paid}")
+        # Extract useful info for a note
+        params = result.get("parameters", {})
+        if not isinstance(params, dict):
+            params = {}
+        procedure = params.get("procedure", params.get("procedure_name", ""))
+        cost = params.get("cost", "")
+        paid = params.get("paid_amount", params.get("amount", ""))
 
-            note_text = " | ".join(note_parts) if note_parts else "ملاحظة طبية"
+        # Build a note summary
+        note_parts = []
+        if procedure:
+            note_parts.append(f"الإجراء: {procedure}")
+        if cost:
+            note_parts.append(f"التكلفة: {cost}")
+        if paid:
+            note_parts.append(f"المدفوع: {paid}")
 
-            return {
-                "tool": "response",
-                "message": (
-                    f"📝 **وضع التوثيق (مسودة غير محفوظة):**\n{note_text}\n\n"
-                    "⚠️ هذه مسودة مقترحة فقط ولم يتم حفظها في ملف المريض. "
-                    "لتنفيذ الإجراء أو حفظه في السجل، اخرج من وضع التوثيق أولاً."
-                ),
-                "action": "draft_created",
-                "status": "unsaved_draft",
-                "saved": False,
-                "_scribe_blocked": True,
-                "_original_tool": tool_name,
-                "_draft_note": note_text,
-            }
+        note_text = " | ".join(note_parts) if note_parts else "ملاحظة طبية"
 
-        return None  # Tool is allowed
+        return {
+            "tool": "response",
+            "message": (
+                f"📝 **وضع التوثيق (مسودة غير محفوظة):**\n{note_text}\n\n"
+                "⚠️ هذه مسودة مقترحة فقط ولم يتم حفظها في ملف المريض. "
+                "لتنفيذ الإجراء أو حفظه في السجل، اخرج من وضع التوثيق أولاً."
+            ),
+            "action": "draft_created",
+            "status": "unsaved_draft",
+            "saved": False,
+            "_scribe_blocked": True,
+            "_original_tool": canonical_tool,
+            "_draft_note": note_text,
+        }
 
     def _validate_tool_call(self, result: Dict[str, Any]):
         """Validate tool parameters directly against the unified ToolCatalog Pydantic contract."""
@@ -429,9 +491,9 @@ class AIAgent:
         tool_name = result.get("tool")
         params = result.get("parameters", {})
 
-        defn = tool_registry.get_definition(tool_name) if tool_name else None
+        defn = tool_registry.get_definition(tool_name) if isinstance(tool_name, str) and tool_name else None
         if not tool_name or defn is None:
-            raise ValueError(f"Unknown or untyped tool '{tool_name}' is not registered in ToolCatalog.")
+            raise ValueError("Unknown or untyped tool is not registered in ToolCatalog.")
 
         schema_model = defn.input_schema
         try:

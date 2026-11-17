@@ -721,7 +721,7 @@ async def test_all_three_paths_dispatch_through_gateway_and_classify_outcomes(
     assert agent.last_provider_result.scope == "direct_analysis"
     assert agent.last_provider_result.outcome == ProviderOutcome.SUCCEEDED
 
-    # 3. Chat path: RateLimitError -> classified by status_code=429 (NOT by arbitrary string) & UNCERTAIN
+    # 3. Chat path: RateLimitError -> classified by status_code=429 (CONFIRMED_FAILURE -> RELEASED per SPEC §6/D26)
     agent.client = _make_async_transport(
         RateLimitError("quota exceeded", response=_make_httpx_response(429), body=None)
     )[0]
@@ -763,7 +763,26 @@ async def test_all_three_paths_dispatch_through_gateway_and_classify_outcomes(
     db_session.expire_all()
     usage = AIQuotaService.get_window_usage(db_session, sample.tenant.id)
     assert usage["consumed_count"] == 3
-    assert usage["uncertain_count"] == 2
+    assert usage["uncertain_count"] == 1
+    assert usage["reserved_count"] == 0
+    rl_res = (
+        db_session.query(AIReservation)
+        .filter(
+            AIReservation.tenant_id == sample.tenant.id,
+            AIReservation.idempotency_key == "t017-chat-429",
+        )
+        .one()
+    )
+    assert rl_res.status == ReservationStatus.RELEASED.value
+    to_res = (
+        db_session.query(AIReservation)
+        .filter(
+            AIReservation.tenant_id == sample.tenant.id,
+            AIReservation.idempotency_key == "t017-scribe-timeout",
+        )
+        .one()
+    )
+    assert to_res.status == ReservationStatus.UNCERTAIN.value
 
 
 @pytest.mark.asyncio
@@ -989,7 +1008,18 @@ async def test_finish_reason_validation_sync_async_and_caller_paths(
     db_session.expire_all()
     usage = AIQuotaService.get_window_usage(db_session, t017_sample.tenant.id)
     assert usage["consumed_count"] == 0
-    assert usage["uncertain_count"] == 2
+    assert usage["uncertain_count"] == 0
+    assert usage["reserved_count"] == 0
+    for key in ("t017-chat-length", "t017-scribe-filter"):
+        res_row = (
+            db_session.query(AIReservation)
+            .filter(
+                AIReservation.tenant_id == t017_sample.tenant.id,
+                AIReservation.idempotency_key == key,
+            )
+            .one()
+        )
+        assert res_row.status == ReservationStatus.RELEASED.value
 
 
 def test_sync_drip_response_enforces_total_deadline_and_closes_transport(

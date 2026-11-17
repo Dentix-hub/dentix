@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from backend import models
 from backend.ai.agent.core import AIAgent, knowledge_store, rate_limiter
 from backend.ai.agent.state_manager import state_manager
-from backend.models.ai_accounting import AIReservation, AIQuotaWindow
+from backend.models.ai_accounting import AIReservation, AIQuotaWindow, ReservationStatus
 from backend.services.ai_egress_policy import AIEgressDenied
 from backend.services.ai_quota_service import AIQuotaService
 from backend.services.ai_service import AIService
@@ -347,7 +347,11 @@ async def test_completed_provider_with_failed_action_replays_failure(
         PROMPT, idempotency_key="failed-action-replay"
     )
     assert first.success is False
-    assert usage(case)["consumed_count"] == 1
+    # Per T019 SPEC §6 Row 5 & D26: invalid provider tool output after validation
+    # releases the clinic unit cleanly (neither consumed nor uncertain).
+    assert usage(case)["consumed_count"] == 0
+    assert usage(case)["uncertain_count"] == 0
+    assert usage(case)["reserved_count"] == 0
 
     replay = await case.service.process_query(
         PROMPT, idempotency_key="failed-action-replay"
@@ -355,8 +359,57 @@ async def test_completed_provider_with_failed_action_replays_failure(
 
     assert replay.success is False
     case.provider.assert_awaited_once()
+    assert usage(case)["consumed_count"] == 0
+    assert usage(case)["uncertain_count"] == 0
+    assert usage(case)["reserved_count"] == 0
+    res_row = (
+        await case.db.execute(
+            select(AIReservation).where(
+                AIReservation.tenant_id == case.caller.tenant_id,
+                AIReservation.idempotency_key == "failed-action-replay",
+            )
+        )
+    ).scalar_one()
+    assert res_row.status == ReservationStatus.RELEASED.value
+
+
+@pytest.mark.asyncio
+async def test_completed_provider_with_valid_output_and_executor_failure_consumes_and_replays(
+    egress_case, monkeypatch
+):
+    """T019 SPEC §6 Row 4: valid provider analysis consumes once even when save/executor fails."""
+    case = egress_case
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    reply = {
+        "tool": "get_dashboard_stats",
+        "parameters": {"period": "today"},
+    }
+    case.provider.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=json.dumps(reply)))]
+    )
+    case.service.executor.execute = AsyncMock(
+        return_value={"success": False, "error_code": "save_failed", "message": "Save refused"}
+    )
+    first = await case.service.process_query(
+        PROMPT, idempotency_key="valid-output-save-fail"
+    )
+    assert first.success is False
+    assert first.error == "save_failed"
     assert usage(case)["consumed_count"] == 1
     assert usage(case)["uncertain_count"] == 0
+    assert usage(case)["reserved_count"] == 0
+
+    replay = await case.service.process_query(
+        PROMPT, idempotency_key="valid-output-save-fail"
+    )
+    assert replay.success is False
+    assert replay.error == "save_failed"
+    assert (replay.data or {}).get("action_state") == "executed_failed"
+    case.provider.assert_awaited_once()
+    case.service.executor.execute.assert_awaited_once()
+    assert usage(case)["consumed_count"] == 1
+    assert usage(case)["uncertain_count"] == 0
+    assert usage(case)["reserved_count"] == 0
 
 
 @pytest.mark.asyncio
