@@ -2363,6 +2363,7 @@ class ProviderGateway:
         plan: _ValidatedDispatchPlan,
         exc: ProviderCapacityUnavailableError,
     ) -> ProviderResult:
+        reconcile_pending = bool(getattr(exc, "reconcile_pending", False))
         return ProviderResult(
             outcome=ProviderOutcome.NOT_DISPATCHED,
             dispatched=False,
@@ -2377,6 +2378,8 @@ class ProviderGateway:
             error_message=exc.safe_message,
             retryable=True,
             headers={"retry-after": str(exc.retry_after_seconds)},
+            capacity_reconciled=not reconcile_pending,
+            capacity_reconcile_pending=reconcile_pending,
         )
 
     @staticmethod
@@ -2898,6 +2901,52 @@ class ProviderGateway:
                 except (ProviderCapacityUnavailableError, TimeoutError):
                     pass
             raise
+
+    def recover_pending_capacity_sync(
+        self,
+        *,
+        account_ref: Optional[str] = None,
+        limit_group: Optional[str] = None,
+        tenant_id: Optional[int] = None,
+        user_id: Optional[int] = None,
+        system_bind: Any = None,
+        app_bind: Any = None,
+        timeout_seconds: Optional[float] = None,
+    ) -> int:
+        """Recover due deferred provider-capacity settlements from durable database state."""
+        return ProviderCapacityService.recover_pending_capacities(
+            account_ref=account_ref,
+            limit_group=limit_group,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            now_utc=self._now_utc(),
+            system_bind=system_bind,
+            app_bind=app_bind,
+            timeout_budget_seconds=timeout_seconds,
+        )
+
+    async def recover_pending_capacity_async(
+        self,
+        *,
+        account_ref: Optional[str] = None,
+        limit_group: Optional[str] = None,
+        tenant_id: Optional[int] = None,
+        user_id: Optional[int] = None,
+        system_bind: Any = None,
+        app_bind: Any = None,
+        timeout_seconds: Optional[float] = None,
+    ) -> int:
+        """Asynchronously recover due deferred provider-capacity settlements from durable state."""
+        return await ProviderCapacityService.async_recover_pending_capacities(
+            account_ref=account_ref,
+            limit_group=limit_group,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            now_utc=self._now_utc(),
+            system_bind=system_bind,
+            app_bind=app_bind,
+            timeout_budget_seconds=timeout_seconds,
+        )
 
     async def execute_async(
         self,

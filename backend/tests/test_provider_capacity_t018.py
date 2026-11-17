@@ -3128,3 +3128,2972 @@ def test_pg_saturated_pool_and_post_transport_reconcile_respect_single_request_d
             assert min_w.reserved_concurrency == 0
             assert min_w.estimated_requests == 0
             assert min_w.actual_requests == 5
+
+
+def test_pg_durable_pending_settlement_recovers_across_services_sync_and_async(
+    pg_server_t018, monkeypatch, tmp_path
+):
+    """Finding 1 regression: deferred post-dispatch settlement recovers durably across fresh services with zero old objects."""
+    import asyncio
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from backend.database import CustomAsyncRlsSession, RlsContext
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    for k in ("GROQ_BASE_URL", "GROQ_CUSTOM_HEADERS"):
+        monkeypatch.delenv(k, raising=False)
+
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as pg:
+        fixed_now = datetime(2026, 11, 16, 19, 0, 5, tzinfo=timezone.utc)
+        limits = {
+            "requests_per_minute": 20,
+            "requests_per_day": 200,
+            "tokens_per_minute": 50000,
+            "tokens_per_day": 500000,
+            "max_concurrency": 1,
+            "max_output_tokens": 256,
+        }
+
+        # Part 1: Sync Scribe path (real Groq SDK + MockTransport) with day_row lock held 0.35s, timeout=0.12s
+        acct_sync = "org_pg_f1_sync"
+        _write_profile(
+            monkeypatch,
+            tmp_path,
+            {"account_ref": acct_sync, "limits": limits},
+            now_utc=fixed_now,
+        )
+        sent = threading.Event()
+        locked = threading.Event()
+
+        def _hold_day_lock() -> None:
+            assert sent.wait(timeout=3.0)
+            with pg.sys_engine.begin() as conn:
+                conn.execute(
+                    select(AssistantProviderWindow)
+                    .where(
+                        AssistantProviderWindow.provider_profile_id == acct_sync,
+                        AssistantProviderWindow.window_kind == "day",
+                    )
+                    .with_for_update()
+                ).all()
+                locked.set()
+                time.sleep(0.35)
+
+        th_lock = threading.Thread(target=_hold_day_lock)
+        th_lock.start()
+        sync_hits: list[int] = []
+
+        def _sync_handler(req: httpx.Request) -> httpx.Response:
+            sync_hits.append(1)
+            sent.set()
+            assert locked.wait(timeout=3.0)
+            return httpx.Response(
+                200,
+                json={
+                    "id": "chatcmpl-f1-sync",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": "openai/gpt-oss-120b",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": '{"procedures":[]}'},
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13},
+                },
+                request=req,
+            )
+
+        sdk_sync = Groq(
+            api_key=os.environ["GROQ_API_KEY"],
+            base_url="https://api.groq.com",
+            http_client=httpx.Client(transport=httpx.MockTransport(_sync_handler), trust_env=False),
+            max_retries=0,
+        )
+        try:
+            with pg.sys_engine.connect() as c:
+                c.execute(text("SELECT 1"))
+            scribe1 = ScribeService()
+            scribe1.gateway = ProviderGateway(clock=lambda: fixed_now, default_timeout_seconds=0.12)
+            scribe1.system_bind = pg.sys_engine
+            scribe1.client = sdk_sync
+            with Session(pg.app_engine, expire_on_commit=False) as app_s:
+                app_s.execute(
+                    text(
+                        "SELECT set_config('rls.tenant_id', '1', false), "
+                        "set_config('rls.user_id', '101', false)"
+                    )
+                )
+                t0 = time.monotonic()
+                out = scribe1.analyze_dictation(
+                    "Synthetic generic dictation",
+                    tenant_id=1,
+                    user_id=101,
+                    idempotency_key="f1-scribe-1",
+                    session=app_s,
+                )
+                elapsed = time.monotonic() - t0
+                assert out == []
+                assert elapsed < 0.28, f"Scribe exceeded bounded deadline: {elapsed:.3f}s"
+                assert scribe1.last_provider_result is not None
+                assert scribe1.last_provider_result.capacity_reconcile_pending is True
+                assert AIQuotaService.get_window_usage(app_s, 1)["consumed_count"] == 1
+
+            th_lock.join(timeout=3.0)
+            assert not th_lock.is_alive()
+
+            # Dispose old service and lease completely (no in-memory object retained)
+            del scribe1
+
+            # Next request through a brand new ScribeService (new minute, max_concurrency=1)
+            # must recover the durable obligation automatically, settle exact counters/receipt,
+            # and admit the next request!
+            scribe2 = ScribeService()
+            scribe2.gateway = ProviderGateway(
+                clock=lambda: fixed_now + timedelta(minutes=1),
+                default_timeout_seconds=1.0,
+            )
+            scribe2.system_bind = pg.sys_engine
+            scribe2.client = sdk_sync
+            with Session(pg.app_engine, expire_on_commit=False) as app_s2:
+                app_s2.execute(
+                    text(
+                        "SELECT set_config('rls.tenant_id', '1', false), "
+                        "set_config('rls.user_id', '101', false)"
+                    )
+                )
+                out2 = scribe2.analyze_dictation(
+                    "Second synthetic dictation",
+                    tenant_id=1,
+                    user_id=101,
+                    idempotency_key="f1-scribe-2",
+                    session=app_s2,
+                )
+                assert out2 == []
+                assert len(sync_hits) == 2
+
+            with Session(pg.sys_engine) as sys_s:
+                min1 = sys_s.scalar(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == acct_sync,
+                        AssistantProviderWindow.window_kind == "minute",
+                        AssistantProviderWindow.window_start_utc
+                        == fixed_now.replace(second=0, microsecond=0),
+                    )
+                )
+                assert min1 is not None
+                assert min1.estimated_requests == 0
+                assert min1.actual_requests == 1
+                assert min1.actual_input_tokens == 10
+                assert min1.actual_output_tokens == 3
+                assert min1.reserved_concurrency == 0
+
+                run1 = sys_s.scalar(
+                    select(AssistantRequestRun).where(
+                        AssistantRequestRun.tenant_id == 1,
+                        AssistantRequestRun.owner_user_id == 101,
+                        AssistantRequestRun.client_request_id == "f1-scribe-1",
+                    )
+                )
+                assert run1 is not None
+                assert run1.dispatch_state == "succeeded"
+                assert (run1.execution_receipt_refs or {}).get("window_reconciled") is True
+                assert run1.actual_input_tokens == 10
+                assert run1.actual_output_tokens == 3
+        finally:
+            sdk_sync.close()
+            th_lock.join(timeout=3.0)
+
+        # Part 2: Async AIService path (AsyncGroq + MockTransport) with day_row lock held 0.35s, timeout=0.12s
+        acct_async = "org_pg_f1_async"
+        _write_profile(
+            monkeypatch,
+            tmp_path,
+            {"account_ref": acct_async, "limits": limits},
+            now_utc=fixed_now,
+        )
+        monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+        monkeypatch.setattr(state_manager, "_sessions", {})
+        monkeypatch.setattr(rate_limiter, "_requests", defaultdict(list))
+
+        async def _verify_async_service_recovery() -> None:
+            app_async = create_async_engine(
+                pg.app_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            )
+            sys_async = create_async_engine(
+                pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            )
+            maker = async_sessionmaker(
+                bind=app_async,
+                class_=CustomAsyncRlsSession,
+                expire_on_commit=False,
+                autoflush=False,
+            )
+            async_hits: list[int] = []
+            lock_ready = asyncio.Event()
+            lock_task: Optional[asyncio.Task[None]] = None
+
+            async def _hold_async_day_lock() -> None:
+                async with sys_async.begin() as conn:
+                    await conn.execute(
+                        select(AssistantProviderWindow)
+                        .where(
+                            AssistantProviderWindow.provider_profile_id == acct_async,
+                            AssistantProviderWindow.window_kind == "day",
+                        )
+                        .with_for_update()
+                    )
+                    lock_ready.set()
+                    await asyncio.sleep(0.35)
+
+            async def _async_handler(req: httpx.Request) -> httpx.Response:
+                nonlocal lock_task
+                async_hits.append(1)
+                if len(async_hits) == 1:
+                    lock_task = asyncio.create_task(_hold_async_day_lock())
+                    await lock_ready.wait()
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": f"chatcmpl-f1-async-{len(async_hits)}",
+                        "object": "chat.completion",
+                        "created": 0,
+                        "model": "openai/gpt-oss-20b",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "finish_reason": "stop",
+                                "message": {
+                                    "role": "assistant",
+                                    "content": '{"tool":"response","message":"Synthetic async reply."}',
+                                },
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 14, "completion_tokens": 6, "total_tokens": 20},
+                    },
+                    request=req,
+                )
+
+            sdk_async = AsyncGroq(
+                api_key=os.environ["GROQ_API_KEY"],
+                base_url="https://api.groq.com",
+                http_client=httpx.AsyncClient(
+                    transport=httpx.MockTransport(_async_handler), trust_env=False
+                ),
+                max_retries=0,
+            )
+            try:
+                async with sys_async.connect() as c:
+                    await c.execute(text("SELECT 1"))
+                async with maker(context=RlsContext(tenant_id=1)) as db1:
+                    user1 = await db1.get(models.User, 101)
+                    assert user1 is not None
+                    agent1 = AIAgent()
+                    agent1.client = sdk_async
+                    agent1.gateway = ProviderGateway(
+                        clock=lambda: fixed_now,
+                        default_timeout_seconds=0.12,
+                    )
+                    monkeypatch.setattr("backend.services.ai_service.get_agent", lambda a=agent1: a)
+                    ai1 = AIService(db1, user1, system_bind=sys_async)
+                    t0 = time.monotonic()
+                    res1 = await ai1.analyze_direct(
+                        "تحليل مالي قصير", idempotency_key="f1-async-direct-1"
+                    )
+                    elapsed = time.monotonic() - t0
+                    assert res1.success is True
+                    assert elapsed < 0.28, f"Async AIService exceeded deadline: {elapsed:.3f}s"
+                    assert agent1.last_provider_result is not None
+                    assert agent1.last_provider_result.capacity_reconcile_pending is True
+
+                assert lock_task is not None
+                await lock_task
+                del ai1, agent1
+
+                async with maker(context=RlsContext(tenant_id=1)) as db2:
+                    user1_b = await db2.get(models.User, 101)
+                    assert user1_b is not None
+                    agent2 = AIAgent()
+                    agent2.client = sdk_async
+                    agent2.gateway = ProviderGateway(
+                        clock=lambda: fixed_now + timedelta(minutes=1),
+                        default_timeout_seconds=1.0,
+                    )
+                    monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent2)
+                    ai2 = AIService(db2, user1_b, system_bind=sys_async)
+                    res2 = await ai2.analyze_direct(
+                        "تحليل مالي ثاني", idempotency_key="f1-async-direct-2"
+                    )
+                    assert res2.success is True
+                    assert len(async_hits) == 2
+
+                with Session(pg.sys_engine) as sys_s:
+                    min1 = sys_s.scalar(
+                        select(AssistantProviderWindow).where(
+                            AssistantProviderWindow.provider_profile_id == acct_async,
+                            AssistantProviderWindow.window_kind == "minute",
+                            AssistantProviderWindow.window_start_utc
+                            == fixed_now.replace(second=0, microsecond=0),
+                        )
+                    )
+                    assert min1 is not None
+                    assert min1.estimated_requests == 0
+                    assert min1.actual_requests == 1
+                    assert min1.actual_input_tokens == 14
+                    assert min1.actual_output_tokens == 6
+                    assert min1.reserved_concurrency == 0
+
+                    run_a1 = sys_s.scalar(
+                        select(AssistantRequestRun).where(
+                            AssistantRequestRun.tenant_id == 1,
+                            AssistantRequestRun.owner_user_id == 101,
+                            AssistantRequestRun.client_request_id == "f1-async-direct-1",
+                        )
+                    )
+                    assert run_a1 is not None
+                    assert run_a1.dispatch_state == "succeeded"
+                    assert (run_a1.execution_receipt_refs or {}).get("window_reconciled") is True
+
+                # Part 2b: Async AIService.process_query (chat path) + explicit fresh-worker recovery
+                chat_now = fixed_now + timedelta(minutes=2)
+                chat_lock_ready = asyncio.Event()
+                chat_lock_task: Optional[asyncio.Task[None]] = None
+                chat_hits: list[int] = []
+
+                async def _hold_chat_day_lock() -> None:
+                    async with sys_async.begin() as conn:
+                        await conn.execute(
+                            select(AssistantProviderWindow)
+                            .where(
+                                AssistantProviderWindow.provider_profile_id == acct_async,
+                                AssistantProviderWindow.window_kind == "day",
+                            )
+                            .with_for_update()
+                        )
+                        chat_lock_ready.set()
+                        await asyncio.sleep(0.35)
+
+                async def _chat_handler(req: httpx.Request) -> httpx.Response:
+                    nonlocal chat_lock_task
+                    chat_hits.append(1)
+                    if len(chat_hits) == 1:
+                        chat_lock_task = asyncio.create_task(_hold_chat_day_lock())
+                        await chat_lock_ready.wait()
+                    return httpx.Response(
+                        200,
+                        json={
+                            "id": f"chatcmpl-f1-chat-{len(chat_hits)}",
+                            "object": "chat.completion",
+                            "created": 0,
+                            "model": "openai/gpt-oss-20b",
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "finish_reason": "stop",
+                                    "message": {
+                                        "role": "assistant",
+                                        "content": '{"tool":"response","message":"مرحبا بك"}',
+                                    },
+                                }
+                            ],
+                            "usage": {"prompt_tokens": 11, "completion_tokens": 4, "total_tokens": 15},
+                        },
+                        request=req,
+                    )
+
+                sdk_chat = AsyncGroq(
+                    api_key=os.environ["GROQ_API_KEY"],
+                    base_url="https://api.groq.com",
+                    http_client=httpx.AsyncClient(
+                        transport=httpx.MockTransport(_chat_handler), trust_env=False
+                    ),
+                    max_retries=0,
+                )
+                try:
+                    async with maker(context=RlsContext(tenant_id=1)) as db3:
+                        user3 = await db3.get(models.User, 101)
+                        assert user3 is not None
+                        agent3 = AIAgent()
+                        agent3.client = sdk_chat
+                        agent3.gateway = ProviderGateway(
+                            clock=lambda: chat_now,
+                            default_timeout_seconds=0.12,
+                        )
+                        monkeypatch.setattr("backend.services.ai_service.get_agent", lambda a=agent3: a)
+                        ai3 = AIService(db3, user3, system_bind=sys_async)
+                        res_chat1 = await ai3.process_query(
+                            "مرحبا", idempotency_key="f1-async-chat-1"
+                        )
+                        assert res_chat1.success is True
+                        assert agent3.last_provider_result is not None
+                        assert agent3.last_provider_result.capacity_reconcile_pending is True
+
+                    assert chat_lock_task is not None
+                    await chat_lock_task
+                    del ai3, agent3
+
+                    # Fresh worker recovers from durable DB state with zero old objects
+                    recovered_items = await ProviderGateway(
+                        clock=lambda: chat_now + timedelta(seconds=1)
+                    ).recover_pending_capacity_async(
+                        account_ref=acct_async,
+                        tenant_id=1,
+                        user_id=101,
+                        system_bind=sys_async,
+                        app_bind=app_async,
+                    )
+                    assert recovered_items >= 1
+
+                    with Session(pg.sys_engine) as sys_s:
+                        min_chat = sys_s.scalar(
+                            select(AssistantProviderWindow).where(
+                                AssistantProviderWindow.provider_profile_id == acct_async,
+                                AssistantProviderWindow.window_kind == "minute",
+                                AssistantProviderWindow.window_start_utc
+                                == chat_now.replace(second=0, microsecond=0),
+                            )
+                        )
+                        assert min_chat is not None
+                        assert min_chat.estimated_requests == 0
+                        assert min_chat.actual_requests == 1
+                        assert min_chat.actual_input_tokens == 11
+                        assert min_chat.actual_output_tokens == 4
+                        assert min_chat.reserved_concurrency == 0
+
+                        run_chat = sys_s.scalar(
+                            select(AssistantRequestRun).where(
+                                AssistantRequestRun.tenant_id == 1,
+                                AssistantRequestRun.owner_user_id == 101,
+                                AssistantRequestRun.client_request_id == "f1-async-chat-1",
+                            )
+                        )
+                        assert run_chat is not None
+                        assert run_chat.dispatch_state == "succeeded"
+                        assert (run_chat.execution_receipt_refs or {}).get("window_reconciled") is True
+
+                    # Next chat request in same minute is now admitted cleanly
+                    async with maker(context=RlsContext(tenant_id=1)) as db4:
+                        user4 = await db4.get(models.User, 101)
+                        assert user4 is not None
+                        agent4 = AIAgent()
+                        agent4.client = sdk_chat
+                        agent4.gateway = ProviderGateway(
+                            clock=lambda: chat_now + timedelta(seconds=2),
+                            default_timeout_seconds=1.0,
+                        )
+                        monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent4)
+                        ai4 = AIService(db4, user4, system_bind=sys_async)
+                        res_chat2 = await ai4.process_query(
+                            "كيف حالك", idempotency_key="f1-async-chat-2"
+                        )
+                        assert res_chat2.success is True
+                        assert len(chat_hits) == 2
+                finally:
+                    await sdk_chat.close()
+            finally:
+                await sdk_async.close()
+                await app_async.dispose()
+                await sys_async.dispose()
+
+        asyncio.run(_verify_async_service_recovery())
+
+        # Part 3: Conservative uncertain settlement when outcome could NOT be saved to app DB
+        # (real PG row lock on AssistantRequestRun during reconcile -> pending -> deadline expires -> fresh worker settles conservatively)
+        acct_unc = "org_pg_f1_uncertain"
+        _write_profile(
+            monkeypatch,
+            tmp_path,
+            {"account_ref": acct_unc, "limits": limits},
+            now_utc=fixed_now,
+        )
+        unc_sent = threading.Event()
+        unc_locked = threading.Event()
+
+        def _hold_unc_run_lock() -> None:
+            assert unc_sent.wait(timeout=3.0)
+            with pg.sys_engine.begin() as conn:
+                conn.execute(
+                    select(AssistantRequestRun)
+                    .where(
+                        AssistantRequestRun.tenant_id == 2,
+                        AssistantRequestRun.owner_user_id == 201,
+                        AssistantRequestRun.client_request_id == "f1-uncertain-1",
+                    )
+                    .with_for_update()
+                ).all()
+                unc_locked.set()
+                time.sleep(0.35)
+
+        th_unc = threading.Thread(target=_hold_unc_run_lock)
+        th_unc.start()
+
+        def _unc_transport(**kwargs):
+            unc_sent.set()
+            assert unc_locked.wait(timeout=3.0)
+            return _make_completion('{"ok": true}', prompt_tokens=5, completion_tokens=2, total_tokens=7)
+
+        gw_unc = ProviderGateway(clock=lambda: fixed_now)
+        res_unc = gw_unc.execute_sync(
+            ProviderRequest(
+                messages=_sample_messages("Uncertain outcome fallback"),
+                model="openai/gpt-oss-20b",
+                scope="chat",
+                timeout_seconds=0.12,
+                capacity_wait_seconds=0.0,
+                tenant_id=2,
+                user_id=201,
+                client_request_id="f1-uncertain-1",
+                app_bind=pg.app_engine,
+                system_bind=pg.sys_engine,
+            ),
+            transport_client=make_sync_test_double(_unc_transport),
+        )
+        th_unc.join(timeout=3.0)
+        assert res_unc.outcome == ProviderOutcome.SUCCEEDED
+        assert res_unc.capacity_reconcile_pending is True
+        del gw_unc, res_unc
+
+        gw_fresh = ProviderGateway(clock=lambda: fixed_now + timedelta(minutes=1))
+        follow_unc = gw_fresh.execute_sync(
+            ProviderRequest(
+                messages=_sample_messages("Next request recovers uncertain conservatively"),
+                model="openai/gpt-oss-20b",
+                scope="chat",
+                timeout_seconds=1.0,
+                capacity_wait_seconds=0.0,
+                tenant_id=2,
+                user_id=201,
+                client_request_id="f1-uncertain-2",
+                app_bind=pg.app_engine,
+                system_bind=pg.sys_engine,
+            ),
+            transport_client=make_sync_test_double(
+                Mock(return_value=_make_completion('{"ok": true}', prompt_tokens=9, completion_tokens=4, total_tokens=13))
+            ),
+        )
+        assert follow_unc.outcome == ProviderOutcome.SUCCEEDED
+        with Session(pg.sys_engine) as sys_s:
+            min_unc = sys_s.scalar(
+                select(AssistantProviderWindow).where(
+                    AssistantProviderWindow.provider_profile_id == acct_unc,
+                    AssistantProviderWindow.window_kind == "minute",
+                    AssistantProviderWindow.window_start_utc
+                    == fixed_now.replace(second=0, microsecond=0),
+                )
+            )
+            assert min_unc is not None
+            # Must settle conservatively (actual_requests=1, reserved output tokens charged, NOT released to 0!)
+            assert min_unc.actual_requests == 1
+            assert min_unc.actual_output_tokens == 256
+            assert min_unc.estimated_requests == 0
+            assert min_unc.reserved_concurrency == 0
+            run_unc = sys_s.scalar(
+                select(AssistantRequestRun).where(
+                    AssistantRequestRun.tenant_id == 2,
+                    AssistantRequestRun.client_request_id == "f1-uncertain-1",
+                )
+            )
+            assert run_unc is not None
+            assert run_unc.dispatch_state == "uncertain"
+            assert (run_unc.execution_receipt_refs or {}).get("window_reconciled") is True
+
+
+def test_pg_post_system_commit_handoff_failure_recovers_and_preserves_sibling_sync_and_async(
+    pg_server_t018, monkeypatch, tmp_path
+):
+    """Finding 2 regression: failure between sys_sess commit and lease return never leaks/escapes raw OperationalError and preserves sibling lease."""
+    import asyncio
+    from sqlalchemy import event
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as pg:
+        fixed_now = datetime(2026, 11, 16, 20, 0, 5, tzinfo=timezone.utc)
+        spec_conc2 = LimitGroupSpec(
+            limit_group="shared_pool",
+            rpm=20,
+            rpd=200,
+            tpm=50000,
+            tpd=500000,
+            max_concurrency=2,
+            max_concurrency_per_clinic=1,
+            max_concurrency_per_user=1,
+            max_output_tokens=256,
+        )
+        limits = {
+            "requests_per_minute": 20,
+            "requests_per_day": 200,
+            "tokens_per_minute": 50000,
+            "tokens_per_day": 500000,
+            "max_concurrency": 2,
+            "max_concurrency_per_clinic": 1,
+            "max_concurrency_per_user": 1,
+            "max_output_tokens": 256,
+        }
+
+        # Part 1: Sync handoff lock timeout after system commit while sibling lease G stays active
+        acct_sync = "org_pg_f2_sync"
+        _write_profile(
+            monkeypatch,
+            tmp_path,
+            {"account_ref": acct_sync, "limits": limits},
+            now_utc=fixed_now,
+        )
+        sibling_lease = ProviderCapacityService.reserve_capacity(
+            account_ref=acct_sync,
+            limit_spec=spec_conc2,
+            model_name="openai/gpt-oss-20b",
+            messages=_sample_messages("Active sibling lease sync"),
+            now_utc=fixed_now,
+            tenant_id=1,
+            user_id=101,
+            client_request_id="f2-sibling-sync",
+            system_bind=pg.sys_engine,
+            app_bind=pg.app_engine,
+            timeout_budget_seconds=10.0,
+        )
+
+        begin_lock = threading.Event()
+        have_lock = threading.Event()
+        once = {"done": False}
+        hits: list[int] = []
+
+        def _hold_run_lock() -> None:
+            assert begin_lock.wait(timeout=3.0)
+            with pg.sys_engine.begin() as conn:
+                conn.execute(
+                    select(AssistantRequestRun)
+                    .where(
+                        AssistantRequestRun.tenant_id == 2,
+                        AssistantRequestRun.owner_user_id == 201,
+                        AssistantRequestRun.client_request_id == "f2-gap-sync",
+                    )
+                    .with_for_update()
+                ).all()
+                have_lock.set()
+                time.sleep(0.35)
+
+        th = threading.Thread(target=_hold_run_lock)
+        th.start()
+
+        def _after_sys_commit(conn) -> None:
+            if not once["done"] and threading.current_thread() is threading.main_thread():
+                once["done"] = True
+                begin_lock.set()
+                assert have_lock.wait(timeout=3.0)
+
+        event.listen(pg.sys_engine, "commit", _after_sys_commit)
+        try:
+            scribe = ScribeService()
+            scribe.gateway = ProviderGateway(clock=lambda: fixed_now, default_timeout_seconds=0.1)
+            scribe.system_bind = pg.sys_engine
+            scribe.client = make_sync_test_double(
+                Mock(side_effect=lambda **kw: (hits.append(1), _make_completion('{"procedures":[]}'))[1])
+            )
+            with Session(pg.app_engine, expire_on_commit=False) as app_s2:
+                app_s2.execute(
+                    text(
+                        "SELECT set_config('rls.tenant_id', '2', false), "
+                        "set_config('rls.user_id', '201', false)"
+                    )
+                )
+                t0 = time.monotonic()
+                with pytest.raises(ProviderGatewayDeniedError) as denied_exc:
+                    scribe.analyze_dictation(
+                        "Blocked during post-sys-commit handoff",
+                        tenant_id=2,
+                        user_id=201,
+                        idempotency_key="f2-gap-sync",
+                        session=app_s2,
+                    )
+                elapsed = time.monotonic() - t0
+                assert elapsed < 0.28, f"Sync handoff failure exceeded deadline: {elapsed:.3f}s"
+                assert denied_exc.value.result.outcome == ProviderOutcome.NOT_DISPATCHED
+                assert denied_exc.value.result.dispatched is False
+                assert denied_exc.value.result.error_code == PROVIDER_CAPACITY_ERROR_CODE
+                assert not hits
+                assert AIQuotaService.get_window_usage(app_s2, 2)["consumed_count"] == 0
+                assert AIQuotaService.get_window_usage(app_s2, 2)["reserved_count"] == 0
+                res_row = app_s2.scalar(select(AIReservation).where(AIReservation.tenant_id == 2))
+                assert res_row is not None
+                assert res_row.status == ReservationStatus.RELEASED.value
+        finally:
+            if event.contains(pg.sys_engine, "commit", _after_sys_commit):
+                event.remove(pg.sys_engine, "commit", _after_sys_commit)
+            th.join(timeout=3.0)
+
+        del scribe
+        # Fresh worker for tenant 2 (note max_concurrency_per_clinic=1!) must recover f2-gap-sync
+        # (dispatched=False) AND be admitted, while sibling_lease stays active & untouched!
+        gw2 = ProviderGateway(clock=lambda: fixed_now)
+        res_recover = gw2.execute_sync(
+            ProviderRequest(
+                messages=_sample_messages("Fresh worker after sync handoff failure"),
+                model="openai/gpt-oss-20b",
+                scope="chat",
+                timeout_seconds=1.0,
+                capacity_wait_seconds=0.0,
+                tenant_id=2,
+                user_id=201,
+                client_request_id="f2-recover-sync",
+                app_bind=pg.app_engine,
+                system_bind=pg.sys_engine,
+            ),
+            transport_client=make_sync_test_double(
+                Mock(return_value=_make_completion('{"ok": true}', prompt_tokens=7, completion_tokens=3, total_tokens=10))
+            ),
+        )
+        assert res_recover.outcome == ProviderOutcome.SUCCEEDED
+
+        with Session(pg.sys_engine) as sys_s:
+            min_w = sys_s.scalar(
+                select(AssistantProviderWindow).where(
+                    AssistantProviderWindow.id == sibling_lease.minute_window_id
+                )
+            )
+            assert min_w is not None
+            # Only sibling_lease (est=1, conc=1) and res_recover (actual=1) remain; f2-gap-sync was compensated to 0!
+            assert min_w.reserved_concurrency == 1
+            assert min_w.estimated_requests == 1
+            assert min_w.actual_requests == 1
+
+            gap_run = sys_s.scalar(
+                select(AssistantRequestRun).where(
+                    AssistantRequestRun.tenant_id == 2,
+                    AssistantRequestRun.client_request_id == "f2-gap-sync",
+                )
+            )
+            assert gap_run is not None
+            assert gap_run.dispatch_state == "capacity_blocked"
+            assert (gap_run.execution_receipt_refs or {}).get("window_reconciled") is True
+
+        assert (
+            ProviderCapacityService.reconcile_capacity(
+                sibling_lease,
+                dispatched=True,
+                succeeded=True,
+                uncertain=False,
+                status_code=200,
+                usage=SimpleNamespace(prompt_tokens=6, completion_tokens=2, total_tokens=8),
+                now_utc=fixed_now,
+                system_bind=pg.sys_engine,
+                app_bind=pg.app_engine,
+            )
+            is True
+        )
+        with Session(pg.sys_engine) as sys_s:
+            min_w_final = sys_s.scalar(
+                select(AssistantProviderWindow).where(
+                    AssistantProviderWindow.id == sibling_lease.minute_window_id
+                )
+            )
+            assert min_w_final is not None
+            assert min_w_final.reserved_concurrency == 0
+            assert min_w_final.estimated_requests == 0
+            assert min_w_final.actual_requests == 2
+
+        # Part 2: Async handoff lock timeout after system commit while sibling async lease stays active
+        acct_async = "org_pg_f2_async"
+        _write_profile(
+            monkeypatch,
+            tmp_path,
+            {"account_ref": acct_async, "limits": limits},
+            now_utc=fixed_now,
+        )
+
+        async def _verify_async_handoff_gap() -> None:
+            app_async = create_async_engine(
+                pg.app_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            )
+            sys_async = create_async_engine(
+                pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            )
+            try:
+                async_sibling = await ProviderCapacityService.async_reserve_capacity(
+                    account_ref=acct_async,
+                    limit_spec=spec_conc2,
+                    model_name="openai/gpt-oss-20b",
+                    messages=_sample_messages("Active async sibling"),
+                    now_utc=fixed_now,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="f2-sibling-async",
+                    system_bind=sys_async,
+                    app_bind=app_async,
+                    timeout_budget_seconds=10.0,
+                )
+
+                async_lock_ready = asyncio.Event()
+                lock_holder_task: Optional[asyncio.Task[None]] = None
+                async_once = {"done": False}
+
+                async def _hold_async_run_lock() -> None:
+                    async with sys_async.begin() as conn:
+                        await conn.execute(
+                            select(AssistantRequestRun)
+                            .where(
+                                AssistantRequestRun.tenant_id == 2,
+                                AssistantRequestRun.owner_user_id == 201,
+                                AssistantRequestRun.client_request_id == "f2-gap-async",
+                            )
+                            .with_for_update()
+                        )
+                        async_lock_ready.set()
+                        await asyncio.sleep(0.35)
+
+                def _on_async_finalize_update(conn, cursor, statement, parameters, context, executemany):
+                    if (
+                        not async_once["done"]
+                        and "UPDATE assistant_request_runs" in statement
+                        and "dispatched" in str(parameters)
+                    ):
+                        async_once["done"] = True
+                        raise RuntimeError("Simulated async post-sys-commit handoff failure")
+
+                # First verify fast immediate compensation when deadline permits,
+                # then verify timeout-exhausted durable recovery on lock timeout.
+                event.listen(app_async.sync_engine, "before_cursor_execute", _on_async_finalize_update)
+                try:
+                    gw_fast = ProviderGateway(clock=lambda: fixed_now)
+                    res_fast = await gw_fast.execute_async(
+                        ProviderRequest(
+                            messages=_sample_messages("Fast async handoff error"),
+                            model="openai/gpt-oss-20b",
+                            scope="chat",
+                            timeout_seconds=2.0,
+                            capacity_wait_seconds=0.0,
+                            tenant_id=2,
+                            user_id=201,
+                            client_request_id="f2-fast-async",
+                            app_bind=app_async,
+                            system_bind=sys_async,
+                        ),
+                        transport_client=make_async_test_double(
+                            AsyncMock(side_effect=AssertionError("Must not dispatch"))
+                        ),
+                    )
+                    assert res_fast.outcome == ProviderOutcome.NOT_DISPATCHED
+                    assert res_fast.dispatched is False
+                finally:
+                    event.remove(app_async.sync_engine, "before_cursor_execute", _on_async_finalize_update)
+
+                # Immediate compensation already cleared f2-fast-async, leaving only async_sibling
+                with Session(pg.sys_engine) as sys_s:
+                    min_mid = sys_s.scalar(
+                        select(AssistantProviderWindow).where(
+                            AssistantProviderWindow.id == async_sibling.minute_window_id
+                        )
+                    )
+                    assert min_mid is not None
+                    assert min_mid.reserved_concurrency == 1
+                    assert min_mid.estimated_requests == 1
+
+                # Now trigger real async PG lock timeout at _mark_dispatched (0.1s budget vs 0.35s lock)
+                # Hold lock right after app slot commits and before _mark_dispatched runs:
+                lock_holder_task = asyncio.create_task(_hold_async_run_lock())
+                # Wait until f2-gap-async is inserted? Trigger from sys_async commit event instead:
+                await lock_holder_task  # clean placeholder; real trigger below:
+                lock_holder_task = None
+
+                # Use a background thread on pg.sys_engine to lock f2-gap-async right on sys commit
+                a_begin = threading.Event()
+                a_have = threading.Event()
+                a_once = {"done": False}
+
+                def _hold_async_gap_thread() -> None:
+                    assert a_begin.wait(timeout=3.0)
+                    with pg.sys_engine.begin() as conn:
+                        conn.execute(
+                            select(AssistantRequestRun)
+                            .where(
+                                AssistantRequestRun.tenant_id == 2,
+                                AssistantRequestRun.owner_user_id == 201,
+                                AssistantRequestRun.client_request_id == "f2-gap-async",
+                            )
+                            .with_for_update()
+                        ).all()
+                        a_have.set()
+                        time.sleep(0.35)
+
+                th_a = threading.Thread(target=_hold_async_gap_thread)
+                th_a.start()
+
+                def _on_sys_async_commit(conn) -> None:
+                    if not a_once["done"]:
+                        a_once["done"] = True
+                        a_begin.set()
+                        assert a_have.wait(timeout=3.0)
+
+                event.listen(sys_async.sync_engine, "commit", _on_sys_async_commit)
+                try:
+                    gw_a = ProviderGateway(clock=lambda: fixed_now)
+                    t0 = time.monotonic()
+                    res_gap_a = await gw_a.execute_async(
+                        ProviderRequest(
+                            messages=_sample_messages("Async handoff lock timeout"),
+                            model="openai/gpt-oss-20b",
+                            scope="chat",
+                            timeout_seconds=0.1,
+                            capacity_wait_seconds=0.0,
+                            tenant_id=2,
+                            user_id=201,
+                            client_request_id="f2-gap-async",
+                            app_bind=app_async,
+                            system_bind=sys_async,
+                        ),
+                        transport_client=make_async_test_double(
+                            AsyncMock(side_effect=AssertionError("Must not dispatch"))
+                        ),
+                    )
+                    elapsed_a = time.monotonic() - t0
+                    assert elapsed_a < 0.28, f"Async handoff failure exceeded deadline: {elapsed_a:.3f}s"
+                    assert res_gap_a.outcome == ProviderOutcome.NOT_DISPATCHED
+                    assert res_gap_a.dispatched is False
+                finally:
+                    if event.contains(sys_async.sync_engine, "commit", _on_sys_async_commit):
+                        event.remove(sys_async.sync_engine, "commit", _on_sys_async_commit)
+                    th_a.join(timeout=3.0)
+
+                # Fresh async worker recovers f2-gap-async while preserving async_sibling
+                gw_a2 = ProviderGateway(clock=lambda: fixed_now)
+                res_a_ok = await gw_a2.execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("Fresh async worker recovers handoff"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=1.0,
+                        capacity_wait_seconds=0.0,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="f2-recover-async",
+                        app_bind=app_async,
+                        system_bind=sys_async,
+                    ),
+                    transport_client=make_async_test_double(
+                        AsyncMock(return_value=_make_completion('{"ok": "async recovered"}', prompt_tokens=5, completion_tokens=3, total_tokens=8))
+                    ),
+                )
+                assert res_a_ok.outcome == ProviderOutcome.SUCCEEDED
+
+                assert (
+                    await ProviderCapacityService.async_reconcile_capacity(
+                        async_sibling,
+                        dispatched=True,
+                        succeeded=True,
+                        uncertain=False,
+                        status_code=200,
+                        usage=SimpleNamespace(prompt_tokens=4, completion_tokens=2, total_tokens=6),
+                        now_utc=fixed_now,
+                        system_bind=sys_async,
+                        app_bind=app_async,
+                    )
+                    is True
+                )
+                with Session(pg.sys_engine) as sys_s:
+                    min_a_final = sys_s.scalar(
+                        select(AssistantProviderWindow).where(
+                            AssistantProviderWindow.id == async_sibling.minute_window_id
+                        )
+                    )
+                    assert min_a_final is not None
+                    assert min_a_final.reserved_concurrency == 0
+                    assert min_a_final.estimated_requests == 0
+                    assert min_a_final.actual_requests == 2
+            finally:
+                await app_async.dispose()
+                await sys_async.dispose()
+
+        asyncio.run(_verify_async_handoff_gap())
+
+
+def test_pg_supported_session_bind_bounds_pool_checkout_and_cleans_up(
+    pg_server_t018, monkeypatch, tmp_path
+):
+    """Finding 3 regression: supported Session binds bound pool checkout within request budget with zero late pool leak."""
+    from sqlalchemy import event
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as pg:
+        fixed_now = datetime(2026, 11, 16, 21, 0, 5, tzinfo=timezone.utc)
+        _write_profile(
+            monkeypatch,
+            tmp_path,
+            {
+                "account_ref": "org_pg_f3_session_pool",
+                "limits": {
+                    "requests_per_minute": 30,
+                    "requests_per_day": 300,
+                    "tokens_per_minute": 50000,
+                    "tokens_per_day": 500000,
+                    "max_concurrency": 4,
+                    "max_output_tokens": 256,
+                },
+            },
+            now_utc=fixed_now,
+        )
+        sat_app_engine = create_engine(
+            pg.app_url,
+            pool_size=1,
+            max_overflow=0,
+            pool_timeout=2.0,
+        )
+        try:
+            # 1. Fresh supported Session passed as app_bind while sole pool connection is held 0.35s
+            held = sat_app_engine.connect()
+            held.execute(text("SELECT 1"))
+            hits: list[int] = []
+            result_box: dict[str, Any] = {}
+            started = threading.Event()
+
+            def _call_gateway_with_session() -> None:
+                with Session(sat_app_engine, expire_on_commit=False) as app_sess:
+                    started.set()
+                    t0 = time.monotonic()
+                    result_box["out"] = ProviderGateway(clock=lambda: fixed_now).execute_sync(
+                        ProviderRequest(
+                            messages=_sample_messages("Blocked on app session pool"),
+                            model="openai/gpt-oss-20b",
+                            scope="scribe",
+                            timeout_seconds=0.1,
+                            capacity_wait_seconds=0.0,
+                            tenant_id=2,
+                            user_id=201,
+                            client_request_id="f3-session-pool-1",
+                            app_bind=app_sess,
+                            system_bind=pg.sys_engine,
+                        ),
+                        transport_client=make_sync_test_double(
+                            Mock(side_effect=lambda **kw: (hits.append(1), _make_completion('{"ok": true}'))[1])
+                        ),
+                    )
+                    result_box["elapsed"] = time.monotonic() - t0
+
+            th = threading.Thread(target=_call_gateway_with_session)
+            th.start()
+            assert started.wait(timeout=2.0)
+            th.join(timeout=0.30)
+            assert not th.is_alive(), "Gateway Session checkout blocked past request deadline on QueuePool!"
+            held.close()
+            assert result_box["elapsed"] < 0.25
+            assert result_box["out"].outcome == ProviderOutcome.NOT_DISPATCHED
+            assert result_box["out"].dispatched is False
+            assert not hits
+
+            # Late checkout worker must close cleanly without leaking pool slot
+            deadline_check = time.monotonic() + 2.0
+            while sat_app_engine.pool.checkedout() > 0 and time.monotonic() < deadline_check:
+                time.sleep(0.02)
+            assert sat_app_engine.pool.checkedout() == 0
+
+            # Subsequent call reusing the same sat_app_engine + Session succeeds
+            with Session(sat_app_engine, expire_on_commit=False) as app_ok:
+                ok_res = ProviderGateway(clock=lambda: fixed_now).execute_sync(
+                    ProviderRequest(
+                        messages=_sample_messages("Recovered app session pool"),
+                        model="openai/gpt-oss-20b",
+                        scope="scribe",
+                        timeout_seconds=1.0,
+                        capacity_wait_seconds=0.0,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="f3-session-pool-ok",
+                        app_bind=app_ok,
+                        system_bind=pg.sys_engine,
+                    ),
+                    transport_client=make_sync_test_double(
+                        Mock(return_value=_make_completion('{"ok": "recovered"}'))
+                    ),
+                )
+                assert ok_res.outcome == ProviderOutcome.SUCCEEDED
+            assert sat_app_engine.pool.checkedout() == 0
+
+            # 2. Real ScribeService path (app_bind=session) when pool saturates right after quota reserve commits
+            scribe_holder_done = threading.Event()
+            scribe_holder_conn: list[Any] = []
+            scribe_once = {"done": False}
+
+            def _grab_pool_on_quota_commit(conn) -> None:
+                # Fires right after AIQuotaService.reserve_quota commits and returns connection to pool
+                if not scribe_once["done"] and threading.current_thread() is threading.main_thread():
+                    scribe_once["done"] = True
+
+            # Use pool checkin listener to grab the sole connection right as reserve_quota checks it back in
+            def _grab_on_checkin(dbapi_conn, conn_record) -> None:
+                if not scribe_once["done"]:
+                    scribe_once["done"] = True
+                    def _hold_in_bg() -> None:
+                        c = sat_app_engine.connect()
+                        scribe_holder_conn.append(c)
+                        time.sleep(0.35)
+                        c.close()
+                        scribe_holder_done.set()
+                    threading.Thread(target=_hold_in_bg).start()
+                    time.sleep(0.03)
+
+            event.listen(sat_app_engine, "checkin", _grab_on_checkin)
+            try:
+                scribe = ScribeService()
+                scribe.gateway = ProviderGateway(clock=lambda: fixed_now, default_timeout_seconds=0.1)
+                scribe.system_bind = pg.sys_engine
+                scribe.client = make_sync_test_double(
+                    Mock(side_effect=AssertionError("Scribe saturated app pool must not dispatch!"))
+                )
+                with Session(sat_app_engine, expire_on_commit=False) as app_scribe:
+                    app_scribe.execute(
+                        text(
+                            "SELECT set_config('rls.tenant_id', '1', false), "
+                            "set_config('rls.user_id', '101', false)"
+                        )
+                    )
+                    app_scribe.commit()
+                    with pytest.raises(ProviderGatewayDeniedError) as scribe_pool_exc:
+                        scribe.analyze_dictation(
+                            "Scribe on saturated app pool",
+                            tenant_id=1,
+                            user_id=101,
+                            idempotency_key="f3-scribe-sat-1",
+                            session=app_scribe,
+                        )
+                    # Note: finalize_reservation runs after gateway returns; remove checkin listener and ensure gateway itself timed out < 0.25s
+                    assert scribe_pool_exc.value.result.outcome == ProviderOutcome.NOT_DISPATCHED
+                    assert scribe_pool_exc.value.result.dispatched is False
+            finally:
+                if event.contains(sat_app_engine, "checkin", _grab_on_checkin):
+                    event.remove(sat_app_engine, "checkin", _grab_on_checkin)
+                scribe_holder_done.wait(timeout=2.0)
+
+            assert sat_app_engine.pool.checkedout() == 0
+            # Subsequent real ScribeService call succeeds cleanly
+            scribe_ok = ScribeService()
+            scribe_ok.gateway = ProviderGateway(clock=lambda: fixed_now, default_timeout_seconds=1.0)
+            scribe_ok.system_bind = pg.sys_engine
+            scribe_ok.client = make_sync_test_double(
+                Mock(return_value=_make_completion('{"procedures": []}'))
+            )
+            with Session(sat_app_engine, expire_on_commit=False) as app_scribe_ok:
+                app_scribe_ok.execute(
+                    text(
+                        "SELECT set_config('rls.tenant_id', '1', false), "
+                        "set_config('rls.user_id', '101', false)"
+                    )
+                )
+                assert (
+                    scribe_ok.analyze_dictation(
+                        "Recovered Scribe dictation",
+                        tenant_id=1,
+                        user_id=101,
+                        idempotency_key="f3-scribe-sat-ok",
+                        session=app_scribe_ok,
+                    )
+                    == []
+                )
+            assert sat_app_engine.pool.checkedout() == 0
+
+            # 3. Session with session.begin() (in_transaction=True, no checked-out connection yet)
+            #    while sole connection is held: must be rejected BEFORE dispatch without blocking 2s!
+            held2 = sat_app_engine.connect()
+            try:
+                with Session(sat_app_engine, expire_on_commit=False) as begun_sess:
+                    begun_sess.begin()
+                    t0_b = time.monotonic()
+                    unbounded_res = ProviderGateway(clock=lambda: fixed_now).execute_sync(
+                        ProviderRequest(
+                            messages=_sample_messages("Unboundable active tx session"),
+                            model="openai/gpt-oss-20b",
+                            scope="scribe",
+                            timeout_seconds=0.1,
+                            capacity_wait_seconds=0.0,
+                            tenant_id=2,
+                            user_id=201,
+                            client_request_id="f3-session-begun",
+                            app_bind=begun_sess,
+                            system_bind=pg.sys_engine,
+                        ),
+                        transport_client=make_sync_test_double(
+                            Mock(side_effect=AssertionError("Must not dispatch"))
+                        ),
+                    )
+                    elapsed_b = time.monotonic() - t0_b
+                    assert elapsed_b < 0.20
+                    assert unbounded_res.outcome == ProviderOutcome.NOT_DISPATCHED
+                    assert unbounded_res.dispatched is False
+            finally:
+                held2.close()
+        finally:
+            sat_app_engine.dispose()
+
+
+def test_pg_global_recovery_uses_system_only_metadata_without_unscoped_tenant_queries(
+    pg_server_t018, monkeypatch
+):
+    """Global recovery must settle obligations across clinics from PII-free system rows only."""
+    from sqlalchemy import event as sa_event
+
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as db:
+        app_engine = db.app_engine
+        sys_engine = db.sys_engine
+        sql_log_sys: list[str] = []
+        sql_log_app: list[str] = []
+
+        def _record_sys(_conn, _cursor, statement, _parameters, _context, _executemany):
+            sql_log_sys.append(statement)
+
+        def _record_app(_conn, _cursor, statement, _parameters, _context, _executemany):
+            sql_log_app.append(statement)
+
+        sa_event.listen(sys_engine, "before_cursor_execute", _record_sys)
+        sa_event.listen(app_engine, "before_cursor_execute", _record_app)
+        try:
+            account_ref = "acct_t018_sysmeta_only"
+            limit_spec = LimitGroupSpec(
+                rpm=10,
+                rpd=10,
+                tpm=10000,
+                tpd=100000,
+                max_concurrency=5,
+                max_concurrency_per_clinic=3,
+                max_concurrency_per_user=3,
+                max_output_tokens=200,
+                limit_group="shared_pool",
+            )
+            t0 = datetime(2026, 6, 15, 12, 0, 10, tzinfo=timezone.utc)
+            messages = [{"role": "user", "content": "shared capacity prompt"}]
+
+            lease1 = ProviderCapacityService.reserve_capacity(
+                account_ref=account_ref,
+                limit_spec=limit_spec,
+                model_name="openai/gpt-oss-20b",
+                messages=messages,
+                now_utc=t0,
+                tenant_id=1,
+                user_id=101,
+                client_request_id="req-t1-sysmeta-succ",
+                app_bind=app_engine,
+                system_bind=sys_engine,
+            )
+            lease2 = ProviderCapacityService.reserve_capacity(
+                account_ref=account_ref,
+                limit_spec=limit_spec,
+                model_name="openai/gpt-oss-20b",
+                messages=messages,
+                now_utc=t0,
+                tenant_id=2,
+                user_id=201,
+                client_request_id="req-t2-sysmeta-cancel",
+                app_bind=app_engine,
+                system_bind=sys_engine,
+            )
+            lease3 = ProviderCapacityService.reserve_capacity(
+                account_ref=account_ref,
+                limit_spec=limit_spec,
+                model_name="openai/gpt-oss-20b",
+                messages=messages,
+                now_utc=t0,
+                tenant_id=2,
+                user_id=201,
+                client_request_id="req-t2-sysmeta-uncertain",
+                app_bind=app_engine,
+                system_bind=sys_engine,
+                timeout_budget_seconds=0.15,
+            )
+            lease1_day_id = lease1.day_window_id
+            lease3_reserved_in = lease3.reserved_input_tokens
+            lease3_reserved_out = lease3.reserved_output_tokens
+
+            # Assert normal admission on sys_engine never queried assistant_request_runs unscoped.
+            for stmt in sql_log_sys:
+                low = stmt.lower()
+                if "assistant_request_runs" in low and low.lstrip().startswith("select"):
+                    assert "assistant_request_runs.tenant_id =" in low, (
+                        f"unexpected unscoped sys run SQL: {stmt}"
+                    )
+
+            # Hold FOR UPDATE lock on day window so both reconciles hit timeout and defer settlement.
+            lock_conn = sys_engine.connect()
+            lock_tx = lock_conn.begin()
+            try:
+                lock_conn.execute(
+                    text("SELECT id FROM assistant_provider_windows WHERE id = :id FOR UPDATE"),
+                    {"id": lease1_day_id},
+                ).fetchone()
+
+                with pytest.raises(ProviderCapacityUnavailableError):
+                    ProviderCapacityService.reconcile_capacity(
+                        lease1,
+                        dispatched=True,
+                        succeeded=True,
+                        uncertain=False,
+                        status_code=200,
+                        usage=SimpleNamespace(prompt_tokens=111, completion_tokens=222, total_tokens=333),
+                        now_utc=t0,
+                        app_bind=app_engine,
+                        system_bind=sys_engine,
+                        timeout_budget_seconds=0.06,
+                    )
+
+                with pytest.raises(ProviderCapacityUnavailableError):
+                    ProviderCapacityService.reconcile_capacity(
+                        lease2,
+                        dispatched=False,
+                        succeeded=False,
+                        uncertain=False,
+                        status_code=None,
+                        usage=None,
+                        now_utc=t0,
+                        app_bind=app_engine,
+                        system_bind=sys_engine,
+                        timeout_budget_seconds=0.06,
+                    )
+            finally:
+                lock_tx.rollback()
+                lock_conn.close()
+
+            # Drop Python lease references and allow lease3's bounded deadline to pass.
+            del lease1, lease2, lease3
+            time.sleep(0.20)
+
+            sql_log_sys.clear()
+            sql_log_app.clear()
+            t_recover = t0 + timedelta(minutes=2)
+
+            ProviderCapacityService.recover_pending_capacities(
+                account_ref=account_ref,
+                limit_group="shared_pool",
+                tenant_id=1,
+                user_id=101,
+                now_utc=t_recover,
+                app_bind=app_engine,
+                system_bind=sys_engine,
+                timeout_budget_seconds=2.0,
+            )
+
+            # Global recovery on BYPASSRLS sys_engine must NEVER read tenant assistant_request_runs.
+            for stmt in sql_log_sys:
+                assert "assistant_request_runs" not in stmt.lower(), (
+                    f"sys_engine queried tenant table during recovery: {stmt}"
+                )
+            for stmt in sql_log_app:
+                low = stmt.lower()
+                if "assistant_request_runs" in low and low.lstrip().startswith("select"):
+                    assert "assistant_request_runs.tenant_id =" in low, (
+                        f"app_engine ran unscoped select on assistant_request_runs: {stmt}"
+                    )
+
+            with Session(sys_engine) as sys_sess:
+                min_row = sys_sess.execute(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == account_ref,
+                        AssistantProviderWindow.limit_group == "shared_pool",
+                        AssistantProviderWindow.window_kind == "minute",
+                    )
+                ).scalar_one()
+                day_row = sys_sess.execute(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == account_ref,
+                        AssistantProviderWindow.limit_group == "shared_pool",
+                        AssistantProviderWindow.window_kind == "day",
+                    )
+                ).scalar_one()
+                remaining_oblg = sys_sess.execute(
+                    select(func.count(AssistantProviderWindow.id)).where(
+                        AssistantProviderWindow.provider_profile_id.like("oblg:%"),
+                        AssistantProviderWindow.limit_group == min_row.id,
+                    )
+                ).scalar_one()
+
+                assert remaining_oblg == 0
+                assert min_row.estimated_requests == 0
+                assert min_row.actual_requests == 2
+                assert min_row.actual_input_tokens == 111 + lease3_reserved_in
+                assert min_row.actual_output_tokens == 222 + lease3_reserved_out
+                assert min_row.reserved_concurrency == 0
+                assert day_row.estimated_requests == 0
+                assert day_row.actual_requests == 2
+                assert day_row.actual_input_tokens == 111 + lease3_reserved_in
+                assert day_row.actual_output_tokens == 222 + lease3_reserved_out
+                assert day_row.reserved_concurrency == 0
+
+            # Caller (tenant 1) run receipt healed; tenant 2 runs remain untouched by tenant 1's call.
+            with Session(app_engine) as app_sess:
+                app_sess.execute(
+                    text("SELECT set_config('rls.tenant_id', '1', true), set_config('rls.user_id', '101', true)")
+                )
+                t1_run = app_sess.execute(
+                    select(AssistantRequestRun).where(
+                        AssistantRequestRun.tenant_id == 1,
+                        AssistantRequestRun.client_request_id == "req-t1-sysmeta-succ",
+                    )
+                ).scalar_one()
+                assert (t1_run.execution_receipt_refs or {}).get("window_reconciled") is True
+
+            with Session(app_engine) as app_sess:
+                app_sess.execute(
+                    text("SELECT set_config('rls.tenant_id', '2', true), set_config('rls.user_id', '201', true)")
+                )
+                t2_runs = app_sess.execute(
+                    select(AssistantRequestRun)
+                    .where(AssistantRequestRun.tenant_id == 2)
+                    .order_by(AssistantRequestRun.client_request_id.asc())
+                ).scalars().all()
+                assert len(t2_runs) == 2
+                assert all(
+                    (r.execution_receipt_refs or {}).get("window_reconciled") is not True
+                    for r in t2_runs
+                )
+
+            # Tenant 2 now heals its own app receipts idempotently without re-settling windows.
+            sql_log_sys.clear()
+            ProviderCapacityService.recover_pending_capacities(
+                account_ref=account_ref,
+                limit_group="shared_pool",
+                tenant_id=2,
+                user_id=201,
+                now_utc=t_recover,
+                app_bind=app_engine,
+                system_bind=sys_engine,
+                timeout_budget_seconds=2.0,
+            )
+            for stmt in sql_log_sys:
+                assert "assistant_request_runs" not in stmt.lower()
+
+            with Session(app_engine) as app_sess:
+                app_sess.execute(
+                    text("SELECT set_config('rls.tenant_id', '2', true), set_config('rls.user_id', '201', true)")
+                )
+                t2_runs = app_sess.execute(
+                    select(AssistantRequestRun).where(AssistantRequestRun.tenant_id == 2)
+                ).scalars().all()
+                assert all(
+                    (r.execution_receipt_refs or {}).get("window_reconciled") is True
+                    for r in t2_runs
+                )
+            with Session(sys_engine) as sys_sess:
+                day_after = sys_sess.execute(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == account_ref,
+                        AssistantProviderWindow.limit_group == "shared_pool",
+                        AssistantProviderWindow.window_kind == "day",
+                    )
+                ).scalar_one()
+                assert day_after.actual_requests == 2
+                assert day_after.actual_input_tokens == 111 + lease3_reserved_in
+                assert day_after.actual_output_tokens == 222 + lease3_reserved_out
+        finally:
+            sa_event.remove(sys_engine, "before_cursor_execute", _record_sys)
+            sa_event.remove(app_engine, "before_cursor_execute", _record_app)
+
+
+def test_pg_bounded_checkout_publish_notification_race_cleans_up_and_reuses_pool(
+    pg_server_t018, monkeypatch, tmp_path
+):
+    """Preempting checkout worker between conn publication and Event.set must not leak QueuePool."""
+    import backend.services.provider_capacity_service as pcs
+    from backend.tests.provider_profile_test_helper import (
+        configure_synthetic_provider_env,
+        make_sync_test_double,
+    )
+
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as db:
+        monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+        configure_synthetic_provider_env(
+            monkeypatch,
+            tmp_path,
+            account_ref="acct_t018_publish_race",
+            limits={
+                "requests_per_minute": 10,
+                "requests_per_day": 50,
+                "tokens_per_minute": 8000,
+                "tokens_per_day": 40000,
+                "max_concurrency": 2,
+                "max_output_tokens": 256,
+            },
+        )
+        race_app_engine = create_engine(
+            db.app_url,
+            pool_size=1,
+            max_overflow=0,
+            pool_timeout=2.0,
+        )
+        try:
+            dispatch_calls = 0
+
+            def _sync_completion(**_kwargs):
+                nonlocal dispatch_calls
+                dispatch_calls += 1
+                return SimpleNamespace(
+                    id=f"chatcmpl_race_{dispatch_calls}",
+                    model="openai/gpt-oss-20b",
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(content='{"ok": true}'),
+                            finish_reason="stop",
+                        )
+                    ],
+                    usage=SimpleNamespace(
+                        prompt_tokens=20,
+                        completion_tokens=10,
+                        total_tokens=30,
+                    ),
+                )
+
+            transport = make_sync_test_double(_sync_completion)
+            gateway = ProviderGateway()
+
+            captured_conns: list[Any] = []
+            orig_connect = race_app_engine.connect
+
+            def _tracking_connect(*args, **kwargs):
+                c = orig_connect(*args, **kwargs)
+                captured_conns.append(c)
+                return c
+
+            monkeypatch.setattr(race_app_engine, "connect", _tracking_connect)
+
+            worker_publishing = threading.Event()
+            release_worker = threading.Event()
+            delay_armed = [True]
+            spawned_threads: list[threading.Thread] = []
+
+            class _DelayedSignal(threading.Event):
+                def set(self) -> None:
+                    if delay_armed[0] and race_app_engine.pool.checkedout() == 1:
+                        delay_armed[0] = False
+                        worker_publishing.set()
+                        release_worker.wait(timeout=3.0)
+                    super().set()
+
+            class _TrackedThread(threading.Thread):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    spawned_threads.append(self)
+
+            monkeypatch.setattr(
+                pcs,
+                "threading",
+                SimpleNamespace(
+                    Lock=threading.Lock,
+                    Event=_DelayedSignal,
+                    Thread=_TrackedThread,
+                ),
+            )
+
+            with Session(race_app_engine) as app_sess:
+                res = gateway.execute_sync(
+                    ProviderRequest(
+                        scope="scribe",
+                        model="openai/gpt-oss-20b",
+                        messages=[{"role": "user", "content": "race probe"}],
+                        max_tokens=64,
+                        tenant_id=1,
+                        user_id=101,
+                        client_request_id="req-t018-publish-race-1",
+                        timeout_seconds=0.10,
+                        app_bind=app_sess,
+                        system_bind=db.sys_engine,
+                    ),
+                    transport_client=transport,
+                )
+
+            assert worker_publishing.is_set()
+            assert res.outcome == ProviderOutcome.NOT_DISPATCHED
+            assert res.dispatched is False
+            assert dispatch_calls == 0
+
+            release_worker.set()
+            for th in spawned_threads:
+                th.join(timeout=3.0)
+                assert not th.is_alive()
+
+            assert race_app_engine.pool.checkedout() == 0
+
+            # Restore normal threading and confirm pool_size=1 handles the next request cleanly.
+            monkeypatch.setattr(pcs, "threading", threading)
+            with Session(race_app_engine) as follow_sess:
+                follow_res = gateway.execute_sync(
+                    ProviderRequest(
+                        scope="scribe",
+                        model="openai/gpt-oss-20b",
+                        messages=[{"role": "user", "content": "post-race normal"}],
+                        max_tokens=64,
+                        tenant_id=1,
+                        user_id=101,
+                        client_request_id="req-t018-publish-race-2",
+                        timeout_seconds=2.0,
+                        app_bind=follow_sess,
+                        system_bind=db.sys_engine,
+                    ),
+                    transport_client=transport,
+                )
+            assert follow_res.outcome == ProviderOutcome.SUCCEEDED, (
+                f"follow_res failed: {follow_res.error_code} / {follow_res.error_message}"
+            )
+            assert follow_res.dispatched is True
+            assert dispatch_calls == 1
+            assert race_app_engine.pool.checkedout() == 0
+        finally:
+            release_worker.set()
+            for c in locals().get("captured_conns", ()):
+                try:
+                    c.close()
+                except Exception:
+                    pass
+            race_app_engine.dispose()
+
+
+def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_worker_sync_and_async(
+    pg_server_t018, monkeypatch, tmp_path
+):
+    """Deferred 429 reconciliation must durably retain Retry-After/reset/remaining headers across fresh workers."""
+    import asyncio
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    for k in ("GROQ_BASE_URL", "GROQ_CUSTOM_HEADERS"):
+        monkeypatch.delenv(k, raising=False)
+
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as pg:
+        limits = {
+            "requests_per_minute": 30,
+            "requests_per_day": 1000,
+            "tokens_per_minute": 20000,
+            "tokens_per_day": 200000,
+            "max_concurrency": 1,
+            "max_output_tokens": 100,
+        }
+
+        # Part A: Sync Groq SDK + MockTransport 429 with day_row lock deferral
+        t0 = datetime(2026, 6, 15, 13, 0, 5, tzinfo=timezone.utc)
+        acct_sync = "acct_t018_r3_hdr_sync"
+        _write_profile(
+            monkeypatch,
+            tmp_path,
+            {"account_ref": acct_sync, "limits": limits},
+            now_utc=t0,
+        )
+        start_lock = threading.Event()
+        locked = threading.Event()
+        sync_hits: list[int] = []
+
+        def _hold_day_sync() -> None:
+            assert start_lock.wait(timeout=3.0)
+            with pg.sys_engine.begin() as conn:
+                conn.execute(
+                    select(AssistantProviderWindow)
+                    .where(
+                        AssistantProviderWindow.provider_profile_id == acct_sync,
+                        AssistantProviderWindow.window_kind == "day",
+                    )
+                    .with_for_update()
+                ).all()
+                locked.set()
+                time.sleep(0.35)
+
+        def _sync_429_then_ok(req: httpx.Request) -> httpx.Response:
+            sync_hits.append(1)
+            if len(sync_hits) == 1:
+                start_lock.set()
+                assert locked.wait(timeout=3.0)
+                return httpx.Response(
+                    429,
+                    json={
+                        "error": {
+                            "message": "Synthetic capacity limited",
+                            "type": "rate_limit_error",
+                            "code": "rate_limit_exceeded",
+                        }
+                    },
+                    headers={
+                        "retry-after": "10",
+                        "x-ratelimit-limit-requests": "1000",
+                        "x-ratelimit-remaining-requests": "950",
+                        "x-ratelimit-reset-requests": "2m",
+                        "x-ratelimit-limit-tokens": "20000",
+                        "x-ratelimit-remaining-tokens": "0",
+                        "x-ratelimit-reset-tokens": "10s",
+                    },
+                    request=req,
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "id": "chatcmpl-r3-sync-ok",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": "openai/gpt-oss-20b",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": '{"ok": true}'},
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13},
+                },
+                request=req,
+            )
+
+        sdk_sync = Groq(
+            api_key=os.environ["GROQ_API_KEY"],
+            base_url="https://api.groq.com",
+            http_client=httpx.Client(transport=httpx.MockTransport(_sync_429_then_ok), trust_env=False),
+            max_retries=0,
+        )
+        th_sync = threading.Thread(target=_hold_day_sync)
+        th_sync.start()
+        try:
+            with pg.sys_engine.connect() as c:
+                c.execute(text("SELECT id FROM assistant_provider_windows LIMIT 1")).all()
+            with pg.app_engine.connect() as c:
+                c.execute(text("SELECT id FROM assistant_request_runs LIMIT 1")).all()
+            res1 = ProviderGateway(clock=lambda: t0).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("sync 429 defer"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=0.18,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r3-hdr-sync-1",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=sdk_sync,
+            )
+            assert res1.status_code == 429
+            assert res1.capacity_reconcile_pending is True
+            th_sync.join(timeout=3.0)
+            assert not th_sync.is_alive()
+            del res1
+
+            # Fresh recovery worker at t0+3s recovers exact original t0+10s reset & RPD/TPM floors
+            rec_count = ProviderCapacityService.recover_pending_capacities(
+                account_ref=acct_sync,
+                limit_group="shared_pool",
+                tenant_id=1,
+                user_id=101,
+                now_utc=t0 + timedelta(seconds=3),
+                app_bind=pg.app_engine,
+                system_bind=pg.sys_engine,
+                timeout_budget_seconds=1.0,
+            )
+            assert rec_count >= 1
+
+            with Session(pg.sys_engine) as s:
+                min_w = s.scalar(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == acct_sync,
+                        AssistantProviderWindow.window_kind == "minute",
+                        AssistantProviderWindow.window_start_utc == t0.replace(second=0, microsecond=0),
+                    )
+                )
+                day_w = s.scalar(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == acct_sync,
+                        AssistantProviderWindow.window_kind == "day",
+                    )
+                )
+                assert min_w is not None and day_w is not None
+                assert min_w.reset_at_utc == t0 + timedelta(seconds=10)
+                assert day_w.reset_at_utc is None
+                assert day_w.actual_requests == 50
+                assert min_w.actual_requests == 0
+                assert min_w.actual_input_tokens == 20000
+                assert min_w.actual_output_tokens == 0
+                assert min_w.reserved_concurrency == 0
+
+            # Request at t0+5s MUST be denied without dispatching to provider
+            res_early = ProviderGateway(clock=lambda: t0 + timedelta(seconds=5)).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("sync t+5 denied"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=1.0,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r3-hdr-sync-early",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=sdk_sync,
+            )
+            assert res_early.outcome == ProviderOutcome.NOT_DISPATCHED
+            assert res_early.dispatched is False
+            assert len(sync_hits) == 1
+
+            # Request in next minute (after TPM + Retry-After reset) succeeds with exact usage
+            res_later = ProviderGateway(clock=lambda: t0 + timedelta(seconds=60)).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("sync t+60 allowed"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=1.0,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r3-hdr-sync-later",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=sdk_sync,
+            )
+            assert res_later.outcome == ProviderOutcome.SUCCEEDED
+            assert res_later.dispatched is True
+            assert len(sync_hits) == 2
+
+            with Session(pg.sys_engine) as s:
+                day_after = s.scalar(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == acct_sync,
+                        AssistantProviderWindow.window_kind == "day",
+                    )
+                )
+                min_later = s.scalar(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == acct_sync,
+                        AssistantProviderWindow.window_kind == "minute",
+                        AssistantProviderWindow.window_start_utc
+                        == (t0 + timedelta(seconds=60)).replace(second=0, microsecond=0),
+                    )
+                )
+                assert min_later is not None and day_after is not None
+                assert min_later.actual_requests == 1
+                assert min_later.actual_input_tokens == 10
+                assert min_later.actual_output_tokens == 3
+                assert day_after.actual_requests == 51
+        finally:
+            sdk_sync.close()
+            th_sync.join(timeout=3.0)
+
+        # Part B: Async AsyncGroq + MockTransport 429 with day_row lock deferral
+        acct_async = "acct_t018_r3_hdr_async"
+        _write_profile(
+            monkeypatch,
+            tmp_path,
+            {"account_ref": acct_async, "limits": limits},
+            now_utc=t0,
+        )
+
+        async def _verify_async_deferred_429_headers() -> None:
+            app_async = create_async_engine(pg.app_url.replace("postgresql://", "postgresql+asyncpg://", 1))
+            sys_async = create_async_engine(pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1))
+            async_hits: list[int] = []
+            lock_ready = asyncio.Event()
+            lock_task: Optional[asyncio.Task[None]] = None
+
+            async def _hold_day_async() -> None:
+                async with sys_async.begin() as conn:
+                    await conn.execute(
+                        select(AssistantProviderWindow)
+                        .where(
+                            AssistantProviderWindow.provider_profile_id == acct_async,
+                            AssistantProviderWindow.window_kind == "day",
+                        )
+                        .with_for_update()
+                    )
+                    lock_ready.set()
+                    await asyncio.sleep(0.35)
+
+            async def _async_429_then_ok(req: httpx.Request) -> httpx.Response:
+                nonlocal lock_task
+                async_hits.append(1)
+                if len(async_hits) == 1:
+                    lock_task = asyncio.create_task(_hold_day_async())
+                    await lock_ready.wait()
+                    return httpx.Response(
+                        429,
+                        json={
+                            "error": {
+                                "message": "Synthetic capacity limited",
+                                "type": "rate_limit_error",
+                                "code": "rate_limit_exceeded",
+                            }
+                        },
+                        headers={
+                            "retry-after": "10",
+                            "x-ratelimit-limit-requests": "1000",
+                            "x-ratelimit-remaining-requests": "960",
+                            "x-ratelimit-reset-requests": "2m",
+                            "x-ratelimit-limit-tokens": "20000",
+                            "x-ratelimit-remaining-tokens": "0",
+                            "x-ratelimit-reset-tokens": "10s",
+                        },
+                        request=req,
+                    )
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "chatcmpl-r3-async-ok",
+                        "object": "chat.completion",
+                        "created": 0,
+                        "model": "openai/gpt-oss-20b",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "finish_reason": "stop",
+                                "message": {"role": "assistant", "content": '{"ok": true}'},
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17},
+                    },
+                    request=req,
+                )
+
+            sdk_async = AsyncGroq(
+                api_key=os.environ["GROQ_API_KEY"],
+                base_url="https://api.groq.com",
+                http_client=httpx.AsyncClient(
+                    transport=httpx.MockTransport(_async_429_then_ok), trust_env=False
+                ),
+                max_retries=0,
+            )
+            try:
+                async with sys_async.connect() as c:
+                    await c.execute(text("SELECT id FROM assistant_provider_windows LIMIT 1"))
+                async with app_async.connect() as c:
+                    await c.execute(text("SELECT id FROM assistant_request_runs LIMIT 1"))
+
+                ares1 = await ProviderGateway(clock=lambda: t0).execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("async 429 defer"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=0.18,
+                        capacity_wait_seconds=0.0,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="req-r3-hdr-async-1",
+                        app_bind=app_async,
+                        system_bind=sys_async,
+                    ),
+                    transport_client=sdk_async,
+                )
+                assert ares1.status_code == 429
+                assert ares1.capacity_reconcile_pending is True
+                assert lock_task is not None
+                await lock_task
+                del ares1
+
+                arec = await ProviderCapacityService.async_recover_pending_capacities(
+                    account_ref=acct_async,
+                    limit_group="shared_pool",
+                    tenant_id=2,
+                    user_id=201,
+                    now_utc=t0 + timedelta(seconds=3),
+                    app_bind=app_async,
+                    system_bind=sys_async,
+                    timeout_budget_seconds=1.0,
+                )
+                assert arec >= 1
+
+                ares_early = await ProviderGateway(clock=lambda: t0 + timedelta(seconds=5)).execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("async t+5 denied"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=1.0,
+                        capacity_wait_seconds=0.0,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="req-r3-hdr-async-early",
+                        app_bind=app_async,
+                        system_bind=sys_async,
+                    ),
+                    transport_client=sdk_async,
+                )
+                assert ares_early.outcome == ProviderOutcome.NOT_DISPATCHED
+                assert ares_early.dispatched is False
+                assert len(async_hits) == 1
+
+                ares_later = await ProviderGateway(clock=lambda: t0 + timedelta(seconds=60)).execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("async t+60 allowed"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=1.0,
+                        capacity_wait_seconds=0.0,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="req-r3-hdr-async-later",
+                        app_bind=app_async,
+                        system_bind=sys_async,
+                    ),
+                    transport_client=sdk_async,
+                )
+                assert ares_later.outcome == ProviderOutcome.SUCCEEDED
+                assert ares_later.dispatched is True
+                assert len(async_hits) == 2
+
+                with Session(pg.sys_engine) as s:
+                    a_min0 = s.scalar(
+                        select(AssistantProviderWindow).where(
+                            AssistantProviderWindow.provider_profile_id == acct_async,
+                            AssistantProviderWindow.window_kind == "minute",
+                            AssistantProviderWindow.window_start_utc == t0.replace(second=0, microsecond=0),
+                        )
+                    )
+                    a_day = s.scalar(
+                        select(AssistantProviderWindow).where(
+                            AssistantProviderWindow.provider_profile_id == acct_async,
+                            AssistantProviderWindow.window_kind == "day",
+                        )
+                    )
+                    assert a_min0 is not None and a_day is not None
+                    assert a_min0.reset_at_utc == t0 + timedelta(seconds=10)
+                    assert a_min0.actual_input_tokens == 20000
+                    assert a_min0.actual_requests == 0
+                    assert a_day.actual_requests == 41
+            finally:
+                await sdk_async.close()
+                await app_async.dispose()
+                await sys_async.dispose()
+
+        asyncio.run(_verify_async_deferred_429_headers())
+
+        # Part C: Deferred 429 near minute boundary must enforce Retry-After even after clock rolls into next minute.
+        t_edge = datetime(2026, 6, 15, 13, 2, 56, tzinfo=timezone.utc)
+        edge_hits: list[int] = []
+        edge_sdk = Groq(
+            api_key=os.environ["GROQ_API_KEY"],
+            base_url="https://api.groq.com",
+            http_client=httpx.Client(
+                transport=httpx.MockTransport(
+                    lambda req: (
+                        edge_hits.append(1),
+                        httpx.Response(
+                            429,
+                            json={"error": {"message": "edge 429", "type": "rate_limit_error", "code": "rate_limit_exceeded"}},
+                            headers={"retry-after": "10", "x-ratelimit-remaining-tokens": "0", "x-ratelimit-reset-tokens": "10s", "x-ratelimit-limit-tokens": "20000"},
+                            request=req,
+                        )
+                        if len(edge_hits) == 1
+                        else httpx.Response(
+                            200,
+                            json={
+                                "id": "chatcmpl-edge-ok",
+                                "object": "chat.completion",
+                                "created": 0,
+                                "model": "openai/gpt-oss-20b",
+                                "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": '{"ok": true}'}}],
+                                "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+                            },
+                            request=req,
+                        ),
+                    )[1]
+                ),
+                trust_env=False,
+            ),
+            max_retries=0,
+        )
+        try:
+            edge_res1 = ProviderGateway(clock=lambda: t_edge).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("edge 429"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=1.0,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r3-edge-1",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=edge_sdk,
+            )
+            assert edge_res1.status_code == 429
+            # Next minute (+5s -> 13:03:01) still has 5s remaining before t_edge+10s (13:03:06).
+            edge_blocked = ProviderGateway(clock=lambda: t_edge + timedelta(seconds=5)).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("edge blocked"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=1.0,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r3-edge-blocked",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=edge_sdk,
+            )
+            assert edge_blocked.outcome == ProviderOutcome.NOT_DISPATCHED
+            assert edge_blocked.headers.get("retry-after") == "5"
+            assert len(edge_hits) == 1
+            # After cooldown (+11s -> 13:03:07), admitted cleanly.
+            edge_ok = ProviderGateway(clock=lambda: t_edge + timedelta(seconds=11)).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("edge ok"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=1.0,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r3-edge-ok",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=edge_sdk,
+            )
+            assert edge_ok.outcome == ProviderOutcome.SUCCEEDED
+            assert len(edge_hits) == 2
+        finally:
+            edge_sdk.close()
+
+
+def test_pg_deferred_429_recovers_once_without_rollback_loop_across_public_calls(
+    pg_server_t018, monkeypatch, tmp_path
+):
+    """Normal public Gateway calls commit due recovery once even when denied, breaking rollback loops."""
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    for k in ("GROQ_BASE_URL", "GROQ_CUSTOM_HEADERS"):
+        monkeypatch.delenv(k, raising=False)
+
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as pg:
+        t0 = datetime(2026, 6, 15, 14, 0, 5, tzinfo=timezone.utc)
+        acct = "acct_t018_r3_no_rollback_loop"
+        limits = {
+            "requests_per_minute": 30,
+            "requests_per_day": 1000,
+            "tokens_per_minute": 20000,
+            "tokens_per_day": 200000,
+            "max_concurrency": 2,
+            "max_output_tokens": 100,
+        }
+        _write_profile(monkeypatch, tmp_path, {"account_ref": acct, "limits": limits}, now_utc=t0)
+
+        spec = LimitGroupSpec(
+            limit_group="shared_pool",
+            rpm=30,
+            rpd=1000,
+            tpm=20000,
+            tpd=200000,
+            max_concurrency=2,
+            max_concurrency_per_clinic=2,
+            max_concurrency_per_user=2,
+            max_output_tokens=100,
+        )
+        # Active sibling lease from tenant 2 must stay untouched across tenant 1's 429 recovery and denial.
+        sibling_lease = ProviderCapacityService.reserve_capacity(
+            account_ref=acct,
+            limit_spec=spec,
+            model_name="openai/gpt-oss-20b",
+            messages=_sample_messages("active sibling"),
+            now_utc=t0,
+            tenant_id=2,
+            user_id=201,
+            client_request_id="req-r3-sibling",
+            app_bind=pg.app_engine,
+            system_bind=pg.sys_engine,
+            timeout_budget_seconds=5.0,
+        )
+
+        start_lock = threading.Event()
+        locked = threading.Event()
+        hits: list[int] = []
+
+        def _hold_day() -> None:
+            assert start_lock.wait(timeout=3.0)
+            with pg.sys_engine.begin() as conn:
+                conn.execute(
+                    select(AssistantProviderWindow)
+                    .where(
+                        AssistantProviderWindow.provider_profile_id == acct,
+                        AssistantProviderWindow.window_kind == "day",
+                    )
+                    .with_for_update()
+                ).all()
+                locked.set()
+                time.sleep(0.35)
+
+        def _handler(req: httpx.Request) -> httpx.Response:
+            hits.append(1)
+            if len(hits) == 1:
+                start_lock.set()
+                assert locked.wait(timeout=3.0)
+                return httpx.Response(
+                    429,
+                    json={
+                        "error": {
+                            "message": "Synthetic capacity limited",
+                            "type": "rate_limit_error",
+                            "code": "rate_limit_exceeded",
+                        }
+                    },
+                    headers={"retry-after": "10"},
+                    request=req,
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "id": f"chatcmpl-r3-loop-{len(hits)}",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": "openai/gpt-oss-20b",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": '{"ok": true}'},
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 9, "completion_tokens": 4, "total_tokens": 13},
+                },
+                request=req,
+            )
+
+        sdk = Groq(
+            api_key=os.environ["GROQ_API_KEY"],
+            base_url="https://api.groq.com",
+            http_client=httpx.Client(transport=httpx.MockTransport(_handler), trust_env=False),
+            max_retries=0,
+        )
+        th = threading.Thread(target=_hold_day)
+        th.start()
+        try:
+            with pg.sys_engine.connect() as c:
+                c.execute(text("SELECT 1"))
+
+            first = ProviderGateway(clock=lambda: t0).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("first 429"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=0.12,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r3-loop-1",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=sdk,
+            )
+            assert first.status_code == 429
+            assert first.capacity_reconcile_pending is True
+            th.join(timeout=3.0)
+            assert not th.is_alive()
+            del first
+
+            # Drive ONLY normal public Gateway call at t+5 (before Retry-After=10):
+            # It must be denied by cooldown, YET recovery must remain committed (no rollback loop).
+            denied_mid = ProviderGateway(clock=lambda: t0 + timedelta(seconds=5)).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("denied at t+5"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=0.5,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r3-loop-t5",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=sdk,
+            )
+            assert denied_mid.outcome == ProviderOutcome.NOT_DISPATCHED
+            assert denied_mid.dispatched is False
+            assert len(hits) == 1
+
+            with Session(pg.sys_engine) as s:
+                rem_oblg = s.scalar(
+                    select(func.count(AssistantProviderWindow.id)).where(
+                        AssistantProviderWindow.provider_profile_id.like("oblg:%"),
+                        AssistantProviderWindow.limit_group == sibling_lease.minute_window_id,
+                    )
+                )
+                rem_obhdr = s.scalar(
+                    select(func.count(AssistantProviderWindow.id)).where(
+                        AssistantProviderWindow.provider_profile_id.like("obhdr:%"),
+                        AssistantProviderWindow.limit_group == sibling_lease.minute_window_id,
+                    )
+                )
+                min_w = s.scalar(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.id == sibling_lease.minute_window_id
+                    )
+                )
+                # Sibling lease stays version=1; Request 1's obligation + header metadata settled & deleted.
+                assert rem_oblg == 1
+                assert rem_obhdr == 0
+                assert min_w is not None
+                assert min_w.reset_at_utc == t0 + timedelta(seconds=10)
+                assert min_w.reserved_concurrency == 1
+
+            # Normal public calls at t+11 and t+12 (after t0+10) must BOTH succeed!
+            for idx, sec in enumerate((11, 12), start=1):
+                ok_res = ProviderGateway(clock=lambda s=sec: t0 + timedelta(seconds=s)).execute_sync(
+                    ProviderRequest(
+                        messages=_sample_messages(f"allowed at t+{sec}"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=1.0,
+                        capacity_wait_seconds=0.0,
+                        tenant_id=1,
+                        user_id=101,
+                        client_request_id=f"req-r3-loop-ok-{idx}",
+                        app_bind=pg.app_engine,
+                        system_bind=pg.sys_engine,
+                    ),
+                    transport_client=sdk,
+                )
+                assert ok_res.outcome == ProviderOutcome.SUCCEEDED
+                assert ok_res.dispatched is True
+            assert len(hits) == 3
+
+            # Sibling reconciles cleanly with exact totals and no double-counts
+            assert (
+                ProviderCapacityService.reconcile_capacity(
+                    sibling_lease,
+                    dispatched=True,
+                    succeeded=True,
+                    uncertain=False,
+                    status_code=200,
+                    usage=SimpleNamespace(prompt_tokens=7, completion_tokens=4, total_tokens=11),
+                    now_utc=t0 + timedelta(seconds=13),
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                )
+                is True
+            )
+            with Session(pg.sys_engine) as s:
+                min_final = s.scalar(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.id == sibling_lease.minute_window_id
+                    )
+                )
+                assert min_final is not None
+                assert min_final.actual_requests == 3
+                assert min_final.actual_input_tokens == 25
+                assert min_final.actual_output_tokens == 12
+                assert min_final.reserved_concurrency == 0
+        finally:
+            sdk.close()
+            th.join(timeout=3.0)
+
+
+def test_pg_locked_obligation_respects_single_absolute_deadline_sync_and_async(
+    pg_server_t018, monkeypatch, tmp_path
+):
+    """Locked obligation during reconcile must not spawn an extra post-deadline mark budget."""
+    import asyncio
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    for k in ("GROQ_BASE_URL", "GROQ_CUSTOM_HEADERS"):
+        monkeypatch.delenv(k, raising=False)
+
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as pg:
+        limits = {
+            "requests_per_minute": 30,
+            "requests_per_day": 1000,
+            "tokens_per_minute": 20000,
+            "tokens_per_day": 200000,
+            "max_concurrency": 1,
+            "max_output_tokens": 100,
+        }
+        t0 = datetime(2026, 6, 15, 15, 0, 5, tzinfo=timezone.utc)
+
+        # Part A: Sync locked obligation row with timeout_seconds=0.1
+        acct_sync = "acct_t018_r3_dl_sync"
+        _write_profile(monkeypatch, tmp_path, {"account_ref": acct_sync, "limits": limits}, now_utc=t0)
+        s_start = threading.Event()
+        s_locked = threading.Event()
+
+        def _lock_sync_oblg() -> None:
+            assert s_start.wait(timeout=3.0)
+            with pg.sys_engine.begin() as conn:
+                conn.execute(
+                    select(AssistantProviderWindow)
+                    .where(AssistantProviderWindow.provider_profile_id.like("oblg:%"))
+                    .with_for_update()
+                ).all()
+                s_locked.set()
+                time.sleep(0.35)
+
+        def _sync_fast_ok(req: httpx.Request) -> httpx.Response:
+            s_start.set()
+            assert s_locked.wait(timeout=3.0)
+            return httpx.Response(
+                200,
+                json={
+                    "id": "chatcmpl-r3-dl-sync",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": "openai/gpt-oss-20b",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": '{"ok": true}'},
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 8, "completion_tokens": 2, "total_tokens": 10},
+                },
+                request=req,
+            )
+
+        sdk_sync = Groq(
+            api_key=os.environ["GROQ_API_KEY"],
+            base_url="https://api.groq.com",
+            http_client=httpx.Client(transport=httpx.MockTransport(_sync_fast_ok), trust_env=False),
+            max_retries=0,
+        )
+        th_sync = threading.Thread(target=_lock_sync_oblg)
+        th_sync.start()
+        try:
+            with pg.sys_engine.connect() as c:
+                c.execute(text("SELECT id FROM assistant_provider_windows LIMIT 1")).all()
+            with pg.app_engine.connect() as c:
+                c.execute(text("SELECT id FROM assistant_request_runs LIMIT 1")).all()
+
+            begin = time.monotonic()
+            out_sync = ProviderGateway(clock=lambda: t0).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("sync dl lock"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=0.10,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r3-dl-sync-1",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=sdk_sync,
+            )
+            elapsed_sync = time.monotonic() - begin
+            assert out_sync.outcome == ProviderOutcome.SUCCEEDED
+            assert out_sync.capacity_reconcile_pending is True
+            assert elapsed_sync <= 0.125, (
+                f"Sync Gateway exceeded single 0.10s deadline: {elapsed_sync:.3f}s"
+            )
+            th_sync.join(timeout=3.0)
+            assert not th_sync.is_alive()
+            del out_sync
+
+            # Next minute request cleans up obligation & gets admitted cleanly
+            follow_sync = ProviderGateway(clock=lambda: t0 + timedelta(minutes=1)).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("sync dl cleanup"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=1.0,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r3-dl-sync-2",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=sdk_sync,
+            )
+            assert follow_sync.outcome == ProviderOutcome.SUCCEEDED
+        finally:
+            sdk_sync.close()
+            th_sync.join(timeout=3.0)
+
+        # Part B: Async locked obligation row with timeout_seconds=0.1
+        acct_async = "acct_t018_r3_dl_async"
+        _write_profile(monkeypatch, tmp_path, {"account_ref": acct_async, "limits": limits}, now_utc=t0)
+
+        async def _verify_async_single_deadline() -> None:
+            app_async = create_async_engine(pg.app_url.replace("postgresql://", "postgresql+asyncpg://", 1))
+            sys_async = create_async_engine(pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1))
+            a_locked = asyncio.Event()
+            lock_task: Optional[asyncio.Task[None]] = None
+            calls: list[int] = []
+
+            async def _lock_async_oblg() -> None:
+                async with sys_async.begin() as conn:
+                    await conn.execute(
+                        select(AssistantProviderWindow)
+                        .where(AssistantProviderWindow.provider_profile_id.like("oblg:%"))
+                        .with_for_update()
+                    )
+                    a_locked.set()
+                    await asyncio.sleep(0.35)
+
+            async def _async_fast_ok(req: httpx.Request) -> httpx.Response:
+                nonlocal lock_task
+                calls.append(1)
+                if len(calls) == 1:
+                    lock_task = asyncio.create_task(_lock_async_oblg())
+                    await a_locked.wait()
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": f"chatcmpl-r3-dl-async-{len(calls)}",
+                        "object": "chat.completion",
+                        "created": 0,
+                        "model": "openai/gpt-oss-20b",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "finish_reason": "stop",
+                                "message": {"role": "assistant", "content": '{"ok": true}'},
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 8, "completion_tokens": 2, "total_tokens": 10},
+                    },
+                    request=req,
+                )
+
+            sdk_async = AsyncGroq(
+                api_key=os.environ["GROQ_API_KEY"],
+                base_url="https://api.groq.com",
+                http_client=httpx.AsyncClient(
+                    transport=httpx.MockTransport(_async_fast_ok), trust_env=False
+                ),
+                max_retries=0,
+            )
+            try:
+                async with sys_async.connect() as c:
+                    await c.execute(text("SELECT id FROM assistant_provider_windows LIMIT 1"))
+                async with app_async.connect() as c:
+                    await c.execute(text("SELECT id FROM assistant_request_runs LIMIT 1"))
+
+                begin_a = time.monotonic()
+                out_async = await ProviderGateway(clock=lambda: t0).execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("async dl lock"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=0.10,
+                        capacity_wait_seconds=0.0,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="req-r3-dl-async-1",
+                        app_bind=app_async,
+                        system_bind=sys_async,
+                    ),
+                    transport_client=sdk_async,
+                )
+                elapsed_a = time.monotonic() - begin_a
+                assert out_async.outcome == ProviderOutcome.SUCCEEDED
+                assert out_async.capacity_reconcile_pending is True
+                assert elapsed_a <= 0.125, (
+                    f"Async Gateway exceeded single 0.10s deadline: {elapsed_a:.3f}s"
+                )
+                assert lock_task is not None
+                await lock_task
+                del out_async
+
+                follow_a = await ProviderGateway(clock=lambda: t0 + timedelta(minutes=1)).execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("async dl cleanup"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=1.0,
+                        capacity_wait_seconds=0.0,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="req-r3-dl-async-2",
+                        app_bind=app_async,
+                        system_bind=sys_async,
+                    ),
+                    transport_client=sdk_async,
+                )
+                assert follow_a.outcome == ProviderOutcome.SUCCEEDED
+            finally:
+                await sdk_async.close()
+                await app_async.dispose()
+                await sys_async.dispose()
+
+        asyncio.run(_verify_async_single_deadline())
+
+
+def test_pg_cross_day_429_cooldown_enforced_across_midnight_ordinary_and_deferred_sync_and_async(
+    pg_server_t018, monkeypatch, tmp_path
+):
+    """Prior-day cooldowns must stay enforced across 00:00 UTC rollover while keeping per-day RPD independent."""
+    import asyncio
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    for k in ("GROQ_BASE_URL", "GROQ_CUSTOM_HEADERS"):
+        monkeypatch.delenv(k, raising=False)
+
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as pg:
+        limits = {
+            "requests_per_minute": 30,
+            "requests_per_day": 1000,
+            "tokens_per_minute": 20000,
+            "tokens_per_day": 200000,
+            "max_concurrency": 2,
+            "max_output_tokens": 100,
+        }
+        t0 = datetime(2026, 11, 17, 23, 59, 56, tzinfo=timezone.utc)
+        t_early = t0 + timedelta(seconds=5)  # 2026-11-18T00:00:01Z
+        t_reset = t0 + timedelta(seconds=10)  # 2026-11-18T00:00:06Z
+        old_day_start = t0.replace(hour=0, minute=0, second=0, microsecond=0)
+        new_day_start = t_early.replace(hour=0, minute=0, second=0, microsecond=0)
+
+        # Part A: Ordinary sync 429 with day reset crossing midnight + sibling reservation/uncertain protection
+        acct_sync = "acct_t018_r4_xday_sync"
+        _write_profile(monkeypatch, tmp_path, {"account_ref": acct_sync, "limits": limits}, now_utc=t0)
+        spec_sync = LimitGroupSpec(
+            limit_group="shared_pool",
+            rpm=30,
+            rpd=1000,
+            tpm=20000,
+            tpd=200000,
+            max_concurrency=2,
+            max_concurrency_per_clinic=2,
+            max_concurrency_per_user=2,
+            max_output_tokens=100,
+        )
+        sibling_lease = ProviderCapacityService.reserve_capacity(
+            account_ref=acct_sync,
+            limit_spec=spec_sync,
+            model_name="openai/gpt-oss-20b",
+            messages=_sample_messages("xday sibling"),
+            now_utc=t0,
+            tenant_id=2,
+            user_id=201,
+            client_request_id="req-r4-xday-sibling",
+            app_bind=pg.app_engine,
+            system_bind=pg.sys_engine,
+            timeout_budget_seconds=5.0,
+        )
+
+        sync_hits: list[int] = []
+
+        def _sync_xday_handler(req: httpx.Request) -> httpx.Response:
+            sync_hits.append(1)
+            if len(sync_hits) == 1:
+                return httpx.Response(
+                    429,
+                    json={"error": {"message": "RPD cooldown", "type": "rate_limit_error", "code": "rate_limit_exceeded"}},
+                    headers={
+                        "retry-after": "10",
+                        "x-ratelimit-limit-requests": "1000",
+                        "x-ratelimit-remaining-requests": "0",
+                        "x-ratelimit-reset-requests": "10s",
+                    },
+                    request=req,
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "id": "chatcmpl-r4-xday-sync-ok",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": "openai/gpt-oss-20b",
+                    "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": '{"ok": true}'}}],
+                    "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+                },
+                request=req,
+            )
+
+        sdk_sync = Groq(
+            api_key=os.environ["GROQ_API_KEY"],
+            base_url="https://api.groq.com",
+            http_client=httpx.Client(transport=httpx.MockTransport(_sync_xday_handler), trust_env=False),
+            max_retries=0,
+        )
+        try:
+            with pg.sys_engine.connect() as c:
+                c.execute(text("SELECT id FROM assistant_provider_windows LIMIT 1")).all()
+
+            first = ProviderGateway(clock=lambda: t0).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("xday 429"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=1.0,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r4-xday-sync-1",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=sdk_sync,
+            )
+            assert first.status_code == 429
+            assert first.capacity_reconciled is True
+            assert len(sync_hits) == 1
+
+            with Session(pg.sys_engine) as sys_s:
+                old_d = sys_s.scalar(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == acct_sync,
+                        AssistantProviderWindow.window_kind == "day",
+                        AssistantProviderWindow.window_start_utc == old_day_start,
+                    )
+                )
+                assert old_d is not None
+                assert old_d.reset_at_utc == t_reset
+                assert old_d.estimated_requests == 1
+                assert old_d.actual_requests == 999
+
+            # Early call across midnight at 00:00:01Z must stay blocked with 5s remaining.
+            early = ProviderGateway(clock=lambda: t_early).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("xday early blocked"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=1.0,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r4-xday-sync-early",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=sdk_sync,
+            )
+            assert early.outcome == ProviderOutcome.NOT_DISPATCHED
+            assert early.dispatched is False
+            assert early.headers.get("retry-after") == "5"
+            assert len(sync_hits) == 1
+
+            # Settle sibling as uncertain at 00:00:02Z: preserves old day unknown estimate & does not restart reset.
+            ProviderCapacityService.reconcile_capacity(
+                sibling_lease,
+                dispatched=True,
+                succeeded=False,
+                uncertain=True,
+                status_code=None,
+                usage=None,
+                headers={},
+                now_utc=t0 + timedelta(seconds=6),
+                app_bind=pg.app_engine,
+                system_bind=pg.sys_engine,
+                timeout_budget_seconds=5.0,
+            )
+            with Session(pg.sys_engine) as sys_s:
+                old_d_after = sys_s.scalar(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == acct_sync,
+                        AssistantProviderWindow.window_kind == "day",
+                        AssistantProviderWindow.window_start_utc == old_day_start,
+                    )
+                )
+                new_d_before = sys_s.scalar(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == acct_sync,
+                        AssistantProviderWindow.window_kind == "day",
+                        AssistantProviderWindow.window_start_utc == new_day_start,
+                    )
+                )
+                assert old_d_after is not None
+                assert old_d_after.reset_at_utc == t_reset
+                assert old_d_after.estimated_requests == 0
+                assert old_d_after.actual_requests >= 1000
+                assert new_d_before is None or (
+                    new_d_before.actual_requests == 0
+                    and new_d_before.estimated_requests == 0
+                )
+
+            # At original reset 00:00:06Z, new request is admitted and new day RPD stays independent.
+            after_reset = ProviderGateway(clock=lambda: t_reset).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("xday after reset"),
+                    model="openai/gpt-oss-20b",
+                    scope="chat",
+                    timeout_seconds=1.0,
+                    capacity_wait_seconds=0.0,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="req-r4-xday-sync-ok",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=sdk_sync,
+            )
+            assert after_reset.outcome == ProviderOutcome.SUCCEEDED
+            assert len(sync_hits) == 2
+
+            with Session(pg.sys_engine) as sys_s:
+                new_d_after = sys_s.scalar(
+                    select(AssistantProviderWindow).where(
+                        AssistantProviderWindow.provider_profile_id == acct_sync,
+                        AssistantProviderWindow.window_kind == "day",
+                        AssistantProviderWindow.window_start_utc == new_day_start,
+                    )
+                )
+                assert new_d_after is not None
+                assert new_d_after.actual_requests == 1
+                assert new_d_after.actual_input_tokens == 9
+                assert new_d_after.actual_output_tokens == 3
+        finally:
+            sdk_sync.close()
+
+        # Part B: Async deferred 429 across midnight recovered via fresh public Gateway call on next UTC day
+        acct_async = "acct_t018_r4_xday_async"
+        _write_profile(
+            monkeypatch,
+            tmp_path,
+            {"account_ref": acct_async, "limits": {**limits, "max_concurrency": 1}},
+            now_utc=t0,
+        )
+
+        async def _verify_async_xday_deferred() -> None:
+            app_async = create_async_engine(pg.app_url.replace("postgresql://", "postgresql+asyncpg://", 1))
+            sys_async = create_async_engine(pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1))
+            async_hits: list[int] = []
+            lock_ready = asyncio.Event()
+            lock_task: Optional[asyncio.Task[None]] = None
+
+            async def _hold_old_day() -> None:
+                async with sys_async.begin() as conn:
+                    await conn.execute(
+                        select(AssistantProviderWindow)
+                        .where(
+                            AssistantProviderWindow.provider_profile_id == acct_async,
+                            AssistantProviderWindow.window_kind == "day",
+                            AssistantProviderWindow.window_start_utc == old_day_start,
+                        )
+                        .with_for_update()
+                    )
+                    lock_ready.set()
+                    await asyncio.sleep(0.35)
+
+            async def _async_xday_handler(req: httpx.Request) -> httpx.Response:
+                nonlocal lock_task
+                async_hits.append(1)
+                if len(async_hits) == 1:
+                    lock_task = asyncio.create_task(_hold_old_day())
+                    await lock_ready.wait()
+                    return httpx.Response(
+                        429,
+                        json={"error": {"message": "Async RPD cooldown", "type": "rate_limit_error", "code": "rate_limit_exceeded"}},
+                        headers={
+                            "retry-after": "10",
+                            "x-ratelimit-limit-requests": "1000",
+                            "x-ratelimit-remaining-requests": "0",
+                            "x-ratelimit-reset-requests": "10s",
+                        },
+                        request=req,
+                    )
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "chatcmpl-r4-xday-async-ok",
+                        "object": "chat.completion",
+                        "created": 0,
+                        "model": "openai/gpt-oss-20b",
+                        "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": '{"ok": true}'}}],
+                        "usage": {"prompt_tokens": 11, "completion_tokens": 4, "total_tokens": 15},
+                    },
+                    request=req,
+                )
+
+            sdk_async = AsyncGroq(
+                api_key=os.environ["GROQ_API_KEY"],
+                base_url="https://api.groq.com",
+                http_client=httpx.AsyncClient(transport=httpx.MockTransport(_async_xday_handler), trust_env=False),
+                max_retries=0,
+            )
+            try:
+                async with sys_async.connect() as c:
+                    await c.execute(text("SELECT id FROM assistant_provider_windows LIMIT 1"))
+                async with app_async.connect() as c:
+                    await c.execute(text("SELECT id FROM assistant_request_runs LIMIT 1"))
+
+                ares1 = await ProviderGateway(clock=lambda: t0).execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("async xday 429 defer"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=0.18,
+                        capacity_wait_seconds=0.0,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="req-r4-xday-async-1",
+                        app_bind=app_async,
+                        system_bind=sys_async,
+                    ),
+                    transport_client=sdk_async,
+                )
+                assert ares1.status_code == 429
+                assert ares1.capacity_reconcile_pending is True
+                assert lock_task is not None
+                await lock_task
+                del ares1
+
+                # Fresh public Gateway call on next UTC day (00:00:01Z) commits recovery once and rejects early.
+                a_early = await ProviderGateway(clock=lambda: t_early).execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("async xday early blocked"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=1.0,
+                        capacity_wait_seconds=0.0,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="req-r4-xday-async-early",
+                        app_bind=app_async,
+                        system_bind=sys_async,
+                    ),
+                    transport_client=sdk_async,
+                )
+                assert a_early.outcome == ProviderOutcome.NOT_DISPATCHED
+                assert a_early.dispatched is False
+                assert a_early.headers.get("retry-after") == "5"
+                assert len(async_hits) == 1
+
+                async with AsyncSession(sys_async) as s:
+                    old_row_a = await s.scalar(
+                        select(AssistantProviderWindow).where(
+                            AssistantProviderWindow.provider_profile_id == acct_async,
+                            AssistantProviderWindow.window_kind == "day",
+                            AssistantProviderWindow.window_start_utc == old_day_start,
+                        )
+                    )
+                    assert old_row_a is not None
+                    assert old_row_a.reset_at_utc == t_reset
+                    assert old_row_a.actual_requests == 1000
+                    new_row_a = await s.scalar(
+                        select(AssistantProviderWindow).where(
+                            AssistantProviderWindow.provider_profile_id == acct_async,
+                            AssistantProviderWindow.window_kind == "day",
+                            AssistantProviderWindow.window_start_utc == new_day_start,
+                        )
+                    )
+                    assert new_row_a is None or new_row_a.actual_requests == 0
+
+                a_ok = await ProviderGateway(clock=lambda: t_reset).execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("async xday after reset"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=1.0,
+                        capacity_wait_seconds=0.0,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="req-r4-xday-async-ok",
+                        app_bind=app_async,
+                        system_bind=sys_async,
+                    ),
+                    transport_client=sdk_async,
+                )
+                assert a_ok.outcome == ProviderOutcome.SUCCEEDED
+                assert len(async_hits) == 2
+
+                async with AsyncSession(sys_async) as s:
+                    new_row_a2 = await s.scalar(
+                        select(AssistantProviderWindow).where(
+                            AssistantProviderWindow.provider_profile_id == acct_async,
+                            AssistantProviderWindow.window_kind == "day",
+                            AssistantProviderWindow.window_start_utc == new_day_start,
+                        )
+                    )
+                    assert new_row_a2 is not None
+                    assert new_row_a2.actual_requests == 1
+                    assert new_row_a2.actual_input_tokens == 11
+                    assert new_row_a2.actual_output_tokens == 4
+            finally:
+                await sdk_async.close()
+                await app_async.dispose()
+                await sys_async.dispose()
+
+        asyncio.run(_verify_async_xday_deferred())

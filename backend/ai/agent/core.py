@@ -58,6 +58,12 @@ class AIAgent:
 
         self.last_provider_result = None
         expect_json = scope in {"chat", "scribe"}
+        raw_timeout = getattr(self.gateway, "default_timeout_seconds", None)
+        timeout_kw = (
+            {"timeout_seconds": float(raw_timeout)}
+            if isinstance(raw_timeout, (int, float)) and not isinstance(raw_timeout, bool)
+            else {}
+        )
         request = ProviderRequest(
             messages=messages,
             model=model,
@@ -72,6 +78,7 @@ class AIAgent:
             temperature=0.0,
             response_format={"type": "json_object"} if expect_json else None,
             expect_json=expect_json,
+            **timeout_kw,
         )
         try:
             result = await self.gateway.invoke_async(
