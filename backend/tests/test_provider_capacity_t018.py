@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 from types import SimpleNamespace
+from typing import Any, Optional
 from unittest.mock import AsyncMock, Mock
 import uuid
 
@@ -2230,3 +2231,900 @@ def test_pg_lock_wait_bounded_within_request_deadline_and_releases_clinic_quota(
         asyncio.run(_verify_async_adv_timeout())
         t_adv.join(timeout=2.0)
         assert adv_released.is_set()
+
+
+def test_pg_midnight_split_concurrent_first_requests_serialize_concurrency_sync_and_async(
+    pg_server_t018, monkeypatch
+):
+    """Concurrent first admissions on 23:59:59Z and 00:00:01Z serialize strictly on PG advisory lock."""
+    import asyncio
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as pg:
+        t_before = datetime(2026, 11, 16, 23, 59, 59, tzinfo=timezone.utc)
+        t_after = datetime(2026, 11, 17, 0, 0, 1, tzinfo=timezone.utc)
+        spec = LimitGroupSpec(
+            limit_group="shared_pool",
+            rpm=10,
+            rpd=100,
+            tpm=50000,
+            tpd=500000,
+            max_concurrency=1,
+            max_concurrency_per_clinic=1,
+            max_concurrency_per_user=1,
+            max_output_tokens=256,
+        )
+
+        # Pre-seed BOTH day/minute window pairs with 0 active concurrency so old WHERE reserved_concurrency > 0
+        # predicate alone would miss the concurrent peer across midnight.
+        def _seed_zero_windows(profile_id: str) -> None:
+            with Session(pg.sys_engine) as s:
+                for ts in (t_before, t_after):
+                    day_s = ts.replace(hour=0, minute=0, second=0, microsecond=0)
+                    min_s = ts.replace(second=0, microsecond=0)
+                    s.add(
+                        AssistantProviderWindow(
+                            id=str(uuid.uuid4()),
+                            provider_profile_id=profile_id,
+                            limit_group="shared_pool",
+                            window_kind="day",
+                            window_start_utc=day_s,
+                            window_end_utc=day_s + timedelta(days=1),
+                            reserved_concurrency=0,
+                        )
+                    )
+                    s.add(
+                        AssistantProviderWindow(
+                            id=str(uuid.uuid4()),
+                            provider_profile_id=profile_id,
+                            limit_group="shared_pool",
+                            window_kind="minute",
+                            window_start_utc=min_s,
+                            window_end_utc=min_s + timedelta(minutes=1),
+                            reserved_concurrency=0,
+                        )
+                    )
+                s.commit()
+
+        sync_profile = "org_pg_midnight_sync"
+        _seed_zero_windows(sync_profile)
+
+        sync_barrier = threading.Barrier(2)
+        sync_admitted: list[ProviderCapacityLease] = []
+        sync_denied: list[ProviderCapacityUnavailableError] = []
+        sync_lock = threading.Lock()
+
+        def _sync_worker(idx: int, when: datetime) -> None:
+            uid = 101 if idx == 1 else 201
+            sync_barrier.wait(timeout=5.0)
+            try:
+                lease = ProviderCapacityService.reserve_capacity(
+                    account_ref=sync_profile,
+                    limit_spec=spec,
+                    model_name="openai/gpt-oss-20b",
+                    messages=_sample_messages(f"midnight sync {idx}"),
+                    now_utc=when,
+                    tenant_id=idx,
+                    user_id=uid,
+                    client_request_id=f"mid-sync-{idx}",
+                    system_bind=pg.sys_engine,
+                    app_bind=pg.app_engine,
+                )
+                with sync_lock:
+                    sync_admitted.append(lease)
+            except ProviderCapacityUnavailableError as exc:
+                with sync_lock:
+                    sync_denied.append(exc)
+
+        w1 = threading.Thread(target=_sync_worker, args=(1, t_before))
+        w2 = threading.Thread(target=_sync_worker, args=(2, t_after))
+        w1.start()
+        w2.start()
+        w1.join(timeout=10.0)
+        w2.join(timeout=10.0)
+
+        assert len(sync_admitted) == 1
+        assert len(sync_denied) == 1
+        assert sync_denied[0].reason == "concurrency_exhausted"
+
+        other_time = t_after if sync_admitted[0].minute_start_utc.day == 16 else t_before
+        assert (
+            ProviderCapacityService.reconcile_capacity(
+                sync_admitted[0],
+                dispatched=True,
+                succeeded=True,
+                uncertain=False,
+                status_code=200,
+                usage=SimpleNamespace(prompt_tokens=8, completion_tokens=4, total_tokens=12),
+                now_utc=sync_admitted[0].minute_start_utc,
+                system_bind=pg.sys_engine,
+                app_bind=pg.app_engine,
+            )
+            is True
+        )
+        follow_lease = ProviderCapacityService.reserve_capacity(
+            account_ref=sync_profile,
+            limit_spec=spec,
+            model_name="openai/gpt-oss-20b",
+            messages=_sample_messages("midnight sync follow"),
+            now_utc=other_time,
+            tenant_id=2,
+            user_id=201,
+            client_request_id="mid-sync-follow",
+            system_bind=pg.sys_engine,
+            app_bind=pg.app_engine,
+        )
+        ProviderCapacityService.reconcile_capacity(
+            follow_lease,
+            dispatched=False,
+            succeeded=False,
+            uncertain=False,
+            now_utc=other_time,
+            system_bind=pg.sys_engine,
+            app_bind=pg.app_engine,
+        )
+
+        # Async midnight split race across concurrent workers
+        async_profile = "org_pg_midnight_async"
+        _seed_zero_windows(async_profile)
+
+        async def _verify_async_midnight() -> None:
+            app_async = create_async_engine(
+                pg.app_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            )
+            sys_async = create_async_engine(
+                pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            )
+            try:
+                ready_evt = asyncio.Event()
+                arrived = 0
+
+                async def _async_worker(idx: int, when: datetime) -> Any:
+                    nonlocal arrived
+                    uid = 101 if idx == 1 else 201
+                    arrived += 1
+                    if arrived >= 2:
+                        ready_evt.set()
+                    else:
+                        await ready_evt.wait()
+                    return await ProviderCapacityService.async_reserve_capacity(
+                        account_ref=async_profile,
+                        limit_spec=spec,
+                        model_name="openai/gpt-oss-20b",
+                        messages=_sample_messages(f"midnight async {idx}"),
+                        now_utc=when,
+                        tenant_id=idx,
+                        user_id=uid,
+                        client_request_id=f"mid-async-{idx}",
+                        system_bind=sys_async,
+                        app_bind=app_async,
+                    )
+
+                outcomes = await asyncio.gather(
+                    _async_worker(1, t_before),
+                    _async_worker(2, t_after),
+                    return_exceptions=True,
+                )
+                leases = [o for o in outcomes if isinstance(o, ProviderCapacityLease)]
+                errors = [o for o in outcomes if isinstance(o, ProviderCapacityUnavailableError)]
+                assert len(leases) == 1
+                assert len(errors) == 1
+                assert errors[0].reason == "concurrency_exhausted"
+
+                other_async_time = t_after if leases[0].minute_start_utc.day == 16 else t_before
+                assert (
+                    await ProviderCapacityService.async_reconcile_capacity(
+                        leases[0],
+                        dispatched=True,
+                        succeeded=True,
+                        uncertain=False,
+                        status_code=200,
+                        usage=SimpleNamespace(prompt_tokens=6, completion_tokens=3, total_tokens=9),
+                        now_utc=leases[0].minute_start_utc,
+                        system_bind=sys_async,
+                        app_bind=app_async,
+                    )
+                    is True
+                )
+                follow_async = await ProviderCapacityService.async_reserve_capacity(
+                    account_ref=async_profile,
+                    limit_spec=spec,
+                    model_name="openai/gpt-oss-20b",
+                    messages=_sample_messages("midnight async follow"),
+                    now_utc=other_async_time,
+                    tenant_id=2,
+                    user_id=201,
+                    client_request_id="mid-async-follow",
+                    system_bind=sys_async,
+                    app_bind=app_async,
+                )
+                await ProviderCapacityService.async_reconcile_capacity(
+                    follow_async,
+                    dispatched=False,
+                    succeeded=False,
+                    uncertain=False,
+                    now_utc=other_async_time,
+                    system_bind=sys_async,
+                    app_bind=app_async,
+                )
+            finally:
+                await app_async.dispose()
+                await sys_async.dispose()
+
+        asyncio.run(_verify_async_midnight())
+
+
+def test_pg_durable_receipt_prevents_double_reconcile_and_protects_sibling_lease(
+    pg_server_t018, monkeypatch
+):
+    """If app_sess fails after sys_sess commits, rebuilding/retrying lease heals receipt without double-reconciling or zeroing sibling lease."""
+    import asyncio
+    from sqlalchemy import event
+    from sqlalchemy.exc import OperationalError as SAOperationalError
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as pg:
+        now = datetime(2026, 11, 16, 17, 0, 10, tzinfo=timezone.utc)
+        spec = LimitGroupSpec(
+            limit_group="shared_pool",
+            rpm=10,
+            rpd=100,
+            tpm=50000,
+            tpd=500000,
+            max_concurrency=2,
+            max_concurrency_per_clinic=2,
+            max_concurrency_per_user=2,
+            max_output_tokens=256,
+        )
+
+        # Part 1: Sync split failure after sys_sess commit while sibling lease G stays active
+        f_lease = ProviderCapacityService.reserve_capacity(
+            account_ref="org_pg_rcpt_sync",
+            limit_spec=spec,
+            model_name="openai/gpt-oss-20b",
+            messages=_sample_messages("Lease F sync"),
+            now_utc=now,
+            tenant_id=1,
+            user_id=101,
+            client_request_id="rcpt-sync-f",
+            system_bind=pg.sys_engine,
+            app_bind=pg.app_engine,
+        )
+        g_lease = ProviderCapacityService.reserve_capacity(
+            account_ref="org_pg_rcpt_sync",
+            limit_spec=spec,
+            model_name="openai/gpt-oss-20b",
+            messages=_sample_messages("Lease G sync"),
+            now_utc=now,
+            tenant_id=2,
+            user_id=201,
+            client_request_id="rcpt-sync-g",
+            system_bind=pg.sys_engine,
+            app_bind=pg.app_engine,
+        )
+
+        inject_sync = {"fail_mark_complete": True}
+
+        def _fail_sync_app_marker(conn, cursor, statement, parameters, context, executemany):
+            if (
+                inject_sync["fail_mark_complete"]
+                and "UPDATE assistant_request_runs" in statement
+                and "execution_receipt_refs" in statement
+                and any(
+                    "window_reconciled" in str(v) and "true" in str(v).lower()
+                    for v in (
+                        parameters.values()
+                        if isinstance(parameters, dict)
+                        else (parameters if isinstance(parameters, (list, tuple)) else [])
+                    )
+                )
+            ):
+                inject_sync["fail_mark_complete"] = False
+                raise SAOperationalError(
+                    statement,
+                    {},
+                    Exception("Simulated app connection loss after sys_sess commit"),
+                )
+
+        event.listen(pg.app_engine, "before_cursor_execute", _fail_sync_app_marker)
+        try:
+            with pytest.raises(SAOperationalError):
+                ProviderCapacityService.reconcile_capacity(
+                    f_lease,
+                    dispatched=True,
+                    succeeded=True,
+                    uncertain=False,
+                    status_code=200,
+                    usage=SimpleNamespace(prompt_tokens=13, completion_tokens=5, total_tokens=18),
+                    now_utc=now,
+                    system_bind=pg.sys_engine,
+                    app_bind=pg.app_engine,
+                )
+        finally:
+            event.remove(pg.app_engine, "before_cursor_execute", _fail_sync_app_marker)
+
+        assert inject_sync["fail_mark_complete"] is False
+        assert f_lease.reconciled is False
+
+        with Session(pg.app_engine) as app_s:
+            app_s.execute(
+                text(
+                    "SELECT set_config('rls.tenant_id', '1', false), "
+                    "set_config('rls.user_id', '101', false)"
+                )
+            )
+            f_run = app_s.scalar(
+                select(AssistantRequestRun).where(
+                    AssistantRequestRun.id == f_lease.request_run_id
+                )
+            )
+            assert f_run is not None
+            assert (f_run.execution_receipt_refs or {}).get("window_reconciled") is not True
+
+        with Session(pg.sys_engine) as sys_s:
+            w_mid = sys_s.scalar(
+                select(AssistantProviderWindow).where(
+                    AssistantProviderWindow.id == f_lease.minute_window_id
+                )
+            )
+            assert w_mid is not None
+            assert w_mid.actual_requests == 1
+            assert w_mid.reserved_concurrency == 1
+            assert w_mid.estimated_requests == 1
+
+        # Rebuild lease F from scratch on another worker and retry reconcile_capacity
+        rebuilt_f = ProviderCapacityLease(
+            **{
+                k: getattr(f_lease, k)
+                for k in ProviderCapacityLease.__dataclass_fields__
+                if not k.startswith("_")
+            }
+        )
+        assert (
+            ProviderCapacityService.reconcile_capacity(
+                rebuilt_f,
+                dispatched=True,
+                succeeded=True,
+                uncertain=False,
+                status_code=200,
+                usage=SimpleNamespace(prompt_tokens=13, completion_tokens=5, total_tokens=18),
+                now_utc=now,
+                system_bind=pg.sys_engine,
+                app_bind=pg.app_engine,
+            )
+            is False
+        )
+        assert rebuilt_f.reconciled is True
+
+        with Session(pg.app_engine) as app_s:
+            app_s.execute(
+                text(
+                    "SELECT set_config('rls.tenant_id', '1', false), "
+                    "set_config('rls.user_id', '101', false)"
+                )
+            )
+            f_run_healed = app_s.scalar(
+                select(AssistantRequestRun).where(
+                    AssistantRequestRun.id == f_lease.request_run_id
+                )
+            )
+            assert (f_run_healed.execution_receipt_refs or {}).get("window_reconciled") is True
+
+        # Critical invariant: actual_requests stayed 1 (NOT 2), and sibling G reservation stayed (1, 1)!
+        with Session(pg.sys_engine) as sys_s:
+            w_after = sys_s.scalar(
+                select(AssistantProviderWindow).where(
+                    AssistantProviderWindow.id == f_lease.minute_window_id
+                )
+            )
+            assert w_after is not None
+            assert w_after.actual_requests == 1
+            assert w_after.actual_input_tokens == 13
+            assert w_after.actual_output_tokens == 5
+            assert w_after.reserved_concurrency == 1
+            assert w_after.estimated_requests == 1
+
+        assert (
+            ProviderCapacityService.reconcile_capacity(
+                g_lease,
+                dispatched=True,
+                succeeded=True,
+                uncertain=False,
+                status_code=200,
+                usage=SimpleNamespace(prompt_tokens=7, completion_tokens=3, total_tokens=10),
+                now_utc=now,
+                system_bind=pg.sys_engine,
+                app_bind=pg.app_engine,
+            )
+            is True
+        )
+        with Session(pg.sys_engine) as sys_s:
+            w_final = sys_s.scalar(
+                select(AssistantProviderWindow).where(
+                    AssistantProviderWindow.id == f_lease.minute_window_id
+                )
+            )
+            assert w_final is not None
+            assert w_final.actual_requests == 2
+            assert w_final.reserved_concurrency == 0
+            assert w_final.estimated_requests == 0
+
+        # Part 2: Exact same split fault injection on async_reconcile_capacity
+        async def _verify_async_split_receipt() -> None:
+            app_async = create_async_engine(
+                pg.app_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            )
+            sys_async = create_async_engine(
+                pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            )
+            try:
+                af_lease = await ProviderCapacityService.async_reserve_capacity(
+                    account_ref="org_pg_rcpt_async",
+                    limit_spec=spec,
+                    model_name="openai/gpt-oss-20b",
+                    messages=_sample_messages("Lease AF async"),
+                    now_utc=now,
+                    tenant_id=1,
+                    user_id=101,
+                    client_request_id="rcpt-async-f",
+                    system_bind=sys_async,
+                    app_bind=app_async,
+                )
+                ag_lease = await ProviderCapacityService.async_reserve_capacity(
+                    account_ref="org_pg_rcpt_async",
+                    limit_spec=spec,
+                    model_name="openai/gpt-oss-20b",
+                    messages=_sample_messages("Lease AG async"),
+                    now_utc=now,
+                    tenant_id=2,
+                    user_id=201,
+                    client_request_id="rcpt-async-g",
+                    system_bind=sys_async,
+                    app_bind=app_async,
+                )
+
+                inject_async = {"fail_mark_complete": True}
+
+                def _fail_async_app_marker(conn, cursor, statement, parameters, context, executemany):
+                    if (
+                        inject_async["fail_mark_complete"]
+                        and "UPDATE assistant_request_runs" in statement
+                        and "execution_receipt_refs" in statement
+                        and any(
+                            "window_reconciled" in str(v) and "true" in str(v).lower()
+                            for v in (
+                                parameters.values()
+                                if isinstance(parameters, dict)
+                                else (parameters if isinstance(parameters, (list, tuple)) else [])
+                            )
+                        )
+                    ):
+                        inject_async["fail_mark_complete"] = False
+                        raise SAOperationalError(
+                            statement,
+                            {},
+                            Exception("Simulated async app connection loss after sys_sess commit"),
+                        )
+
+                event.listen(app_async.sync_engine, "before_cursor_execute", _fail_async_app_marker)
+                try:
+                    with pytest.raises(SAOperationalError):
+                        await ProviderCapacityService.async_reconcile_capacity(
+                            af_lease,
+                            dispatched=True,
+                            succeeded=True,
+                            uncertain=False,
+                            status_code=200,
+                            usage=SimpleNamespace(prompt_tokens=11, completion_tokens=4, total_tokens=15),
+                            now_utc=now,
+                            system_bind=sys_async,
+                            app_bind=app_async,
+                        )
+                finally:
+                    event.remove(app_async.sync_engine, "before_cursor_execute", _fail_async_app_marker)
+
+                assert inject_async["fail_mark_complete"] is False
+                assert af_lease.reconciled is False
+
+                rebuilt_af = ProviderCapacityLease(
+                    **{
+                        k: getattr(af_lease, k)
+                        for k in ProviderCapacityLease.__dataclass_fields__
+                        if not k.startswith("_")
+                    }
+                )
+                assert (
+                    await ProviderCapacityService.async_reconcile_capacity(
+                        rebuilt_af,
+                        dispatched=True,
+                        succeeded=True,
+                        uncertain=False,
+                        status_code=200,
+                        usage=SimpleNamespace(prompt_tokens=11, completion_tokens=4, total_tokens=15),
+                        now_utc=now,
+                        system_bind=sys_async,
+                        app_bind=app_async,
+                    )
+                    is False
+                )
+                assert rebuilt_af.reconciled is True
+
+                with Session(pg.sys_engine) as sys_s:
+                    aw = sys_s.scalar(
+                        select(AssistantProviderWindow).where(
+                            AssistantProviderWindow.id == af_lease.minute_window_id
+                        )
+                    )
+                    assert aw is not None
+                    assert aw.actual_requests == 1
+                    assert aw.reserved_concurrency == 1
+                    assert aw.estimated_requests == 1
+
+                assert (
+                    await ProviderCapacityService.async_reconcile_capacity(
+                        ag_lease,
+                        dispatched=True,
+                        succeeded=True,
+                        uncertain=False,
+                        status_code=200,
+                        usage=SimpleNamespace(prompt_tokens=5, completion_tokens=2, total_tokens=7),
+                        now_utc=now,
+                        system_bind=sys_async,
+                        app_bind=app_async,
+                    )
+                    is True
+                )
+            finally:
+                await app_async.dispose()
+                await sys_async.dispose()
+
+        asyncio.run(_verify_async_split_receipt())
+
+
+def test_pg_saturated_pool_and_post_transport_reconcile_respect_single_request_deadline(
+    pg_server_t018, monkeypatch, tmp_path
+):
+    """Pool checkout timeouts and post-transport reconcile lock waits honor one total deadline cleanly."""
+    import asyncio
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    with _temp_dual_role_pg_db(pg_server_t018, monkeypatch) as pg:
+        fixed_now = datetime(2026, 11, 16, 18, 0, 5, tzinfo=timezone.utc)
+        _write_profile(
+            monkeypatch,
+            tmp_path,
+            {
+                "account_ref": "org_pg_pool_reconcile_budget",
+                "limits": {
+                    "requests_per_minute": 20,
+                    "requests_per_day": 200,
+                    "tokens_per_minute": 50000,
+                    "tokens_per_day": 500000,
+                    "max_concurrency": 4,
+                    "max_output_tokens": 256,
+                },
+            },
+            now_utc=fixed_now,
+        )
+
+        # 1. Sync PG QueuePool(pool_size=1, max_overflow=0, pool_timeout=10.0) saturation
+        sat_sys_engine = create_engine(
+            pg.sys_url,
+            pool_size=1,
+            max_overflow=0,
+            pool_timeout=10.0,
+        )
+        try:
+            pool_held = threading.Event()
+            pool_released = threading.Event()
+
+            def _hold_sync_pool_conn() -> None:
+                with sat_sys_engine.connect() as conn:
+                    conn.execute(text("SELECT 1"))
+                    pool_held.set()
+                    time.sleep(0.35)
+                pool_released.set()
+
+            th_pool = threading.Thread(target=_hold_sync_pool_conn)
+            th_pool.start()
+            assert pool_held.wait(timeout=2.0)
+
+            scribe = ScribeService()
+            scribe.gateway = ProviderGateway(
+                clock=lambda: fixed_now,
+                default_timeout_seconds=0.1,
+            )
+            scribe.system_bind = sat_sys_engine
+            scribe.client = make_sync_test_double(
+                Mock(side_effect=AssertionError("Pool checkout timeout must not dispatch!"))
+            )
+            t0 = time.monotonic()
+            with Session(pg.app_engine, expire_on_commit=False) as app_s1:
+                app_s1.execute(
+                    text(
+                        "SELECT set_config('rls.tenant_id', '1', false), "
+                        "set_config('rls.user_id', '101', false)"
+                    )
+                )
+                with pytest.raises(ProviderGatewayDeniedError) as pool_exc:
+                    scribe.analyze_dictation(
+                        "Blocked on saturated sync system pool",
+                        tenant_id=1,
+                        user_id=101,
+                        idempotency_key="pg-sat-sync-scribe",
+                        session=app_s1,
+                    )
+                elapsed_sync_pool = time.monotonic() - t0
+                assert elapsed_sync_pool < 0.25, f"Sync pool checkout waited too long: {elapsed_sync_pool:.3f}s"
+                assert pool_exc.value.result.outcome == ProviderOutcome.NOT_DISPATCHED
+                assert pool_exc.value.result.dispatched is False
+                assert pool_exc.value.result.error_code == PROVIDER_CAPACITY_ERROR_CODE
+                assert AIQuotaService.get_window_usage(app_s1, 1)["consumed_count"] == 0
+                assert AIQuotaService.get_window_usage(app_s1, 1)["reserved_count"] == 0
+
+            th_pool.join(timeout=2.0)
+            assert pool_released.is_set()
+            # Late connect worker returned connection without leaking pool slot
+            deadline_check = time.monotonic() + 2.0
+            while sat_sys_engine.pool.checkedout() > 0 and time.monotonic() < deadline_check:
+                time.sleep(0.02)
+            assert sat_sys_engine.pool.checkedout() == 0
+
+            healthy_res = ProviderGateway(clock=lambda: fixed_now).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("Recovered sync pool"),
+                    model="openai/gpt-oss-20b",
+                    scope="scribe",
+                    timeout_seconds=1.0,
+                    system_bind=sat_sys_engine,
+                ),
+                transport_client=make_sync_test_double(Mock(return_value=_make_completion('{"ok": "recovered"}'))),
+            )
+            assert healthy_res.outcome == ProviderOutcome.SUCCEEDED
+        finally:
+            sat_sys_engine.dispose()
+
+        # 2. Async PG saturated pool timeout (<0.25s for 0.1s budget, zero leaked connections)
+        async def _verify_async_sat_pool() -> None:
+            app_async = create_async_engine(
+                pg.app_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            )
+            sat_sys_async = create_async_engine(
+                pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1),
+                pool_size=1,
+                max_overflow=0,
+                pool_timeout=10.0,
+            )
+            try:
+                async_pool_held = asyncio.Event()
+
+                async def _hold_async_conn() -> None:
+                    async with sat_sys_async.connect() as conn:
+                        await conn.execute(text("SELECT 1"))
+                        async_pool_held.set()
+                        await asyncio.sleep(0.35)
+
+                holder_task = asyncio.create_task(_hold_async_conn())
+                await async_pool_held.wait()
+
+                gw_async = ProviderGateway(clock=lambda: fixed_now)
+                t0_a = time.monotonic()
+                res_sat = await gw_async.execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("Blocked on async saturated pool"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=0.1,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="pg-sat-async-pool",
+                        app_bind=app_async,
+                        system_bind=sat_sys_async,
+                    ),
+                    transport_client=make_async_test_double(
+                        AsyncMock(side_effect=AssertionError("Async pool timeout must not dispatch!"))
+                    ),
+                )
+                elapsed_async_pool = time.monotonic() - t0_a
+                assert elapsed_async_pool < 0.25, f"Async pool checkout waited too long: {elapsed_async_pool:.3f}s"
+                assert res_sat.outcome == ProviderOutcome.NOT_DISPATCHED
+                assert res_sat.dispatched is False
+                assert res_sat.error_code == PROVIDER_CAPACITY_ERROR_CODE
+
+                await holder_task
+                res_ok = await gw_async.execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("Recovered async pool"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=1.0,
+                        tenant_id=2,
+                        user_id=201,
+                        client_request_id="pg-sat-async-recover",
+                        app_bind=app_async,
+                        system_bind=sat_sys_async,
+                    ),
+                    transport_client=make_async_test_double(
+                        AsyncMock(return_value=_make_completion('{"ok": "recovered async"}'))
+                    ),
+                )
+                assert res_ok.outcome == ProviderOutcome.SUCCEEDED
+            finally:
+                await app_async.dispose()
+                await sat_sys_async.dispose()
+
+        asyncio.run(_verify_async_sat_pool())
+
+        # 3. Post-transport reconcile lock wait respects single total deadline & stays resumable (sync + async)
+        gw_reconcile = ProviderGateway(clock=lambda: fixed_now)
+        warm = gw_reconcile.execute_sync(
+            ProviderRequest(
+                messages=_sample_messages("Warm for reconcile timeout"),
+                model="openai/gpt-oss-20b",
+                scope="chat",
+                timeout_seconds=1.0,
+                system_bind=pg.sys_engine,
+            ),
+            transport_client=make_sync_test_double(
+                Mock(return_value=_make_completion('{"ok": "warm"}', prompt_tokens=4, completion_tokens=2, total_tokens=6))
+            ),
+        )
+        assert warm.outcome == ProviderOutcome.SUCCEEDED
+
+        # Sync post-transport reconcile blocked on day_row lock for 0.35s with total timeout=0.12s
+        sync_holder_started = threading.Event()
+        sync_holder_locked = threading.Event()
+        sync_holder_done = threading.Event()
+
+        def _lock_after_sync_transport() -> None:
+            sync_holder_started.wait(timeout=2.0)
+            with pg.sys_engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "SELECT id FROM assistant_provider_windows "
+                        "WHERE provider_profile_id = 'org_pg_pool_reconcile_budget' "
+                        "AND window_kind = 'day' FOR UPDATE"
+                    )
+                ).scalar_one()
+                sync_holder_locked.set()
+                time.sleep(0.35)
+            sync_holder_done.set()
+
+        th_post_sync = threading.Thread(target=_lock_after_sync_transport)
+        th_post_sync.start()
+
+        def _sync_transport_then_lock(**kwargs):
+            sync_holder_started.set()
+            assert sync_holder_locked.wait(timeout=2.0)
+            return _make_completion('{"ok": "post reconcile sync"}', prompt_tokens=10, completion_tokens=5, total_tokens=15)
+
+        t_sync_rec = time.monotonic()
+        res_sync_pending = gw_reconcile.execute_sync(
+            ProviderRequest(
+                messages=_sample_messages("Sync post reconcile timeout"),
+                model="openai/gpt-oss-20b",
+                scope="chat",
+                timeout_seconds=0.12,
+                system_bind=pg.sys_engine,
+            ),
+            transport_client=make_sync_test_double(_sync_transport_then_lock),
+        )
+        elapsed_post_sync = time.monotonic() - t_sync_rec
+        assert elapsed_post_sync < 0.28, f"Post-transport sync reconcile exceeded deadline: {elapsed_post_sync:.3f}s"
+        assert res_sync_pending.outcome == ProviderOutcome.SUCCEEDED
+        assert res_sync_pending.dispatched is True
+        assert res_sync_pending.content == '{"ok": "post reconcile sync"}'
+        assert res_sync_pending.usage is not None
+        assert res_sync_pending.usage.prompt_tokens == 10
+        assert res_sync_pending.capacity_reconciled is False
+        assert res_sync_pending.capacity_reconcile_pending is True
+        assert res_sync_pending.capacity_lease is not None
+        assert res_sync_pending.capacity_lease.reconciled is False
+
+        th_post_sync.join(timeout=2.0)
+        assert sync_holder_done.is_set()
+
+        # Pending lease resumes cleanly after lock release
+        assert (
+            ProviderCapacityService.reconcile_capacity(
+                res_sync_pending.capacity_lease,
+                dispatched=True,
+                succeeded=True,
+                uncertain=False,
+                status_code=res_sync_pending.status_code,
+                usage=res_sync_pending.usage,
+                headers=res_sync_pending.headers,
+                now_utc=fixed_now,
+                system_bind=pg.sys_engine,
+            )
+            is True
+        )
+        assert res_sync_pending.capacity_lease.reconciled is True
+
+        # Async post-transport reconcile blocked on day_row lock for 0.35s with total timeout=0.12s
+        async def _verify_post_async_reconcile_timeout() -> None:
+            app_async = create_async_engine(
+                pg.app_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            )
+            sys_async = create_async_engine(
+                pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            )
+            try:
+                async_lock_ready = asyncio.Event()
+
+                async def _hold_async_day_lock() -> None:
+                    async with sys_async.begin() as conn:
+                        await conn.execute(
+                            text(
+                                "SELECT id FROM assistant_provider_windows "
+                                "WHERE provider_profile_id = 'org_pg_pool_reconcile_budget' "
+                                "AND window_kind = 'day' FOR UPDATE"
+                            )
+                        )
+                        async_lock_ready.set()
+                        await asyncio.sleep(0.35)
+
+                lock_task: Optional[asyncio.Task[None]] = None
+
+                async def _async_transport_then_lock(**kwargs):
+                    nonlocal lock_task
+                    lock_task = asyncio.create_task(_hold_async_day_lock())
+                    await async_lock_ready.wait()
+                    return _make_completion('{"ok": "post reconcile async"}', prompt_tokens=12, completion_tokens=6, total_tokens=18)
+
+                t_async_rec = time.monotonic()
+                res_async_pending = await gw_reconcile.execute_async(
+                    ProviderRequest(
+                        messages=_sample_messages("Async post reconcile timeout"),
+                        model="openai/gpt-oss-20b",
+                        scope="chat",
+                        timeout_seconds=0.12,
+                        system_bind=sys_async,
+                    ),
+                    transport_client=make_async_test_double(_async_transport_then_lock),
+                )
+                elapsed_post_async = time.monotonic() - t_async_rec
+                assert elapsed_post_async < 0.28, f"Post-transport async reconcile exceeded deadline: {elapsed_post_async:.3f}s"
+                assert res_async_pending.outcome == ProviderOutcome.SUCCEEDED
+                assert res_async_pending.dispatched is True
+                assert res_async_pending.content == '{"ok": "post reconcile async"}'
+                assert res_async_pending.capacity_reconciled is False
+                assert res_async_pending.capacity_reconcile_pending is True
+                assert res_async_pending.capacity_lease is not None
+                assert res_async_pending.capacity_lease.reconciled is False
+
+                assert lock_task is not None
+                await lock_task
+                assert (
+                    await ProviderCapacityService.async_reconcile_capacity(
+                        res_async_pending.capacity_lease,
+                        dispatched=True,
+                        succeeded=True,
+                        uncertain=False,
+                        status_code=res_async_pending.status_code,
+                        usage=res_async_pending.usage,
+                        headers=res_async_pending.headers,
+                        now_utc=fixed_now,
+                        system_bind=sys_async,
+                    )
+                    is True
+                )
+                assert res_async_pending.capacity_lease.reconciled is True
+            finally:
+                await app_async.dispose()
+                await sys_async.dispose()
+
+        asyncio.run(_verify_post_async_reconcile_timeout())
+
+        with Session(pg.sys_engine) as sys_s:
+            min_w = sys_s.scalar(
+                select(AssistantProviderWindow).where(
+                    AssistantProviderWindow.provider_profile_id == "org_pg_pool_reconcile_budget",
+                    AssistantProviderWindow.window_kind == "minute",
+                )
+            )
+            assert min_w is not None
+            assert min_w.reserved_concurrency == 0
+            assert min_w.estimated_requests == 0
+            assert min_w.actual_requests == 5
