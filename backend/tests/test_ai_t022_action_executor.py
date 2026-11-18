@@ -595,9 +595,9 @@ def _make_appointment_fixture_registry(
 async def test_t022_contract_inventory_production_deferred_and_non_composable_rejection(
     pg_t022_env, monkeypatch
 ):
-    """Verify supplier inventory, frozen empty prod registry, and rejection of non-composable writers."""
-    # 1. Production registry is empty, frozen, and leaves HTTP /confirm execution_deferred
-    assert PRODUCTION_ACTION_WRITER_REGISTRY.list_registered_tools() == ()
+    """Verify supplier inventory, frozen prod registry (create_patient only in T023), and rejection of non-composable writers."""
+    # 1. Production registry is frozen with only T023 create_patient registered; unimplemented tools remain execution_deferred
+    assert PRODUCTION_ACTION_WRITER_REGISTRY.list_registered_tools() == ("create_patient",)
     with pytest.raises(WriterContractError):
         PRODUCTION_ACTION_WRITER_REGISTRY.register_writer(
             tool_name="create_appointment",

@@ -168,6 +168,9 @@ class AssistantActionDraftPreview(BaseModel):
     parameters: Dict[str, Any] = Field(default_factory=dict)
     payload_digest: str
     missing_fields_count: int = 0
+    missing_fields: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    duplicate_candidates: List[Dict[str, Any]] = Field(default_factory=list)
     issued_at: Optional[datetime] = None
     expires_at: datetime
     invalidated_at: Optional[datetime] = None

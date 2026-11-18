@@ -621,10 +621,11 @@ class AIAgent:
         """
 
         if detected.intent == "patient_registration":
-            data = detected.extracted_data
+            data = dict(detected.extracted_data or {})
             name = data.get("patient_name")
             phone = data.get("phone")
             age = data.get("age")
+            warnings = list(getattr(detected, "warnings", None) or [])
 
             # Check what's missing
             missing = []
@@ -632,18 +633,21 @@ class AIAgent:
                 missing.append("الاسم")
             if not phone:
                 missing.append("رقم التليفون")
-            if not age:
+            if age is None and not data.get("date_of_birth"):
                 missing.append("السن")
 
-            if missing:
-                # Ask for missing data (one at a time)
-                first_missing = missing[0]
-                if first_missing == "الاسم":
-                    msg = "تمام 👍 إيه اسم المريض؟"
+            if missing or warnings:
+                first_missing = missing[0] if missing else "البيانات"
+                if "inconsistent_age_and_dob" in warnings:
+                    msg = "يوجد تعارض بين السن وتاريخ الميلاد المذكورين. يرجى تحديد السن الصحيح أو تاريخ الميلاد الكامل (YYYY-MM-DD)."
+                elif "ambiguous_age_or_dob" in warnings:
+                    msg = "يرجى تحديد السن بالسنوات أو تاريخ الميلاد الكامل (YYYY-MM-DD) بدقة لإكمال تسجيل المريض."
+                elif first_missing == "الاسم":
+                    msg = "تمام 👍 إيه اسم المريض الثلاثي؟"
                 elif first_missing == "رقم التليفون":
                     msg = f"تمام، {name}. رقم التليفون إيه؟"
                 elif first_missing == "السن":
-                    msg = f"تمام، {name}. عمره/عمرها كام سنة؟"
+                    msg = f"تمام، {name}. عمره/عمرها كام سنة (أو تاريخ الميلاد YYYY-MM-DD)؟"
                 else:
                     msg = f"محتاج {first_missing} علشان أكمل التسجيل."
 
@@ -652,21 +656,37 @@ class AIAgent:
                     "message": msg,
                     "_intent": "patient_registration",
                     "_collected": data,
+                    "_missing_fields": list(getattr(detected, "missing_fields", None) or []),
+                    "_warnings": warnings,
                 }
 
-            # All data collected
+            params: Dict[str, Any] = {
+                "patient_name": name,
+                "phone": phone,
+                "age": age,
+            }
+            for opt_key in (
+                "date_of_birth",
+                "gender",
+                "email",
+                "address",
+                "chief_complaint",
+                "medical_history",
+                "notes",
+                "assigned_doctor_id",
+                "default_price_list_id",
+            ):
+                if data.get(opt_key) is not None:
+                    params[opt_key] = data[opt_key]
 
-            # Phase 1: Confidence Logic
-            # If High Confidence (>= 0.85) -> Auto Execute (Return Tool Call)
             if detected.confidence >= 0.85:
-                # Transform to tool call
                 return {
                     "tool": "create_patient",
-                    "parameters": {"patient_name": name, "phone": phone, "age": age},
+                    "parameters": params,
                     "_intent": "patient_registration_auto",
+                    "_collected": data,
                 }
 
-            # If Medium Confidence -> Ask Confirmation
             summary = "✅ البيانات:\n"
             summary += f"• الاسم: {name}\n"
             summary += f"• السن: {age}\n"

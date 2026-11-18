@@ -175,6 +175,28 @@ def _merge_source_refs(
     }
 
 
+def _merge_message_source_refs(
+    canonical_refs: Optional[List[dict[str, Any]]],
+    *,
+    provider_excluded: bool = False,
+) -> Optional[dict[str, Any] | list[dict[str, Any]]]:
+    """Attach durable internal provider-exclusion metadata without altering public source_refs."""
+    if not provider_excluded:
+        return canonical_refs
+    payload: dict[str, Any] = {
+        "provider_excluded": True,
+        "local_scope": "patient_registration",
+    }
+    if canonical_refs:
+        payload["refs"] = canonical_refs
+    return payload
+
+
+def is_message_provider_excluded(source_refs: Any) -> bool:
+    """Return True if a stored AssistantMessage is durably marked local-only (excluded from provider/RAG)."""
+    return isinstance(source_refs, dict) and source_refs.get("provider_excluded") is True
+
+
 async def _validate_and_canonicalize_source_refs(
     db: AsyncSession,
     *,

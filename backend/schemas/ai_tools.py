@@ -75,10 +75,15 @@ class CreatePatientInput(BaseModel):
     patient_name: str = Field(..., description="اسم المريض الكامل")
     phone: str = Field(..., description="رقم التليفون")
     age: int = Field(..., description="السن بالسنوات")
+    date_of_birth: Optional[str] = Field(None, description="تاريخ الميلاد (YYYY-MM-DD)")
     gender: Optional[Literal["male", "female"]] = Field(None, description="الجنس")
+    email: Optional[str] = Field(None, description="البريد الإلكتروني")
+    address: Optional[str] = Field(None, description="العنوان")
     chief_complaint: Optional[str] = Field(None, description="الشكوى الرئيسية")
     medical_history: Optional[str] = Field(None, description="التاريخ المرضي")
     notes: Optional[str] = Field(None, description="ملاحظات إضافية")
+    assigned_doctor_id: Optional[int] = Field(None, ge=1, description="معرف الطبيب المعالج")
+    default_price_list_id: Optional[int] = Field(None, ge=1, description="معرف قائمة الأسعار")
 
 
 # ============================================================

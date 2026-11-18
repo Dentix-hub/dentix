@@ -86,6 +86,15 @@ function extractDraftFromResponse(responseData) {
         parameters: rawDraft.parameters ?? payload.parameters ?? {},
         payload_digest: rawDraft.payload_digest ?? null,
         missing_fields_count: Number(rawDraft.missing_fields_count ?? 0),
+        missing_fields: Array.isArray(rawDraft.missing_fields)
+            ? rawDraft.missing_fields
+            : (Array.isArray(payload.missing_fields) ? payload.missing_fields : []),
+        warnings: Array.isArray(rawDraft.warnings)
+            ? rawDraft.warnings
+            : (Array.isArray(payload.warnings) ? payload.warnings : []),
+        duplicate_candidates: Array.isArray(rawDraft.duplicate_candidates)
+            ? rawDraft.duplicate_candidates
+            : (Array.isArray(payload.duplicate_candidates) ? payload.duplicate_candidates : []),
         expires_at: rawDraft.expires_at ?? payload.expires_at ?? null,
         confirmation_eligible: Boolean(rawDraft.confirmation_eligible ?? payload.confirmation_eligible ?? false),
         confirmation_challenge: rawDraft.confirmation_challenge ?? payload.confirmation_challenge ?? null,
@@ -96,6 +105,18 @@ function extractDraftFromResponse(responseData) {
     };
 }
 
+function isLocalRegistrationResponse(responseData) {
+    const payload = responseData?.data;
+    if (!payload || typeof payload !== 'object') return false;
+    if (payload.provider_excluded === true) return true;
+    if (payload.pending_tool === 'create_patient' || payload.original_tool === 'create_patient') return true;
+    if (payload._intent === 'patient_registration' || payload._intent === 'patient_registration_confirm') return true;
+    if (Array.isArray(payload.action_drafts) && payload.action_drafts.some((d) => d?.tool_name === 'create_patient')) {
+        return true;
+    }
+    return false;
+}
+
 function isDraftExpiredAt(draft, nowMs) {
     if (!draft) return false;
     if (draft.state === 'expired') return true;
@@ -104,12 +125,20 @@ function isDraftExpiredAt(draft, nowMs) {
     return Number.isFinite(parsed) && parsed <= nowMs;
 }
 
-function getEditableDraftFields(parameters) {
+function getEditableDraftFields(parameters, missingFields = []) {
     const editable = {};
-    if (!parameters || typeof parameters !== 'object') return editable;
-    for (const [key, value] of Object.entries(parameters)) {
-        if (key === 'patient_id') continue;
-        editable[key] = value == null ? '' : String(value);
+    if (parameters && typeof parameters === 'object') {
+        for (const [key, value] of Object.entries(parameters)) {
+            if (key === 'patient_id') continue;
+            editable[key] = value == null ? '' : String(value);
+        }
+    }
+    if (Array.isArray(missingFields)) {
+        for (const fieldName of missingFields) {
+            if (typeof fieldName === 'string' && fieldName && fieldName !== 'patient_id' && !(fieldName in editable)) {
+                editable[fieldName] = '';
+            }
+        }
     }
     return editable;
 }
@@ -203,17 +232,21 @@ export default function AIChat() {
             stopListening();
         }
         const seq = ++sendSeqRef.current;
+        const turnId = seq;
         isChatPendingRef.current = true;
         draftGenRef.current += 1;
         const previousPatient = lastPatientName;
         setInput('');
-        setMessages(prev => [...prev, { role: 'user', content: messageText }]);
+        setMessages(prev => [...prev, { id: turnId, role: 'user', content: messageText }]);
         setIsLoading(true);
         try {
-            const conversationContext = messages.slice(-10).map(m => ({
-                role: m.role,
-                content: m.content
-            }));
+            const conversationContext = messages
+                .filter((m) => !m.providerExcluded)
+                .slice(-10)
+                .map((m) => ({
+                    role: m.role,
+                    content: m.content
+                }));
             const response = await sendAIQuery(messageText, {
                 context: conversationContext,
                 last_patient_name: lastPatientName,
@@ -221,19 +254,28 @@ export default function AIChat() {
             });
             if (seq !== sendSeqRef.current) return;
             const responseData = response?.data;
-            const assistantMessage = formatAIResponse(responseData);
-            setMessages(prev => [...prev, assistantMessage]);
+            const incomingDraft = extractDraftFromResponse(responseData);
+            const isExcludedTurn = isLocalRegistrationResponse(responseData);
+            const assistantMessage = {
+                ...formatAIResponse(responseData),
+                ...(isExcludedTurn ? { providerExcluded: true } : {}),
+            };
+            setMessages(prev => [
+                ...prev.map((m) => (isExcludedTurn && m.id === turnId ? { ...m, providerExcluded: true } : m)),
+                assistantMessage,
+            ]);
             if (ttsEnabled && assistantMessage.content) {
                 speakText(assistantMessage.content);
             }
             const responsePatientName = responseData?.data?.patient?.name || responseData?.data?.patient_name || null;
             const responsePatientId = responseData?.data?.patient?.id ?? responseData?.data?.patient_id ?? null;
 
-            const incomingDraft = extractDraftFromResponse(responseData);
-            if (incomingDraft?.patient_name) {
-                setLastPatientName(incomingDraft.patient_name);
-            } else if (responsePatientName) {
-                setLastPatientName(responsePatientName);
+            if (!isExcludedTurn) {
+                if (incomingDraft?.patient_name && incomingDraft.tool_name !== 'create_patient') {
+                    setLastPatientName(incomingDraft.patient_name);
+                } else if (responsePatientName) {
+                    setLastPatientName(responsePatientName);
+                }
             }
 
             if (incomingDraft) {
@@ -371,7 +413,7 @@ export default function AIChat() {
     const handleStartEditDraft = useCallback(() => {
         const current = activeDraftRef.current;
         if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
-        setEditedParams(getEditableDraftFields(current.parameters));
+        setEditedParams(getEditableDraftFields(current.parameters, current.missing_fields));
         setIsEditingDraft(true);
     }, [isActionLoading, isLoading]);
 
@@ -455,6 +497,7 @@ export default function AIChat() {
                 role: 'assistant',
                 content: result?.message || t('ai_chat.action_draft.states.execution_deferred', { defaultValue: 'Validated (executor pending)' }),
                 type: isActuallySaved ? 'success' : 'warning',
+                ...(current.tool_name === 'create_patient' ? { providerExcluded: true } : {}),
             }]);
         } catch (err) {
             if (gen !== draftGenRef.current || isChatPendingRef.current) return;
@@ -498,6 +541,7 @@ export default function AIChat() {
                 role: 'assistant',
                 content: result?.message || t('ai_chat.action_draft.states.cancelled', { defaultValue: 'Cancelled' }),
                 type: 'info',
+                ...(current.tool_name === 'create_patient' ? { providerExcluded: true } : {}),
             }]);
         } catch (err) {
             if (gen !== draftGenRef.current || isChatPendingRef.current) return;
@@ -798,6 +842,26 @@ export default function AIChat() {
                                         <span>{new Date(activeDraft.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                                     </div>
                                 )}
+                                {Array.isArray(activeDraft.missing_fields) && activeDraft.missing_fields.length > 0 && (
+                                    <div
+                                        data-testid="action-draft-missing-fields"
+                                        className="text-amber-700 dark:text-amber-300 font-medium"
+                                    >
+                                        <span>{t('ai_chat.action_draft.missing_fields', { defaultValue: 'حقول مطلوبة / Missing fields' })}:</span>{' '}
+                                        <span>{activeDraft.missing_fields.join(', ')}</span>
+                                    </div>
+                                )}
+                                {Array.isArray(activeDraft.duplicate_candidates) && activeDraft.duplicate_candidates.length > 0 && (
+                                    <div
+                                        data-testid="action-draft-duplicate-candidates"
+                                        className="text-amber-800 dark:text-amber-200 bg-amber-100/70 dark:bg-amber-900/30 rounded px-2 py-1"
+                                    >
+                                        <span className="font-medium">{t('ai_chat.action_draft.duplicate_candidates', { defaultValue: 'ملفات مشابهة / Candidate matches' })}:</span>{' '}
+                                        <span>
+                                            {activeDraft.duplicate_candidates.map((cand) => `${cand.name} (#${cand.file_number ?? cand.id})`).join(' · ')}
+                                        </span>
+                                    </div>
+                                )}
                                 {!isEditingDraft ? (
                                     <div className="space-y-1 bg-white/70 dark:bg-slate-900/50 rounded-lg p-2 border border-slate-200 dark:border-slate-700">
                                         {paramEntries.length > 0 ? paramEntries.map(([k, v]) => (
@@ -857,7 +921,7 @@ export default function AIChat() {
                                         <RefreshCw size={12} />
                                         <span>{t('ai_chat.action_draft.review', { defaultValue: 'Review' })}</span>
                                     </button>
-                                    {canEditOrCancelDraft && Object.keys(getEditableDraftFields(activeDraft.parameters)).length > 0 && !isEditingDraft && (
+                                    {canEditOrCancelDraft && Object.keys(getEditableDraftFields(activeDraft.parameters, activeDraft.missing_fields)).length > 0 && !isEditingDraft && (
                                         <button
                                             type="button"
                                             disabled={isDraftBusy}

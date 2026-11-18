@@ -437,4 +437,151 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
             errorSpy.mockRestore();
         }
     });
+
+    it('renders missing_fields and duplicate_candidates on create_patient drafts and enables editing missing fields', async () => {
+        await openAndIssueDraft({
+            action_id: 'act-t023-patient',
+            draft_id: 'draft-t023-patient',
+            tool_name: 'create_patient',
+            version: 1,
+            state: 'collecting',
+            patient_id: null,
+            patient_name: 'سارة محمود',
+            parameters: { patient_name: 'سارة محمود', phone: '+201012345678' },
+            missing_fields_count: 1,
+            missing_fields: ['age'],
+            warnings: ['duplicate_candidate_review'],
+            duplicate_candidates: [
+                { id: 1001, file_number: 1001, name: 'سارة محمود', match_type: 'similar_name' },
+            ],
+            confirmation_eligible: false,
+            confirmation_challenge: null,
+        });
+
+        expect(screen.getByTestId('action-draft-missing-fields')).toHaveTextContent('age');
+        expect(screen.getByTestId('action-draft-duplicate-candidates')).toHaveTextContent('سارة محمود (#1001)');
+        expect(screen.getByRole('button', { name: /Confirm pending action/ })).toBeDisabled();
+
+        // Click Edit and fill in missing 'age' field
+        fireEvent.click(screen.getByRole('button', { name: /Edit action draft/ }));
+        const ageInput = screen.getByLabelText('age');
+        fireEvent.change(ageInput, { target: { value: '29' } });
+
+        patchActionDraft.mockResolvedValueOnce({
+            data: {
+                action_id: 'act-t023-patient',
+                draft_id: 'draft-t023-patient-v2',
+                tool_name: 'create_patient',
+                version: 2,
+                state: 'ready',
+                patient_id: null,
+                patient_name: 'سارة محمود',
+                parameters: { patient_name: 'سارة محمود', phone: '+201012345678', age: 29 },
+                missing_fields_count: 0,
+                missing_fields: [],
+                warnings: ['duplicate_candidate_review'],
+                duplicate_candidates: [
+                    { id: 1001, file_number: 1001, name: 'سارة محمود', match_type: 'similar_name' },
+                ],
+                expires_at: new Date(Date.now() + 9 * 60 * 1000).toISOString(),
+                confirmation_eligible: true,
+                confirmation_challenge: 'chal-t023-ready',
+            },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /Save edit/ }));
+        await waitFor(() => expect(patchActionDraft).toHaveBeenCalledWith('act-t023-patient', {
+            version: 1,
+            parameters: { patient_name: 'سارة محمود', phone: '+201012345678', age: 29 },
+        }));
+        await waitFor(() => expect(screen.getByRole('button', { name: /Confirm pending action/ })).not.toBeDisabled());
+    });
+
+    it('excludes local patient registration turns and summaries from replayed AIChat context while keeping local UI history', async () => {
+        const regName = 'Adel Hana Synthetic';
+        const regInput = `Register new patient ${regName}, phone 01574447706, DOB 1993-12-17`;
+        const regSummary = `✅ تم تجهيز مسودة تسجيل المريض (${regName} - 32 سنة (تاريخ الميلاد: 1993-12-17)). يرجى مراجعة البيانات في بطاقة المعاينة والضغط على تأكيد لحفظ الملف.`;
+
+        sendAIQuery
+            .mockResolvedValueOnce({
+                data: {
+                    success: true,
+                    tool: 'response',
+                    message: 'Oral hygiene keeps teeth clean.',
+                    data: {},
+                },
+            })
+            .mockResolvedValueOnce({
+                data: {
+                    success: true,
+                    tool: 'response',
+                    message: regSummary,
+                    risk_level: 'CONFIRMATION_REQUIRED',
+                    data: {
+                        provider_excluded: true,
+                        pending_tool: 'create_patient',
+                        action_drafts: [{
+                            action_id: 'act-t023-ctx',
+                            draft_id: 'draft-t023-ctx',
+                            tool_name: 'create_patient',
+                            version: 1,
+                            state: 'ready',
+                            patient_id: null,
+                            patient_name: regName,
+                            parameters: { patient_name: regName, phone: '01574447706', age: 32, date_of_birth: '1993-12-17' },
+                            payload_digest: 'dig-t023',
+                            missing_fields_count: 0,
+                            missing_fields: [],
+                            warnings: [],
+                            duplicate_candidates: [],
+                            expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+                            confirmation_eligible: true,
+                            confirmation_challenge: 'chal-t023',
+                            saved: false,
+                            approved: false,
+                            executed: false,
+                        }],
+                    },
+                },
+            })
+            .mockResolvedValueOnce({
+                data: {
+                    success: true,
+                    tool: 'response',
+                    message: 'Brushing twice daily is recommended.',
+                    data: {},
+                },
+            });
+
+        render(<AIChat />);
+        fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
+        const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
+
+        // 1. Normal unrelated turn before registration
+        fireEvent.change(input, { target: { value: 'What is oral hygiene?' } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+        await waitFor(() => expect(screen.getByText('Oral hygiene keeps teeth clean.')).toBeInTheDocument());
+
+        // 2. Local registration turn
+        fireEvent.change(input, { target: { value: regInput } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+        await waitFor(() => expect(screen.getByText(regSummary)).toBeInTheDocument());
+        // Local UI still displays both registration input and summary
+        expect(screen.getByText(regInput)).toBeInTheDocument();
+
+        // 3. Subsequent unrelated turn must omit registration user/assistant turns and unregistered patient name
+        fireEvent.change(input, { target: { value: 'Explain brushing frequency.' } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+        await waitFor(() => expect(screen.getByText('Brushing twice daily is recommended.')).toBeInTheDocument());
+
+        expect(sendAIQuery).toHaveBeenCalledTimes(3);
+        const thirdCallArgs = sendAIQuery.mock.calls[2];
+        expect(thirdCallArgs[0]).toBe('Explain brushing frequency.');
+        expect(thirdCallArgs[1].last_patient_name).toBeNull();
+        const serializedCtx = JSON.stringify(thirdCallArgs[1].context);
+        expect(serializedCtx).toContain('What is oral hygiene?');
+        expect(serializedCtx).toContain('Oral hygiene keeps teeth clean.');
+        expect(serializedCtx).not.toContain(regName);
+        expect(serializedCtx).not.toContain('01574447706');
+        expect(serializedCtx).not.toContain(regSummary);
+    });
 });

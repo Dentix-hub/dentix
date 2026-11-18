@@ -186,11 +186,11 @@ SUPPLIER_COMPOSABILITY_INVENTORY: Mapping[str, SupplierComposabilityEntry] = Map
         "create_patient": SupplierComposabilityEntry(
             tool_name="create_patient",
             supplier="backend/services/patient_service.py:PatientService.create_patient",
-            supports_commit_false=False,
-            has_internal_commit=True,
+            supports_commit_false=True,
+            has_internal_commit=False,
             has_external_io=False,
             target_card="T023",
-            notes="Currently calls unconditional await _db.commit() at L238; T023 adds commit=False.",
+            notes="Supports commit=False via PatientService.create_patient(..., commit=False); wired in T023.",
         ),
         "create_appointment": SupplierComposabilityEntry(
             tool_name="create_appointment",
@@ -479,8 +479,136 @@ class ActionWriterRegistry:
         return tuple(sorted(self._writers.keys()))
 
 
-# Intentionally empty and frozen in T022: T023-T029 business writers are registered separately.
-PRODUCTION_ACTION_WRITER_REGISTRY = ActionWriterRegistry(frozen=True)
+async def _execute_create_patient_writer(ctx: ActionExecutionContext) -> ActionWriteOutcome:
+    """Reviewed T023 composable writer for `create_patient` using `PatientService.create_patient(..., commit=False)`."""
+    from datetime import date as _date
+    from backend import schemas
+    from backend.services.patient_service import PatientService
+
+    params = dict(ctx.params or {})
+    raw_name = str(params.get("patient_name") or "").strip()
+    raw_phone = str(params.get("phone") or "").strip()
+    raw_age = params.get("age")
+    raw_dob = params.get("date_of_birth")
+
+    parsed_dob = None
+    if isinstance(raw_dob, str) and raw_dob.strip():
+        try:
+            parsed_dob = _date.fromisoformat(raw_dob.strip())
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail="Invalid date_of_birth parameter."
+            ) from exc
+
+    parsed_age: Optional[int] = None
+    if raw_age is not None and raw_age != "":
+        if isinstance(raw_age, bool):
+            raise HTTPException(status_code=422, detail="Invalid age parameter.")
+        try:
+            parsed_age = int(raw_age)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid age parameter.") from exc
+
+    chief_complaint = (
+        str(params["chief_complaint"]).strip()
+        if isinstance(params.get("chief_complaint"), str) and params["chief_complaint"].strip()
+        else None
+    )
+    user_notes = (
+        str(params["notes"]).strip()
+        if isinstance(params.get("notes"), str) and params["notes"].strip()
+        else None
+    )
+    final_notes = ""
+    if chief_complaint:
+        final_notes += f"الشكوى الرئيسية: {chief_complaint}"
+    if user_notes:
+        if final_notes:
+            final_notes += f" | ملاحظات: {user_notes}"
+        else:
+            final_notes = user_notes
+
+    actor_role = str(getattr(ctx.user, "role", "") or "doctor").strip().lower()
+    assigned_doctor_id = params.get("assigned_doctor_id")
+    if assigned_doctor_id is not None:
+        assigned_doctor_id = int(assigned_doctor_id)
+    elif actor_role == "doctor":
+        assigned_doctor_id = int(ctx.user_id)
+
+    default_price_list_id = params.get("default_price_list_id")
+    if default_price_list_id is not None:
+        default_price_list_id = int(default_price_list_id)
+
+    try:
+        patient_create = schemas.PatientCreate(
+            name=raw_name,
+            phone=raw_phone,
+            age=parsed_age if parsed_age is not None else 0,
+            date_of_birth=parsed_dob,
+            gender=params.get("gender") if params.get("gender") in ("male", "female") else None,
+            email=params.get("email") or None,
+            address=params.get("address") or None,
+            medical_history=params.get("medical_history") or "",
+            notes=final_notes,
+            assigned_doctor_id=assigned_doctor_id,
+            default_price_list_id=default_price_list_id,
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422, detail="Patient registration parameters failed validation."
+        ) from exc
+
+    svc = PatientService(db=ctx.db, tenant_id=ctx.tenant_id)
+    try:
+        created = await svc.create_patient(
+            patient_create,
+            db=ctx.db,
+            tenant_id=ctx.tenant_id,
+            creator_role=actor_role,
+            commit=False,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Role is not allowed to register patients.",
+        ) from exc
+    except ValueError as exc:
+        err_msg = str(exc)
+        if "same name and phone already exists" in err_msg:
+            raise HTTPException(
+                status_code=409,
+                detail="A patient with the same name and phone already exists.",
+            ) from exc
+        raise HTTPException(
+            status_code=422,
+            detail="Patient registration parameters failed domain validation.",
+        ) from exc
+
+    return ActionWriteOutcome(
+        state="succeeded",
+        target_entity_type="patient",
+        target_entity_id=str(int(created.id)),
+        outcome_code="patient_created",
+    )
+
+
+def _build_production_action_writer_registry() -> ActionWriterRegistry:
+    reg = ActionWriterRegistry(frozen=False)
+    reg.register_writer(
+        tool_name="create_patient",
+        writer_version="t023-v1",
+        handler=_execute_create_patient_writer,
+        tx_mode="caller_session",
+        supports_commit_false=True,
+        no_internal_commit=True,
+        no_external_io=True,
+        reviewed=True,
+    )
+    reg._frozen = True
+    return reg
+
+
+PRODUCTION_ACTION_WRITER_REGISTRY = _build_production_action_writer_registry()
 
 
 def get_action_writer_registry() -> ActionWriterRegistry:
@@ -1430,6 +1558,11 @@ class ActionExecutor:
             )
             exec_row.safe_error_code = None
             exec_row.completed_at = completed_now
+            if exec_row.target_entity_type == "patient" and exec_row.patient_id is None:
+                try:
+                    exec_row.patient_id = int(exec_row.target_entity_id)
+                except (TypeError, ValueError):
+                    pass
             validated_draft.state = "succeeded"
             run_dispatch_state = "succeeded"
             run_exec_status = "succeeded"
@@ -1456,9 +1589,14 @@ class ActionExecutor:
             "saved": is_saved,
             "executed": is_executed,
         }
-        if validated.patient_id is not None:
+        scope_pid = (
+            validated.patient_id
+            if validated.patient_id is not None
+            else exec_row.patient_id
+        )
+        if scope_pid is not None:
             receipt_refs["patient_scope_digest"] = AIQuotaService.patient_scope_digest(
-                self.tenant_id, int(validated.patient_id)
+                self.tenant_id, int(scope_pid)
             )
 
         run_row = AssistantRequestRun(

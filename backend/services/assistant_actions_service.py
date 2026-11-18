@@ -19,8 +19,8 @@ import hmac
 import json
 import logging
 import uuid
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
@@ -31,6 +31,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
 from backend.ai.executor import CLINICAL_NATIVE_WRITE_TOOLS, ToolExecutor
+from backend.ai.policy.execution_policy import policy_engine
+from backend.ai.privacy.scrubber import normalize_digits
 from backend.ai.tools.definitions import APPROVED_CATALOG_TOOL_NAMES
 from backend.ai.tools.registry import tool_registry
 from backend.auth import SECRET_KEY
@@ -68,8 +70,12 @@ from backend.services.assistant_storage import (
     read_assistant_draft_parameters,
     store_assistant_action_draft,
 )
+from backend.services.patient_service import DOCTOR_ELIGIBLE_ROLES, _calculate_age
 from backend.services.visibility_service import get_visibility_service
-from backend.utils.patient_search_normalization import normalize_patient_name_for_search
+from backend.utils.patient_search_normalization import (
+    normalize_patient_name_for_search,
+    patient_phone_search_hash,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -298,6 +304,96 @@ def verify_action_challenge(
     return claims
 
 
+def _compute_missing_fields_for_tool(tool_name: str, params: Dict[str, Any]) -> List[str]:
+    defn = tool_registry.get_definition(tool_name)
+    if defn is None or defn.input_schema is None:
+        return []
+    missing: List[str] = []
+    for fname, finfo in defn.input_schema.model_fields.items():
+        if finfo.is_required() and (fname not in params or params[fname] in (None, "")):
+            missing.append(fname)
+    return missing
+
+
+async def find_authorized_patient_duplicate_candidates(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: int,
+    patient_name: Optional[str],
+    phone: Optional[str],
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Return authorization-filtered duplicate/candidate patient hints within the caller's tenant."""
+    raw_name = str(patient_name or "").strip()
+    raw_phone = str(phone or "").strip()
+    norm_name = normalize_patient_name_for_search(raw_name) if raw_name else ""
+    phone_hash = patient_phone_search_hash(raw_phone) if raw_phone else None
+
+    if not norm_name and not phone_hash:
+        return [], []
+
+    clauses = []
+    if norm_name:
+        clauses.append(models.Patient.name_search_normalized == norm_name)
+        clauses.append(models.Patient.name_search_normalized.is_(None))
+    if phone_hash:
+        clauses.append(models.Patient.phone_search_hash == phone_hash)
+        clauses.append(models.Patient.phone_search_hash.is_(None))
+
+    stmt = (
+        select(models.Patient)
+        .where(
+            models.Patient.tenant_id == int(tenant_id),
+            models.Patient.is_deleted.is_(False),
+            or_(*clauses),
+        )
+        .order_by(models.Patient.id.asc())
+        .limit(25)
+    )
+    rows = list((await db.execute(stmt)).scalars().all())
+    if not rows:
+        return [], []
+
+    vis = get_visibility_service(db, current_user, int(tenant_id))
+    candidates: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+
+    for row in rows:
+        row_norm = row.name_search_normalized or normalize_patient_name_for_search(row.name or "")
+        row_ph = row.phone_search_hash or patient_phone_search_hash(row.phone or "")
+        name_matches = bool(norm_name and row_norm == norm_name)
+        phone_matches = bool(phone_hash and row_ph == phone_hash)
+        if not name_matches and not phone_matches:
+            continue
+
+        if not await vis.can_view_patient(row.id):
+            continue
+
+        if name_matches and phone_matches:
+            match_type = "exact_name_and_phone"
+            if "duplicate_patient_exists" not in warnings:
+                warnings.append("duplicate_patient_exists")
+        elif name_matches:
+            match_type = "similar_name"
+            if "duplicate_candidate_review" not in warnings:
+                warnings.append("duplicate_candidate_review")
+        else:
+            match_type = "shared_phone"
+            if "duplicate_candidate_review" not in warnings:
+                warnings.append("duplicate_candidate_review")
+
+        candidates.append(
+            {
+                "id": int(row.id),
+                "file_number": int(row.id),
+                "name": str(row.name or ""),
+                "match_type": match_type,
+            }
+        )
+
+    return candidates, warnings
+
+
 def build_action_draft_preview(
     draft: AssistantActionDraft,
     *,
@@ -305,6 +401,9 @@ def build_action_draft_preview(
     patient_name: Optional[str] = None,
     cipher: Optional[AssistantContentEncryption] = None,
     execution: Optional[AssistantExecution] = None,
+    missing_fields: Optional[List[str]] = None,
+    warnings: Optional[List[str]] = None,
+    duplicate_candidates: Optional[List[Dict[str, Any]]] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted draft and project a truthful preview without sliding expiry."""
     active_cipher = cipher or _require_cipher()
@@ -355,6 +454,11 @@ def build_action_draft_preview(
         if effective_state in ("succeeded", "executing", "failed", "uncertain")
         else "not_executed"
     )
+    resolved_missing = (
+        list(missing_fields)
+        if missing_fields is not None
+        else _compute_missing_fields_for_tool(draft.tool_name, params)
+    )
 
     return AssistantActionDraftPreview(
         draft_id=draft.id,
@@ -371,6 +475,9 @@ def build_action_draft_preview(
         parameters=params,
         payload_digest=draft.payload_digest,
         missing_fields_count=int(draft.missing_fields_count or 0),
+        missing_fields=resolved_missing,
+        warnings=list(warnings or []),
+        duplicate_candidates=list(duplicate_candidates or []),
         issued_at=_as_utc(draft.created_at),
         expires_at=expires_utc or draft.expires_at,
         invalidated_at=_as_utc(draft.invalidated_at),
@@ -411,6 +518,9 @@ class ValidatedActionContext:
     care_session: Optional[models.CareSession]
     patient_id: Optional[int]
     care_session_id: Optional[int]
+    missing_fields: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
+    duplicate_candidates: List[Dict[str, Any]] = field(default_factory=list)
 
 
 async def validate_action_target_and_authority(
@@ -430,7 +540,7 @@ async def validate_action_target_and_authority(
 ) -> ValidatedActionContext:
     """Revalidate ToolCatalog, RBAC, commercial capability, rollout, patient, and care-session scope.
 
-    Composable across draft issuance, GET, PATCH, confirm, and future T022 ActionExecutor.
+    Composable across draft issuance, GET, PATCH, confirm, and T022/T023 ActionExecutor.
     """
     defn = tool_registry.get_definition(tool_name)
     if defn is None or tool_name not in APPROVED_CATALOG_TOOL_NAMES or not defn.is_write:
@@ -482,6 +592,16 @@ async def validate_action_target_and_authority(
         raise HTTPException(status_code=422, detail="Draft parameters must be a JSON object.")
 
     cleaned_params = dict(params)
+    if tool_name == "create_patient" and "name" in cleaned_params:
+        raw_alias = cleaned_params.pop("name")
+        if "patient_name" not in cleaned_params or cleaned_params["patient_name"] in (None, ""):
+            cleaned_params["patient_name"] = raw_alias
+        elif str(cleaned_params["patient_name"]).strip() != str(raw_alias or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="Conflicting name and patient_name parameters.",
+            )
+
     schema_fields = set(defn.input_schema.model_fields.keys()) if defn.input_schema else set()
     allowed_keys = schema_fields | {"patient_id"}
     for key in cleaned_params.keys():
@@ -506,12 +626,186 @@ async def validate_action_target_and_authority(
             )
         resolved_patient_id = int(conv.patient_id)
 
+    duplicate_candidates: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+
     if tool_name == "create_patient":
-        if resolved_patient_id is not None or care_session_id is not None:
+        actor_role = str(getattr(current_user, "role", "") or "").strip().lower()
+        if not policy_engine.check_permission("patient_registration", actor_role):
+            raise HTTPException(
+                status_code=403,
+                detail="Role is not allowed to register patients.",
+            )
+        if (
+            resolved_patient_id is not None
+            or care_session_id is not None
+            or cleaned_params.get("patient_id") is not None
+        ):
             raise HTTPException(
                 status_code=422,
                 detail="create_patient cannot target an existing patient_id or care_session_id.",
             )
+        cleaned_params.pop("patient_id", None)
+
+        # Normalize blank optional strings to None
+        for opt_str_key in (
+            "date_of_birth",
+            "gender",
+            "email",
+            "address",
+            "chief_complaint",
+            "medical_history",
+            "notes",
+        ):
+            if opt_str_key in cleaned_params and isinstance(cleaned_params[opt_str_key], str):
+                stripped_opt = cleaned_params[opt_str_key].strip()
+                cleaned_params[opt_str_key] = stripped_opt if stripped_opt else None
+
+        if "patient_name" in cleaned_params and cleaned_params["patient_name"] is not None:
+            if not isinstance(cleaned_params["patient_name"], str):
+                raise HTTPException(status_code=422, detail="Invalid patient_name parameter.")
+            clean_pn = cleaned_params["patient_name"].strip()
+            if not clean_pn or "<" in clean_pn or ">" in clean_pn:
+                raise HTTPException(status_code=422, detail="Invalid patient_name parameter.")
+            cleaned_params["patient_name"] = clean_pn
+
+        if "phone" in cleaned_params and cleaned_params["phone"] is not None:
+            if not isinstance(cleaned_params["phone"], str):
+                raise HTTPException(status_code=422, detail="Invalid phone parameter.")
+            clean_ph = normalize_digits(cleaned_params["phone"].strip())
+            if not clean_ph:
+                raise HTTPException(status_code=422, detail="Invalid phone parameter.")
+            ph_hash = patient_phone_search_hash(clean_ph)
+            if not ph_hash or len(ph_hash) != 64:
+                raise HTTPException(status_code=422, detail="Invalid phone parameter.")
+            # Require a valid Egyptian phone or 10-15 digits
+            digits_only = "".join(ch for ch in clean_ph if ch.isdigit())
+            if len(digits_only) < 10 or len(digits_only) > 15:
+                raise HTTPException(status_code=422, detail="Invalid phone parameter.")
+            cleaned_params["phone"] = clean_ph
+
+        raw_dob = cleaned_params.get("date_of_birth")
+        raw_age = cleaned_params.get("age")
+        parsed_dob: Optional[date] = None
+        if raw_dob is not None:
+            if not isinstance(raw_dob, str):
+                raise HTTPException(status_code=422, detail="Invalid date_of_birth parameter.")
+            dob_str = normalize_digits(raw_dob.strip())
+            try:
+                parsed_dob = date.fromisoformat(dob_str)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422, detail="Invalid date_of_birth parameter (expected YYYY-MM-DD)."
+                ) from exc
+            if parsed_dob > date.today() or parsed_dob.year < 1900:
+                raise HTTPException(
+                    status_code=422, detail="date_of_birth cannot be in the future or before 1900."
+                )
+            cleaned_params["date_of_birth"] = parsed_dob.isoformat()
+
+        parsed_age: Optional[int] = None
+        if raw_age is not None and raw_age != "":
+            if isinstance(raw_age, bool):
+                raise HTTPException(status_code=422, detail="Invalid age parameter.")
+            try:
+                parsed_age = int(normalize_digits(str(raw_age).strip()))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail="Invalid age parameter.") from exc
+            if parsed_age < 0 or parsed_age > 120:
+                raise HTTPException(
+                    status_code=422, detail="age must be between 0 and 120."
+                )
+            if parsed_age == 0 and parsed_dob is None:
+                raise HTTPException(
+                    status_code=422, detail="age must be between 1 and 120."
+                )
+            cleaned_params["age"] = parsed_age
+
+        if parsed_dob is not None:
+            computed_dob_age = _calculate_age(parsed_dob)
+            if computed_dob_age < 0 or computed_dob_age > 126:
+                raise HTTPException(
+                    status_code=422, detail="Invalid date_of_birth age range."
+                )
+            if parsed_age is not None and parsed_age != computed_dob_age:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Parameter age conflicts with date_of_birth.",
+                )
+            cleaned_params["age"] = computed_dob_age
+
+        if cleaned_params.get("assigned_doctor_id") is not None:
+            raw_doc_id = cleaned_params["assigned_doctor_id"]
+            if isinstance(raw_doc_id, bool):
+                raise HTTPException(status_code=422, detail="Invalid assigned_doctor_id.")
+            try:
+                doc_id = int(raw_doc_id)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail="Invalid assigned_doctor_id.") from exc
+            if doc_id <= 0:
+                raise HTTPException(status_code=422, detail="Invalid assigned_doctor_id.")
+            if actor_role == "doctor" and doc_id != int(current_user.id):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Doctors can only assign newly registered patients to themselves.",
+                )
+            doc_row = (
+                await db.execute(
+                    select(models.User).where(
+                        models.User.id == doc_id,
+                        models.User.tenant_id == int(tenant_id),
+                        models.User.is_active == True,  # noqa: E712
+                        models.User.is_deleted == False,  # noqa: E712
+                    )
+                )
+            ).scalars().first()
+            if (
+                doc_row is None
+                or str(doc_row.role or "").strip().lower() not in DOCTOR_ELIGIBLE_ROLES
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Invalid or unauthorized assigned_doctor_id for tenant.",
+                )
+            cleaned_params["assigned_doctor_id"] = doc_id
+
+        if cleaned_params.get("default_price_list_id") is not None:
+            raw_pl_id = cleaned_params["default_price_list_id"]
+            if isinstance(raw_pl_id, bool):
+                raise HTTPException(status_code=422, detail="Invalid default_price_list_id.")
+            try:
+                pl_id = int(raw_pl_id)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail="Invalid default_price_list_id.") from exc
+            if pl_id <= 0:
+                raise HTTPException(status_code=422, detail="Invalid default_price_list_id.")
+            pl_row = (
+                await db.execute(
+                    select(models.PriceList).where(
+                        models.PriceList.id == pl_id,
+                        models.PriceList.tenant_id == int(tenant_id),
+                        models.PriceList.is_active == True,  # noqa: E712
+                    )
+                )
+            ).scalars().first()
+            if pl_row is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Invalid or inactive default_price_list_id for tenant.",
+                )
+            cleaned_params["default_price_list_id"] = pl_id
+
+        duplicate_candidates, dup_warnings = await find_authorized_patient_duplicate_candidates(
+            db,
+            current_user=current_user,
+            tenant_id=tenant_id,
+            patient_name=cleaned_params.get("patient_name"),
+            phone=cleaned_params.get("phone"),
+        )
+        for w in dup_warnings:
+            if w not in warnings:
+                warnings.append(w)
+
         resolved_patient: Optional[models.Patient] = None
         resolved_session: Optional[models.CareSession] = None
     else:
@@ -610,9 +904,13 @@ async def validate_action_target_and_authority(
                 )
 
     # Validate against canonical Pydantic input_schema
-    missing_count = 0
+    missing_fields: List[str] = []
     if defn.input_schema is not None:
-        schema_params = {k: v for k, v in cleaned_params.items() if k in schema_fields}
+        schema_params = {
+            k: v
+            for k, v in cleaned_params.items()
+            if k in schema_fields and v is not None
+        }
         try:
             defn.input_schema.model_validate(schema_params)
         except ValidationError as exc:
@@ -631,13 +929,14 @@ async def validate_action_target_and_authority(
             if finfo.is_required() and (
                 fname not in cleaned_params or cleaned_params[fname] in (None, "")
             ):
-                missing_count += 1
-        if require_complete and missing_count > 0:
+                missing_fields.append(fname)
+        if require_complete and missing_fields:
             raise HTTPException(
                 status_code=422,
                 detail="Action draft has missing required parameters.",
             )
 
+    missing_count = len(missing_fields)
     return ValidatedActionContext(
         tool_name=tool_name,
         params=cleaned_params,
@@ -646,6 +945,9 @@ async def validate_action_target_and_authority(
         care_session=resolved_session,
         patient_id=resolved_patient.id if resolved_patient is not None else None,
         care_session_id=resolved_session.id if resolved_session is not None else None,
+        missing_fields=missing_fields,
+        warnings=warnings,
+        duplicate_candidates=duplicate_candidates,
     )
 
 
@@ -831,12 +1133,32 @@ class AssistantActionsService:
                 )
             )
         ).scalars().first()
+        if (
+            exec_row is not None
+            and exec_row.target_entity_type == "patient"
+            and exec_row.target_entity_id
+        ):
+            try:
+                created_pid = int(exec_row.target_entity_id)
+            except (TypeError, ValueError):
+                created_pid = None
+            if created_pid is not None:
+                vis = get_visibility_service(self.db, self.user, self.tenant_id)
+                if not await vis.can_view_patient(created_pid):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Patient access is no longer available for this action.",
+                    )
+        is_done = exec_row is not None or target.state in _FINISHED_DRAFT_STATES
         return build_action_draft_preview(
             target,
             now=check_now,
             patient_name=validated.patient.name if validated.patient is not None else None,
             cipher=cipher,
             execution=exec_row,
+            missing_fields=[] if is_done else validated.missing_fields,
+            warnings=[] if is_done else validated.warnings,
+            duplicate_candidates=[] if is_done else validated.duplicate_candidates,
         )
 
     async def patch_action_draft(
@@ -1029,6 +1351,9 @@ class AssistantActionsService:
             now=now,
             patient_name=validated.patient.name if validated.patient is not None else None,
             cipher=cipher,
+            missing_fields=validated.missing_fields,
+            warnings=validated.warnings,
+            duplicate_candidates=validated.duplicate_candidates,
         )
 
     async def _validate_locked_draft_for_confirmation(

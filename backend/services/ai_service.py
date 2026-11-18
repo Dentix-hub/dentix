@@ -1,5 +1,5 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, or_, select
+from sqlalchemy import Text, and_, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime, timedelta, timezone
 import inspect
@@ -62,6 +62,8 @@ from backend.models.assistant import (
     AssistantActionDraft,
     AssistantConversation,
     AssistantDeletionRecord,
+    AssistantExecution,
+    AssistantMessage,
     AssistantRequestRun,
     default_conversation_expires_at,
     default_diagnostic_expires_at,
@@ -69,28 +71,37 @@ from backend.models.assistant import (
 from backend.services.assistant_conversations_service import (
     _bind_postgres_rls_context,
     _extract_public_source_refs,
+    _merge_message_source_refs,
     _validate_and_canonicalize_source_refs,
+    is_message_provider_excluded,
 )
 from backend.services.assistant_storage import (
     read_assistant_draft_parameters,
+    read_assistant_message_content,
     store_assistant_action_draft,
     store_assistant_message,
 )
 from backend.services.assistant_application_service import (
     AssistantApplicationService,
+    BLOCKING_INTAKE_WARNINGS,
     TURN_PAYLOAD_MARKER,
+    _as_utc,
     _derive_freshness_and_missing,
     _derive_trusted_source_refs,
     _display_client_request_id,
     _sanitize_draft_params_for_storage,
     _turn_result_to_safe_receipt_refs,
     build_draft_preview,
+    build_patient_registration_turn_message,
     compute_turn_fingerprint,
+    draft_needs_age_or_dob,
     extract_referenced_patient_ids,
     is_encryption_key_present,
+    is_registration_summary_text,
     normalize_run_client_request_id,
     require_assistant_cipher,
     sanitize_suggestions,
+    should_attempt_registration_followup,
     turn_result_to_ai_query_response,
     validate_authoritative_tool_scope,
 )
@@ -948,6 +959,171 @@ class AIService:
                 cleaned.append({"role": role, "content": content[:1500]})
         return cleaned or None
 
+    _MAX_LOCAL_EXCLUSION_SCAN = 500
+
+    async def _filter_registration_client_context(
+        self, context: Optional[List[Dict[str, Any]]]
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Exclude known local patient-registration turns and summaries from legacy client compatibility context."""
+        if not context:
+            return None
+
+        from backend.ai.agent.intent_detector import get_intent_detector
+        from backend.core.security import DecryptionError, EncryptionError
+
+        scan_limit = int(getattr(self, "_MAX_LOCAL_EXCLUSION_SCAN", 500))
+
+        def _norm_ctx_text(value: str) -> str:
+            return value.replace("\r\n", "\n").strip()
+
+        excluded_texts: set[str] = set()
+        can_query_db = hasattr(self.db, "execute") and not isinstance(self.db, Mock)
+        tenant_id = getattr(self.user, "tenant_id", None) if self.user else None
+        user_id = getattr(self.user, "id", None) if self.user else None
+
+        if can_query_db and is_encryption_key_present() and tenant_id and user_id:
+            await _bind_postgres_rls_context(self.db, tenant_id=int(tenant_id), user_id=int(user_id))
+            bind = self.db.get_bind() if hasattr(self.db, "get_bind") else None
+            dialect_name = getattr(getattr(bind, "dialect", None), "name", None)
+
+            run_stmt = select(AssistantRequestRun.execution_receipt_refs).where(
+                AssistantRequestRun.tenant_id == int(tenant_id),
+                AssistantRequestRun.owner_user_id == int(user_id),
+                AssistantRequestRun.provider_profile_id == "local",
+                AssistantRequestRun.execution_receipt_refs.isnot(None),
+            )
+            if dialect_name == "postgresql":
+                run_stmt = run_stmt.where(
+                    or_(
+                        AssistantRequestRun.execution_receipt_refs.op("->>")("provider_excluded") == "true",
+                        AssistantRequestRun.execution_receipt_refs.op("->>")("tool") == "create_patient",
+                        AssistantRequestRun.execution_receipt_refs.op("->")("safe_data").op("->>")("original_tool")
+                        == "create_patient",
+                    )
+                )
+            else:
+                run_stmt = run_stmt.where(
+                    or_(
+                        cast(AssistantRequestRun.execution_receipt_refs, Text).contains('"provider_excluded"'),
+                        cast(AssistantRequestRun.execution_receipt_refs, Text).contains('"create_patient"'),
+                    )
+                )
+
+            run_refs_rows = (
+                await self.db.execute(
+                    run_stmt.order_by(AssistantRequestRun.created_at.desc()).limit(scan_limit + 1)
+                )
+            ).scalars().all()
+            if len(run_refs_rows) > scan_limit:
+                # Never treat a truncated exclusion scan as safe to forward unverified legacy context.
+                return None
+
+            excluded_msg_ids: set[str] = set()
+            for r_refs in run_refs_rows:
+                if not isinstance(r_refs, dict):
+                    continue
+                safe_d = r_refs.get("safe_data") if isinstance(r_refs.get("safe_data"), dict) else {}
+                if (
+                    r_refs.get("provider_excluded") is True
+                    or r_refs.get("tool") == "create_patient"
+                    or safe_d.get("original_tool") == "create_patient"
+                ):
+                    for key in ("user_message_id", "assistant_message_id"):
+                        mid = r_refs.get(key)
+                        if isinstance(mid, str) and mid:
+                            excluded_msg_ids.add(mid)
+
+            msg_predicates: List[Any] = []
+            if dialect_name == "postgresql":
+                msg_predicates.append(
+                    and_(
+                        AssistantMessage.source_refs.isnot(None),
+                        AssistantMessage.source_refs.op("->>")("provider_excluded") == "true",
+                    )
+                )
+            else:
+                msg_predicates.append(
+                    and_(
+                        AssistantMessage.source_refs.isnot(None),
+                        cast(AssistantMessage.source_refs, Text).contains('"provider_excluded"'),
+                    )
+                )
+            if excluded_msg_ids:
+                excluded_id_list = sorted(excluded_msg_ids)
+                for offset in range(0, len(excluded_id_list), 200):
+                    msg_predicates.append(
+                        AssistantMessage.id.in_(excluded_id_list[offset : offset + 200])
+                    )
+
+            msg_rows = (
+                await self.db.execute(
+                    select(AssistantMessage)
+                    .join(
+                        AssistantConversation,
+                        AssistantMessage.conversation_id == AssistantConversation.id,
+                    )
+                    .where(
+                        AssistantConversation.tenant_id == int(tenant_id),
+                        AssistantConversation.owner_user_id == int(user_id),
+                        AssistantMessage.tenant_id == int(tenant_id),
+                        AssistantMessage.author.in_(("user", "assistant")),
+                        or_(*msg_predicates),
+                    )
+                    .order_by(AssistantMessage.created_at.desc())
+                    .limit(scan_limit + 1)
+                )
+            ).scalars().all()
+            if len(msg_rows) > scan_limit:
+                return None
+
+            for msg in msg_rows:
+                if msg.id not in excluded_msg_ids and not is_message_provider_excluded(msg.source_refs):
+                    continue
+                try:
+                    plaintext = read_assistant_message_content(msg)
+                except (EncryptionError, DecryptionError) as exc:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Conversation content cannot be decrypted.",
+                    ) from exc
+                norm_full = _norm_ctx_text(plaintext)
+                if norm_full:
+                    excluded_texts.add(norm_full)
+                    excluded_texts.add(_norm_ctx_text(norm_full[:1500]))
+                    excluded_texts.add(_norm_ctx_text(plaintext[:1500]))
+
+        detector = get_intent_detector()
+        filtered: List[Dict[str, Any]] = []
+        skip_next_assistant = False
+        for item in context:
+            role = item.get("role")
+            content = item.get("content")
+            if not isinstance(content, str):
+                continue
+            stripped_content = _norm_ctx_text(content)
+            if role == "user":
+                det = detector.detect(content)
+                is_reg_user = bool(
+                    stripped_content in excluded_texts
+                    or (det is not None and det.intent == "patient_registration")
+                )
+                if is_reg_user:
+                    skip_next_assistant = True
+                    continue
+                skip_next_assistant = False
+                filtered.append(item)
+            elif role == "assistant":
+                if (
+                    stripped_content in excluded_texts
+                    or skip_next_assistant
+                    or is_registration_summary_text(content)
+                ):
+                    skip_next_assistant = False
+                    continue
+                skip_next_assistant = False
+                filtered.append(item)
+        return filtered or None
+
     @staticmethod
     def _build_action_preview_dict(
         *,
@@ -973,6 +1149,11 @@ class AIService:
                     "draft_state": draft.state,
                     "expires_at": draft.expires_at.isoformat(),
                     "parameters": params,
+                    "missing_fields": list(getattr(draft, "missing_fields", None) or []),
+                    "warnings": list(getattr(draft, "warnings", None) or []),
+                    "duplicate_candidates": list(
+                        getattr(draft, "duplicate_candidates", None) or []
+                    ),
                 }
             )
         return payload
@@ -1066,6 +1247,7 @@ class AIService:
         clarification: Optional[Dict[str, Any]] = None,
         write_draft_spec: Optional[Dict[str, Any]] = None,
         extra_safe_data: Optional[Dict[str, Any]] = None,
+        provider_excluded: bool = False,
     ) -> AssistantTurnResult:
         """Persist encrypted messages, optional action drafts, and AssistantRequestRun atomically."""
         require_assistant_cipher()
@@ -1196,7 +1378,10 @@ class AIService:
             tenant_id=tenant_id,
             author="user",
             content=text_input,
-            source_refs=validated_client_refs or None,
+            source_refs=_merge_message_source_refs(
+                validated_client_refs or None,
+                provider_excluded=provider_excluded,
+            ),
         )
         assistant_msg = store_assistant_message(
             self.db,
@@ -1204,7 +1389,10 @@ class AIService:
             tenant_id=tenant_id,
             author="assistant",
             content=message_text or "تمت معالجة الطلب.",
-            source_refs=trusted_ref_dicts,
+            source_refs=_merge_message_source_refs(
+                trusted_ref_dicts,
+                provider_excluded=provider_excluded,
+            ),
         )
         await self.db.flush()
 
@@ -1253,6 +1441,17 @@ class AIService:
                 else write_draft_spec.get("patient_name")
             )
 
+            intake_warnings = [
+                str(w)
+                for w in (write_draft_spec.get("intake_warnings") or [])
+                if isinstance(w, str) and w
+            ]
+            has_blocking_warning = any(w in BLOCKING_INTAKE_WARNINGS for w in intake_warnings)
+            combined_warnings: List[str] = []
+            for w in intake_warnings + list(validated_ctx.warnings):
+                if w not in combined_warnings:
+                    combined_warnings.append(w)
+
             defn_draft = tool_registry.get_definition(draft_tool)
             requires_patient = (
                 draft_tool != "create_patient"
@@ -1261,8 +1460,12 @@ class AIService:
                 and "patient_name" in defn_draft.input_schema.model_fields
                 and defn_draft.input_schema.model_fields["patient_name"].is_required()
             )
-            is_ready_draft = missing_cnt == 0 and (
-                not requires_patient or bound_pid_final is not None
+            if has_blocking_warning:
+                missing_cnt = max(missing_cnt, 1)
+            is_ready_draft = (
+                missing_cnt == 0
+                and not has_blocking_warning
+                and (not requires_patient or bound_pid_final is not None)
             )
             draft_state = "ready" if is_ready_draft else "collecting"
             issued_at = datetime.now(timezone.utc)
@@ -1273,6 +1476,60 @@ class AIService:
             )
 
             action_id = str(uuid.uuid4())
+            draft_version = 1
+            supersede_draft_id = write_draft_spec.get("supersede_draft_id")
+            if isinstance(supersede_draft_id, str) and supersede_draft_id:
+                expected_aid = write_draft_spec.get("expected_supersede_action_id")
+                expected_ver = write_draft_spec.get("expected_supersede_version")
+                prev_draft = (
+                    await self.db.execute(
+                        select(AssistantActionDraft)
+                        .where(
+                            AssistantActionDraft.id == supersede_draft_id,
+                            AssistantActionDraft.tenant_id == tenant_id,
+                            AssistantActionDraft.owner_user_id == user_id,
+                            AssistantActionDraft.conversation_id == conv.id,
+                            AssistantActionDraft.tool_name == draft_tool,
+                            AssistantActionDraft.state == "collecting",
+                            AssistantActionDraft.invalidated_at.is_(None),
+                        )
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalars().first()
+                if prev_draft is None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Target collecting action draft is no longer eligible to supersede.",
+                    )
+                if (expected_aid is not None and prev_draft.action_id != str(expected_aid)) or (
+                    expected_ver is not None and int(prev_draft.version) != int(expected_ver)
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Target collecting action draft version changed concurrently.",
+                    )
+                prev_exec = (
+                    await self.db.execute(
+                        select(AssistantExecution.id).where(
+                            AssistantExecution.tenant_id == tenant_id,
+                            AssistantExecution.owner_user_id == user_id,
+                            AssistantExecution.action_id == prev_draft.action_id,
+                            AssistantExecution.draft_version == int(prev_draft.version),
+                        )
+                    )
+                ).first()
+                if prev_exec is not None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Target action draft already has an execution record.",
+                    )
+                prev_draft.state = "superseded"
+                prev_draft.invalidated_at = issued_at
+                action_id = prev_draft.action_id
+                draft_version = int(prev_draft.version) + 1
+                await self.db.flush()
+
             draft_row = store_assistant_action_draft(
                 self.db,
                 tenant_id=tenant_id,
@@ -1289,6 +1546,7 @@ class AIService:
                 expires_at=draft_expires_at,
                 created_at=issued_at,
                 state=draft_state,
+                version=draft_version,
             )
             await self.db.flush()
             draft_previews.append(
@@ -1296,6 +1554,9 @@ class AIService:
                     draft_row,
                     now=issued_at,
                     patient_name=bound_pname_final,
+                    missing_fields=validated_ctx.missing_fields,
+                    warnings=combined_warnings,
+                    duplicate_candidates=validated_ctx.duplicate_candidates,
                 )
             )
             first_draft = draft_previews[0]
@@ -1305,6 +1566,9 @@ class AIService:
                 draft=first_draft,
             )
             safe_data = {**(safe_data or {}), **draft_meta}
+
+        if provider_excluded:
+            safe_data = {**(safe_data or {}), "provider_excluded": True}
 
         has_extra_payload = bool(
             clean_suggestions
@@ -1316,6 +1580,10 @@ class AIService:
         )
         payload_msg_id: Optional[str] = None
         if has_extra_payload:
+            stored_payload_data = dict(safe_data) if isinstance(safe_data, dict) else safe_data
+            if isinstance(stored_payload_data, dict):
+                # Keep duplicate candidate identities exclusively in live-visibility structured projections
+                stored_payload_data.pop("duplicate_candidates", None)
             product_payload = {
                 TURN_PAYLOAD_MARKER: True,
                 "message": message_text or "تمت معالجة الطلب.",
@@ -1323,17 +1591,22 @@ class AIService:
                 "clarification": clarification,
                 "freshness": freshness,
                 "missing_data": missing_data,
-                "data": safe_data,
+                "data": stored_payload_data,
                 "source_refs": trusted_ref_dicts,
                 "referenced_patient_ids": referenced_pids,
             }
+            if provider_excluded:
+                product_payload["provider_excluded"] = True
             payload_msg = store_assistant_message(
                 self.db,
                 conversation_id=conv.id,
                 tenant_id=tenant_id,
                 author="tool",
                 content=json.dumps(product_payload, ensure_ascii=False, default=str),
-                source_refs=trusted_ref_dicts,
+                source_refs=_merge_message_source_refs(
+                    trusted_ref_dicts,
+                    provider_excluded=provider_excluded,
+                ),
             )
             await self.db.flush()
             payload_msg_id = payload_msg.id
@@ -1381,6 +1654,7 @@ class AIService:
             ),
             payload_message_id=payload_msg_id,
             referenced_patient_ids=referenced_pids,
+            provider_excluded=provider_excluded,
         )
 
         existing_run = (
@@ -2866,10 +3140,17 @@ class AIService:
                 return confirmation_response
 
             # 2. Zero-provider skip-LLM intent path on raw text BEFORE scrubbing
-            intent_response = self._detect_intent(text)
+            intent_response = await self._handle_local_patient_registration_query(
+                text,
+                idempotency_key=idempotency_key,
+                scribe_mode=scribe_mode,
+            )
             if intent_response:
                 final_response_data = intent_response.model_dump()
                 diag_metrics["status"] = "SUCCESS" if intent_response.success else "FAILURE"
+                diag_metrics["error_type"] = intent_response.error if not intent_response.success else None
+                if intent_response.error in _POLICY_DENIAL_ERROR_CODES:
+                    diag_policy_check = False
                 return intent_response
 
             # 3. Provider admission: check commercial availability & lifecycle state
@@ -2879,6 +3160,10 @@ class AIService:
                 final_response_data = quota_error.model_dump()
                 diag_metrics["error_type"] = quota_error.error
                 return quota_error
+
+            # Project a separate privacy-filtered outbound context while keeping
+            # the canonical pre-filter sanitized_context as the quota idempotency input.
+            outbound_context = await self._filter_registration_client_context(sanitized_context)
 
             # 4. PR-07 atomic quota reservation (bind payload without trusting client last_patient_name)
             try:
@@ -3097,7 +3382,7 @@ class AIService:
 
             process_kwargs: Dict[str, Any] = {
                 "user_input": text,
-                "history": sanitized_context,
+                "history": outbound_context,
                 "last_entity": resolved_server_patient_name,
                 "tenant_id": self.user.tenant_id,
                 "user_id": self.user.id,
@@ -4210,6 +4495,450 @@ class AIService:
         # If no server-side pending confirmation is staged, never execute from client-fabricated context (T008)
         return None
 
+    async def _handle_local_patient_registration_query(
+        self,
+        text: str,
+        *,
+        idempotency_key: Optional[str] = None,
+        scribe_mode: bool = False,
+    ) -> Optional[AIQueryResponse]:
+        """Handle local patient registration on /api/v1/ai/query before any provider scrubbing or quota reservation."""
+        from backend.ai.agent.intent_detector import get_intent_detector
+        from backend.core.security import DecryptionError, EncryptionError
+
+        detector = get_intent_detector()
+        detected = detector.detect(text)
+        is_direct_reg = bool(detected and detected.skip_llm and detected.intent == "patient_registration")
+
+        can_query_db = hasattr(self.db, "execute") and not isinstance(self.db, Mock)
+        tenant_id = getattr(self.user, "tenant_id", None) if self.user else None
+        user_id = getattr(self.user, "id", None) if self.user else None
+
+        req_run_id = normalize_run_client_request_id(idempotency_key, operation="ai_chat")
+        req_fp: Optional[str] = None
+        existing_non_local_run = False
+        if can_query_db and tenant_id and user_id:
+            req_fp = compute_turn_fingerprint(
+                tenant_id=int(tenant_id),
+                user_id=int(user_id),
+                conversation_id=None,
+                operation="ai_chat",
+                text_value=text,
+                scribe_mode=scribe_mode,
+                source_refs=None,
+            )
+            if idempotency_key and is_encryption_key_present():
+                await _bind_postgres_rls_context(self.db, tenant_id=int(tenant_id), user_id=int(user_id))
+                existing_run = (
+                    await self.db.execute(
+                        select(AssistantRequestRun).where(
+                            AssistantRequestRun.tenant_id == int(tenant_id),
+                            AssistantRequestRun.owner_user_id == int(user_id),
+                            AssistantRequestRun.client_request_id == req_run_id,
+                        )
+                    )
+                ).scalars().first()
+                if existing_run is not None:
+                    refs = (
+                        existing_run.execution_receipt_refs
+                        if isinstance(existing_run.execution_receipt_refs, dict)
+                        else {}
+                    )
+                    safe_run_data = (
+                        refs.get("safe_data") if isinstance(refs.get("safe_data"), dict) else {}
+                    )
+                    is_local_reg_run = (
+                        existing_run.provider_profile_id == "local"
+                        and (
+                            refs.get("provider_excluded") is True
+                            or refs.get("tool") == "create_patient"
+                            or safe_run_data.get("original_tool") == "create_patient"
+                        )
+                    )
+                    if is_local_reg_run:
+                        stored_op = refs.get("operation")
+                        stored_fp = refs.get("request_fingerprint")
+                        if (stored_op is not None and stored_op != "ai_chat") or (
+                            stored_fp is not None and stored_fp != req_fp
+                        ):
+                            return AIQueryResponse(
+                                success=False,
+                                error="idempotency_conflict",
+                                message="تعارض في مفتاح عدم التكرار للطلب.",
+                            )
+                        app_svc = AssistantApplicationService(
+                            self.db,
+                            self.user,
+                            tenant_id=int(tenant_id),
+                            system_bind=getattr(self, "system_bind", None),
+                        )
+                        turn = await app_svc._reconstruct_turn_from_run(
+                            existing_run,
+                            conv=None,
+                            raw_client_request_id=idempotency_key,
+                        )
+                        return turn_result_to_ai_query_response(turn)
+                    # Leave provider-backed requests under AIQuotaService's full text+context fingerprint
+                    existing_non_local_run = True
+
+        active_collecting_draft: Optional[AssistantActionDraft] = None
+        active_conv: Optional[AssistantConversation] = None
+        existing_params: Dict[str, Any] = {}
+        is_followup = False
+        allow_bare_dob = False
+        allow_bare_age = False
+        stale_continuation = False
+
+        # Explicit new registration MUST start a brand new action with its own fields;
+        # only an actual, unambiguous follow-up may continue an eligible collecting draft.
+        if (
+            not is_direct_reg
+            and can_query_db
+            and is_encryption_key_present()
+            and tenant_id
+            and user_id
+        ):
+            session = state_manager.get_session(tenant_id, user_id)
+            pending = session.pending_confirmation if isinstance(session.pending_confirmation, dict) else None
+            if (
+                pending
+                and pending.get("tool") == "create_patient"
+                and pending.get("action_id")
+                and should_attempt_registration_followup(
+                    detector, text, allow_bare_dob=True, allow_bare_age=True
+                )
+            ):
+                await _bind_postgres_rls_context(self.db, tenant_id=int(tenant_id), user_id=int(user_id))
+                now_utc = datetime.now(timezone.utc)
+                cand_conv_id = (
+                    await self.db.execute(
+                        select(AssistantActionDraft.conversation_id)
+                        .where(
+                            AssistantActionDraft.tenant_id == int(tenant_id),
+                            AssistantActionDraft.owner_user_id == int(user_id),
+                            AssistantActionDraft.action_id == str(pending["action_id"]),
+                            AssistantActionDraft.tool_name == "create_patient",
+                        )
+                        .order_by(AssistantActionDraft.version.desc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+
+                locked_conv: Optional[AssistantConversation] = None
+                latest_draft: Optional[AssistantActionDraft] = None
+                if cand_conv_id:
+                    locked_conv = (
+                        await self.db.execute(
+                            select(AssistantConversation)
+                            .where(
+                                AssistantConversation.id == cand_conv_id,
+                                AssistantConversation.tenant_id == int(tenant_id),
+                                AssistantConversation.owner_user_id == int(user_id),
+                                AssistantConversation.deleted_at.is_(None),
+                                AssistantConversation.expires_at > now_utc,
+                            )
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                    ).scalars().first()
+                    tombstone = (
+                        await self.db.execute(
+                            select(AssistantDeletionRecord.id).where(
+                                AssistantDeletionRecord.tenant_id == int(tenant_id),
+                                AssistantDeletionRecord.owner_user_id == int(user_id),
+                                AssistantDeletionRecord.conversation_id == cand_conv_id,
+                            )
+                        )
+                    ).first()
+                    if locked_conv is not None and tombstone is None:
+                        locked_drafts = list(
+                            (
+                                await self.db.execute(
+                                    select(AssistantActionDraft)
+                                    .where(
+                                        AssistantActionDraft.conversation_id == locked_conv.id,
+                                        AssistantActionDraft.tenant_id == int(tenant_id),
+                                        AssistantActionDraft.owner_user_id == int(user_id),
+                                    )
+                                    .order_by(AssistantActionDraft.id.asc())
+                                    .with_for_update()
+                                    .execution_options(populate_existing=True)
+                                )
+                            ).scalars().all()
+                        )
+                        matching = [
+                            d for d in locked_drafts if d.action_id == str(pending["action_id"])
+                        ]
+                        if matching:
+                            latest_draft = max(matching, key=lambda d: int(d.version))
+
+                expected_draft_id = pending.get("draft_id")
+                expected_version = pending.get("version")
+                has_exec = False
+                if latest_draft is not None:
+                    has_exec = (
+                        await self.db.execute(
+                            select(AssistantExecution.id).where(
+                                AssistantExecution.tenant_id == int(tenant_id),
+                                AssistantExecution.owner_user_id == int(user_id),
+                                AssistantExecution.action_id == latest_draft.action_id,
+                                AssistantExecution.draft_version == int(latest_draft.version),
+                            )
+                        )
+                    ).first() is not None
+
+                draft_eligible = (
+                    locked_conv is not None
+                    and latest_draft is not None
+                    and latest_draft.tool_name == "create_patient"
+                    and latest_draft.state == "collecting"
+                    and latest_draft.invalidated_at is None
+                    and (_as_utc(latest_draft.expires_at) or now_utc) > now_utc
+                    and not has_exec
+                    and (expected_draft_id is None or str(expected_draft_id) == str(latest_draft.id))
+                    and (expected_version is None or int(expected_version) == int(latest_draft.version))
+                )
+
+                if draft_eligible:
+                    try:
+                        existing_params = read_assistant_draft_parameters(latest_draft)
+                    except (EncryptionError, DecryptionError) as exc:
+                        raise HTTPException(
+                            status_code=503,
+                            detail="Action draft parameters cannot be decrypted.",
+                        ) from exc
+                    needs_age = draft_needs_age_or_dob(existing_params)
+                    allow_bare_dob = needs_age
+                    allow_bare_age = needs_age
+                    if should_attempt_registration_followup(
+                        detector,
+                        text,
+                        allow_bare_dob=allow_bare_dob,
+                        allow_bare_age=allow_bare_age,
+                    ):
+                        active_collecting_draft = latest_draft
+                        active_conv = locked_conv
+                        is_followup = True
+                else:
+                    if should_attempt_registration_followup(
+                        detector, text, allow_bare_dob=False, allow_bare_age=False
+                    ):
+                        state_manager.update_session(
+                            int(tenant_id), int(user_id), {"pending_confirmation": None}
+                        )
+                        stale_continuation = True
+
+        if stale_continuation:
+            return AIQueryResponse(
+                success=False,
+                error="stale_action_draft",
+                message=(
+                    "⚠️ لا توجد مسودة تسجيل مريض نشطة قيد الاستكمال حالياً؛ "
+                    "يرجى بدء تسجيل مريض جديد صراحةً أو تعديل البطاقة المعروضة."
+                ),
+                tool="create_patient",
+            )
+
+        if not is_direct_reg and not is_followup:
+            return None
+
+        if existing_non_local_run:
+            return AIQueryResponse(
+                success=False,
+                error="idempotency_conflict",
+                message="تعارض في مفتاح عدم التكرار للطلب.",
+            )
+
+        if not can_query_db or not is_encryption_key_present() or not tenant_id or not user_id:
+            return self._detect_intent(text)
+
+        quota_error = await self._check_subscription_quota()
+        if quota_error:
+            return quota_error
+
+        chat_perm_err = self.executor._permission_error("response")
+        if chat_perm_err:
+            return AIQueryResponse(
+                success=False,
+                error=chat_perm_err.get("error_code", "permission_denied"),
+                message=chat_perm_err.get("message", "ليس لديك صلاحية استخدام المساعد الذكي."),
+            )
+        perm_err = self.executor._permission_error("create_patient")
+        if perm_err:
+            return AIQueryResponse(
+                success=False,
+                error=perm_err.get("error_code", "permission_denied"),
+                message=perm_err.get("message", "ليس لديك صلاحية لتسجيل مريض جديد."),
+                tool="create_patient",
+            )
+        actor_role = str(getattr(self.user, "role", "") or "").strip().lower()
+        if not policy_engine.check_permission("patient_registration", actor_role):
+            return AIQueryResponse(
+                success=False,
+                error="permission_denied",
+                message="ليس لديك صلاحية لتسجيل مريض جديد.",
+                tool="create_patient",
+            )
+        cap_err = await self.executor._commercial_capability_error("create_patient")
+        if cap_err:
+            return AIQueryResponse(
+                success=False,
+                error=cap_err.get("error_code", "plan_restricted"),
+                message=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
+                tool="create_patient",
+            )
+        rollout_err = await self.executor._rollout_error("create_patient")
+        if rollout_err:
+            return AIQueryResponse(
+                success=False,
+                error=rollout_err.get("error_code", "rollout_restricted"),
+                message=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
+                tool="create_patient",
+            )
+
+        await _bind_postgres_rls_context(self.db, tenant_id=int(tenant_id), user_id=int(user_id))
+        assert req_fp is not None
+
+        if scribe_mode:
+            msg_text = (
+                "📝 **وضع التوثيق (مسودة غير محفوظة):**\n"
+                "⚠️ لا يمكن تسجيل مريض جديد أثناء تفعيل وضع التوثيق السريري. "
+                "لتنفيذ الإجراء، اخرج من وضع التوثيق أولاً."
+            )
+            turn = await self._persist_durable_turn(
+                conversation=active_conv,
+                resolved_patient_id=None,
+                text_input=text,
+                outcome_type="answer",
+                message_text=msg_text,
+                tool_name="response",
+                params={},
+                tool_result=None,
+                risk_level="SAFE",
+                safe_error=None,
+                suggestions=None,
+                validated_client_refs=None,
+                request_id=str(uuid.uuid4()),
+                client_request_id=idempotency_key,
+                run_client_req_id=req_run_id,
+                req_fingerprint=req_fp,
+                operation="ai_chat",
+                has_patient_scope=False,
+                dispatched=False,
+                provider_excluded=True,
+                extra_safe_data={
+                    "action": "draft_created",
+                    "status": "unsaved_draft",
+                    "saved": False,
+                    "approved": False,
+                    "scribe_blocked": True,
+                    "original_tool": "create_patient",
+                },
+            )
+            return turn_result_to_ai_query_response(turn)
+
+        intake = detector.extract_registration_fields(
+            text,
+            base_data=existing_params if active_collecting_draft is not None else None,
+            allow_bare_dob=allow_bare_dob,
+            allow_bare_age=allow_bare_age,
+        )
+        extracted_data = intake["extracted_data"]
+        intake_warnings = list(intake["warnings"] or [])
+        draft_params: Dict[str, Any] = {
+            k: v for k, v in extracted_data.items() if v is not None and v != ""
+        }
+
+        from backend.services.assistant_actions_service import validate_action_target_and_authority
+
+        validated_preview = await validate_action_target_and_authority(
+            self.db,
+            current_user=self.user,
+            tenant_id=int(tenant_id),
+            conv=active_conv,
+            tool_name="create_patient",
+            params=draft_params,
+            patient_id=None,
+            care_session_id=None,
+            require_complete=False,
+        )
+        all_warnings: List[str] = []
+        for w in intake_warnings + list(validated_preview.warnings):
+            if w not in all_warnings:
+                all_warnings.append(w)
+
+        msg_text = build_patient_registration_turn_message(
+            params=validated_preview.params,
+            missing_fields=validated_preview.missing_fields,
+            warnings=all_warnings,
+            duplicate_candidates=validated_preview.duplicate_candidates,
+        )
+
+        turn = await self._persist_durable_turn(
+            conversation=active_conv,
+            resolved_patient_id=None,
+            text_input=text,
+            outcome_type="action_draft",
+            message_text=msg_text,
+            tool_name="response",
+            params=validated_preview.params,
+            tool_result=None,
+            risk_level="CONFIRMATION_REQUIRED",
+            safe_error=None,
+            suggestions=None,
+            validated_client_refs=None,
+            request_id=str(uuid.uuid4()),
+            client_request_id=idempotency_key,
+            run_client_req_id=req_run_id,
+            req_fingerprint=req_fp,
+            operation="ai_chat",
+            has_patient_scope=False,
+            dispatched=False,
+            provider_excluded=True,
+            write_draft_spec={
+                "tool_name": "create_patient",
+                "params": validated_preview.params,
+                "patient_id": None,
+                "patient_name": validated_preview.params.get("patient_name"),
+                "intake_warnings": intake_warnings,
+                "supersede_draft_id": (
+                    active_collecting_draft.id if active_collecting_draft is not None else None
+                ),
+                "expected_supersede_action_id": (
+                    active_collecting_draft.action_id if active_collecting_draft is not None else None
+                ),
+                "expected_supersede_version": (
+                    int(active_collecting_draft.version) if active_collecting_draft is not None else None
+                ),
+            },
+            extra_safe_data={
+                "_intent": (
+                    "patient_registration_confirm"
+                    if not validated_preview.missing_fields and not intake_warnings
+                    else "patient_registration"
+                ),
+                "_collected": extracted_data,
+            },
+        )
+        if turn.action_drafts:
+            d0 = turn.action_drafts[0]
+            state_manager.update_session(
+                int(tenant_id),
+                int(user_id),
+                {
+                    "pending_confirmation": {
+                        "tool": d0.tool_name,
+                        "params": d0.parameters,
+                        "parent_reservation_id": None,
+                        "patient_id": d0.patient_id,
+                        "action_id": d0.action_id,
+                        "draft_id": d0.draft_id,
+                        "version": d0.version,
+                    }
+                },
+            )
+        return turn_result_to_ai_query_response(turn)
+
     def _detect_intent(self, text: str) -> Optional[AIQueryResponse]:
         """Use lightweight intent detector to bypass LLM."""
         from backend.ai.agent.intent_detector import get_intent_detector
@@ -4219,40 +4948,35 @@ class AIService:
             if detected and detected.skip_llm:
                 if detected.intent == "patient_registration":
                     data = detected.extracted_data
-                    name = data.get("patient_name")
-                    phone = data.get("phone")
-                    age = data.get("age")
-                    missing = []
-                    if not name:
-                        missing.append("الاسم")
-                    if not phone:
-                        missing.append("رقم التليفون")
-                    if not age:
-                        missing.append("السن")
-                    if missing:
-                        first = missing[0]
-                        if first == "الاسم":
-                            msg = "تمام 👍 إيه اسم المريض؟"
-                        elif first == "رقم التليفون":
-                            msg = f"تمام، {name}. رقم التليفون كام؟"
-                        elif first == "السن":
-                            msg = f"تمام، {name}. عمره كام سنة؟"
-                        else:
-                            msg = f"محتاج {first}."
+                    warnings = list(getattr(detected, "warnings", None) or [])
+                    missing_fields = list(getattr(detected, "missing_fields", None) or [])
+                    msg = build_patient_registration_turn_message(
+                        params=data,
+                        missing_fields=missing_fields,
+                        warnings=warnings,
+                        duplicate_candidates=[],
+                    )
+                    if missing_fields or warnings:
                         return AIQueryResponse(
                             success=True,
                             tool="response",
                             message=msg,
-                            data={"_intent": "patient_registration", "_collected": data},
+                            data={
+                                "_intent": "patient_registration",
+                                "_collected": data,
+                                "missing_fields": missing_fields,
+                                "warnings": warnings,
+                            },
                         )
-                    summary = f"✅ البيانات:\n• الاسم: {name}\n• السن: {age}\n• التليفون: {phone}\n\nأحفظ الملف بالبيانات دي؟"
                     return AIQueryResponse(
                         success=True,
                         tool="response",
-                        message=summary,
+                        message=msg,
                         data={
                             "_intent": "patient_registration_confirm",
                             "_collected": data,
+                            "missing_fields": [],
+                            "warnings": [],
                         },
                     )
         except Exception as e:
