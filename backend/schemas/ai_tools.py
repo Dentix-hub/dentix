@@ -126,9 +126,21 @@ class CreateAppointmentInput(BaseModel):
 # 3. MEDICAL SCRIBE
 # ============================================================
 class RecordMedicalNoteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_name: str = Field(..., description="اسم المريض")
-    note_type: str = Field(..., description="diagnosis/procedure/prescription/general")
-    content: str = Field(..., description="نص الملاحظة")
+    note_type: Literal["diagnosis", "procedure", "prescription", "followup", "general"] = Field(
+        "general", description="نوع الملاحظة"
+    )
+    content: str = Field(..., min_length=1, max_length=20000, description="نص الملاحظة")
+    storage_location: Optional[
+        Literal["care_session", "session_procedure", "session_addendum", "patient_file"]
+    ] = Field(None, description="موقع الحفظ المحدد")
+    work_item_id: Optional[int] = Field(None, ge=1, description="معرّف الإجراء في الجلسة اختياري")
+    tooth_number: Optional[str] = Field(None, max_length=32, description="رقم السن (FDI) اختياري")
+    reason: Optional[str] = Field(
+        None, max_length=500, description="سبب الملحق عند التوثيق على جلسة مكتملة"
+    )
 
 
 class AddTreatmentVoiceInput(BaseModel):

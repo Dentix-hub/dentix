@@ -300,11 +300,15 @@ def _build_core_definitions() -> List[ToolDefinition]:
         ToolDefinition(
             name="record_medical_note",
             canonical_name="record_medical_note",
-            description="تسجيل ملاحظة طبية نصية أو صوتية في ملف المريض.",
+            description="تسجيل ملاحظة طبية نصية أو صوتية في الموقع السريري الصحيح بعد المراجعة.",
             parameters={
                 "patient_name": "الاسم",
-                "note_type": "نوع الملاحظة (diagnosis/procedure/prescription/general)",
-                "content": "نص الملاحظة",
+                "note_type": "نوع الملاحظة (diagnosis/procedure/prescription/followup/general)",
+                "content": "نص الملاحظة المراجع",
+                "storage_location": "موقع الحفظ (care_session/session_procedure/session_addendum/patient_file)",
+                "work_item_id": "معرّف الإجراء في الجلسة اختياري",
+                "tooth_number": "رقم السن (FDI) اختياري",
+                "reason": "سبب الملحق للجلسة المكتملة اختياري",
             },
             input_schema=RecordMedicalNoteInput,
             output_schema=ClinicalWriteOutput,

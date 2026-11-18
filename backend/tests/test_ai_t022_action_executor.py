@@ -601,6 +601,7 @@ async def test_t022_contract_inventory_production_deferred_and_non_composable_re
         "create_patient",
         "create_appointment",
         "smart_book_appointment",
+        "record_medical_note",
     }
     with pytest.raises(WriterContractError):
         PRODUCTION_ACTION_WRITER_REGISTRY.register_writer(
@@ -705,11 +706,10 @@ async def test_t022_contract_inventory_production_deferred_and_non_composable_re
                 _completion(
                     json.dumps(
                         {
-                            "tool": "record_medical_note",
+                            "tool": "add_treatment_voice",
                             "parameters": {
                                 "patient_name": "Ahmed Visible Patient",
-                                "note_type": "general",
-                                "content": "Deferred note check",
+                                "procedure": "Deferred procedure check",
                             },
                         }
                     )

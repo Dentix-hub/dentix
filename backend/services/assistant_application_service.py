@@ -401,6 +401,13 @@ def build_draft_preview(
     duration_minutes: Optional[int] = None,
     doctor_id: Optional[int] = None,
     doctor_name: Optional[str] = None,
+    storage_location: Optional[str] = None,
+    storage_location_label: Optional[str] = None,
+    work_item_id: Optional[int] = None,
+    procedure_code: Optional[str] = None,
+    tooth_key: Optional[str] = None,
+    reviewed_note_content: Optional[str] = None,
+    addendum_reason: Optional[str] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted AssistantActionDraft and return a non-approved preview."""
     from backend.services.assistant_actions_service import build_action_draft_preview
@@ -418,6 +425,13 @@ def build_draft_preview(
         duration_minutes=duration_minutes,
         doctor_id=doctor_id,
         doctor_name=doctor_name,
+        storage_location=storage_location,
+        storage_location_label=storage_location_label,
+        work_item_id=work_item_id,
+        procedure_code=procedure_code,
+        tooth_key=tooth_key,
+        reviewed_note_content=reviewed_note_content,
+        addendum_reason=addendum_reason,
     )
 
 
@@ -594,7 +608,13 @@ async def validate_authoritative_tool_scope(
                     "error": "patient_not_found",
                     "message": "لم يتم العثور على المريض المطلوب في العيادة.",
                 }, None
-            resolved_pid = pid_int
+            if bound_patient_id is not None and pid_int != bound_patient_id:
+                return {
+                    "error": "patient_scope_mismatch",
+                    "message": "المعاملات المقترحة تشير إلى مريض مختلف عن مريض هذه المحادثة.",
+                }, None
+            # Visibility check ran, but raw provider patient_id never authorizes binding when bound_patient_id is None.
+            resolved_pid = bound_patient_id
 
         param_pname = params.get("patient_name")
         if isinstance(param_pname, str) and param_pname.strip() and tool_name != "create_patient":
@@ -688,10 +708,12 @@ def _sanitize_draft_params_for_storage(
     cleaned = dict(params or {})
     if bound_patient_id is not None and "patient_id" in cleaned:
         cleaned["patient_id"] = int(bound_patient_id)
+    elif bound_patient_id is None:
+        cleaned.pop("patient_id", None)
     if bound_patient_name and (
         ("patient_name" in cleaned and not str(cleaned.get("patient_name") or "").strip())
         or (
-            tool_name in ("create_appointment", "smart_book_appointment")
+            tool_name in ("create_appointment", "smart_book_appointment", "record_medical_note")
             and not str(cleaned.get("patient_name") or "").strip()
         )
     ):
@@ -1282,6 +1304,11 @@ class AssistantApplicationService:
                 draft_previews.append(
                     build_draft_preview(
                         d_row,
+                        patient_name=(
+                            validated_d.patient.name
+                            if validated_d.patient is not None
+                            else None
+                        ),
                         execution=exec_row,
                         missing_fields=[] if is_done else validated_d.missing_fields,
                         warnings=merged_warnings,
@@ -1291,6 +1318,13 @@ class AssistantApplicationService:
                         duration_minutes=validated_d.duration_minutes,
                         doctor_id=validated_d.doctor_id,
                         doctor_name=validated_d.doctor_name,
+                        storage_location=validated_d.storage_location,
+                        storage_location_label=validated_d.storage_location_label,
+                        work_item_id=validated_d.work_item_id,
+                        procedure_code=validated_d.procedure_code,
+                        tooth_key=validated_d.tooth_key,
+                        reviewed_note_content=validated_d.reviewed_note_content,
+                        addendum_reason=validated_d.addendum_reason,
                     )
                 )
 
@@ -1649,6 +1683,13 @@ class AssistantApplicationService:
                         duration_minutes=validated_d.duration_minutes,
                         doctor_id=validated_d.doctor_id,
                         doctor_name=validated_d.doctor_name,
+                        storage_location=validated_d.storage_location,
+                        storage_location_label=validated_d.storage_location_label,
+                        work_item_id=validated_d.work_item_id,
+                        procedure_code=validated_d.procedure_code,
+                        tooth_key=validated_d.tooth_key,
+                        reviewed_note_content=validated_d.reviewed_note_content,
+                        addendum_reason=validated_d.addendum_reason,
                     )
                 )
             first_preview = draft_previews[0]
@@ -2421,6 +2462,20 @@ def turn_result_to_ai_query_response(
             data["doctor_id"] = first_draft.doctor_id
         if first_draft.doctor_name is not None:
             data["doctor_name"] = first_draft.doctor_name
+        if first_draft.storage_location is not None:
+            data["storage_location"] = first_draft.storage_location
+        if first_draft.storage_location_label is not None:
+            data["storage_location_label"] = first_draft.storage_location_label
+        if first_draft.work_item_id is not None:
+            data["work_item_id"] = first_draft.work_item_id
+        if first_draft.procedure_code is not None:
+            data["procedure_code"] = first_draft.procedure_code
+        if first_draft.tooth_key is not None:
+            data["tooth_key"] = first_draft.tooth_key
+        if first_draft.reviewed_note_content is not None:
+            data["reviewed_note_content"] = first_draft.reviewed_note_content
+        if first_draft.addendum_reason is not None:
+            data["addendum_reason"] = first_draft.addendum_reason
         data["action_drafts"] = [d.model_dump(mode="json") for d in turn.action_drafts]
     if turn.source_refs:
         data["source_refs"] = [{"kind": r.kind, "id": r.id} for r in turn.source_refs]

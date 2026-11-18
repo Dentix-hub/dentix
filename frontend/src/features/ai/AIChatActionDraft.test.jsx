@@ -838,4 +838,93 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
             idempotency_key: expect.any(String),
         }));
     });
+
+    it('renders reviewed clinical note storage location, procedure, tooth, addendum reason, and exact wording', async () => {
+        sendAIQuery.mockResolvedValueOnce({
+            data: {
+                success: true,
+                tool: 'response',
+                message: 'يرجى مراجعة الملاحظة السريرية قبل الحفظ.',
+                data: {
+                    action_id: 'act-t025-note',
+                    draft_id: 'draft-t025-note',
+                    pending_tool: 'record_medical_note',
+                    draft_state: 'ready',
+                    draft_version: 1,
+                    patient_id: 401,
+                    patient_name: 'Nadia Clinic',
+                    care_session_id: 7001,
+                    storage_location: 'session_procedure',
+                    storage_location_label: 'ملاحظة إجراء في الجلسة',
+                    work_item_id: 910,
+                    procedure_code: 'RCT-36',
+                    tooth_key: '36',
+                    reviewed_note_content: 'No active bleeding; suspected cracked cusp on #36, 4 mm pocket',
+                    addendum_reason: 'Post-visit documentation correction',
+                    confirmation_eligible: true,
+                    confirmation_challenge: 'chal-t025-v1',
+                    parameters: {
+                        patient_name: 'Nadia Clinic',
+                        note_type: 'procedure',
+                        content: 'No active bleeding; suspected cracked cusp on #36, 4 mm pocket',
+                        storage_location: 'session_procedure',
+                        work_item_id: 910,
+                        tooth_number: '36',
+                        reason: 'Post-visit documentation correction',
+                    },
+                    expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+                    warnings: [],
+                    saved: false,
+                    approved: false,
+                    action_drafts: [{
+                        action_id: 'act-t025-note',
+                        draft_id: 'draft-t025-note',
+                        tool_name: 'record_medical_note',
+                        version: 1,
+                        state: 'ready',
+                        patient_id: 401,
+                        patient_name: 'Nadia Clinic',
+                        care_session_id: 7001,
+                        storage_location: 'session_procedure',
+                        storage_location_label: 'ملاحظة إجراء في الجلسة',
+                        work_item_id: 910,
+                        procedure_code: 'RCT-36',
+                        tooth_key: '36',
+                        reviewed_note_content: 'No active bleeding; suspected cracked cusp on #36, 4 mm pocket',
+                        addendum_reason: 'Post-visit documentation correction',
+                        confirmation_eligible: true,
+                        confirmation_challenge: 'chal-t025-v1',
+                        parameters: {
+                            patient_name: 'Nadia Clinic',
+                            note_type: 'procedure',
+                            content: 'No active bleeding; suspected cracked cusp on #36, 4 mm pocket',
+                            storage_location: 'session_procedure',
+                            work_item_id: 910,
+                            tooth_number: '36',
+                            reason: 'Post-visit documentation correction',
+                        },
+                        expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+                        warnings: [],
+                        saved: false,
+                        approved: false,
+                    }],
+                },
+            },
+        });
+
+        render(<AIChat />);
+        fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
+        const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
+        fireEvent.change(input, { target: { value: 'Record clinical note' } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+
+        await waitFor(() => expect(screen.getByTestId('action-draft-storage-location')).toBeInTheDocument());
+        expect(screen.getByTestId('action-draft-storage-location')).toHaveTextContent('ملاحظة إجراء في الجلسة (session_procedure)');
+        expect(screen.getByTestId('action-draft-procedure')).toHaveTextContent('RCT-36 (#910)');
+        expect(screen.getByTestId('action-draft-tooth')).toHaveTextContent('36');
+        expect(screen.getByTestId('action-draft-addendum-reason')).toHaveTextContent('Post-visit documentation correction');
+        expect(screen.getByTestId('action-draft-note-content')).toHaveTextContent(
+            'No active bleeding; suspected cracked cusp on #36, 4 mm pocket'
+        );
+    });
 });

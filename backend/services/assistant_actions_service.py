@@ -28,8 +28,10 @@ from pydantic import ValidationError
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from backend import models
+from backend.ai.clinical_note_semantics import normalize_fdi_tooth_key
 from backend.ai.executor import CLINICAL_NATIVE_WRITE_TOOLS, ToolExecutor
 from backend.ai.policy.execution_policy import policy_engine
 from backend.ai.privacy.scrubber import normalize_digits
@@ -107,6 +109,28 @@ BLOCKING_TIME_WARNING_CODES: frozenset[str] = frozenset(
 )
 BLOCKING_APPOINTMENT_WARNINGS: frozenset[str] = BLOCKING_TIME_WARNING_CODES | frozenset(
     {"slot_conflict", "obsolete_clinic_timezone"}
+)
+MEDICAL_NOTE_TOOL_NAME = "record_medical_note"
+NOTE_STORAGE_LOCATIONS: frozenset[str] = frozenset(
+    {"care_session", "session_procedure", "session_addendum", "patient_file"}
+)
+NOTE_STORAGE_LABELS: Dict[str, str] = {
+    "care_session": "ملاحظات جلسة العلاج",
+    "session_procedure": "ملاحظة إجراء في الجلسة",
+    "session_addendum": "ملحق توثيقي لجلسة مكتملة",
+    "patient_file": "ملف المريض العام",
+}
+BLOCKING_NOTE_WARNINGS: frozenset[str] = frozenset(
+    {
+        "storage_location_required",
+        "care_session_required",
+        "work_item_required",
+        "addendum_reason_required",
+        "invalid_tooth_number",
+    }
+)
+ALL_BLOCKING_ACTION_WARNINGS: frozenset[str] = (
+    BLOCKING_APPOINTMENT_WARNINGS | BLOCKING_NOTE_WARNINGS
 )
 
 
@@ -440,6 +464,13 @@ def build_action_draft_preview(
     duration_minutes: Optional[int] = None,
     doctor_id: Optional[int] = None,
     doctor_name: Optional[str] = None,
+    storage_location: Optional[str] = None,
+    storage_location_label: Optional[str] = None,
+    work_item_id: Optional[int] = None,
+    procedure_code: Optional[str] = None,
+    tooth_key: Optional[str] = None,
+    reviewed_note_content: Optional[str] = None,
+    addendum_reason: Optional[str] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted draft and project a truthful preview without sliding expiry."""
     active_cipher = cipher or _require_cipher()
@@ -464,7 +495,7 @@ def build_action_draft_preview(
         effective_state = "expired"
 
     has_blocking_warning = any(
-        w in BLOCKING_APPOINTMENT_WARNINGS for w in (warnings or [])
+        w in ALL_BLOCKING_ACTION_WARNINGS for w in (warnings or [])
     )
     confirmation_eligible = (
         effective_state == "ready"
@@ -509,6 +540,30 @@ def build_action_draft_preview(
     ):
         resolved_duration = int(params["duration"])
 
+    resolved_storage_location = storage_location
+    resolved_storage_label = storage_location_label
+    resolved_work_item_id = work_item_id
+    resolved_tooth_key = tooth_key
+    resolved_note_content = reviewed_note_content
+    resolved_addendum_reason = addendum_reason
+    if draft.tool_name == MEDICAL_NOTE_TOOL_NAME:
+        if resolved_storage_location is None and isinstance(params.get("storage_location"), str):
+            raw_loc = params["storage_location"].strip()
+            if raw_loc:
+                resolved_storage_location = raw_loc
+        if resolved_storage_label is None and resolved_storage_location:
+            resolved_storage_label = NOTE_STORAGE_LABELS.get(resolved_storage_location)
+        if resolved_work_item_id is None and isinstance(params.get("work_item_id"), int) and not isinstance(params.get("work_item_id"), bool):
+            resolved_work_item_id = int(params["work_item_id"])
+        if resolved_tooth_key is None and isinstance(params.get("tooth_number"), str):
+            resolved_tooth_key = normalize_fdi_tooth_key(params["tooth_number"])
+        if resolved_note_content is None and isinstance(params.get("content"), str):
+            resolved_note_content = params["content"]
+        if resolved_addendum_reason is None and isinstance(params.get("reason"), str):
+            raw_r = params["reason"].strip()
+            if raw_r:
+                resolved_addendum_reason = raw_r
+
     return AssistantActionDraftPreview(
         draft_id=draft.id,
         action_id=draft.action_id,
@@ -526,6 +581,13 @@ def build_action_draft_preview(
         duration_minutes=resolved_duration,
         doctor_id=doctor_id,
         doctor_name=doctor_name,
+        storage_location=resolved_storage_location,
+        storage_location_label=resolved_storage_label,
+        work_item_id=resolved_work_item_id,
+        procedure_code=procedure_code,
+        tooth_key=resolved_tooth_key,
+        reviewed_note_content=resolved_note_content,
+        addendum_reason=resolved_addendum_reason,
         parameters=params,
         payload_digest=draft.payload_digest,
         missing_fields_count=int(draft.missing_fields_count or 0),
@@ -580,6 +642,13 @@ class ValidatedActionContext:
     duration_minutes: Optional[int] = None
     doctor_id: Optional[int] = None
     doctor_name: Optional[str] = None
+    storage_location: Optional[str] = None
+    storage_location_label: Optional[str] = None
+    work_item_id: Optional[int] = None
+    procedure_code: Optional[str] = None
+    tooth_key: Optional[str] = None
+    reviewed_note_content: Optional[str] = None
+    addendum_reason: Optional[str] = None
 
 
 async def _validate_appointment_booking_target(
@@ -853,6 +922,276 @@ async def _validate_appointment_booking_target(
         resolved_duration,
         resolved_doctor_id,
         resolved_doctor_name,
+    )
+
+
+async def _validate_medical_note_target(
+    db: AsyncSession,
+    *,
+    tenant_id: int,
+    schema_fields: set[str],
+    cleaned_params: Dict[str, Any],
+    resolved_patient: Optional[models.Patient],
+    resolved_session: Optional[models.CareSession],
+    require_complete: bool,
+    check_care_session_open: bool,
+    allow_reviewed_provenance: bool,
+    warnings: List[str],
+) -> tuple[
+    Optional[str],
+    Optional[str],
+    Optional[int],
+    Optional[str],
+    Optional[str],
+    Optional[str],
+    Optional[str],
+    List[str],
+]:
+    """Validate and bind storage_location, optional procedure/tooth scope, and addendum contract."""
+    allowed_keys = schema_fields | {"patient_id"}
+    unknown_keys = sorted(set(cleaned_params.keys()) - allowed_keys)
+    if unknown_keys:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported clinical note parameter(s): {', '.join(unknown_keys)}.",
+        )
+
+    raw_note_type = cleaned_params.get("note_type")
+    if raw_note_type in (None, ""):
+        if not allow_reviewed_provenance:
+            cleaned_params["note_type"] = "general"
+    elif not isinstance(raw_note_type, str) or raw_note_type.strip().lower() not in {
+        "diagnosis",
+        "procedure",
+        "prescription",
+        "followup",
+        "general",
+    }:
+        raise HTTPException(status_code=422, detail="Invalid clinical note note_type.")
+    elif not allow_reviewed_provenance:
+        cleaned_params["note_type"] = raw_note_type.strip().lower()
+
+    raw_content = cleaned_params.get("content")
+    reviewed_content: Optional[str] = None
+    if raw_content is not None:
+        if not isinstance(raw_content, str):
+            raise HTTPException(status_code=422, detail="Clinical note content must be a string.")
+        stripped_content = raw_content.strip()
+        if not stripped_content:
+            if require_complete:
+                raise HTTPException(status_code=422, detail="Clinical note content must not be empty.")
+        else:
+            reviewed_content = stripped_content
+            if not allow_reviewed_provenance:
+                cleaned_params["content"] = stripped_content
+
+    raw_wi = cleaned_params.get("work_item_id")
+    resolved_work_item_id: Optional[int] = None
+    if raw_wi is not None and raw_wi != "":
+        if isinstance(raw_wi, (bool, float)):
+            raise HTTPException(status_code=422, detail="work_item_id must be a positive integer.")
+        try:
+            resolved_work_item_id = int(raw_wi)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="work_item_id must be a positive integer.") from exc
+        if resolved_work_item_id <= 0:
+            raise HTTPException(status_code=422, detail="work_item_id must be positive.")
+        if not allow_reviewed_provenance:
+            cleaned_params["work_item_id"] = resolved_work_item_id
+
+    raw_tooth = cleaned_params.get("tooth_number")
+    resolved_tooth_key: Optional[str] = None
+    if raw_tooth not in (None, ""):
+        if not isinstance(raw_tooth, str):
+            raise HTTPException(status_code=422, detail="tooth_number must be an FDI string.")
+        resolved_tooth_key = normalize_fdi_tooth_key(raw_tooth)
+        if resolved_tooth_key is None:
+            if require_complete:
+                raise HTTPException(status_code=422, detail="Invalid FDI tooth_number.")
+            warnings.append("invalid_tooth_number")
+        elif not allow_reviewed_provenance:
+            cleaned_params["tooth_number"] = resolved_tooth_key
+
+    raw_reason = cleaned_params.get("reason")
+    resolved_reason: Optional[str] = None
+    if raw_reason is not None:
+        if not isinstance(raw_reason, str):
+            raise HTTPException(status_code=422, detail="reason must be a string.")
+        cleaned_r = raw_reason.strip()
+        if cleaned_r:
+            resolved_reason = cleaned_r
+            if not allow_reviewed_provenance:
+                cleaned_params["reason"] = cleaned_r
+        elif not allow_reviewed_provenance:
+            cleaned_params.pop("reason", None)
+
+    raw_loc = cleaned_params.get("storage_location")
+    resolved_loc: Optional[str] = None
+    if raw_loc not in (None, ""):
+        if not isinstance(raw_loc, str):
+            raise HTTPException(status_code=422, detail="storage_location must be a string.")
+        cand_loc = raw_loc.strip()
+        if cand_loc not in NOTE_STORAGE_LOCATIONS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unsupported clinical note storage_location '{cand_loc}'.",
+            )
+        resolved_loc = cand_loc
+        if not allow_reviewed_provenance:
+            cleaned_params["storage_location"] = cand_loc
+    elif resolved_session is not None:
+        if resolved_session.amends_session_id is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Target care session is already an addendum and cannot receive notes directly.",
+            )
+        if resolved_session.status in _ACTIVE_CARE_SESSION_STATUSES:
+            resolved_loc = "session_procedure" if resolved_work_item_id is not None else "care_session"
+            if not allow_reviewed_provenance:
+                cleaned_params["storage_location"] = resolved_loc
+        elif check_care_session_open:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Target care session is '{resolved_session.status}' and cannot receive direct session notes; "
+                    "use explicit storage_location='session_addendum' with a reason for a completed visit."
+                ),
+            )
+    else:
+        if require_complete:
+            raise HTTPException(
+                status_code=422,
+                detail="Explicit storage_location ('patient_file') or target care_session_id is required.",
+            )
+        warnings.append("storage_location_required")
+
+    if resolved_loc != "session_addendum" and resolved_reason is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="reason is only valid when storage_location='session_addendum'.",
+        )
+    if resolved_loc in ("care_session", "patient_file", "session_addendum") and resolved_work_item_id is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="work_item_id is only valid when storage_location='session_procedure'.",
+        )
+
+    extra_missing: List[str] = []
+    resolved_procedure_code: Optional[str] = None
+
+    if resolved_loc in ("care_session", "session_procedure", "session_addendum"):
+        if resolved_session is None:
+            if require_complete or resolved_patient is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Target care_session_id is required for storage_location='{resolved_loc}'.",
+                )
+            warnings.append("care_session_required")
+        else:
+            if resolved_session.amends_session_id is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Target care session is an addendum and cannot be modified directly.",
+                )
+            if resolved_loc in ("care_session", "session_procedure") and check_care_session_open:
+                if resolved_session.status not in _ACTIVE_CARE_SESSION_STATUSES:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Target care session is '{resolved_session.status}' and cannot be modified directly.",
+                    )
+            if resolved_loc == "session_addendum" and check_care_session_open:
+                if resolved_session.status != "completed":
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Target care session is '{resolved_session.status}'; addenda only apply to completed visits.",
+                    )
+
+    if resolved_loc == "session_addendum" and not resolved_reason:
+        if require_complete:
+            raise HTTPException(
+                status_code=422,
+                detail="reason is required when storage_location='session_addendum'.",
+            )
+        warnings.append("addendum_reason_required")
+        extra_missing.append("reason")
+
+    if resolved_loc == "session_procedure":
+        if resolved_work_item_id is None:
+            if require_complete:
+                raise HTTPException(
+                    status_code=422,
+                    detail="work_item_id is required when storage_location='session_procedure'.",
+                )
+            warnings.append("work_item_required")
+            extra_missing.append("work_item_id")
+        elif resolved_patient is not None and resolved_session is not None:
+            wi = (
+                await db.execute(
+                    select(models.ClinicalWorkItem)
+                    .options(selectinload(models.ClinicalWorkItem.targets))
+                    .where(
+                        models.ClinicalWorkItem.id == resolved_work_item_id,
+                        models.ClinicalWorkItem.tenant_id == tenant_id,
+                        models.ClinicalWorkItem.patient_id == int(resolved_patient.id),
+                    )
+                )
+            ).scalar_one_or_none()
+            if wi is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Target clinical procedure was not found for this patient.",
+                )
+            if wi.kind != "procedure" or (wi.status or "").lower() in {
+                "cancelled",
+                "superseded",
+                "entered_in_error",
+                "entered-in-error",
+            }:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Work item {resolved_work_item_id} is not an eligible procedure.",
+                )
+            csp = (
+                await db.execute(
+                    select(models.CareSessionProcedure).where(
+                        models.CareSessionProcedure.tenant_id == tenant_id,
+                        models.CareSessionProcedure.care_session_id == int(resolved_session.id),
+                        models.CareSessionProcedure.work_item_id == resolved_work_item_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if csp is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Selected procedure does not belong to the target care session.",
+                )
+            resolved_procedure_code = str(wi.code)
+            wi_teeth = {
+                str(t.tooth_key)
+                for t in (wi.targets or [])
+                if getattr(t, "tooth_key", None)
+            }
+            if resolved_tooth_key and wi_teeth and resolved_tooth_key not in wi_teeth:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Tooth '{resolved_tooth_key}' does not match the selected procedure targets.",
+                )
+
+    if resolved_loc == "patient_file" and resolved_session is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot bind a care_session_id when storage_location='patient_file'.",
+        )
+
+    return (
+        resolved_loc,
+        NOTE_STORAGE_LABELS.get(resolved_loc) if resolved_loc else None,
+        resolved_work_item_id,
+        resolved_procedure_code,
+        resolved_tooth_key,
+        reviewed_content,
+        resolved_reason,
+        extra_missing,
     )
 
 
@@ -1235,7 +1574,7 @@ async def validate_action_target_and_authority(
                     status_code=409,
                     detail="Target care_session_id does not belong to the bound patient.",
                 )
-            if check_care_session_open and resolved_session.status not in _ACTIVE_CARE_SESSION_STATUSES:
+            if tool_name != MEDICAL_NOTE_TOOL_NAME and check_care_session_open and resolved_session.status not in _ACTIVE_CARE_SESSION_STATUSES:
                 raise HTTPException(
                     status_code=409,
                     detail=f"Target care session is '{resolved_session.status}' and cannot be modified directly.",
@@ -1246,6 +1585,14 @@ async def validate_action_target_and_authority(
     duration_minutes: Optional[int] = None
     resolved_doctor_id: Optional[int] = None
     resolved_doctor_name: Optional[str] = None
+    resolved_storage_location: Optional[str] = None
+    resolved_storage_label: Optional[str] = None
+    resolved_work_item_id: Optional[int] = None
+    resolved_procedure_code: Optional[str] = None
+    resolved_tooth_key: Optional[str] = None
+    resolved_note_content: Optional[str] = None
+    resolved_addendum_reason: Optional[str] = None
+    extra_missing_fields: List[str] = []
     if tool_name in APPOINTMENT_BOOKING_TOOLS:
         (
             clinic_timezone,
@@ -1264,6 +1611,28 @@ async def validate_action_target_and_authority(
             allow_reviewed_provenance=allow_reviewed_provenance,
             verify_live_booking_provenance=verify_live_booking_provenance,
             allow_price_list_selection=allow_price_list_selection,
+            warnings=warnings,
+        )
+    elif tool_name == MEDICAL_NOTE_TOOL_NAME:
+        (
+            resolved_storage_location,
+            resolved_storage_label,
+            resolved_work_item_id,
+            resolved_procedure_code,
+            resolved_tooth_key,
+            resolved_note_content,
+            resolved_addendum_reason,
+            extra_missing_fields,
+        ) = await _validate_medical_note_target(
+            db,
+            tenant_id=tenant_id,
+            schema_fields=schema_fields,
+            cleaned_params=cleaned_params,
+            resolved_patient=resolved_patient,
+            resolved_session=resolved_session,
+            require_complete=require_complete,
+            check_care_session_open=check_care_session_open,
+            allow_reviewed_provenance=allow_reviewed_provenance,
             warnings=warnings,
         )
 
@@ -1300,6 +1669,9 @@ async def validate_action_target_and_authority(
             and "doctor_id" not in missing_fields
         ):
             missing_fields.append("doctor_id")
+        for extra_mf in extra_missing_fields:
+            if extra_mf not in missing_fields:
+                missing_fields.append(extra_mf)
         if require_complete and missing_fields:
             raise HTTPException(
                 status_code=422,
@@ -1323,6 +1695,13 @@ async def validate_action_target_and_authority(
         duration_minutes=duration_minutes,
         doctor_id=resolved_doctor_id,
         doctor_name=resolved_doctor_name,
+        storage_location=resolved_storage_location,
+        storage_location_label=resolved_storage_label,
+        work_item_id=resolved_work_item_id,
+        procedure_code=resolved_procedure_code,
+        tooth_key=resolved_tooth_key,
+        reviewed_note_content=resolved_note_content,
+        addendum_reason=resolved_addendum_reason,
     )
 
 
@@ -1540,6 +1919,13 @@ class AssistantActionsService:
             duration_minutes=validated.duration_minutes,
             doctor_id=validated.doctor_id,
             doctor_name=validated.doctor_name,
+            storage_location=validated.storage_location,
+            storage_location_label=validated.storage_location_label,
+            work_item_id=validated.work_item_id,
+            procedure_code=validated.procedure_code,
+            tooth_key=validated.tooth_key,
+            reviewed_note_content=validated.reviewed_note_content,
+            addendum_reason=validated.addendum_reason,
         )
 
     async def patch_action_draft(
@@ -1664,6 +2050,14 @@ class AssistantActionsService:
         explicit_params = payload.parameters or {}
         patient_name_explicitly_sent = "patient_name" in explicit_params
         patient_id_in_params_explicitly_sent = "patient_id" in explicit_params
+        if (
+            "care_session_id" in fields_set
+            and payload.care_session_id is None
+            and "storage_location" not in explicit_params
+            and merged_params.get("storage_location")
+            in ("care_session", "session_procedure", "session_addendum")
+        ):
+            merged_params.pop("storage_location", None)
         if patient_changed:
             # Allow explicit authoritative patient_id retarget to replace inherited patient_name/patient_id,
             # while preserving explicitly supplied parameter values so contradictions fail closed.
@@ -1696,7 +2090,7 @@ class AssistantActionsService:
             and defn.input_schema.model_fields["patient_name"].is_required()
         )
         has_blocking_warning = any(
-            w in BLOCKING_APPOINTMENT_WARNINGS for w in validated.warnings
+            w in ALL_BLOCKING_ACTION_WARNINGS for w in validated.warnings
         )
         can_be_ready = (
             validated.missing_fields_count == 0
@@ -1757,6 +2151,13 @@ class AssistantActionsService:
             duration_minutes=validated.duration_minutes,
             doctor_id=validated.doctor_id,
             doctor_name=validated.doctor_name,
+            storage_location=validated.storage_location,
+            storage_location_label=validated.storage_location_label,
+            work_item_id=validated.work_item_id,
+            procedure_code=validated.procedure_code,
+            tooth_key=validated.tooth_key,
+            reviewed_note_content=validated.reviewed_note_content,
+            addendum_reason=validated.addendum_reason,
         )
 
     async def _validate_locked_draft_for_confirmation(

@@ -3,11 +3,16 @@ from decimal import Decimal
 import hashlib
 from typing import List, Optional
 
+from fastapi import HTTPException
 from sqlalchemy import desc, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from backend import models, schemas
+from backend.ai.clinical_note_semantics import (
+    ProtectedNoteMergeConflictError,
+    merge_protected_note_entries,
+)
 from backend.ai.policy.execution_policy import policy_engine
 from backend.core.money import as_decimal
 from backend.utils.patient_search_normalization import (
@@ -345,13 +350,30 @@ class PatientService:
         policy = policy_engine.get_policy("update_patient")
         if not policy_engine.check_permission("update_patient", updater_role):
             raise PermissionError(f"Role '{updater_role}' cannot update patients.")
-        result = await _db.execute(
-            select(models.Patient).where(
-                models.Patient.id == patient_id,
-                models.Patient.tenant_id == _tid,
-                models.Patient.is_deleted == False,  # noqa: E712
-            )
+        bind = getattr(_db, "bind", None)
+        if bind is None and hasattr(_db, "get_bind"):
+            try:
+                bind = _db.get_bind()
+            except Exception:
+                bind = None
+        is_pg = (
+            isinstance(_db, AsyncSession)
+            and getattr(getattr(bind, "dialect", None), "name", None) == "postgresql"
         )
+        if is_pg and "notes" in updates.model_fields_set and _tid is not None:
+            lock_key = f"{int(_tid)}:patient_notes:{int(patient_id)}"
+            await _db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+                {"lock_key": lock_key},
+            )
+        query = select(models.Patient).where(
+            models.Patient.id == patient_id,
+            models.Patient.tenant_id == _tid,
+            models.Patient.is_deleted == False,  # noqa: E712
+        )
+        if isinstance(_db, AsyncSession):
+            query = query.with_for_update().execution_options(populate_existing=True)
+        result = await _db.execute(query)
         patient = result.scalars().first()
         if not patient:
             raise ValueError("Patient not found.")
@@ -383,6 +405,38 @@ class PatientService:
                 update_data["age"] = _calculate_age(patient.date_of_birth)
             else:
                 patient.age_recorded_at = now
+
+        if (
+            "notes" in update_data
+            and _is_real_async_session(_db)
+            and _tid is not None
+            and patient.notes
+        ):
+            recorded_notes = (
+                await _db.execute(
+                    select(models.ClinicalEvent.notes)
+                    .where(
+                        models.ClinicalEvent.tenant_id == int(_tid),
+                        models.ClinicalEvent.patient_id == int(patient_id),
+                        models.ClinicalEvent.event_type == "patient_file_note_recorded",
+                        models.ClinicalEvent.notes.is_not(None),
+                    )
+                    .order_by(
+                        models.ClinicalEvent.occurred_at.asc(),
+                        models.ClinicalEvent.id.asc(),
+                    )
+                )
+            ).scalars().all()
+            try:
+                changed, merged_notes = merge_protected_note_entries(
+                    patient.notes,
+                    update_data["notes"],
+                    recorded_notes,
+                )
+            except ProtectedNoteMergeConflictError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            if changed:
+                update_data["notes"] = merged_notes
 
         for field, value in update_data.items():
             setattr(patient, field, value)

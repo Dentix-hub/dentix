@@ -32,7 +32,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optio
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
-from sqlalchemy import event, or_, select
+from sqlalchemy import event, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import selectinload
@@ -213,12 +213,15 @@ SUPPLIER_COMPOSABILITY_INVENTORY: Mapping[str, SupplierComposabilityEntry] = Map
         ),
         "record_medical_note": SupplierComposabilityEntry(
             tool_name="record_medical_note",
-            supplier="backend/services/clinical_service.py:ClinicalService.record_medical_note",
-            supports_commit_false=False,
-            has_internal_commit=True,
+            supplier=(
+                "backend/services/care_session_service.py:CareSessionService "
+                "& backend/services/clinical_service.py:ClinicalService.record_medical_note"
+            ),
+            supports_commit_false=True,
+            has_internal_commit=False,
             has_external_io=False,
             target_card="T025",
-            notes="Currently commits at L117; T025 wires CareSession/addendum + commit=False.",
+            notes="Unified in T025 across session note, procedure note, addendum, and patient_file via commit=False and shared locks.",
         ),
         "create_payment": SupplierComposabilityEntry(
             tool_name="create_payment",
@@ -980,6 +983,385 @@ async def _execute_book_appointment_writer(
     )
 
 
+async def _verify_live_note_authority_under_lock(
+    ctx: ActionExecutionContext,
+    *,
+    storage_location: str,
+    work_item_id: Optional[int],
+    tooth_key: Optional[str],
+    reason: Optional[str],
+) -> tuple[models.User, models.Patient]:
+    """Re-verify live tenant/actor/RBAC/commercial/rollout/patient/session authority after acquiring note lock."""
+    from backend.services.assistant_actions_service import (
+        _ACTIVE_CARE_SESSION_STATUSES,
+        _patient_names_compatible,
+    )
+
+    live_tenant = (
+        await ctx.db.execute(
+            select(models.Tenant)
+            .options(
+                selectinload(models.Tenant.subscription_plan),
+                selectinload(models.Tenant.future_plan),
+            )
+            .where(models.Tenant.id == int(ctx.tenant_id))
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if (
+        live_tenant is None
+        or getattr(live_tenant, "is_deleted", False)
+        or not getattr(live_tenant, "is_active", True)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Clinic is no longer active for clinical note recording.",
+        )
+
+    live_actor = (
+        await ctx.db.execute(
+            select(models.User)
+            .where(
+                models.User.tenant_id == int(ctx.tenant_id),
+                models.User.id == int(ctx.user_id),
+            )
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if (
+        live_actor is None
+        or not getattr(live_actor, "is_active", False)
+        or getattr(live_actor, "is_deleted", False)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Actor is no longer authorized in this clinic.",
+        )
+
+    live_executor = ToolExecutor(ctx.db, live_actor)
+    chat_perm_err = live_executor._permission_error("response")
+    if chat_perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=chat_perm_err.get("message", "ليس لديك صلاحية استخدام المساعد الذكي."),
+        )
+    perm_err = live_executor._permission_error(ctx.tool_name)
+    if perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=perm_err.get("message", "ليس لديك صلاحية لتنفيذ هذا الإجراء."),
+        )
+    cap_err = await live_executor._commercial_capability_error(ctx.tool_name)
+    if cap_err:
+        raise HTTPException(
+            status_code=403,
+            detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
+        )
+    rollout_err = await live_executor._rollout_error(ctx.tool_name)
+    if rollout_err:
+        raise HTTPException(
+            status_code=403,
+            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
+        )
+
+    patient_stmt = select(models.Patient).where(
+        models.Patient.id == int(ctx.patient_id),
+        models.Patient.tenant_id == int(ctx.tenant_id),
+    )
+    if storage_location == "patient_file":
+        patient_stmt = patient_stmt.with_for_update()
+    else:
+        patient_stmt = patient_stmt.with_for_update(read=True)
+    live_patient = (
+        await ctx.db.execute(patient_stmt.execution_options(populate_existing=True))
+    ).scalars().first()
+    if live_patient is None or getattr(live_patient, "is_deleted", False):
+        raise HTTPException(
+            status_code=404,
+            detail="Target patient no longer exists in this clinic.",
+        )
+
+    vis = get_visibility_service(ctx.db, live_actor, int(ctx.tenant_id))
+    if not await vis.can_view_patient(int(ctx.patient_id)):
+        raise HTTPException(
+            status_code=403,
+            detail="Patient access is no longer available for this action.",
+        )
+
+    raw_pname = ctx.params.get("patient_name")
+    if isinstance(raw_pname, str) and raw_pname.strip():
+        if not _patient_names_compatible(raw_pname, live_patient.name or ""):
+            raise HTTPException(
+                status_code=409,
+                detail="Parameter patient_name mismatches the bound authoritative patient.",
+            )
+
+    if storage_location in ("care_session", "session_procedure", "session_addendum"):
+        if ctx.care_session_id is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Authoritative care_session_id is required.",
+            )
+        live_session = (
+            await ctx.db.execute(
+                select(models.CareSession)
+                .where(
+                    models.CareSession.id == int(ctx.care_session_id),
+                    models.CareSession.tenant_id == int(ctx.tenant_id),
+                    models.CareSession.patient_id == int(ctx.patient_id),
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().first()
+        if live_session is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Target clinical care session was not found.",
+            )
+        if live_session.amends_session_id is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Target care session is already an addendum and cannot be modified.",
+            )
+        if storage_location in ("care_session", "session_procedure"):
+            if live_session.status not in _ACTIVE_CARE_SESSION_STATUSES:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Target care session is '{live_session.status}' and cannot be modified directly.",
+                )
+        elif storage_location == "session_addendum":
+            if live_session.status != "completed":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Target care session must be completed to append an addendum.",
+                )
+            if not reason:
+                raise HTTPException(
+                    status_code=422,
+                    detail="reason is required for session_addendum.",
+                )
+
+    if storage_location == "session_procedure":
+        if work_item_id is None:
+            raise HTTPException(
+                status_code=422,
+                detail="work_item_id is required for session_procedure.",
+            )
+        live_wi = (
+            await ctx.db.execute(
+                select(models.ClinicalWorkItem)
+                .options(selectinload(models.ClinicalWorkItem.targets))
+                .where(
+                    models.ClinicalWorkItem.id == int(work_item_id),
+                    models.ClinicalWorkItem.tenant_id == int(ctx.tenant_id),
+                    models.ClinicalWorkItem.patient_id == int(ctx.patient_id),
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().first()
+        if live_wi is None:
+            raise HTTPException(status_code=404, detail="Clinical procedure not found.")
+        if live_wi.kind != "procedure" or (live_wi.status or "").lower() in {
+            "cancelled",
+            "superseded",
+            "entered_in_error",
+            "entered-in-error",
+        }:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Work item {work_item_id} is not an eligible procedure.",
+            )
+        wi_teeth = {
+            str(t.tooth_key)
+            for t in (live_wi.targets or [])
+            if getattr(t, "tooth_key", None)
+        }
+        if tooth_key and wi_teeth and tooth_key not in wi_teeth:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Tooth '{tooth_key}' does not match the selected procedure targets.",
+            )
+        live_csp = (
+            await ctx.db.execute(
+                select(models.CareSessionProcedure)
+                .where(
+                    models.CareSessionProcedure.tenant_id == int(ctx.tenant_id),
+                    models.CareSessionProcedure.care_session_id == int(ctx.care_session_id),
+                    models.CareSessionProcedure.work_item_id == int(work_item_id),
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().first()
+        if live_csp is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Selected procedure is no longer linked to the target care session.",
+            )
+
+    return live_actor, live_patient
+
+
+async def _execute_record_medical_note_writer(
+    ctx: ActionExecutionContext,
+) -> ActionWriteOutcome:
+    """T025 reviewed writer for `record_medical_note` in caller's root PostgreSQL transaction."""
+    from backend import schemas
+    from backend.ai.clinical_note_semantics import normalize_fdi_tooth_key
+    from backend.services.assistant_actions_service import NOTE_STORAGE_LOCATIONS
+    from backend.services.care_session_service import CareSessionService
+    from backend.services.clinical_service import ClinicalService
+
+    if ctx.patient_id is None or ctx.patient is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Authoritative patient_id is required to confirm clinical note recording.",
+        )
+
+    params = ctx.params
+    raw_param_pid = params.get("patient_id")
+    if raw_param_pid is not None:
+        if isinstance(raw_param_pid, bool):
+            raise HTTPException(status_code=422, detail="Invalid patient_id parameter.")
+        try:
+            param_pid = int(raw_param_pid)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid patient_id parameter.") from exc
+        if param_pid != int(ctx.patient_id):
+            raise HTTPException(
+                status_code=409,
+                detail="Parameter patient_id mismatches bound patient.",
+            )
+
+    storage_location = str(params.get("storage_location") or "").strip()
+    if storage_location not in NOTE_STORAGE_LOCATIONS:
+        raise HTTPException(
+            status_code=422,
+            detail="Explicit valid storage_location is required.",
+        )
+    content = str(params.get("content") or "").strip()
+    if not content:
+        raise HTTPException(status_code=422, detail="Note content must not be empty.")
+    note_type = str(params.get("note_type") or "general").strip().lower()
+    raw_tooth = params.get("tooth_number")
+    tooth_key: Optional[str] = None
+    if raw_tooth not in (None, ""):
+        tooth_key = normalize_fdi_tooth_key(str(raw_tooth))
+        if tooth_key is None:
+            raise HTTPException(status_code=422, detail="Invalid FDI tooth_number.")
+    raw_wi = params.get("work_item_id")
+    work_item_id: Optional[int] = int(raw_wi) if raw_wi not in (None, "") else None
+    raw_reason = params.get("reason")
+    reason: Optional[str] = str(raw_reason).strip() if isinstance(raw_reason, str) and raw_reason.strip() else None
+
+    if storage_location == "patient_file" and ctx.care_session_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot write to 'patient_file' while bound to a care_session_id.",
+        )
+
+    # Acquire the shared domain advisory lock BEFORE share/update authority checks.
+    care_session_service = CareSessionService(ctx.db, int(ctx.tenant_id), ctx.user)
+    if storage_location in ("care_session", "session_procedure", "session_addendum"):
+        if ctx.care_session_id is None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"care_session_id is required for storage_location='{storage_location}'.",
+            )
+        await care_session_service._acquire_advisory_lock(
+            f"care_session_notes:{int(ctx.care_session_id)}"
+        )
+    else:
+        bind = getattr(ctx.db, "bind", None)
+        if bind is None and hasattr(ctx.db, "get_bind"):
+            try:
+                bind = ctx.db.get_bind()
+            except Exception:
+                bind = None
+        if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+            await ctx.db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+                {"lock_key": f"{int(ctx.tenant_id)}:patient_notes:{int(ctx.patient_id)}"},
+            )
+
+    live_actor, live_patient = await _verify_live_note_authority_under_lock(
+        ctx,
+        storage_location=storage_location,
+        work_item_id=work_item_id,
+        tooth_key=tooth_key,
+        reason=reason,
+    )
+    care_session_service = CareSessionService(ctx.db, int(ctx.tenant_id), live_actor)
+
+    if storage_location == "care_session":
+        updated_session = await care_session_service.append_session_note(
+            int(ctx.patient_id),
+            int(ctx.care_session_id),
+            content,
+            note_type=note_type,
+            tooth_key=tooth_key,
+            commit=False,
+        )
+        return ActionWriteOutcome(
+            state="succeeded",
+            target_entity_type="care_session",
+            target_entity_id=str(int(updated_session.id)),
+            outcome_code="medical_note_recorded",
+        )
+
+    if storage_location == "session_procedure":
+        assert work_item_id is not None
+        await care_session_service.append_session_procedure_note(
+            int(ctx.patient_id),
+            int(ctx.care_session_id),
+            int(work_item_id),
+            content,
+            note_type=note_type,
+            tooth_key=tooth_key,
+            commit=False,
+        )
+        return ActionWriteOutcome(
+            state="succeeded",
+            target_entity_type="care_session",
+            target_entity_id=str(int(ctx.care_session_id)),
+            outcome_code="medical_note_recorded",
+        )
+
+    if storage_location == "session_addendum":
+        assert reason is not None
+        addendum = await care_session_service.add_session_addendum(
+            int(ctx.patient_id),
+            int(ctx.care_session_id),
+            schemas.CareSessionAddendumCreate(notes=content, reason=reason),
+            commit=False,
+        )
+        return ActionWriteOutcome(
+            state="succeeded",
+            target_entity_type="care_session",
+            target_entity_id=str(int(addendum.id)),
+            outcome_code="medical_note_recorded",
+        )
+
+    clinical_service = ClinicalService(ctx.db, int(ctx.tenant_id), int(live_actor.id))
+    await clinical_service.record_medical_note(
+        live_patient,
+        content,
+        note_type=note_type,
+        tooth_key=tooth_key,
+        commit=False,
+    )
+    return ActionWriteOutcome(
+        state="succeeded",
+        target_entity_type="medical_note",
+        target_entity_id=str(int(live_patient.id)),
+        outcome_code="medical_note_recorded",
+    )
+
+
 def _build_production_action_writer_registry() -> ActionWriterRegistry:
     reg = ActionWriterRegistry(frozen=False)
     reg.register_writer(
@@ -1006,6 +1388,16 @@ def _build_production_action_writer_registry() -> ActionWriterRegistry:
         tool_name="smart_book_appointment",
         writer_version="t024-v1",
         handler=_execute_book_appointment_writer,
+        tx_mode="caller_session",
+        supports_commit_false=True,
+        no_internal_commit=True,
+        no_external_io=True,
+        reviewed=True,
+    )
+    reg.register_writer(
+        tool_name="record_medical_note",
+        writer_version="t025-v1",
+        handler=_execute_record_medical_note_writer,
         tx_mode="caller_session",
         supports_commit_false=True,
         no_internal_commit=True,
@@ -1282,6 +1674,7 @@ class ActionExecutor:
 
         sql_models: Dict[str, tuple[Any, bool]] = {
             "patient": (models.Patient, False),
+            "medical_note": (models.Patient, False),
             "appointment": (models.Appointment, True),
             "payment": (models.Payment, True),
             "treatment": (models.Treatment, True),
@@ -1305,7 +1698,7 @@ class ActionExecutor:
         )
         if has_patient_fk and ctx.patient_id is not None:
             stmt = stmt.where(model_cls.patient_id == int(ctx.patient_id))
-        elif outcome.target_entity_type == "patient" and ctx.patient_id is not None and int_id != int(ctx.patient_id):
+        elif outcome.target_entity_type in ("patient", "medical_note") and ctx.patient_id is not None and int_id != int(ctx.patient_id):
             raise NonComposableWriterError(
                 f"Action writer '{ctx.tool_name}' returned mismatched patient target_entity_id."
             )

@@ -170,6 +170,13 @@ class AssistantActionDraftPreview(BaseModel):
     duration_minutes: Optional[int] = None
     doctor_id: Optional[int] = None
     doctor_name: Optional[str] = None
+    storage_location: Optional[str] = None
+    storage_location_label: Optional[str] = None
+    work_item_id: Optional[int] = None
+    procedure_code: Optional[str] = None
+    tooth_key: Optional[str] = None
+    reviewed_note_content: Optional[str] = None
+    addendum_reason: Optional[str] = None
     parameters: Dict[str, Any] = Field(default_factory=dict)
     payload_digest: str
     missing_fields_count: int = 0

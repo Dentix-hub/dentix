@@ -37,7 +37,7 @@ import { formatAIResponse } from '@/utils/aiResponseFormatter';
 import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
 
-const NUMERIC_PARAM_FIELDS = new Set(['amount', 'age', 'cost', 'paid_amount', 'duration', 'doctor_id', 'price_list_id']);
+const NUMERIC_PARAM_FIELDS = new Set(['amount', 'age', 'cost', 'paid_amount', 'duration', 'doctor_id', 'price_list_id', 'work_item_id']);
 const SERVER_OWNED_DRAFT_PARAM_FIELDS = new Set(['patient_id', 'clinic_timezone']);
 
 function unwrapApiData(response) {
@@ -89,6 +89,13 @@ function extractDraftFromResponse(responseData) {
         duration_minutes: rawDraft.duration_minutes ?? payload.duration_minutes ?? null,
         doctor_id: rawDraft.doctor_id ?? payload.doctor_id ?? null,
         doctor_name: rawDraft.doctor_name ?? payload.doctor_name ?? null,
+        storage_location: rawDraft.storage_location ?? payload.storage_location ?? null,
+        storage_location_label: rawDraft.storage_location_label ?? payload.storage_location_label ?? null,
+        work_item_id: rawDraft.work_item_id ?? payload.work_item_id ?? null,
+        procedure_code: rawDraft.procedure_code ?? payload.procedure_code ?? null,
+        tooth_key: rawDraft.tooth_key ?? payload.tooth_key ?? null,
+        reviewed_note_content: rawDraft.reviewed_note_content ?? payload.reviewed_note_content ?? null,
+        addendum_reason: rawDraft.addendum_reason ?? payload.addendum_reason ?? null,
         parameters: rawDraft.parameters ?? payload.parameters ?? {},
         payload_digest: rawDraft.payload_digest ?? null,
         missing_fields_count: Number(rawDraft.missing_fields_count ?? 0),
@@ -868,6 +875,37 @@ export default function AIChat() {
                                     <div data-testid="action-draft-doctor" className="text-slate-700 dark:text-slate-300">
                                         <span className="font-medium">{t('ai_chat.action_draft.doctor', { defaultValue: 'الطبيب / Doctor' })}:</span>{' '}
                                         <span>{activeDraft.doctor_name || `#${activeDraft.doctor_id}`}</span>
+                                    </div>
+                                )}
+                                {(activeDraft.storage_location_label || activeDraft.storage_location) && (
+                                    <div data-testid="action-draft-storage-location" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.storage_location', { defaultValue: 'موقع الحفظ / Storage location' })}:</span>{' '}
+                                        <span>{activeDraft.storage_location_label || activeDraft.storage_location}</span>
+                                        {activeDraft.storage_location_label && activeDraft.storage_location ? ` (${activeDraft.storage_location})` : ''}
+                                    </div>
+                                )}
+                                {(activeDraft.procedure_code || activeDraft.work_item_id != null) && (
+                                    <div data-testid="action-draft-procedure" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.procedure', { defaultValue: 'الإجراء / Procedure' })}:</span>{' '}
+                                        <span>{activeDraft.procedure_code ? `${activeDraft.procedure_code}${activeDraft.work_item_id != null ? ` (#${activeDraft.work_item_id})` : ''}` : `#${activeDraft.work_item_id}`}</span>
+                                    </div>
+                                )}
+                                {activeDraft.tooth_key && (
+                                    <div data-testid="action-draft-tooth" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.tooth', { defaultValue: 'السن / Tooth' })}:</span>{' '}
+                                        <span>{activeDraft.tooth_key}</span>
+                                    </div>
+                                )}
+                                {activeDraft.addendum_reason && (
+                                    <div data-testid="action-draft-addendum-reason" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.addendum_reason', { defaultValue: 'سبب الملحق / Reason' })}:</span>{' '}
+                                        <span>{activeDraft.addendum_reason}</span>
+                                    </div>
+                                )}
+                                {activeDraft.reviewed_note_content && (
+                                    <div data-testid="action-draft-note-content" className="text-slate-800 dark:text-slate-200 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1 whitespace-pre-wrap">
+                                        <span className="font-medium">{t('ai_chat.action_draft.note_content', { defaultValue: 'النص المراجع / Reviewed note' })}:</span>{' '}
+                                        <span>{activeDraft.reviewed_note_content}</span>
                                     </div>
                                 )}
                                 {Array.isArray(activeDraft.warnings) && activeDraft.warnings.length > 0 && (

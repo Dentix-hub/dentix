@@ -109,6 +109,14 @@ from backend.utils.patient_search_normalization import (
     escaped_like_pattern,
     normalize_patient_name_for_search,
 )
+from backend.ai.clinical_note_semantics import (
+    derive_author_origin_clinical_note,
+    extract_anchored_note_command,
+    extract_explicit_procedure_target_ids,
+    extract_header_tooth_targets,
+    normalize_clinical_text,
+    normalize_fdi_tooth_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1131,6 +1139,85 @@ class AIService:
                 filtered.append(item)
         return filtered or None
 
+    def _prepare_record_medical_note_draft_params(
+        self,
+        *,
+        source_text: str,
+        params: Dict[str, Any],
+        bound_patient_id: Optional[int],
+        bound_care_session_id: Optional[int],
+    ) -> tuple[Dict[str, Any], Optional[str], Optional[str]]:
+        """Enforce author-origin wording and trusted target provenance for model-initiated note drafts."""
+        cleaned = dict(params or {})
+        # Raw provider patient_id / reason are never authoritative target bindings.
+        cleaned.pop("patient_id", None)
+        cleaned.pop("reason", None)
+
+        src_norm = normalize_clinical_text(source_text or "")
+        cmd_parts = extract_anchored_note_command(src_norm)
+        cmd_header = cmd_parts[0] if cmd_parts is not None else ""
+
+        # Bind tooth metadata exclusively from unique explicit anchored header (never body or provider guess).
+        header_teeth = extract_header_tooth_targets(cmd_header)
+        if len(header_teeth) == 1:
+            cleaned["tooth_number"] = next(iter(header_teeth))
+        else:
+            cleaned.pop("tooth_number", None)
+
+        # Bind procedure / addendum scope from trusted author header before semantic verification & storage.
+        explicit_proc_ids = extract_explicit_procedure_target_ids(source_text)
+        header_clause = src_norm.split(":", 1)[0].split("：", 1)[0]
+        is_addendum_header = bool(
+            re.match(
+                r"^\s*(?:please\s+)?(?:add\s+)?(?:an?\s+)?(?:addendum|amendment|amend|ملحق|استدراك|إلحاق)\b",
+                header_clause,
+                re.IGNORECASE,
+            )
+        )
+        if bound_care_session_id is None:
+            # Outside a bound session, model-only destination/procedure hints cannot authorize target selection.
+            cleaned.pop("storage_location", None)
+            cleaned.pop("work_item_id", None)
+        else:
+            if len(explicit_proc_ids) == 1:
+                cleaned["storage_location"] = "session_procedure"
+                cleaned["work_item_id"] = next(iter(explicit_proc_ids))
+            elif len(explicit_proc_ids) > 1:
+                # Multiple explicit procedures in header must remain non-confirmable until clinician PATCH.
+                cleaned.pop("work_item_id", None)
+                cleaned["storage_location"] = "session_procedure"
+            else:
+                cleaned.pop("work_item_id", None)
+                if is_addendum_header:
+                    cleaned["storage_location"] = "session_addendum"
+                elif cleaned.get("storage_location") == "session_addendum":
+                    cleaned.pop("storage_location", None)
+
+        allowed_ids: set[str] = set()
+        if bound_patient_id is not None:
+            allowed_ids.add(str(int(bound_patient_id)))
+        if bound_care_session_id is not None:
+            allowed_ids.add(str(int(bound_care_session_id)))
+
+        auth_res = derive_author_origin_clinical_note(
+            source_text=source_text,
+            params=cleaned,
+            allowed_numeric_ids=allowed_ids,
+        )
+        if auth_res.status == "rejected":
+            return (
+                cleaned,
+                "semantic_rewrite_detected",
+                "تم رفض مسودة الملاحظة لأن الصياغة المقترحة غيّرت المعنى السريري الأصلي؛ يرجى مراجعة النص وإعادة المحاولة.",
+            )
+        if auth_res.status == "unclear":
+            # Strip unauthored model text so clinician entry is required via PATCH before confirmation.
+            cleaned.pop("content", None)
+        elif auth_res.authored_content is not None:
+            cleaned["content"] = auth_res.authored_content
+
+        return cleaned, None, None
+
     @staticmethod
     def _build_action_preview_dict(
         *,
@@ -1173,6 +1260,20 @@ class AIService:
                 payload["doctor_id"] = draft.doctor_id
             if getattr(draft, "doctor_name", None) is not None:
                 payload["doctor_name"] = draft.doctor_name
+            if getattr(draft, "storage_location", None) is not None:
+                payload["storage_location"] = draft.storage_location
+            if getattr(draft, "storage_location_label", None) is not None:
+                payload["storage_location_label"] = draft.storage_location_label
+            if getattr(draft, "work_item_id", None) is not None:
+                payload["work_item_id"] = draft.work_item_id
+            if getattr(draft, "procedure_code", None) is not None:
+                payload["procedure_code"] = draft.procedure_code
+            if getattr(draft, "tooth_key", None) is not None:
+                payload["tooth_key"] = draft.tooth_key
+            if getattr(draft, "reviewed_note_content", None) is not None:
+                payload["reviewed_note_content"] = draft.reviewed_note_content
+            if getattr(draft, "addendum_reason", None) is not None:
+                payload["addendum_reason"] = draft.addendum_reason
         return payload
 
     @staticmethod
@@ -1435,9 +1536,14 @@ class AIService:
                 ]
                 if len(cs_refs) == 1:
                     draft_care_session_id = cs_refs[0]
+                elif len(cs_refs) > 1 and draft_tool == "record_medical_note":
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Ambiguous care_session references; specify a single target care session.",
+                    )
 
             from backend.services.assistant_actions_service import (
-                BLOCKING_APPOINTMENT_WARNINGS,
+                ALL_BLOCKING_ACTION_WARNINGS,
                 validate_action_target_and_authority,
             )
 
@@ -1473,7 +1579,7 @@ class AIService:
                     combined_warnings.append(w)
             has_blocking_intake = any(w in BLOCKING_INTAKE_WARNINGS for w in intake_warnings)
             has_blocking_booking = any(
-                w in BLOCKING_APPOINTMENT_WARNINGS for w in validated_ctx.warnings
+                w in ALL_BLOCKING_ACTION_WARNINGS for w in validated_ctx.warnings
             )
             has_blocking_warning = has_blocking_intake or has_blocking_booking
 
@@ -1587,6 +1693,13 @@ class AIService:
                     duration_minutes=validated_ctx.duration_minutes,
                     doctor_id=validated_ctx.doctor_id,
                     doctor_name=validated_ctx.doctor_name,
+                    storage_location=validated_ctx.storage_location,
+                    storage_location_label=validated_ctx.storage_location_label,
+                    work_item_id=validated_ctx.work_item_id,
+                    procedure_code=validated_ctx.procedure_code,
+                    tooth_key=validated_ctx.tooth_key,
+                    reviewed_note_content=validated_ctx.reviewed_note_content,
+                    addendum_reason=validated_ctx.addendum_reason,
                 )
             )
             first_draft = draft_previews[0]
@@ -2726,7 +2839,7 @@ class AIService:
                 executor=self.executor,
                 tool_name=tool_name,
                 params=params,
-                bound_patient_id=bound_patient_id_val if conv_kind == "patient" else None,
+                bound_patient_id=resolved_patient_id,
             )
             if scope_err is not None:
                 err_code = AIQuotaService._safe_code(scope_err.get("error"), default="tool_validation_failed")
@@ -2887,7 +3000,7 @@ class AIService:
                             )
 
                 if (
-                    tool_name in ("create_appointment", "smart_book_appointment")
+                    tool_name in ("create_appointment", "smart_book_appointment", "record_medical_note")
                     and resolved_patient_id is None
                     and isinstance(params.get("patient_name"), str)
                     and params["patient_name"].strip()
@@ -2951,6 +3064,93 @@ class AIService:
                             dispatched=True,
                             clarification=clar_obj,
                             extra_safe_data={"clarification_needed": True, "candidates": cands},
+                        )
+
+                if tool_name == "record_medical_note":
+                    cs_ref_ids = [
+                        int(r["id"])
+                        for r in (validated_client_refs or [])
+                        if isinstance(r, dict) and r.get("kind") == "care_session"
+                    ]
+                    if len(cs_ref_ids) > 1:
+                        await self._settle_reservation(
+                            reservation.reservation_id,
+                            evidence=QuotaSettlementEvidence(
+                                outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                                source="output_validation",
+                                provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                error_code="target_scope_invalid",
+                                dispatched=True,
+                            ),
+                            error_reason="ambiguous_care_session_refs",
+                        )
+                        rec_id = await self._record_noncommitted_request_run(
+                            request_id=request_id,
+                            conversation_id=conv_id,
+                            eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                            tenant_id=owner_tenant_id,
+                            user_id=owner_user_id,
+                            run_client_req_id=run_client_req_id,
+                            req_fingerprint=req_fingerprint,
+                            operation=operation,
+                            request_status="failed",
+                            safe_error_code="target_scope_invalid",
+                            dispatched=True,
+                            tool_name=tool_name,
+                            has_patient_scope=has_patient_scope,
+                        )
+                        diag_metrics["status"] = "FAILURE"
+                        diag_metrics["error_type"] = "target_scope_invalid"
+                        return _error_turn(
+                            req_id=rec_id,
+                            request_status="failed",
+                            safe_error="target_scope_invalid",
+                            message="تمت الإشارة إلى أكثر من جلسة علاج؛ يرجى تحديد جلسة واحدة فقط.",
+                            tool=tool_name,
+                        )
+
+                    bound_cs_id = cs_ref_ids[0] if len(cs_ref_ids) == 1 else None
+                    params, prep_err, prep_msg = self._prepare_record_medical_note_draft_params(
+                        source_text=text_input,
+                        params=params,
+                        bound_patient_id=resolved_patient_id,
+                        bound_care_session_id=bound_cs_id,
+                    )
+                    if prep_err is not None:
+                        await self._settle_reservation(
+                            reservation.reservation_id,
+                            evidence=QuotaSettlementEvidence(
+                                outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                                source="output_validation",
+                                provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                error_code=prep_err,
+                                dispatched=True,
+                            ),
+                            error_reason=prep_err,
+                        )
+                        rec_id = await self._record_noncommitted_request_run(
+                            request_id=request_id,
+                            conversation_id=conv_id,
+                            eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                            tenant_id=owner_tenant_id,
+                            user_id=owner_user_id,
+                            run_client_req_id=run_client_req_id,
+                            req_fingerprint=req_fingerprint,
+                            operation=operation,
+                            request_status="failed",
+                            safe_error_code=prep_err,
+                            dispatched=True,
+                            tool_name=tool_name,
+                            has_patient_scope=has_patient_scope,
+                        )
+                        diag_metrics["status"] = "FAILURE"
+                        diag_metrics["error_type"] = prep_err
+                        return _error_turn(
+                            req_id=rec_id,
+                            request_status="failed",
+                            safe_error=prep_err,
+                            message=prep_msg or "تم رفض مسودة الملاحظة.",
+                            tool=tool_name,
                         )
 
                 draft_msg = AISanitizer.mask_sensitive_data(
@@ -3621,6 +3821,48 @@ class AIService:
                         )
 
             # Local identity resolution (ID / single visible match / ambiguity clarification)
+            compat_validated_refs: Optional[List[dict[str, Any]]] = None
+            if (
+                source_refs
+                and self.user.tenant_id
+                and hasattr(self.db, "execute")
+                and not isinstance(self.db, Mock)
+            ):
+                from backend.services.assistant_conversations_service import (
+                    _validate_and_canonicalize_source_refs,
+                )
+
+                parsed_compat_refs: List[AssistantSourceRef] = []
+                for item in source_refs:
+                    if isinstance(item, AssistantSourceRef):
+                        parsed_compat_refs.append(item)
+                    elif isinstance(item, dict) and "kind" in item and "id" in item:
+                        parsed_compat_refs.append(
+                            AssistantSourceRef(kind=item["kind"], id=item["id"])
+                        )
+                if parsed_compat_refs:
+                    try:
+                        compat_validated_refs = await _validate_and_canonicalize_source_refs(
+                            self.db,
+                            current_user=self.user,
+                            tenant_id=int(self.user.tenant_id),
+                            source_refs=parsed_compat_refs,
+                        )
+                    except HTTPException as ref_exc:
+                        if reservation:
+                            await self._settle_reservation(
+                                reservation.reservation_id,
+                                evidence=QuotaSettlementEvidence(
+                                    outcome=QuotaSettlementOutcome.PRE_DISPATCH_DENIED,
+                                    source="context_resolution",
+                                    error_code="target_scope_invalid",
+                                    dispatched=False,
+                                    proven_not_executed=True,
+                                ),
+                                error_reason="source_ref_invalid",
+                            )
+                        raise ref_exc
+
             authoritative_resolution = None
             resolved_server_patient_name: Optional[str] = None
             if (
@@ -3743,6 +3985,31 @@ class AIService:
                 and getattr(authoritative_resolution, "status", None) == "resolved"
                 else None
             )
+            if resolved_patient_id is None and compat_validated_refs:
+                compat_pat_refs = [
+                    int(r["id"])
+                    for r in compat_validated_refs
+                    if isinstance(r, dict) and r.get("kind") == "patient"
+                ]
+                if len(compat_pat_refs) == 1:
+                    resolved_patient_id = compat_pat_refs[0]
+                else:
+                    compat_cs_ids = [
+                        int(r["id"])
+                        for r in compat_validated_refs
+                        if isinstance(r, dict) and r.get("kind") == "care_session"
+                    ]
+                    if len(compat_cs_ids) == 1:
+                        cs_pid = (
+                            await self.db.execute(
+                                select(models.CareSession.patient_id).where(
+                                    models.CareSession.id == compat_cs_ids[0],
+                                    models.CareSession.tenant_id == int(self.user.tenant_id),
+                                )
+                            )
+                        ).scalar_one_or_none()
+                        if cs_pid is not None:
+                            resolved_patient_id = int(cs_pid)
             has_patient_scope = resolved_patient_id is not None
             dispatched_flag = ai_result.get("_provider_dispatched")
             failed_flag = ai_result.get("_provider_failed") is True
@@ -3910,9 +4177,6 @@ class AIService:
                             return turn_result_to_ai_query_response(turn)
                     else:
                         params = ai_result.get("parameters", {})
-                        if resolved_patient_id is None and isinstance(params.get("patient_id"), int):
-                            resolved_patient_id = params.get("patient_id")
-                        has_patient_scope = bool(has_patient_scope or resolved_patient_id is not None)
                         if (
                             not tool_name
                             or tool_registry.is_unavailable_tool(tool_name)
@@ -3978,7 +4242,7 @@ class AIService:
                                     executor=self.executor,
                                     tool_name=tool_name,
                                     params=params,
-                                    bound_patient_id=None,
+                                    bound_patient_id=resolved_patient_id,
                                 )
                                 if scope_err is not None:
                                     err_code = AIQuotaService._safe_code(scope_err.get("error"), default="tool_validation_failed")
@@ -4017,6 +4281,62 @@ class AIService:
                                 if validated_pid is not None:
                                     resolved_patient_id = validated_pid
                                     has_patient_scope = True
+
+                                if tool_name == "record_medical_note":
+                                    compat_cs_refs = [
+                                        int(r["id"])
+                                        for r in (compat_validated_refs or [])
+                                        if isinstance(r, dict) and r.get("kind") == "care_session"
+                                    ]
+                                    if len(compat_cs_refs) > 1:
+                                        if reservation:
+                                            await self._settle_reservation(
+                                                reservation.reservation_id,
+                                                evidence=QuotaSettlementEvidence(
+                                                    outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                                                    source="output_validation",
+                                                    provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                                    error_code="target_scope_invalid",
+                                                    dispatched=True,
+                                                ),
+                                                error_reason="ambiguous_care_session_refs",
+                                            )
+                                        diag_metrics["status"] = "FAILURE"
+                                        diag_metrics["error_type"] = "target_scope_invalid"
+                                        return AIQueryResponse(
+                                            success=False,
+                                            error="target_scope_invalid",
+                                            message="تمت الإشارة إلى أكثر من جلسة علاج؛ يرجى تحديد جلسة واحدة فقط.",
+                                            tool=tool_name,
+                                        )
+                                    bound_cs_id = compat_cs_refs[0] if len(compat_cs_refs) == 1 else None
+                                    params, prep_err, prep_msg = self._prepare_record_medical_note_draft_params(
+                                        source_text=text,
+                                        params=params,
+                                        bound_patient_id=resolved_patient_id,
+                                        bound_care_session_id=bound_cs_id,
+                                    )
+                                    if prep_err is not None:
+                                        if reservation:
+                                            await self._settle_reservation(
+                                                reservation.reservation_id,
+                                                evidence=QuotaSettlementEvidence(
+                                                    outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                                                    source="output_validation",
+                                                    provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                                    error_code=prep_err,
+                                                    dispatched=True,
+                                                ),
+                                                error_reason=prep_err,
+                                            )
+                                        diag_metrics["status"] = "FAILURE"
+                                        diag_metrics["error_type"] = prep_err
+                                        return AIQueryResponse(
+                                            success=False,
+                                            error=prep_err,
+                                            message=prep_msg or "تم رفض مسودة الملاحظة.",
+                                            tool=tool_name,
+                                        )
 
                             preview_msg = ai_result.get("message") or f"⚠️ هذا الإجراء ({tool_name}) يتطلب مراجعتك وتأكيدك الصريح. لم يتم حفظ أي تعديل."
                             preview_data = self._build_action_preview_dict(tool_name=tool_name, params=params)
@@ -4065,7 +4385,7 @@ class AIService:
                                     risk_level="CONFIRMATION_REQUIRED",
                                     safe_error=None,
                                     suggestions=ai_result.get("suggestions"),
-                                    validated_client_refs=None,
+                                    validated_client_refs=compat_validated_refs,
                                     request_id=str(uuid.uuid4()),
                                     client_request_id=idempotency_key,
                                     run_client_req_id=req_run_id,

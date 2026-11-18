@@ -367,7 +367,16 @@ class AIAgent:
             result["_model_used"] = resolved_model if dispatched_val else None
 
             # --- SESSION STATE UPDATE ---
-            if "parameters" in result and "patient_name" in result["parameters"]:
+            # Only cache active_patient_name when caller did not supply an unresolved ContextResolver binding.
+            can_cache_active_patient = (
+                authoritative_patient is None
+                or getattr(authoritative_patient, "status", None) == "resolved"
+            )
+            if (
+                can_cache_active_patient
+                and "parameters" in result
+                and "patient_name" in result["parameters"]
+            ):
                 p_name = result["parameters"]["patient_name"]
                 if p_name:
                     from backend.ai.tools.registry import tool_registry

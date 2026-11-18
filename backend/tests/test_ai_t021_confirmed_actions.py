@@ -802,10 +802,11 @@ async def test_t021_patch_versioning_scope_guards_and_cancel_without_version_col
             assert p_conv.status_code == 201
             pcid = p_conv.json()["data"]["id"]
 
+            # T025 requires authored note content rather than a bare generic command
             note_turn = await client.post(
                 f"/api/v1/ai/conversations/{pcid}/send",
                 json={
-                    "text": "سجل ملاحظة في الجلسة",
+                    "text": "سجل ملاحظة في الجلسة: Initial note",
                     "source_refs": [{"kind": "care_session", "id": 7001}],
                     "client_request_id": "t021-note-cs",
                 },
@@ -1100,11 +1101,10 @@ async def test_t021_executing_and_finished_cancel_distinction_and_concurrency_tw
                 _completion(
                     json.dumps(
                         {
-                            "tool": "record_medical_note",
+                            "tool": "add_treatment_voice",
                             "parameters": {
                                 "patient_name": "Clinic Two Patient",
-                                "note_type": "general",
-                                "content": "Follow-up clinical note",
+                                "procedure": "Follow-up scaling",
                             },
                         }
                     )
@@ -1665,11 +1665,10 @@ async def test_t021_historic_t020_retention_cap_enforced_across_get_replay_patch
                     _completion(
                         json.dumps(
                             {
-                                "tool": "record_medical_note",
+                                "tool": "add_treatment_voice",
                                 "parameters": {
                                     "patient_name": "Ahmed Visible Patient",
-                                    "note_type": "general",
-                                    "content": "Historic note 1",
+                                    "procedure": "Historic treatment 1",
                                 },
                             }
                         )
@@ -1677,11 +1676,10 @@ async def test_t021_historic_t020_retention_cap_enforced_across_get_replay_patch
                     _completion(
                         json.dumps(
                             {
-                                "tool": "record_medical_note",
+                                "tool": "add_treatment_voice",
                                 "parameters": {
                                     "patient_name": "Ahmed Visible Patient",
-                                    "note_type": "general",
-                                    "content": "Historic note 2",
+                                    "procedure": "Historic treatment 2",
                                 },
                             }
                         )
