@@ -266,8 +266,13 @@ BLOCKING_INTAKE_WARNINGS = frozenset(
         "ambiguous_phone",
         "invalid_phone",
         "invalid_patient_name",
+        "ambiguous_tooth_number",
+        "invalid_tooth_number",
+        "unclear_treatment_status",
+        "invalid_treatment_status",
     }
 )
+INFORMATIONAL_DRAFT_WARNINGS = frozenset({"payment_requires_authorized_review"})
 
 
 _REGISTRATION_EXTRACTION_KEYS: tuple[str, ...] = (
@@ -412,6 +417,13 @@ def build_draft_preview(
     currency: Optional[str] = None,
     payment_notes: Optional[str] = None,
     current_patient_due: Optional[str] = None,
+    treatment_procedure: Optional[str] = None,
+    treatment_status: Optional[str] = None,
+    treatment_cost: Optional[str] = None,
+    treatment_diagnosis: Optional[str] = None,
+    tooth_condition: Optional[str] = None,
+    clinical_notes: Optional[str] = None,
+    deferred_payment_amount: Optional[str] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted AssistantActionDraft and return a non-approved preview."""
     from backend.services.assistant_actions_service import build_action_draft_preview
@@ -440,6 +452,13 @@ def build_draft_preview(
         currency=currency,
         payment_notes=payment_notes,
         current_patient_due=current_patient_due,
+        treatment_procedure=treatment_procedure,
+        treatment_status=treatment_status,
+        treatment_cost=treatment_cost,
+        treatment_diagnosis=treatment_diagnosis,
+        tooth_condition=tooth_condition,
+        clinical_notes=clinical_notes,
+        deferred_payment_amount=deferred_payment_amount,
     )
 
 
@@ -722,7 +741,15 @@ def _sanitize_draft_params_for_storage(
         ("patient_name" in cleaned and not str(cleaned.get("patient_name") or "").strip())
         or (
             tool_name
-            in ("create_appointment", "smart_book_appointment", "record_medical_note", "create_payment")
+            in (
+                "create_appointment",
+                "smart_book_appointment",
+                "record_medical_note",
+                "create_payment",
+                "add_treatment_voice",
+                "add_treatment",
+                "update_tooth_status",
+            )
             and not str(cleaned.get("patient_name") or "").strip()
         )
     ):
@@ -733,6 +760,10 @@ def _sanitize_draft_params_for_storage(
         for fname, finfo in defn.input_schema.model_fields.items():
             if finfo.is_required() and (fname not in cleaned or cleaned[fname] in (None, "")):
                 missing_count += 1
+    if tool_name in ("add_treatment_voice", "add_treatment") and cleaned.get("status") in (None, ""):
+        missing_count += 1
+    if tool_name == "update_tooth_status" and cleaned.get("condition") in (None, ""):
+        missing_count += 1
     return cleaned, missing_count
 
 
@@ -1252,12 +1283,20 @@ class AssistantApplicationService:
                     detail="Saved action draft is no longer available.",
                 )
             stored_intake_warnings: List[str] = []
+            stored_info_warnings: List[str] = []
+            stored_deferred_payment_amount: Optional[str] = None
             if payload_dict is not None and isinstance(payload_dict.get("data"), dict):
                 raw_w = payload_dict["data"].get("warnings")
                 if isinstance(raw_w, list):
                     stored_intake_warnings = [
                         str(w) for w in raw_w if isinstance(w, str) and w in BLOCKING_INTAKE_WARNINGS
                     ]
+                    stored_info_warnings = [
+                        str(w) for w in raw_w if isinstance(w, str) and w in INFORMATIONAL_DRAFT_WARNINGS
+                    ]
+                raw_def = payload_dict["data"].get("deferred_payment_amount")
+                if isinstance(raw_def, str) and raw_def.strip():
+                    stored_deferred_payment_amount = raw_def.strip()
 
             for d_row in draft_rows:
                 if d_row.patient_id is not None and not await vis.can_view_patient(d_row.patient_id):
@@ -1307,7 +1346,11 @@ class AssistantApplicationService:
                 is_done = exec_row is not None or d_row.state in {"succeeded", "failed", "uncertain"}
                 merged_warnings: List[str] = []
                 if not is_done:
-                    for w in list(stored_intake_warnings) + list(validated_d.warnings):
+                    for w in list(stored_intake_warnings) + list(stored_info_warnings) + list(validated_d.warnings):
+                        if w not in merged_warnings:
+                            merged_warnings.append(w)
+                else:
+                    for w in list(stored_info_warnings):
                         if w not in merged_warnings:
                             merged_warnings.append(w)
                 draft_previews.append(
@@ -1338,6 +1381,15 @@ class AssistantApplicationService:
                         currency=validated_d.currency,
                         payment_notes=validated_d.payment_notes,
                         current_patient_due=validated_d.current_patient_due,
+                        treatment_procedure=validated_d.treatment_procedure,
+                        treatment_status=validated_d.treatment_status,
+                        treatment_cost=validated_d.treatment_cost,
+                        treatment_diagnosis=validated_d.treatment_diagnosis,
+                        tooth_condition=validated_d.tooth_condition,
+                        clinical_notes=validated_d.clinical_notes,
+                        deferred_payment_amount=(
+                            stored_deferred_payment_amount if int(d_row.step_index or 0) == 0 else None
+                        ),
                     )
                 )
 
@@ -1385,6 +1437,20 @@ class AssistantApplicationService:
                 draft_meta["doctor_id"] = first_draft.doctor_id
             if first_draft.doctor_name is not None:
                 draft_meta["doctor_name"] = first_draft.doctor_name
+            if first_draft.treatment_procedure is not None:
+                draft_meta["treatment_procedure"] = first_draft.treatment_procedure
+            if first_draft.treatment_status is not None:
+                draft_meta["treatment_status"] = first_draft.treatment_status
+            if first_draft.treatment_cost is not None:
+                draft_meta["treatment_cost"] = first_draft.treatment_cost
+            if first_draft.treatment_diagnosis is not None:
+                draft_meta["treatment_diagnosis"] = first_draft.treatment_diagnosis
+            if first_draft.tooth_condition is not None:
+                draft_meta["tooth_condition"] = first_draft.tooth_condition
+            if first_draft.clinical_notes is not None:
+                draft_meta["clinical_notes"] = first_draft.clinical_notes
+            if first_draft.deferred_payment_amount is not None:
+                draft_meta["deferred_payment_amount"] = first_draft.deferred_payment_amount
             rehydrated_data = {**(rehydrated_data or {}), **draft_meta}
             if not first_draft.confirmation_challenge:
                 rehydrated_data.pop("confirmation_challenge", None)
@@ -1707,6 +1773,12 @@ class AssistantApplicationService:
                         currency=validated_d.currency,
                         payment_notes=validated_d.payment_notes,
                         current_patient_due=validated_d.current_patient_due,
+                        treatment_procedure=validated_d.treatment_procedure,
+                        treatment_status=validated_d.treatment_status,
+                        treatment_cost=validated_d.treatment_cost,
+                        treatment_diagnosis=validated_d.treatment_diagnosis,
+                        tooth_condition=validated_d.tooth_condition,
+                        clinical_notes=validated_d.clinical_notes,
                     )
                 )
             first_preview = draft_previews[0]

@@ -154,6 +154,8 @@ class RecordMedicalNoteInput(BaseModel):
 
 
 class AddTreatmentVoiceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_name: str = Field(..., description="اسم المريض")
     procedure: str = Field(..., description="اسم الإجراء")
     tooth_number: Optional[str] = Field(None, description="رقم السن")
@@ -161,6 +163,7 @@ class AddTreatmentVoiceInput(BaseModel):
     notes: Optional[str] = Field(None, description="ملاحظات إضافية")
     cost: FlexibleFloat = Field(None, ge=0, description="التكلفة")
     paid_amount: FlexibleFloat = Field(None, ge=0, description="المبلغ المدفوع")
+    status: Optional[str] = Field(None, description="حالة العلاج (Pending, In Progress, Done)")
 
 
 class ParseMedicalDictationInput(BaseModel):
@@ -286,9 +289,11 @@ class GetProceduresListInput(BaseModel):
 
 
 class UpdateToothStatusInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_name: str = Field(..., description="اسم المريض")
     tooth_number: str = Field(..., description="رقم السن (FDI أو نصي)")
-    condition: Optional[str] = Field("Healthy", description="حالة السن الجديدة")
+    condition: Optional[str] = Field(None, description="حالة السن الجديدة")
     notes: Optional[str] = Field(None, description="ملاحظات إضافية")
 
 

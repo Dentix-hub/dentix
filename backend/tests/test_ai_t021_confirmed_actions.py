@@ -516,13 +516,11 @@ async def test_t021_ready_draft_ttl_challenge_confirm_zero_side_effects_and_idem
             return_value=_completion(
                 json.dumps(
                     {
-                        "tool": "add_treatment_voice",
+                        "tool": "learn_clinic_info",
                         "parameters": {
-                            "patient_name": "Ahmed Visible Patient",
-                            "procedure": "حشو تجميلي",
-                            "cost": 250,
+                            "info_text": "ساعات العمل من 9 صباحاً حتى 9 مساءً",
                         },
-                        "message": "تم تجهيز مسودة الإجراء العلاجي.",
+                        "message": "تم تجهيز مسودة حفظ المعلومة الإدارية.",
                     }
                 )
             )
@@ -540,7 +538,7 @@ async def test_t021_ready_draft_ttl_challenge_confirm_zero_side_effects_and_idem
 
             turn_res = await client.post(
                 f"/api/v1/ai/conversations/{cid}/send",
-                json={"text": "سجل إجراء حشو تجميلي بتكلفة 250", "client_request_id": "t021-trt-1"},
+                json={"text": "احفظ معلومة أن ساعات العمل من 9 صباحاً", "client_request_id": "t021-trt-1"},
             )
             assert turn_res.status_code == 200, turn_res.text
             assert turn_res.json()["data"]["outcome_type"] == "action_draft", turn_res.json()
@@ -1126,7 +1124,7 @@ async def test_t021_executing_and_finished_cancel_distinction_and_concurrency_tw
 
         async with _http_client_for_user(factory, doc_c2) as c2_client:
             c2 = (await c2_client.post("/api/v1/ai/conversations", json={"kind": "patient", "patient_id": 2001})).json()["data"]["id"]
-            d2 = (await c2_client.post(f"/api/v1/ai/conversations/{c2}/send", json={"text": "احجز 9:30", "client_request_id": "conc-c2"})).json()["data"]["action_drafts"][0]
+            d2 = (await c2_client.post(f"/api/v1/ai/conversations/{c2}/send", json={"text": "تم عمل تنظيف جير Follow-up scaling", "client_request_id": "conc-c2"})).json()["data"]["action_drafts"][0]
 
         # Run two independent scoped sessions concurrently (PATCH on Clinic 1 + confirm on Clinic 2)
         async def _run_c1_patch():
@@ -1148,9 +1146,12 @@ async def test_t021_executing_and_finished_cancel_distinction_and_concurrency_tw
                     text("SELECT set_config('rls.tenant_id', '2', true), set_config('rls.user_id', '201', true)")
                 )
                 from backend.schemas.assistant_actions import ActionDraftConfirmRequest
+                from backend.services.assistant_action_executor import ActionWriterRegistry
                 from backend.services.assistant_actions_service import AssistantActionsService
 
-                svc2 = AssistantActionsService(s2, doc_c2, tenant_id=2)
+                svc2 = AssistantActionsService(
+                    s2, doc_c2, tenant_id=2, writer_registry=ActionWriterRegistry()
+                )
                 return await svc2.confirm_action_draft(
                     d2["action_id"],
                     ActionDraftConfirmRequest(
@@ -1268,11 +1269,9 @@ async def test_t021_mixed_negative_untrusted_history_exhausted_quota_and_read_pa
                 _completion(
                     json.dumps(
                         {
-                            "tool": "add_treatment_voice",
+                            "tool": "learn_clinic_info",
                             "parameters": {
-                                "patient_name": "Ahmed Visible Patient",
-                                "procedure": "تنظيف جير",
-                                "cost": 150,
+                                "info_text": "تنظيف جير متاح يوميا",
                             },
                         }
                     )
@@ -1305,7 +1304,7 @@ async def test_t021_mixed_negative_untrusted_history_exhausted_quota_and_read_pa
 
             d_res = await client.post(
                 f"/api/v1/ai/conversations/{cid}/send",
-                json={"text": "سجل إجراء تنظيف جير بتكلفة 150", "client_request_id": "t021-mixed-1"},
+                json={"text": "احفظ معلومة تنظيف جير متاح يوميا", "client_request_id": "t021-mixed-1"},
             )
             draft = d_res.json()["data"]["action_drafts"][0]
             aid = draft["action_id"]
@@ -1354,7 +1353,7 @@ async def test_t021_mixed_negative_untrusted_history_exhausted_quota_and_read_pa
             assert (await client.get(f"/api/v1/ai/actions/{aid}")).status_code == 200
             patched = await client.patch(
                 f"/api/v1/ai/actions/{aid}",
-                json={"version": 1, "parameters": {"cost": 200}},
+                json={"version": 1, "parameters": {"info_text": "تنظيف جير متاح من 10 صباحا"}},
             )
             assert patched.status_code == 200
             v2_chal = patched.json()["data"]["confirmation_challenge"]
@@ -1665,7 +1664,7 @@ async def test_t021_historic_t020_retention_cap_enforced_across_get_replay_patch
     admin = create_engine(pg_t021_env["admin_url"], future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
-        doc1 = await _load_user(factory, 101, 1)
+        admin2 = await _load_user(factory, 102, 1)
         agent = AIAgent()
         agent.client = make_async_test_double(
             AsyncMock(
@@ -1673,10 +1672,9 @@ async def test_t021_historic_t020_retention_cap_enforced_across_get_replay_patch
                     _completion(
                         json.dumps(
                             {
-                                "tool": "add_treatment_voice",
+                                "tool": "learn_clinic_info",
                                 "parameters": {
-                                    "patient_name": "Ahmed Visible Patient",
-                                    "procedure": "Historic treatment 1",
+                                    "info_text": "Historic rule 1",
                                 },
                             }
                         )
@@ -1684,10 +1682,9 @@ async def test_t021_historic_t020_retention_cap_enforced_across_get_replay_patch
                     _completion(
                         json.dumps(
                             {
-                                "tool": "add_treatment_voice",
+                                "tool": "learn_clinic_info",
                                 "parameters": {
-                                    "patient_name": "Ahmed Visible Patient",
-                                    "procedure": "Historic treatment 2",
+                                    "info_text": "Historic rule 2",
                                 },
                             }
                         )
@@ -1697,7 +1694,7 @@ async def test_t021_historic_t020_retention_cap_enforced_across_get_replay_patch
         )
         monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
 
-        async with _http_client_for_user(factory, doc1) as client:
+        async with _http_client_for_user(factory, admin2) as client:
             conv_res = await client.post(
                 "/api/v1/ai/conversations", json={"kind": "patient", "patient_id": 1001}
             )

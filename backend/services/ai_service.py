@@ -42,8 +42,11 @@ from backend.ai.tools.registry import tool_registry
 from backend.core.money import (
     extract_author_payment_amount,
     format_canonical_money,
+    format_canonical_nonnegative_money,
     parse_exact_egp_money,
+    parse_nonnegative_egp_money,
 )
+from backend.core.permissions import Permission, has_permission
 from backend.services.visibility_service import get_visibility_service
 from backend.services.ai_egress_policy import AIEgressDenied
 from backend.services.commercial_ai_guard import (
@@ -121,6 +124,16 @@ from backend.ai.clinical_note_semantics import (
     extract_header_tooth_targets,
     normalize_clinical_text,
     normalize_fdi_tooth_key,
+)
+from backend.ai.clinical_treatment_semantics import (
+    ALLOWED_TREATMENT_STATUSES,
+    extract_author_tooth_status_intent,
+    extract_author_treatment_intent,
+    extract_payment_recipient_ref,
+    normalize_clinical_tooth_key,
+    verify_authored_clinical_field,
+    verify_procedure_grounding,
+    verify_treatment_text_semantics,
 )
 
 logger = logging.getLogger(__name__)
@@ -1223,6 +1236,27 @@ class AIService:
 
         return cleaned, None, None
 
+    @staticmethod
+    def _payment_recipient_matches(
+        supplied_name: Optional[str], authoritative_name: Optional[str]
+    ) -> bool:
+        """Require exact or full-token subset match so distinct payment recipients never inherit bound patient."""
+        if not supplied_name or not authoritative_name:
+            return False
+        from backend.services.assistant_actions_service import (
+            normalize_patient_name_for_search,
+        )
+
+        norm_sup = normalize_patient_name_for_search(supplied_name)
+        norm_auth = normalize_patient_name_for_search(authoritative_name)
+        if not norm_sup or not norm_auth:
+            return False
+        if norm_sup == norm_auth:
+            return True
+        sup_tokens = set(norm_sup.split())
+        auth_tokens = set(norm_auth.split())
+        return bool(sup_tokens) and sup_tokens.issubset(auth_tokens)
+
     def _prepare_create_payment_draft_params(
         self,
         *,
@@ -1325,6 +1359,21 @@ class AIService:
             # Provider-guessed patient_name alone cannot select a payable patient target.
             cleaned.pop("patient_name", None)
         elif bound_patient_name:
+            pay_ref_id, pay_ref_name = extract_payment_recipient_ref(source_text)
+            if pay_ref_id is not None and int(pay_ref_id) != int(bound_patient_id):
+                return (
+                    cleaned,
+                    "target_scope_invalid",
+                    "المريض المذكور في طلب الدفع يختلف عن المريض المحدد؛ لم يتم إنشاء مسودة الدفع.",
+                )
+            if pay_ref_name is not None and not self._payment_recipient_matches(
+                pay_ref_name, bound_patient_name
+            ):
+                return (
+                    cleaned,
+                    "target_scope_invalid",
+                    "اسم المستلم المذكور في طلب الدفع يختلف عن المريض المحدد؛ لم يتم إنشاء مسودة الدفع.",
+                )
             raw_pname = cleaned.get("patient_name")
             if isinstance(raw_pname, str) and raw_pname.strip():
                 from backend.services.assistant_actions_service import (
@@ -1363,6 +1412,512 @@ class AIService:
                     cleaned["notes"] = trimmed_notes
 
         return cleaned, None, None
+
+    async def _prepare_add_treatment_draft_params(
+        self,
+        *,
+        source_text: str,
+        params: Dict[str, Any],
+        bound_patient_id: Optional[int],
+        bound_patient_name: Optional[str],
+    ) -> tuple[
+        Dict[str, Any],
+        Optional[str],
+        Optional[str],
+        Optional[Dict[str, Any]],
+        Optional[str],
+        List[str],
+    ]:
+        """Bind authored clinical treatment meaning, prevent chart/cost/tooth hallucination, and separate paid_amount."""
+        cleaned = dict(params or {})
+        cleaned.pop("patient_id", None)
+        cleaned.pop("paid_amount", None)
+        extra_warnings: List[str] = []
+
+        actor_role = str(getattr(self.user, "role", "") or "").strip().lower()
+        if not has_permission(actor_role, Permission.TREATMENT_PLAN_WRITE):
+            return (
+                cleaned,
+                "permission_denied",
+                "ليس لديك صلاحية تسجيل الخطط العلاجية.",
+                None,
+                None,
+                [],
+            )
+
+        intent = extract_author_treatment_intent(source_text)
+        if intent.non_affirmative:
+            return (
+                cleaned,
+                "non_affirmative_treatment",
+                "لم يتم تجهيز إجراء علاجي لأن الصياغة تحتوي على نفي أو إلغاء أو عدم تنفيذ.",
+                None,
+                None,
+                [],
+            )
+        if intent.suspected_action:
+            return (
+                cleaned,
+                "suspected_treatment_not_actionable",
+                "الإجراء المذكور محتمل أو مشتبه به فقط؛ يرجى التأكيد السريري الصريح قبل التسجيل.",
+                None,
+                None,
+                [],
+            )
+        if intent.non_write:
+            return (
+                cleaned,
+                "treatment_instruction_required",
+                "النص يبدو استعلاماً أو وصفاً تاريخياً وليس طلباً صريحاً لتسجيل إجراء علاجي.",
+                None,
+                None,
+                [],
+            )
+        if intent.has_conflicting_fields:
+            return (
+                cleaned,
+                "conflicting_clinical_fields",
+                "تتضمن التعليمات حقولاً سريرية متعارضة لنفس الإجراء؛ يرجى توضيح القيمة المقصودة قبل الحفظ.",
+                None,
+                None,
+                [],
+            )
+
+        # Preserve or validate tooth targeting strictly; never promote incidental numbers to a tooth.
+        if intent.has_ambiguous_tooth or intent.has_invalid_tooth or len(intent.tooth_keys) > 1:
+            cleaned.pop("tooth_number", None)
+            extra_warnings.append("invalid_tooth_number")
+        elif len(intent.tooth_keys) == 1:
+            authored_tooth = next(iter(intent.tooth_keys))
+            raw_provider_tooth = cleaned.get("tooth_number")
+            if raw_provider_tooth not in (None, ""):
+                norm_provider_tooth = normalize_clinical_tooth_key(raw_provider_tooth)
+                if norm_provider_tooth is not None and norm_provider_tooth != authored_tooth:
+                    return (
+                        cleaned,
+                        "tooth_target_mismatch",
+                        "رقم السن المقترح يختلف عن السن المحدد في كلامك؛ لم يتم حفظ أي مسودة.",
+                        None,
+                        None,
+                        [],
+                    )
+            cleaned["tooth_number"] = authored_tooth
+        else:
+            # Author did not explicitly cite an FDI/Palmer/tooth-prefixed target: strip any guessed tooth.
+            cleaned.pop("tooth_number", None)
+
+        # Preserve authored treatment lifecycle state (Done / Pending / In Progress); omitted/unclear stays collecting.
+        if intent.status == "ambiguous":
+            cleaned.pop("status", None)
+            extra_warnings.append("unclear_treatment_status")
+        elif intent.status in ALLOWED_TREATMENT_STATUSES:
+            cleaned["status"] = intent.status
+        else:
+            # Never default unstated treatment lifecycle to Done or let provider invent completion.
+            cleaned.pop("status", None)
+
+        # Procedure grounding: bind strictly to active treatment clause + owned procedure slot; never substitute materials/qualifiers.
+        authored_proc_slot = intent.authored_procedure
+        proc_grounding_source = authored_proc_slot or intent.active_treatment_text or source_text
+        if authored_proc_slot is not None:
+            raw_provider_proc = cleaned.get("procedure")
+            if isinstance(raw_provider_proc, str) and raw_provider_proc.strip():
+                proc_issue = verify_procedure_grounding(proc_grounding_source, raw_provider_proc)
+                if proc_issue in (
+                    "procedure_concept_mismatch",
+                    "unauthored_procedure_added",
+                    "unauthored_procedure_qualifier",
+                ):
+                    return (
+                        cleaned,
+                        proc_issue,
+                        "الإجراء المقترح لا يطابق أو يضيف إجراءً غير مذكور في النص الأصلي.",
+                        None,
+                        None,
+                        [],
+                    )
+            cleaned["procedure"] = authored_proc_slot
+        else:
+            raw_proc = cleaned.get("procedure")
+            if raw_proc not in (None, ""):
+                if not isinstance(raw_proc, str):
+                    cleaned.pop("procedure", None)
+                else:
+                    proc_issue = verify_procedure_grounding(proc_grounding_source, raw_proc)
+                    if proc_issue in (
+                        "procedure_concept_mismatch",
+                        "unauthored_procedure_added",
+                        "unauthored_procedure_qualifier",
+                    ):
+                        return (
+                            cleaned,
+                            proc_issue,
+                            "الإجراء المقترح لا يطابق أو يضيف إجراءً أو وصفاً غير مذكور في النص.",
+                            None,
+                            None,
+                            [],
+                        )
+                    if proc_issue == "unauthored_procedure_fabricated":
+                        cleaned.pop("procedure", None)
+
+        # Diagnosis & notes: preserve ONLY metadata owned by the active treatment clause (never separate note/other ops).
+        authored_diag_slot = intent.authored_diagnosis
+        raw_diag = cleaned.get("diagnosis")
+        if isinstance(raw_diag, str):
+            norm_diag = raw_diag.strip()
+            src_lower = normalize_clinical_text(source_text or "").lower()
+            if (
+                not norm_diag
+                or (norm_diag.lower() in {"general", "unspecified", "routine", "عام"} and norm_diag.lower() not in src_lower)
+            ):
+                cleaned.pop("diagnosis", None)
+            else:
+                cleaned["diagnosis"] = norm_diag
+        elif raw_diag is not None:
+            cleaned.pop("diagnosis", None)
+
+        if cleaned.get("diagnosis") and verify_authored_clinical_field(
+            authored_diag_slot, cleaned.get("diagnosis"), field_name="diagnosis"
+        ):
+            return (
+                cleaned,
+                "unauthored_clinical_fact_detected",
+                "تم رفض المسودة لأن التشخيص المقترح يحتوي على معلومات غير موثقة في النص الأصلي.",
+                None,
+                None,
+                [],
+            )
+        if authored_diag_slot is not None:
+            cleaned["diagnosis"] = authored_diag_slot
+
+        authored_notes_slot = intent.authored_notes
+        raw_notes = cleaned.get("notes")
+        if isinstance(raw_notes, str):
+            trimmed_n = raw_notes.strip()
+            if trimmed_n:
+                cleaned["notes"] = trimmed_n
+            else:
+                cleaned.pop("notes", None)
+        elif raw_notes is not None:
+            cleaned.pop("notes", None)
+
+        if cleaned.get("notes") and verify_authored_clinical_field(
+            authored_notes_slot, cleaned.get("notes"), field_name="notes"
+        ):
+            return (
+                cleaned,
+                "unauthored_clinical_fact_detected",
+                "تم رفض المسودة لأن الملاحظات المقترحة تحتوي على معلومات غير موثقة في النص الأصلي.",
+                None,
+                None,
+                [],
+            )
+        if authored_notes_slot is not None:
+            cleaned["notes"] = authored_notes_slot
+
+        text_issue = verify_treatment_text_semantics(
+            source_text=source_text,
+            diagnosis=cleaned.get("diagnosis"),
+            notes=cleaned.get("notes"),
+            tooth_number=cleaned.get("tooth_number"),
+            authored_diagnosis=authored_diag_slot,
+            authored_notes=authored_notes_slot,
+        )
+        if text_issue is not None:
+            return (
+                cleaned,
+                "semantic_rewrite_detected",
+                "تم رفض المسودة لأن التشخيص أو الملاحظات المقترحة تغيّر المعنى السريري الأصلي.",
+                None,
+                None,
+                [],
+            )
+
+        # Cost: accept only exact EGP non-negative authored fee; never promote foreign/ambiguous cost or paid_amount.
+        if intent.cost_status == "unsupported_currency":
+            return (
+                cleaned,
+                "unsupported_currency",
+                "العملة غير مدعومة؛ يُدعم الجنيه المصري (EGP) فقط.",
+                None,
+                None,
+                [],
+            )
+        if intent.cost_status in ("ambiguous", "invalid"):
+            return (
+                cleaned,
+                "invalid_treatment_cost",
+                "تكلفة العلاج المذكورة غير واضحة أو غير صالحة؛ يرجى تحديد رقم واحد دقيق بالجنيه المصري.",
+                None,
+                None,
+                [],
+            )
+        if intent.cost_status == "exact" and intent.cost_decimal is not None:
+            cleaned["cost"] = format_canonical_nonnegative_money(intent.cost_decimal)
+        else:
+            cleaned.pop("cost", None)
+
+        # Separate legacy paid_amount from clinical write completely.
+        companion_payment_spec: Optional[Dict[str, Any]] = None
+        deferred_payment_amount: Optional[str] = None
+        if intent.paid_status == "unsupported_currency":
+            return (
+                cleaned,
+                "unsupported_currency",
+                "عملة الدفعة غير مدعومة؛ يُدعم الجنيه المصري (EGP) فقط للدفعات.",
+                None,
+                None,
+                [],
+            )
+        if intent.paid_status == "unsupported_instruction":
+            extra_warnings.append("payment_requires_authorized_review")
+        elif intent.paid_status in ("ambiguous", "invalid"):
+            return (
+                cleaned,
+                "invalid_payment_amount",
+                "المبلغ المدفوع المذكور غير واضح أو غير صالح؛ يرجى تحديد مبلغ دفعة دقيق بالجنيه المصري.",
+                None,
+                None,
+                [],
+            )
+        if intent.paid_status == "exact" and intent.paid_decimal is not None:
+            paid_str = format_canonical_money(intent.paid_decimal)
+            pay_perm_err = self.executor._permission_error("create_payment")
+            pay_cap_err = await self.executor._commercial_capability_error("create_payment")
+            pay_roll_err = await self.executor._rollout_error("create_payment")
+            recipient_mismatch = False
+            if intent.paid_target_patient_id is not None and (
+                bound_patient_id is None or int(intent.paid_target_patient_id) != int(bound_patient_id)
+            ):
+                recipient_mismatch = True
+            elif intent.paid_target_patient_name is not None and not self._payment_recipient_matches(
+                intent.paid_target_patient_name, bound_patient_name
+            ):
+                recipient_mismatch = True
+
+            if recipient_mismatch:
+                extra_warnings.append("payment_requires_authorized_review")
+            elif (
+                pay_perm_err is None
+                and pay_cap_err is None
+                and pay_roll_err is None
+                and bound_patient_id is not None
+            ):
+                pay_params: Dict[str, Any] = {
+                    "patient_id": int(bound_patient_id),
+                    "amount": paid_str,
+                }
+                if bound_patient_name:
+                    pay_params["patient_name"] = bound_patient_name
+                companion_payment_spec = {
+                    "tool_name": "create_payment",
+                    "params": pay_params,
+                    "patient_id": int(bound_patient_id),
+                    "patient_name": bound_patient_name,
+                }
+            else:
+                deferred_payment_amount = paid_str
+                extra_warnings.append("payment_requires_authorized_review")
+
+        if bound_patient_name and bound_patient_id is not None:
+            raw_pname = cleaned.get("patient_name")
+            if isinstance(raw_pname, str) and raw_pname.strip():
+                from backend.services.assistant_actions_service import (
+                    _patient_names_compatible,
+                )
+
+                if not _patient_names_compatible(raw_pname, bound_patient_name):
+                    return (
+                        cleaned,
+                        "target_scope_invalid",
+                        "اسم المريض المقترح لا يطابق المريض المحدد.",
+                        None,
+                        None,
+                        [],
+                    )
+            cleaned["patient_name"] = bound_patient_name
+
+        return (
+            cleaned,
+            None,
+            None,
+            companion_payment_spec,
+            deferred_payment_amount,
+            extra_warnings,
+        )
+
+    def _prepare_update_tooth_status_draft_params(
+        self,
+        *,
+        source_text: str,
+        params: Dict[str, Any],
+        bound_patient_id: Optional[int],
+        bound_patient_name: Optional[str],
+    ) -> tuple[Dict[str, Any], Optional[str], Optional[str], List[str]]:
+        """Preserve authored chart status semantics; block suspicion/negation/incidental numbers."""
+        cleaned = dict(params or {})
+        cleaned.pop("patient_id", None)
+        extra_warnings: List[str] = []
+
+        intent = extract_author_tooth_status_intent(source_text)
+        if intent.non_affirmative:
+            return (
+                cleaned,
+                "non_affirmative_tooth_status",
+                "لم يتم تجهيز تعديل حالة السن لأن الصياغة تحتوي على نفي أو إلغاء.",
+                [],
+            )
+        if intent.suspected:
+            return (
+                cleaned,
+                "suspected_tooth_status_not_actionable",
+                "لا يمكن تعديل مخطط الأسنان بناءً على اشتباه أو احتمال؛ يرجى التوثيق كملاحظة سريرية أو تأكيد التشخيص صراحةً.",
+                [],
+            )
+        if intent.non_write:
+            return (
+                cleaned,
+                "tooth_status_instruction_required",
+                "النص يبدو استعلاماً أو وصفاً تاريخياً وليس طلباً صريحاً لتعديل مخطط الأسنان.",
+                [],
+            )
+        if intent.has_conflicting_fields:
+            return (
+                cleaned,
+                "conflicting_clinical_fields",
+                "تتضمن التعليمات حقولاً متعارضة لنفس تحديث حالة السن.",
+                [],
+            )
+
+        if intent.has_ambiguous_tooth or intent.has_invalid_tooth or len(intent.tooth_keys) != 1:
+            cleaned.pop("tooth_number", None)
+            if intent.has_ambiguous_tooth or intent.has_invalid_tooth or len(intent.tooth_keys) > 1:
+                extra_warnings.append("invalid_tooth_number")
+        else:
+            authored_tooth = next(iter(intent.tooth_keys))
+            raw_provider_tooth = cleaned.get("tooth_number")
+            if raw_provider_tooth not in (None, ""):
+                norm_provider_tooth = normalize_clinical_tooth_key(raw_provider_tooth)
+                if norm_provider_tooth is not None and norm_provider_tooth != authored_tooth:
+                    return (
+                        cleaned,
+                        "tooth_target_mismatch",
+                        "رقم السن المقترح يختلف عن السن المحدد في النص الأصلي.",
+                        [],
+                    )
+            cleaned["tooth_number"] = authored_tooth
+
+        # Never allow provider-defaulted "Healthy" or unauthored condition.
+        if intent.explicit_condition is not None:
+            cleaned["condition"] = intent.explicit_condition
+        else:
+            cleaned.pop("condition", None)
+
+        authored_notes_slot = intent.authored_notes
+        raw_notes = cleaned.get("notes")
+        if isinstance(raw_notes, str):
+            trimmed_n = raw_notes.strip()
+            if trimmed_n:
+                cleaned["notes"] = trimmed_n
+            else:
+                cleaned.pop("notes", None)
+        elif raw_notes is not None:
+            cleaned.pop("notes", None)
+
+        if cleaned.get("notes") and verify_authored_clinical_field(
+            authored_notes_slot, cleaned.get("notes"), field_name="notes"
+        ):
+            return (
+                cleaned,
+                "unauthored_clinical_fact_detected",
+                "تم رفض المسودة لأن الملاحظات المقترحة تحتوي على معلومات غير موثقة في النص الأصلي.",
+                [],
+            )
+        if authored_notes_slot is not None:
+            cleaned["notes"] = authored_notes_slot
+
+        text_issue = verify_treatment_text_semantics(
+            source_text=source_text,
+            notes=cleaned.get("notes"),
+            tooth_number=cleaned.get("tooth_number"),
+            authored_notes=authored_notes_slot,
+        )
+        if text_issue is not None:
+            return (
+                cleaned,
+                "semantic_rewrite_detected",
+                "تم رفض المسودة لأن الملاحظات المقترحة تغيّر المعنى السريري الأصلي.",
+                [],
+            )
+
+        if bound_patient_name and bound_patient_id is not None:
+            raw_pname = cleaned.get("patient_name")
+            if isinstance(raw_pname, str) and raw_pname.strip():
+                from backend.services.assistant_actions_service import (
+                    _patient_names_compatible,
+                )
+
+                if not _patient_names_compatible(raw_pname, bound_patient_name):
+                    return (
+                        cleaned,
+                        "target_scope_invalid",
+                        "اسم المريض المقترح لا يطابق المريض المحدد.",
+                        [],
+                    )
+            cleaned["patient_name"] = bound_patient_name
+
+        return cleaned, None, None, extra_warnings
+
+    async def _prepare_t027_clinical_turn_draft(
+        self,
+        *,
+        tool_name: str,
+        source_text: str,
+        params: Dict[str, Any],
+        bound_patient_id: Optional[int],
+        bound_patient_name: Optional[str] = None,
+    ) -> tuple[
+        Dict[str, Any],
+        Optional[str],
+        Optional[str],
+        Optional[Dict[str, Any]],
+        Optional[str],
+        List[str],
+    ]:
+        """Unified bounded author-intent draft preparation for T027 clinical tools across all entry points."""
+        eff_patient_name = bound_patient_name
+        if (
+            eff_patient_name is None
+            and bound_patient_id is not None
+            and getattr(self.user, "tenant_id", None)
+            and hasattr(self.db, "execute")
+            and not isinstance(self.db, Mock)
+        ):
+            eff_patient_name = (
+                await self.db.execute(
+                    select(models.Patient.name).where(
+                        models.Patient.id == int(bound_patient_id),
+                        models.Patient.tenant_id == int(self.user.tenant_id),
+                        models.Patient.is_deleted.is_(False),
+                    )
+                )
+            ).scalar_one_or_none()
+
+        if tool_name in ("add_treatment_voice", "add_treatment"):
+            return await self._prepare_add_treatment_draft_params(
+                source_text=source_text,
+                params=params,
+                bound_patient_id=bound_patient_id,
+                bound_patient_name=eff_patient_name,
+            )
+
+        cleaned, prep_err, prep_msg, warnings = self._prepare_update_tooth_status_draft_params(
+            source_text=source_text,
+            params=params,
+            bound_patient_id=bound_patient_id,
+            bound_patient_name=eff_patient_name,
+        )
+        return cleaned, prep_err, prep_msg, None, None, warnings
 
     @staticmethod
     def _build_action_preview_dict(
@@ -1428,6 +1983,20 @@ class AIService:
                 payload["payment_notes"] = draft.payment_notes
             if getattr(draft, "current_patient_due", None) is not None:
                 payload["current_patient_due"] = draft.current_patient_due
+            if getattr(draft, "treatment_procedure", None) is not None:
+                payload["treatment_procedure"] = draft.treatment_procedure
+            if getattr(draft, "treatment_status", None) is not None:
+                payload["treatment_status"] = draft.treatment_status
+            if getattr(draft, "treatment_cost", None) is not None:
+                payload["treatment_cost"] = draft.treatment_cost
+            if getattr(draft, "treatment_diagnosis", None) is not None:
+                payload["treatment_diagnosis"] = draft.treatment_diagnosis
+            if getattr(draft, "tooth_condition", None) is not None:
+                payload["tooth_condition"] = draft.tooth_condition
+            if getattr(draft, "clinical_notes", None) is not None:
+                payload["clinical_notes"] = draft.clinical_notes
+            if getattr(draft, "deferred_payment_amount", None) is not None:
+                payload["deferred_payment_amount"] = draft.deferred_payment_amount
         return payload
 
     @staticmethod
@@ -1682,7 +2251,7 @@ class AIService:
             )
             draft_patient_id = write_draft_spec.get("patient_id")
             draft_care_session_id = write_draft_spec.get("care_session_id")
-            if draft_care_session_id is None and validated_client_refs and draft_tool in CLINICAL_NATIVE_WRITE_TOOLS:
+            if draft_care_session_id is None and validated_client_refs and draft_tool == "record_medical_note":
                 cs_refs = [
                     int(r["id"])
                     for r in validated_client_refs
@@ -1690,7 +2259,7 @@ class AIService:
                 ]
                 if len(cs_refs) == 1:
                     draft_care_session_id = cs_refs[0]
-                elif len(cs_refs) > 1 and draft_tool == "record_medical_note":
+                elif len(cs_refs) > 1:
                     raise HTTPException(
                         status_code=409,
                         detail="Ambiguous care_session references; specify a single target care session.",
@@ -1819,12 +2388,16 @@ class AIService:
                 draft_version = int(prev_draft.version) + 1
                 await self.db.flush()
 
+            companion_specs = list(write_draft_spec.get("companion_draft_specs") or [])
+            shared_group_id = str(uuid.uuid4()) if companion_specs else None
+
             draft_row = store_assistant_action_draft(
                 self.db,
                 tenant_id=tenant_id,
                 owner_user_id=user_id,
                 conversation_id=conv.id,
                 action_id=action_id,
+                group_id=shared_group_id,
                 step_index=0,
                 tool_name=draft_tool,
                 tool_version="1",
@@ -1838,6 +2411,7 @@ class AIService:
                 version=draft_version,
             )
             await self.db.flush()
+            deferred_pay_amt = write_draft_spec.get("deferred_payment_amount")
             draft_previews.append(
                 build_draft_preview(
                     draft_row,
@@ -1862,8 +2436,103 @@ class AIService:
                     currency=validated_ctx.currency,
                     payment_notes=validated_ctx.payment_notes,
                     current_patient_due=validated_ctx.current_patient_due,
+                    treatment_procedure=validated_ctx.treatment_procedure,
+                    treatment_status=validated_ctx.treatment_status,
+                    treatment_cost=validated_ctx.treatment_cost,
+                    treatment_diagnosis=validated_ctx.treatment_diagnosis,
+                    tooth_condition=validated_ctx.tooth_condition,
+                    clinical_notes=validated_ctx.clinical_notes,
+                    deferred_payment_amount=deferred_pay_amt,
                 )
             )
+            for comp_idx, comp_spec in enumerate(companion_specs, start=1):
+                comp_tool = comp_spec["tool_name"]
+                comp_cleaned, _ = _sanitize_draft_params_for_storage(
+                    comp_tool,
+                    comp_spec.get("params") or {},
+                    bound_patient_id=comp_spec.get("patient_id"),
+                    bound_patient_name=comp_spec.get("patient_name"),
+                )
+                comp_validated = await validate_action_target_and_authority(
+                    self.db,
+                    current_user=self.user,
+                    tenant_id=tenant_id,
+                    conv=conv,
+                    tool_name=comp_tool,
+                    params=comp_cleaned,
+                    patient_id=comp_spec.get("patient_id"),
+                    care_session_id=None,
+                    require_complete=False,
+                )
+                comp_warnings = [
+                    str(w)
+                    for w in (comp_spec.get("intake_warnings") or [])
+                    if isinstance(w, str) and w
+                ]
+                for w in comp_validated.warnings:
+                    if w not in comp_warnings:
+                        comp_warnings.append(w)
+                comp_missing_cnt = comp_validated.missing_fields_count
+                comp_defn = tool_registry.get_definition(comp_tool)
+                comp_req_patient = (
+                    comp_tool != "create_patient"
+                    and comp_defn is not None
+                    and comp_defn.input_schema is not None
+                    and "patient_name" in comp_defn.input_schema.model_fields
+                    and comp_defn.input_schema.model_fields["patient_name"].is_required()
+                )
+                comp_blocking = any(
+                    w in ALL_BLOCKING_ACTION_WARNINGS for w in comp_validated.warnings
+                )
+                comp_ready = (
+                    comp_missing_cnt == 0
+                    and not comp_blocking
+                    and (not comp_req_patient or comp_validated.patient_id is not None)
+                )
+                comp_state = "ready" if comp_ready else "collecting"
+                comp_expires = (
+                    issued_at + timedelta(minutes=CONFIRMATION_TTL_MINUTES)
+                    if comp_ready
+                    else default_conversation_expires_at()
+                )
+                comp_row = store_assistant_action_draft(
+                    self.db,
+                    tenant_id=tenant_id,
+                    owner_user_id=user_id,
+                    conversation_id=conv.id,
+                    action_id=str(uuid.uuid4()),
+                    group_id=shared_group_id,
+                    step_index=comp_idx,
+                    tool_name=comp_tool,
+                    tool_version="1",
+                    parameters=comp_validated.params,
+                    patient_id=comp_validated.patient_id,
+                    care_session_id=comp_validated.care_session_id,
+                    missing_fields_count=comp_missing_cnt,
+                    expires_at=comp_expires,
+                    created_at=issued_at,
+                    state=comp_state,
+                    version=1,
+                )
+                await self.db.flush()
+                draft_previews.append(
+                    build_draft_preview(
+                        comp_row,
+                        now=issued_at,
+                        patient_name=(
+                            comp_validated.patient.name
+                            if comp_validated.patient is not None
+                            else comp_spec.get("patient_name")
+                        ),
+                        missing_fields=comp_validated.missing_fields,
+                        warnings=comp_warnings,
+                        duplicate_candidates=comp_validated.duplicate_candidates,
+                        amount=comp_validated.amount,
+                        currency=comp_validated.currency,
+                        payment_notes=comp_validated.payment_notes,
+                        current_patient_due=comp_validated.current_patient_due,
+                    )
+                )
             first_draft = draft_previews[0]
             draft_meta = self._build_action_preview_dict(
                 tool_name=first_draft.tool_name,
@@ -3206,7 +3875,16 @@ class AIService:
                         )
 
                 if (
-                    tool_name in ("create_appointment", "smart_book_appointment", "record_medical_note", "create_payment")
+                    tool_name
+                    in (
+                        "create_appointment",
+                        "smart_book_appointment",
+                        "record_medical_note",
+                        "create_payment",
+                        "add_treatment_voice",
+                        "add_treatment",
+                        "update_tooth_status",
+                    )
                     and resolved_patient_id is None
                     and isinstance(params.get("patient_name"), str)
                     and params["patient_name"].strip()
@@ -3272,6 +3950,9 @@ class AIService:
                             extra_safe_data={"clarification_needed": True, "candidates": cands},
                         )
 
+                t027_intake_warnings: List[str] = []
+                t027_companion_payment_spec: Optional[Dict[str, Any]] = None
+                t027_deferred_payment_amount: Optional[str] = None
                 if tool_name == "record_medical_note":
                     cs_ref_ids = [
                         int(r["id"])
@@ -3358,14 +4039,85 @@ class AIService:
                             message=prep_msg or "تم رفض مسودة الملاحظة.",
                             tool=tool_name,
                         )
-
-                draft_msg = AISanitizer.mask_sensitive_data(
-                    AISanitizer.sanitize_html(
-                        ai_result.get("message")
-                        or f"⚠️ تم إعداد مسودة إجراء ({tool_name}) وتحتاج إلى مراجعتك وتأكيدك قبل الحفظ."
+                elif tool_name in ("add_treatment_voice", "add_treatment", "update_tooth_status"):
+                    (
+                        params,
+                        prep_err,
+                        prep_msg,
+                        t027_companion_payment_spec,
+                        t027_deferred_payment_amount,
+                        t027_intake_warnings,
+                    ) = await self._prepare_t027_clinical_turn_draft(
+                        tool_name=tool_name,
+                        source_text=text_input,
+                        params=params,
+                        bound_patient_id=resolved_patient_id,
+                        bound_patient_name=resolved_patient_name,
                     )
+                    if prep_err is not None:
+                        await self._settle_reservation(
+                            reservation.reservation_id,
+                            evidence=QuotaSettlementEvidence(
+                                outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                                source="output_validation",
+                                provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                error_code=prep_err,
+                                dispatched=True,
+                            ),
+                            error_reason=prep_err,
+                        )
+                        rec_id = await self._record_noncommitted_request_run(
+                            request_id=request_id,
+                            conversation_id=conv_id,
+                            eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                            tenant_id=owner_tenant_id,
+                            user_id=owner_user_id,
+                            run_client_req_id=run_client_req_id,
+                            req_fingerprint=req_fingerprint,
+                            operation=operation,
+                            request_status="failed",
+                            safe_error_code=prep_err,
+                            dispatched=True,
+                            tool_name=tool_name,
+                            has_patient_scope=has_patient_scope,
+                        )
+                        diag_metrics["status"] = "FAILURE"
+                        diag_metrics["error_type"] = prep_err
+                        return _error_turn(
+                            req_id=rec_id,
+                            request_status="failed",
+                            safe_error=prep_err,
+                            message=prep_msg
+                            or (
+                                "تم رفض مسودة تحديث حالة السن."
+                                if tool_name == "update_tooth_status"
+                                else "تم رفض مسودة العلاج."
+                            ),
+                            tool=tool_name,
+                        )
+
+                raw_draft_msg = (
+                    ai_result.get("message")
+                    or f"⚠️ تم إعداد مسودة إجراء ({tool_name}) وتحتاج إلى مراجعتك وتأكيدك قبل الحفظ."
+                )
+                if t027_companion_payment_spec is not None:
+                    raw_draft_msg = (
+                        f"⚠️ تم إعداد مسودة العلاج ({tool_name}) ومسودة دفعة منفصلة بقيمة "
+                        f"{t027_companion_payment_spec['params']['amount']} EGP؛ كل إجراء يحتاج تأكيداً مستقلاً ولا يتم تسجيل أي دفعة تلقائياً عند تأكيد العلاج."
+                    )
+                elif t027_deferred_payment_amount is not None:
+                    raw_draft_msg = (
+                        f"⚠️ تم إعداد مسودة العلاج ({tool_name}) فقط. المبلغ المدفوع المطلوب "
+                        f"({t027_deferred_payment_amount} EGP) يتطلب مراجعة وتأكيداً مالياً منفصلاً بصلاحية دفع مخصصة (PAYMENT_CREATE)، ولن يتم تسجيل أي دفعة تلقائياً."
+                    )
+                draft_msg = AISanitizer.mask_sensitive_data(
+                    AISanitizer.sanitize_html(raw_draft_msg)
                 )
                 preview_stub = self._build_action_preview_dict(tool_name=tool_name, params=params)
+                if t027_intake_warnings:
+                    preview_stub["warnings"] = list(t027_intake_warnings)
+                if t027_deferred_payment_amount is not None:
+                    preview_stub["deferred_payment_amount"] = t027_deferred_payment_amount
                 final_response_data = {
                     "success": True,
                     "tool": "response",
@@ -3385,6 +4137,18 @@ class AIService:
                     ),
                     raise_on_error=True,
                 )
+                wired_write_draft_spec: Dict[str, Any] = {
+                    "tool_name": tool_name,
+                    "params": params,
+                    "patient_id": resolved_patient_id,
+                    "patient_name": resolved_patient_name,
+                }
+                if t027_intake_warnings:
+                    wired_write_draft_spec["intake_warnings"] = t027_intake_warnings
+                if t027_companion_payment_spec is not None:
+                    wired_write_draft_spec["companion_draft_specs"] = [t027_companion_payment_spec]
+                if t027_deferred_payment_amount is not None:
+                    wired_write_draft_spec["deferred_payment_amount"] = t027_deferred_payment_amount
                 try:
                     return await self._persist_durable_turn(
                         conversation=conversation,
@@ -3406,12 +4170,7 @@ class AIService:
                         operation=operation,
                         has_patient_scope=has_patient_scope,
                         dispatched=True,
-                        write_draft_spec={
-                            "tool_name": tool_name,
-                            "params": params,
-                            "patient_id": resolved_patient_id,
-                            "patient_name": resolved_patient_name,
-                        },
+                        write_draft_spec=wired_write_draft_spec,
                     )
                 except HTTPException as http_exc:
                     if hasattr(self.db, "rollback"):
@@ -4488,6 +5247,9 @@ class AIService:
                                     resolved_patient_id = validated_pid
                                     has_patient_scope = True
 
+                                compat_t027_warnings: List[str] = []
+                                compat_t027_companion: Optional[Dict[str, Any]] = None
+                                compat_t027_deferred: Optional[str] = None
                                 if tool_name == "create_payment":
                                     compat_bound_pname: Optional[str] = None
                                     if (
@@ -4587,9 +5349,64 @@ class AIService:
                                             message=prep_msg or "تم رفض مسودة الملاحظة.",
                                             tool=tool_name,
                                         )
+                                elif tool_name in ("add_treatment_voice", "add_treatment", "update_tooth_status"):
+                                    (
+                                        params,
+                                        prep_err,
+                                        prep_msg,
+                                        compat_t027_companion,
+                                        compat_t027_deferred,
+                                        compat_t027_warnings,
+                                    ) = await self._prepare_t027_clinical_turn_draft(
+                                        tool_name=tool_name,
+                                        source_text=text,
+                                        params=params,
+                                        bound_patient_id=resolved_patient_id,
+                                        bound_patient_name=None,
+                                    )
+                                    if prep_err is not None:
+                                        if reservation:
+                                            await self._settle_reservation(
+                                                reservation.reservation_id,
+                                                evidence=QuotaSettlementEvidence(
+                                                    outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                                                    source="output_validation",
+                                                    provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                                    error_code=prep_err,
+                                                    dispatched=True,
+                                                ),
+                                                error_reason=prep_err,
+                                            )
+                                        diag_metrics["status"] = "FAILURE"
+                                        diag_metrics["error_type"] = prep_err
+                                        return AIQueryResponse(
+                                            success=False,
+                                            error=prep_err,
+                                            message=prep_msg
+                                            or (
+                                                "تم رفض مسودة تحديث حالة السن."
+                                                if tool_name == "update_tooth_status"
+                                                else "تم رفض مسودة العلاج."
+                                            ),
+                                            tool=tool_name,
+                                        )
 
                             preview_msg = ai_result.get("message") or f"⚠️ هذا الإجراء ({tool_name}) يتطلب مراجعتك وتأكيدك الصريح. لم يتم حفظ أي تعديل."
+                            if compat_t027_companion is not None:
+                                preview_msg = (
+                                    f"⚠️ تم إعداد مسودة العلاج ({tool_name}) ومسودة دفعة منفصلة بقيمة "
+                                    f"{compat_t027_companion['params']['amount']} EGP؛ كل إجراء يحتاج تأكيداً مستقلاً."
+                                )
+                            elif compat_t027_deferred is not None:
+                                preview_msg = (
+                                    f"⚠️ تم إعداد مسودة العلاج ({tool_name}) فقط. المبلغ المدفوع المطلوب "
+                                    f"({compat_t027_deferred} EGP) يتطلب مراجعة وتأكيداً مالياً منفصلاً بصلاحية دفع مخصصة (PAYMENT_CREATE)."
+                                )
                             preview_data = self._build_action_preview_dict(tool_name=tool_name, params=params)
+                            if compat_t027_warnings:
+                                preview_data["warnings"] = list(compat_t027_warnings)
+                            if compat_t027_deferred is not None:
+                                preview_data["deferred_payment_amount"] = compat_t027_deferred
                             final_response_data = dict(
                                 success=True,
                                 tool="response",
@@ -4623,6 +5440,18 @@ class AIService:
                                     scribe_mode=scribe_mode,
                                     source_refs=None,
                                 )
+                                compat_write_draft_spec: Dict[str, Any] = {
+                                    "tool_name": tool_name,
+                                    "params": params,
+                                    "patient_id": resolved_patient_id,
+                                    "patient_name": resolved_server_patient_name,
+                                }
+                                if compat_t027_warnings:
+                                    compat_write_draft_spec["intake_warnings"] = compat_t027_warnings
+                                if compat_t027_companion is not None:
+                                    compat_write_draft_spec["companion_draft_specs"] = [compat_t027_companion]
+                                if compat_t027_deferred is not None:
+                                    compat_write_draft_spec["deferred_payment_amount"] = compat_t027_deferred
                                 turn = await self._persist_durable_turn(
                                     conversation=None,
                                     resolved_patient_id=resolved_patient_id,
@@ -4643,12 +5472,7 @@ class AIService:
                                     operation="ai_chat",
                                     has_patient_scope=has_patient_scope,
                                     dispatched=True,
-                                    write_draft_spec={
-                                        "tool_name": tool_name,
-                                        "params": params,
-                                        "patient_id": resolved_patient_id,
-                                        "patient_name": resolved_server_patient_name,
-                                    },
+                                    write_draft_spec=compat_write_draft_spec,
                                 )
                                 if turn.action_drafts:
                                     d0 = turn.action_drafts[0]

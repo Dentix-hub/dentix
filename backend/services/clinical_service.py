@@ -188,7 +188,13 @@ class ClinicalService:
         return new_note
 
     async def update_tooth_status(
-        self, patient: models.Patient, tooth_str: str, condition: str, notes: str
+        self,
+        patient: models.Patient,
+        tooth_str: str,
+        condition: str,
+        notes: str,
+        *,
+        commit: bool = True,
     ) -> Dict[str, Any]:
         """Update tooth status with FDI parsing."""
         fdi_number = self._parse_tooth_number(tooth_str)
@@ -201,7 +207,7 @@ class ClinicalService:
             condition=condition,
             notes=notes,
         )
-        await crud.update_tooth_status(self.db, status_data, self.tenant_id)
+        await crud.update_tooth_status(self.db, status_data, self.tenant_id, commit=commit)
 
         return {"fdi": fdi_number, "condition": condition, "patient": patient.name}
 

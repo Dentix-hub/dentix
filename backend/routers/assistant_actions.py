@@ -71,7 +71,9 @@ async def patch_assistant_action_draft(
     tenant_id: Optional[int] = Depends(get_current_tenant_id),
 ):
     """Edit an active action draft, creating a new version and invalidating old authority."""
-    if payload.parameters is not None and "amount" in payload.parameters:
+    if payload.parameters is not None and (
+        "amount" in payload.parameters or "cost" in payload.parameters
+    ):
         raw_body = await request.body()
         if raw_body:
             try:
@@ -82,15 +84,16 @@ async def patch_assistant_action_draft(
                 )
             except (UnicodeDecodeError, json.JSONDecodeError, ValueError, ArithmeticError) as exc:
                 raise HTTPException(
-                    status_code=422, detail="Invalid JSON payment parameter."
+                    status_code=422, detail="Invalid JSON decimal parameter."
                 ) from exc
             if (
                 isinstance(raw_decoded, dict)
                 and isinstance(raw_decoded.get("parameters"), dict)
-                and "amount" in raw_decoded["parameters"]
             ):
                 updated_params = dict(payload.parameters)
-                updated_params["amount"] = raw_decoded["parameters"]["amount"]
+                for decimal_key in ("amount", "cost"):
+                    if decimal_key in raw_decoded["parameters"]:
+                        updated_params[decimal_key] = raw_decoded["parameters"][decimal_key]
                 payload = payload.model_copy(update={"parameters": updated_params})
 
     service = AssistantActionsService(db, current_user, tenant_id=tenant_id)

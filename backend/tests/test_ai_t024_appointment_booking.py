@@ -613,6 +613,9 @@ async def test_t024_registry_handler_seal_and_smart_suggestions_select_only(
         "smart_book_appointment",
         "record_medical_note",
         "create_payment",
+        "add_treatment_voice",
+        "add_treatment",
+        "update_tooth_status",
     }
     for tname in ("create_appointment", "smart_book_appointment"):
         entry = SUPPLIER_COMPOSABILITY_INVENTORY[tname]

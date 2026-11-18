@@ -1057,4 +1057,185 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
         }));
         expect(screen.queryByTestId('action-draft-payment-due')).not.toBeInTheDocument();
     });
+
+    it('renders explicit treatment preview, tooth status preview, deferred payment review banner, and independent companion draft tabs (T027)', async () => {
+        const expiry = new Date(Date.now() + 9 * 60 * 1000).toISOString();
+        sendAIQuery.mockResolvedValueOnce({
+            data: {
+                success: true,
+                tool: 'response',
+                message: '⚠️ تم إعداد مسودة العلاج فقط؛ المبلغ المدفوع يتطلب مراجعة دفع منفصلة.',
+                risk_level: 'CONFIRMATION_REQUIRED',
+                data: {
+                    action_id: 'act-t027-tx-1',
+                    draft_id: 'draft-t027-tx-1',
+                    tool_name: 'add_treatment_voice',
+                    draft_version: 1,
+                    draft_state: 'ready',
+                    patient_id: 3001,
+                    patient_name: 'Salma Clinical',
+                    tooth_key: '14',
+                    treatment_procedure: 'Composite Filling',
+                    treatment_status: 'Pending',
+                    treatment_cost: '1200.50',
+                    currency: 'EGP',
+                    treatment_diagnosis: 'Deep Caries',
+                    clinical_notes: 'Post-op sensitivity check',
+                    deferred_payment_amount: '400.00',
+                    warnings: ['payment_requires_authorized_review'],
+                    parameters: {
+                        patient_name: 'Salma Clinical',
+                        procedure: 'Composite Filling',
+                        tooth_number: '14',
+                        status: 'Pending',
+                        cost: '1200.50',
+                        diagnosis: 'Deep Caries',
+                        notes: 'Post-op sensitivity check',
+                    },
+                    expires_at: expiry,
+                    confirmation_eligible: true,
+                    confirmation_challenge: 'chal-t027-tx-1',
+                },
+            },
+        });
+
+        render(<AIChat />);
+        fireEvent.click(screen.getByLabelText(/Toggle assistant/i));
+        const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
+        fireEvent.change(input, { target: { value: 'Plan Composite Filling tooth #14 cost 1200.50 paid 400' } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+
+        await waitFor(() => expect(screen.getByTestId('action-draft-preview')).toBeInTheDocument());
+        expect(screen.getByTestId('action-draft-tooth')).toHaveTextContent('14');
+        expect(screen.getByTestId('action-draft-treatment-procedure')).toHaveTextContent('Composite Filling');
+        expect(screen.getByTestId('action-draft-treatment-status')).toHaveTextContent('Pending');
+        expect(screen.getByTestId('action-draft-treatment-cost')).toHaveTextContent('1200.50 EGP');
+        expect(screen.getByTestId('action-draft-treatment-diagnosis')).toHaveTextContent('Deep Caries');
+        expect(screen.getByTestId('action-draft-clinical-notes')).toHaveTextContent('Post-op sensitivity check');
+        expect(screen.getByTestId('action-draft-deferred-payment')).toHaveTextContent('400.00 EGP');
+
+        // Companion treatment + separate payment drafts allow explicit manual switching without auto-confirm
+        sendAIQuery.mockResolvedValueOnce({
+            data: {
+                success: true,
+                tool: 'response',
+                message: '⚠️ تم إعداد مسودة العلاج ومسودة الدفعة المنفصلة.',
+                risk_level: 'CONFIRMATION_REQUIRED',
+                data: {
+                    action_drafts: [
+                        {
+                            action_id: 'act-t027-tx-2',
+                            draft_id: 'draft-t027-tx-2',
+                            tool_name: 'add_treatment_voice',
+                            version: 1,
+                            state: 'ready',
+                            patient_id: 3001,
+                            patient_name: 'Salma Clinical',
+                            tooth_key: '36',
+                            treatment_procedure: 'Root Canal',
+                            treatment_status: 'Done',
+                            treatment_cost: '1500.00',
+                            currency: 'EGP',
+                            parameters: {
+                                patient_name: 'Salma Clinical',
+                                procedure: 'Root Canal',
+                                tooth_number: '36',
+                                status: 'Done',
+                                cost: '1500.00',
+                            },
+                            expires_at: expiry,
+                            confirmation_eligible: true,
+                            confirmation_challenge: 'chal-t027-tx-2',
+                        },
+                        {
+                            action_id: 'act-t027-pay-2',
+                            draft_id: 'draft-t027-pay-2',
+                            tool_name: 'create_payment',
+                            version: 1,
+                            state: 'ready',
+                            patient_id: 3001,
+                            patient_name: 'Salma Clinical',
+                            amount: '500.00',
+                            currency: 'EGP',
+                            current_patient_due: '1500.00',
+                            parameters: {
+                                patient_id: 3001,
+                                patient_name: 'Salma Clinical',
+                                amount: '500.00',
+                            },
+                            expires_at: expiry,
+                            confirmation_eligible: true,
+                            confirmation_challenge: 'chal-t027-pay-2',
+                        },
+                    ],
+                },
+            },
+        });
+
+        fireEvent.change(input, { target: { value: 'Root Canal tooth #36 cost 1500 paid 500' } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+
+        await waitFor(() => expect(screen.getByTestId('action-draft-companion-tabs')).toBeInTheDocument());
+        expect(screen.getByTestId('action-draft-treatment-procedure')).toHaveTextContent('Root Canal');
+        expect(screen.queryByTestId('action-draft-payment-amount')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: /2\. create_payment/ }));
+        expect(screen.getByTestId('action-draft-payment-amount')).toHaveTextContent('500.00 EGP');
+
+        confirmActionDraft.mockResolvedValueOnce({
+            data: {
+                action_id: 'act-t027-pay-2',
+                draft_id: 'draft-t027-pay-2',
+                version: 1,
+                state: 'succeeded',
+                saved: true,
+                executed: true,
+                execution_status: 'succeeded',
+                message: 'Payment recorded',
+            },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /Confirm pending action/ }));
+        await waitFor(() => expect(confirmActionDraft).toHaveBeenLastCalledWith('act-t027-pay-2', {
+            version: 1,
+            challenge: 'chal-t027-pay-2',
+            idempotency_key: expect.any(String),
+        }));
+
+        // Explicit tooth status chart preview renders tooth condition without defaulting to Healthy
+        sendAIQuery.mockResolvedValueOnce({
+            data: {
+                success: true,
+                tool: 'response',
+                message: '⚠️ مراجعة تحديث حالة السن.',
+                risk_level: 'CONFIRMATION_REQUIRED',
+                data: {
+                    action_id: 'act-t027-tooth-1',
+                    draft_id: 'draft-t027-tooth-1',
+                    tool_name: 'update_tooth_status',
+                    draft_version: 1,
+                    draft_state: 'ready',
+                    patient_id: 3001,
+                    patient_name: 'Salma Clinical',
+                    tooth_key: '14',
+                    tooth_condition: 'Fractured',
+                    clinical_notes: 'Mesial cusp chip',
+                    parameters: {
+                        patient_name: 'Salma Clinical',
+                        tooth_number: '14',
+                        condition: 'Fractured',
+                        notes: 'Mesial cusp chip',
+                    },
+                    expires_at: expiry,
+                    confirmation_eligible: true,
+                    confirmation_challenge: 'chal-t027-tooth-1',
+                },
+            },
+        });
+        fireEvent.change(input, { target: { value: 'Tooth #14 is fractured' } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+        await waitFor(() => expect(screen.getByTestId('action-draft-tooth-condition')).toBeInTheDocument());
+        expect(screen.getByTestId('action-draft-tooth')).toHaveTextContent('14');
+        expect(screen.getByTestId('action-draft-tooth-condition')).toHaveTextContent('Fractured');
+        expect(screen.getByTestId('action-draft-clinical-notes')).toHaveTextContent('Mesial cusp chip');
+    });
 });

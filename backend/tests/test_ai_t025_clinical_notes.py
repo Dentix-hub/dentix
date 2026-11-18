@@ -693,6 +693,9 @@ async def test_t025_contract_and_text_confirmation_never_executes():
         "smart_book_appointment",
         "record_medical_note",
         "create_payment",
+        "add_treatment_voice",
+        "add_treatment",
+        "update_tooth_status",
     }
     entry = SUPPLIER_COMPOSABILITY_INVENTORY["record_medical_note"]
     assert entry.supports_commit_false is True

@@ -206,19 +206,19 @@ _UNSUPPORTED_PAYMENT_INSTRUCTION_RE = re.compile(
 
 
 def format_canonical_money(value: Decimal | int | str) -> str:
-    """Format a finite monetary value as an exact 2-decimal string without float round trips."""
+    """Format a finite positive monetary value as an exact 2-decimal string without float round trips."""
     parsed = parse_exact_egp_money(value)
     return f"{quantize_money(parsed):.2f}"
 
 
-def parse_exact_egp_money(value: Any) -> Decimal:
-    """Parse an exact positive EGP payment amount using PaymentCreate Decimal conventions.
+def format_canonical_nonnegative_money(value: Decimal | int | float | str) -> str:
+    """Format a finite non-negative monetary value as an exact 2-decimal string."""
+    parsed = parse_nonnegative_egp_money(value)
+    return f"{quantize_money(parsed):.2f}"
 
-    Rejects booleans, non-finite values, scientific notation, unsupported currency
-    markers, non-positive values, >2 non-zero decimal places, malformed grouping,
-    and >14 total digits completely independent of Decimal context precision.
-    Supports Arabic-Indic / Persian numerals and distinct Arabic decimal (٫) / grouping (٬) separators.
-    """
+
+def _parse_egp_money_decimal(value: Any, *, allow_zero: bool) -> Decimal:
+    """Parse an exact EGP Decimal(14, 2) value without binary float precision drift."""
     if isinstance(value, bool) or value is None:
         raise ValueError("Invalid payment amount.")
 
@@ -256,7 +256,12 @@ def parse_exact_egp_money(value: Any) -> Decimal:
         raise ValueError("Unsupported payment amount type.")
 
     sign, digits, exponent = dec.as_tuple()
-    if not dec.is_finite() or sign != 0 or not isinstance(exponent, int) or all(d == 0 for d in digits):
+    if not dec.is_finite() or sign != 0 or not isinstance(exponent, int):
+        raise ValueError("Amount must be non-negative." if allow_zero else "Payment amount must be greater than zero.")
+
+    if all(d == 0 for d in digits):
+        if allow_zero:
+            return Decimal("0.00")
         raise ValueError("Payment amount must be greater than zero.")
 
     d_len = len(digits)
@@ -275,12 +280,29 @@ def parse_exact_egp_money(value: Any) -> Decimal:
     exact_minimal = Decimal((0, sig_digits, eff_lsb_exp))
     quantized = exact_minimal.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
 
+    target_type = NonNegativeMoney if allow_zero else PositiveMoney
     try:
-        TypeAdapter(PositiveMoney).validate_python(quantized)
+        TypeAdapter(target_type).validate_python(quantized)
     except ValidationError as exc:
         raise ValueError("Payment amount exceeds allowed precision or bounds.") from exc
 
     return quantized
+
+
+def parse_exact_egp_money(value: Any) -> Decimal:
+    """Parse an exact positive EGP payment amount using PaymentCreate Decimal conventions.
+
+    Rejects booleans, non-finite values, scientific notation, unsupported currency
+    markers, non-positive values, >2 non-zero decimal places, malformed grouping,
+    and >14 total digits completely independent of Decimal context precision.
+    Supports Arabic-Indic / Persian numerals and distinct Arabic decimal (٫) / grouping (٬) separators.
+    """
+    return _parse_egp_money_decimal(value, allow_zero=False)
+
+
+def parse_nonnegative_egp_money(value: Any) -> Decimal:
+    """Parse an exact non-negative EGP amount using TreatmentCreate NonNegativeMoney conventions."""
+    return _parse_egp_money_decimal(value, allow_zero=True)
 
 
 _EGP_UNIT_WORDS = frozenset(
@@ -426,6 +448,87 @@ def _match_top_level_payment_command(command_head: str) -> Optional[re.Match[str
     return None
 
 
+_AMT_SLOT_HEAD_RE = re.compile(r"\A" + _AMT_SLOT_CORE, re.IGNORECASE)
+
+
+def _validate_matched_money_components(
+    *,
+    full_text: str,
+    pre_unit: str,
+    raw_amount: str,
+    unit: str,
+    tail: str,
+    allow_zero: bool,
+) -> tuple[str, Optional[Decimal]]:
+    """Apply T026 bounded ambiguity, trailing-token, non-EGP, and exact decimal checks."""
+    rest_from_unit = f"{unit} {tail}".strip()
+
+    if _APPROXIMATE_MONEY_RE.search(full_text) or _ALT_OR_RANGE_NEXT_RE.match(rest_from_unit):
+        return ("ambiguous", None)
+
+    if re.match(r"^[.,]+\d", tail):
+        return ("invalid", None)
+
+    scrubbed_tail = rest_from_unit
+    for pattern in _NON_PAYMENT_REF_PATTERNS:
+        scrubbed_tail = pattern.sub(" ", scrubbed_tail)
+    if _AUTHOR_MONEY_CANDIDATE_RE.search(scrubbed_tail):
+        return ("ambiguous", None)
+
+    if pre_unit and not _is_egp_unit_token(pre_unit):
+        return ("unsupported_currency", None)
+
+    if unit and not _is_egp_unit_token(unit):
+        unit_norm = " ".join(unit.rstrip(".").lower().split())
+        if _is_explicit_non_egp_text(unit) or unit_norm not in _ALLOWED_TRAILING_WORDS:
+            return ("unsupported_currency", None)
+
+    if _is_explicit_non_egp_text(full_text):
+        return ("unsupported_currency", None)
+
+    try:
+        parsed = (
+            parse_nonnegative_egp_money(raw_amount)
+            if allow_zero
+            else parse_exact_egp_money(raw_amount)
+        )
+    except ValueError:
+        return ("invalid", None)
+    return ("exact", parsed)
+
+
+def parse_bounded_egp_money_slot(
+    slot_body: str,
+    *,
+    allow_zero: bool,
+) -> tuple[str, Optional[Decimal]]:
+    """Validate an entire bounded money slot value (not just a leading numeric prefix)."""
+    if not isinstance(slot_body, str) or not slot_body.strip():
+        return ("none", None)
+    translated = slot_body.strip().translate(_MONEY_DIGIT_TRANS)
+    if _is_explicit_non_egp_text(translated):
+        return ("unsupported_currency", None)
+    if _APPROXIMATE_MONEY_RE.search(translated):
+        return ("ambiguous", None)
+
+    match = _AMT_SLOT_HEAD_RE.match(translated)
+    if match is None:
+        return ("invalid", None) if _AUTHOR_MONEY_CANDIDATE_RE.search(translated) else ("none", None)
+
+    pre_unit = (match.group("pre_unit") or "").strip()
+    raw_amount = (match.group("amount") or "").strip()
+    unit = (match.group("unit") or "").strip()
+    tail = translated[match.end() :].strip()
+    return _validate_matched_money_components(
+        full_text=translated,
+        pre_unit=pre_unit,
+        raw_amount=raw_amount,
+        unit=unit,
+        tail=tail,
+        allow_zero=allow_zero,
+    )
+
+
 def extract_author_payment_amount(source_text: str) -> tuple[str, Optional[Decimal]]:
     """Extract an unambiguous exact EGP amount from a direct top-level clinician payment command.
 
@@ -467,33 +570,11 @@ def extract_author_payment_amount(source_text: str) -> tuple[str, Optional[Decim
     raw_amount = (match.group("amount") or "").strip()
     unit = (match.group("unit") or "").strip()
     tail = command_head[match.end() :].strip()
-    rest_from_unit = f"{unit} {tail}".strip()
-
-    if _APPROXIMATE_MONEY_RE.search(command_head) or _ALT_OR_RANGE_NEXT_RE.match(rest_from_unit):
-        return ("ambiguous", None)
-
-    if re.match(r"^[.,]+\d", tail):
-        return ("invalid", None)
-
-    scrubbed_tail = rest_from_unit
-    for pattern in _NON_PAYMENT_REF_PATTERNS:
-        scrubbed_tail = pattern.sub(" ", scrubbed_tail)
-    if _AUTHOR_MONEY_CANDIDATE_RE.search(scrubbed_tail):
-        return ("ambiguous", None)
-
-    if pre_unit and not _is_egp_unit_token(pre_unit):
-        return ("unsupported_currency", None)
-
-    if unit and not _is_egp_unit_token(unit):
-        unit_norm = " ".join(unit.rstrip(".").lower().split())
-        if _is_explicit_non_egp_text(unit) or unit_norm not in _ALLOWED_TRAILING_WORDS:
-            return ("unsupported_currency", None)
-
-    if _is_explicit_non_egp_text(command_head):
-        return ("unsupported_currency", None)
-
-    try:
-        parsed = parse_exact_egp_money(raw_amount)
-    except ValueError:
-        return ("invalid", None)
-    return ("exact", parsed)
+    return _validate_matched_money_components(
+        full_text=command_head,
+        pre_unit=pre_unit,
+        raw_amount=raw_amount,
+        unit=unit,
+        tail=tail,
+        allow_zero=False,
+    )

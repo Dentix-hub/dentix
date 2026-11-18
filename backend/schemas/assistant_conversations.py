@@ -181,6 +181,13 @@ class AssistantActionDraftPreview(BaseModel):
     currency: Optional[str] = None
     payment_notes: Optional[str] = None
     current_patient_due: Optional[str] = None
+    treatment_procedure: Optional[str] = None
+    treatment_status: Optional[str] = None
+    treatment_cost: Optional[str] = None
+    treatment_diagnosis: Optional[str] = None
+    tooth_condition: Optional[str] = None
+    clinical_notes: Optional[str] = None
+    deferred_payment_amount: Optional[str] = None
     parameters: Dict[str, Any] = Field(default_factory=dict)
     payload_digest: str
     missing_fields_count: int = 0

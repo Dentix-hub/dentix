@@ -1,5 +1,5 @@
 import logging
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import load_only, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend import models, schemas
@@ -207,16 +207,42 @@ async def get_tooth_status(db: AsyncSession, patient_id: int, tenant_id: int):
     return result.scalars().all()
 
 
-async def update_tooth_status(db: AsyncSession, status: schemas.ToothStatusCreate, tenant_id: int):
+async def update_tooth_status(
+    db: AsyncSession,
+    status: schemas.ToothStatusCreate,
+    tenant_id: int,
+    *,
+    commit: bool = True,
+):
     _validate_tenant(tenant_id)
-    result = await db.execute(
-        select(models.ToothStatus).join(models.Patient).where(
+    if isinstance(db, AsyncSession):
+        bind = getattr(db, "bind", None)
+        if bind is None and hasattr(db, "get_bind"):
+            try:
+                bind = db.get_bind()
+            except Exception:
+                bind = None
+        if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+            lock_key = f"{int(tenant_id)}:tooth_status:{int(status.patient_id)}:{int(status.tooth_number)}"
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+                {"lock_key": lock_key},
+            )
+    stmt = (
+        select(models.ToothStatus)
+        .join(models.Patient)
+        .where(
             models.ToothStatus.patient_id == status.patient_id,
             models.ToothStatus.tooth_number == status.tooth_number,
             models.ToothStatus.tenant_id == tenant_id,
             models.Patient.tenant_id == tenant_id,
         )
     )
+    if isinstance(db, AsyncSession):
+        stmt = stmt.with_for_update(of=models.ToothStatus).execution_options(
+            populate_existing=True
+        )
+    result = await db.execute(stmt)
     db_status = result.scalars().first()
     if db_status:
         db_status.condition = status.condition
@@ -224,8 +250,12 @@ async def update_tooth_status(db: AsyncSession, status: schemas.ToothStatusCreat
     else:
         db_status = models.ToothStatus(**status.dict(), tenant_id=tenant_id)
         db.add(db_status)
-    await db.commit()
-    await db.refresh(db_status)
+    if commit:
+        await db.commit()
+        await db.refresh(db_status)
+    else:
+        await db.flush()
+        await db.refresh(db_status)
     return db_status
 
 

@@ -33,13 +33,24 @@ from sqlalchemy.orm import selectinload
 
 from backend import models
 from backend.ai.clinical_note_semantics import normalize_fdi_tooth_key
+from backend.ai.clinical_treatment_semantics import (
+    ALLOWED_TREATMENT_STATUSES,
+    normalize_clinical_tooth_key,
+    normalize_tooth_status_condition,
+)
 from backend.ai.executor import CLINICAL_NATIVE_WRITE_TOOLS, ToolExecutor
 from backend.ai.policy.execution_policy import policy_engine
 from backend.ai.privacy.scrubber import normalize_digits
 from backend.ai.tools.definitions import APPROVED_CATALOG_TOOL_NAMES
 from backend.ai.tools.registry import tool_registry
 from backend.auth import SECRET_KEY
-from backend.core.money import format_canonical_money, parse_exact_egp_money, quantize_money
+from backend.core.money import (
+    format_canonical_money,
+    format_canonical_nonnegative_money,
+    parse_exact_egp_money,
+    parse_nonnegative_egp_money,
+    quantize_money,
+)
 from backend.core.permissions import Permission, has_permission
 from backend.core.security import (
     AssistantContentEncryption,
@@ -140,8 +151,26 @@ BLOCKING_PAYMENT_WARNINGS: frozenset[str] = frozenset(
         "amount_required",
     }
 )
+TREATMENT_TOOLS: tuple[str, ...] = ("add_treatment_voice", "add_treatment")
+TOOTH_STATUS_TOOL_NAME = "update_tooth_status"
+BLOCKING_CLINICAL_T027_WARNINGS: frozenset[str] = frozenset(
+    {
+        "patient_required",
+        "procedure_required",
+        "tooth_number_required",
+        "condition_required",
+        "treatment_status_required",
+        "invalid_tooth_number",
+        "invalid_tooth_condition",
+        "invalid_treatment_status",
+        "payment_must_be_separate",
+    }
+)
 ALL_BLOCKING_ACTION_WARNINGS: frozenset[str] = (
-    BLOCKING_APPOINTMENT_WARNINGS | BLOCKING_NOTE_WARNINGS | BLOCKING_PAYMENT_WARNINGS
+    BLOCKING_APPOINTMENT_WARNINGS
+    | BLOCKING_NOTE_WARNINGS
+    | BLOCKING_PAYMENT_WARNINGS
+    | BLOCKING_CLINICAL_T027_WARNINGS
 )
 
 
@@ -368,6 +397,18 @@ def _compute_missing_fields_for_tool(tool_name: str, params: Dict[str, Any]) -> 
     for fname, finfo in defn.input_schema.model_fields.items():
         if finfo.is_required() and (fname not in params or params[fname] in (None, "")):
             missing.append(fname)
+    if (
+        tool_name == TOOTH_STATUS_TOOL_NAME
+        and "condition" not in missing
+        and params.get("condition") in (None, "")
+    ):
+        missing.append("condition")
+    if (
+        tool_name in TREATMENT_TOOLS
+        and "status" not in missing
+        and params.get("status") in (None, "")
+    ):
+        missing.append("status")
     return missing
 
 
@@ -486,6 +527,13 @@ def build_action_draft_preview(
     currency: Optional[str] = None,
     payment_notes: Optional[str] = None,
     current_patient_due: Optional[str] = None,
+    treatment_procedure: Optional[str] = None,
+    treatment_status: Optional[str] = None,
+    treatment_cost: Optional[str] = None,
+    treatment_diagnosis: Optional[str] = None,
+    tooth_condition: Optional[str] = None,
+    clinical_notes: Optional[str] = None,
+    deferred_payment_amount: Optional[str] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted draft and project a truthful preview without sliding expiry."""
     active_cipher = cipher or _require_cipher()
@@ -600,6 +648,52 @@ def build_action_draft_preview(
             if raw_pn:
                 resolved_payment_notes = raw_pn
 
+    resolved_treatment_procedure = treatment_procedure
+    resolved_treatment_status = treatment_status
+    resolved_treatment_cost = treatment_cost
+    resolved_treatment_diagnosis = treatment_diagnosis
+    resolved_tooth_condition = tooth_condition
+    resolved_clinical_notes = clinical_notes
+    resolved_deferred_payment_amount = deferred_payment_amount
+    if draft.tool_name in TREATMENT_TOOLS:
+        if resolved_treatment_procedure is None and isinstance(params.get("procedure"), str):
+            raw_proc = params["procedure"].strip()
+            if raw_proc:
+                resolved_treatment_procedure = raw_proc
+        if resolved_treatment_status is None:
+            raw_st = params.get("status")
+            resolved_treatment_status = (
+                raw_st.strip()
+                if isinstance(raw_st, str) and raw_st.strip() in ALLOWED_TREATMENT_STATUSES
+                else None
+            )
+        if resolved_treatment_cost is None and params.get("cost") not in (None, ""):
+            try:
+                resolved_treatment_cost = format_canonical_nonnegative_money(params["cost"])
+            except ValueError:
+                resolved_treatment_cost = None
+        if resolved_currency is None and resolved_treatment_cost is not None:
+            resolved_currency = FINANCE_CURRENCY
+        if resolved_treatment_diagnosis is None and isinstance(params.get("diagnosis"), str):
+            raw_diag = params["diagnosis"].strip()
+            if raw_diag:
+                resolved_treatment_diagnosis = raw_diag
+        if resolved_clinical_notes is None and isinstance(params.get("notes"), str):
+            raw_tn = params["notes"].strip()
+            if raw_tn:
+                resolved_clinical_notes = raw_tn
+        if resolved_tooth_key is None and params.get("tooth_number") not in (None, ""):
+            resolved_tooth_key = normalize_clinical_tooth_key(params.get("tooth_number"))
+    elif draft.tool_name == TOOTH_STATUS_TOOL_NAME:
+        if resolved_tooth_condition is None and params.get("condition") not in (None, ""):
+            resolved_tooth_condition = normalize_tooth_status_condition(params.get("condition"))
+        if resolved_clinical_notes is None and isinstance(params.get("notes"), str):
+            raw_sn = params["notes"].strip()
+            if raw_sn:
+                resolved_clinical_notes = raw_sn
+        if resolved_tooth_key is None and params.get("tooth_number") not in (None, ""):
+            resolved_tooth_key = normalize_clinical_tooth_key(params.get("tooth_number"))
+
     return AssistantActionDraftPreview(
         draft_id=draft.id,
         action_id=draft.action_id,
@@ -628,6 +722,13 @@ def build_action_draft_preview(
         currency=resolved_currency,
         payment_notes=resolved_payment_notes,
         current_patient_due=resolved_current_due,
+        treatment_procedure=resolved_treatment_procedure,
+        treatment_status=resolved_treatment_status,
+        treatment_cost=resolved_treatment_cost,
+        treatment_diagnosis=resolved_treatment_diagnosis,
+        tooth_condition=resolved_tooth_condition,
+        clinical_notes=resolved_clinical_notes,
+        deferred_payment_amount=resolved_deferred_payment_amount,
         parameters=params,
         payload_digest=draft.payload_digest,
         missing_fields_count=int(draft.missing_fields_count or 0),
@@ -693,6 +794,326 @@ class ValidatedActionContext:
     currency: Optional[str] = None
     payment_notes: Optional[str] = None
     current_patient_due: Optional[str] = None
+    treatment_procedure: Optional[str] = None
+    treatment_status: Optional[str] = None
+    treatment_cost: Optional[str] = None
+    treatment_diagnosis: Optional[str] = None
+    tooth_condition: Optional[str] = None
+    clinical_notes: Optional[str] = None
+
+
+_TREATMENT_STATUS_ALIASES: Dict[str, str] = {
+    "done": "Done",
+    "completed": "Done",
+    "complete": "Done",
+    "finished": "Done",
+    "pending": "Pending",
+    "planned": "Pending",
+    "plan": "Pending",
+    "in progress": "In Progress",
+    "in_progress": "In Progress",
+    "in-progress": "In Progress",
+    "ongoing": "In Progress",
+}
+
+
+def _normalize_treatment_status_param(raw_status: Any) -> Optional[str]:
+    if raw_status is None:
+        return None
+    if not isinstance(raw_status, str):
+        raise HTTPException(
+            status_code=422,
+            detail="Treatment status must be Pending, In Progress, or Done.",
+        )
+    trimmed = raw_status.strip()
+    if not trimmed:
+        return None
+    mapped = _TREATMENT_STATUS_ALIASES.get(trimmed.lower())
+    if mapped is None or mapped not in ALLOWED_TREATMENT_STATUSES:
+        raise HTTPException(
+            status_code=422,
+            detail="Treatment status must be Pending, In Progress, or Done.",
+        )
+    return mapped
+
+
+async def _validate_add_treatment_target(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    schema_fields: set[str],
+    cleaned_params: Dict[str, Any],
+    resolved_patient: Optional[models.Patient],
+    require_complete: bool,
+    allow_reviewed_provenance: bool,
+    warnings: List[str],
+) -> tuple[
+    Optional[str],
+    str,
+    Optional[str],
+    Optional[str],
+    Optional[str],
+    Optional[str],
+    Optional[str],
+    List[str],
+]:
+    """Validate and bind canonical treatment draft parameters (no direct payment write)."""
+    actor_role = str(getattr(current_user, "role", "") or "").strip().lower()
+    if not has_permission(actor_role, Permission.TREATMENT_PLAN_WRITE):
+        raise HTTPException(
+            status_code=403,
+            detail="Role does not have permission to write treatment plans.",
+        )
+
+    allowed_keys = schema_fields | {"patient_id"}
+    unknown_keys = sorted(set(cleaned_params.keys()) - allowed_keys)
+    if unknown_keys:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported treatment parameter(s): {', '.join(unknown_keys)}.",
+        )
+
+    if cleaned_params.get("paid_amount") not in (None, ""):
+        raise HTTPException(
+            status_code=422,
+            detail="paid_amount is not allowed on clinical treatment actions; use a separate payment action.",
+        )
+    if not allow_reviewed_provenance:
+        cleaned_params.pop("paid_amount", None)
+
+    extra_missing: List[str] = []
+
+    raw_proc = cleaned_params.get("procedure")
+    resolved_procedure: Optional[str] = None
+    if raw_proc not in (None, ""):
+        if not isinstance(raw_proc, str):
+            raise HTTPException(status_code=422, detail="Treatment procedure must be a string.")
+        trimmed_proc = raw_proc.strip()
+        if len(trimmed_proc) > 500:
+            raise HTTPException(
+                status_code=422, detail="Treatment procedure cannot exceed 500 characters."
+            )
+        if trimmed_proc:
+            resolved_procedure = trimmed_proc
+            if not allow_reviewed_provenance:
+                cleaned_params["procedure"] = trimmed_proc
+        elif not allow_reviewed_provenance:
+            cleaned_params.pop("procedure", None)
+    if resolved_procedure is None:
+        if "procedure_required" not in warnings:
+            warnings.append("procedure_required")
+        extra_missing.append("procedure")
+        if require_complete:
+            raise HTTPException(
+                status_code=422, detail="Treatment procedure is required before confirmation."
+            )
+
+    raw_diag = cleaned_params.get("diagnosis")
+    resolved_diagnosis: Optional[str] = None
+    if raw_diag not in (None, ""):
+        if not isinstance(raw_diag, str):
+            raise HTTPException(status_code=422, detail="Treatment diagnosis must be a string.")
+        trimmed_diag = raw_diag.strip()
+        if len(trimmed_diag) > 500:
+            raise HTTPException(
+                status_code=422, detail="Treatment diagnosis cannot exceed 500 characters."
+            )
+        if trimmed_diag:
+            resolved_diagnosis = trimmed_diag
+            if not allow_reviewed_provenance:
+                cleaned_params["diagnosis"] = trimmed_diag
+        elif not allow_reviewed_provenance:
+            cleaned_params.pop("diagnosis", None)
+    elif "diagnosis" in cleaned_params and not allow_reviewed_provenance:
+        cleaned_params.pop("diagnosis", None)
+
+    raw_notes = cleaned_params.get("notes")
+    resolved_notes: Optional[str] = None
+    if raw_notes not in (None, ""):
+        if not isinstance(raw_notes, str):
+            raise HTTPException(status_code=422, detail="Treatment notes must be a string.")
+        trimmed_notes = raw_notes.strip()
+        if len(trimmed_notes) > 1000:
+            raise HTTPException(
+                status_code=422, detail="Treatment notes cannot exceed 1000 characters."
+            )
+        if trimmed_notes:
+            resolved_notes = trimmed_notes
+            if not allow_reviewed_provenance:
+                cleaned_params["notes"] = trimmed_notes
+        elif not allow_reviewed_provenance:
+            cleaned_params.pop("notes", None)
+    elif "notes" in cleaned_params and not allow_reviewed_provenance:
+        cleaned_params.pop("notes", None)
+
+    raw_tooth = cleaned_params.get("tooth_number")
+    resolved_tooth_key: Optional[str] = None
+    if raw_tooth not in (None, ""):
+        if isinstance(raw_tooth, bool):
+            raise HTTPException(status_code=422, detail="Invalid tooth_number parameter.")
+        resolved_tooth_key = normalize_clinical_tooth_key(raw_tooth)
+        if resolved_tooth_key is None:
+            if require_complete:
+                raise HTTPException(status_code=422, detail="Invalid tooth_number parameter.")
+            if "invalid_tooth_number" not in warnings:
+                warnings.append("invalid_tooth_number")
+        elif not allow_reviewed_provenance:
+            cleaned_params["tooth_number"] = resolved_tooth_key
+    elif "tooth_number" in cleaned_params and not allow_reviewed_provenance:
+        cleaned_params.pop("tooth_number", None)
+
+    resolved_status = _normalize_treatment_status_param(cleaned_params.get("status"))
+    if resolved_status is None:
+        if "status" in cleaned_params and not allow_reviewed_provenance:
+            cleaned_params.pop("status", None)
+        if "treatment_status_required" not in warnings:
+            warnings.append("treatment_status_required")
+        if "status" not in extra_missing:
+            extra_missing.append("status")
+        if require_complete:
+            raise HTTPException(
+                status_code=422,
+                detail="Explicit treatment status (Pending, In Progress, or Done) is required before confirmation.",
+            )
+    elif not allow_reviewed_provenance:
+        cleaned_params["status"] = resolved_status
+
+    resolved_cost: Optional[str] = None
+    raw_cost = cleaned_params.get("cost")
+    if raw_cost not in (None, ""):
+        try:
+            dec_cost = parse_nonnegative_egp_money(raw_cost)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        resolved_cost = format_canonical_nonnegative_money(dec_cost)
+        if not allow_reviewed_provenance:
+            cleaned_params["cost"] = resolved_cost
+    elif "cost" in cleaned_params and not allow_reviewed_provenance:
+        cleaned_params.pop("cost", None)
+
+    if resolved_patient is None:
+        if "patient_required" not in warnings:
+            warnings.append("patient_required")
+        if require_complete:
+            raise HTTPException(
+                status_code=409,
+                detail="Authoritative patient_id is required before confirming this treatment.",
+            )
+
+    resolved_currency = FINANCE_CURRENCY if resolved_cost is not None else None
+    return (
+        resolved_procedure,
+        resolved_status,
+        resolved_cost,
+        resolved_currency,
+        resolved_diagnosis,
+        resolved_notes,
+        resolved_tooth_key,
+        extra_missing,
+    )
+
+
+async def _validate_update_tooth_status_target(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    schema_fields: set[str],
+    cleaned_params: Dict[str, Any],
+    resolved_patient: Optional[models.Patient],
+    require_complete: bool,
+    allow_reviewed_provenance: bool,
+    warnings: List[str],
+) -> tuple[Optional[str], Optional[str], Optional[str], List[str]]:
+    """Validate and bind canonical tooth status chart parameters without inventing defaults."""
+    allowed_keys = schema_fields | {"patient_id"}
+    unknown_keys = sorted(set(cleaned_params.keys()) - allowed_keys)
+    if unknown_keys:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported tooth status parameter(s): {', '.join(unknown_keys)}.",
+        )
+
+    extra_missing: List[str] = []
+
+    raw_tooth = cleaned_params.get("tooth_number")
+    resolved_tooth_key: Optional[str] = None
+    if raw_tooth in (None, ""):
+        if not allow_reviewed_provenance:
+            cleaned_params.pop("tooth_number", None)
+        if "tooth_number_required" not in warnings:
+            warnings.append("tooth_number_required")
+        extra_missing.append("tooth_number")
+        if require_complete:
+            raise HTTPException(
+                status_code=422,
+                detail="Canonical tooth_number is required before updating tooth status.",
+            )
+    else:
+        if isinstance(raw_tooth, bool):
+            raise HTTPException(status_code=422, detail="Invalid tooth_number parameter.")
+        resolved_tooth_key = normalize_clinical_tooth_key(raw_tooth)
+        if resolved_tooth_key is None:
+            if require_complete:
+                raise HTTPException(status_code=422, detail="Invalid tooth_number parameter.")
+            if "invalid_tooth_number" not in warnings:
+                warnings.append("invalid_tooth_number")
+        elif not allow_reviewed_provenance:
+            cleaned_params["tooth_number"] = resolved_tooth_key
+
+    raw_cond = cleaned_params.get("condition")
+    resolved_condition: Optional[str] = None
+    if raw_cond in (None, ""):
+        if not allow_reviewed_provenance:
+            cleaned_params.pop("condition", None)
+        if "condition_required" not in warnings:
+            warnings.append("condition_required")
+        extra_missing.append("condition")
+        if require_complete:
+            raise HTTPException(
+                status_code=422,
+                detail="Explicit tooth condition is required before updating tooth status.",
+            )
+    else:
+        resolved_condition = normalize_tooth_status_condition(raw_cond)
+        if resolved_condition is None:
+            if require_complete:
+                raise HTTPException(
+                    status_code=422, detail="Unsupported clinical tooth condition."
+                )
+            if "invalid_tooth_condition" not in warnings:
+                warnings.append("invalid_tooth_condition")
+        elif not allow_reviewed_provenance:
+            cleaned_params["condition"] = resolved_condition
+
+    raw_notes = cleaned_params.get("notes")
+    resolved_notes: Optional[str] = None
+    if raw_notes not in (None, ""):
+        if not isinstance(raw_notes, str):
+            raise HTTPException(status_code=422, detail="Tooth status notes must be a string.")
+        trimmed_notes = raw_notes.strip()
+        if len(trimmed_notes) > 1000:
+            raise HTTPException(
+                status_code=422, detail="Tooth status notes cannot exceed 1000 characters."
+            )
+        if trimmed_notes:
+            resolved_notes = trimmed_notes
+            if not allow_reviewed_provenance:
+                cleaned_params["notes"] = trimmed_notes
+        elif not allow_reviewed_provenance:
+            cleaned_params.pop("notes", None)
+    elif "notes" in cleaned_params and not allow_reviewed_provenance:
+        cleaned_params.pop("notes", None)
+
+    if resolved_patient is None:
+        if "patient_required" not in warnings:
+            warnings.append("patient_required")
+        if require_complete:
+            raise HTTPException(
+                status_code=409,
+                detail="Authoritative patient_id is required before confirming this tooth status update.",
+            )
+
+    return resolved_tooth_key, resolved_condition, resolved_notes, extra_missing
 
 
 async def _validate_create_payment_target(
@@ -1724,6 +2145,12 @@ async def validate_action_target_and_authority(
     resolved_currency: Optional[str] = None
     resolved_payment_notes: Optional[str] = None
     resolved_current_due: Optional[str] = None
+    resolved_treatment_procedure: Optional[str] = None
+    resolved_treatment_status: Optional[str] = None
+    resolved_treatment_cost: Optional[str] = None
+    resolved_treatment_diagnosis: Optional[str] = None
+    resolved_tooth_condition: Optional[str] = None
+    resolved_clinical_notes: Optional[str] = None
     extra_missing_fields: List[str] = []
     if tool_name in APPOINTMENT_BOOKING_TOOLS:
         (
@@ -1781,6 +2208,42 @@ async def validate_action_target_and_authority(
             cleaned_params=cleaned_params,
             resolved_patient=resolved_patient,
             require_complete=require_complete,
+            warnings=warnings,
+        )
+    elif tool_name in TREATMENT_TOOLS:
+        (
+            resolved_treatment_procedure,
+            resolved_treatment_status,
+            resolved_treatment_cost,
+            resolved_currency,
+            resolved_treatment_diagnosis,
+            resolved_clinical_notes,
+            resolved_tooth_key,
+            extra_missing_fields,
+        ) = await _validate_add_treatment_target(
+            db,
+            current_user=current_user,
+            schema_fields=schema_fields,
+            cleaned_params=cleaned_params,
+            resolved_patient=resolved_patient,
+            require_complete=require_complete,
+            allow_reviewed_provenance=allow_reviewed_provenance,
+            warnings=warnings,
+        )
+    elif tool_name == TOOTH_STATUS_TOOL_NAME:
+        (
+            resolved_tooth_key,
+            resolved_tooth_condition,
+            resolved_clinical_notes,
+            extra_missing_fields,
+        ) = await _validate_update_tooth_status_target(
+            db,
+            current_user=current_user,
+            schema_fields=schema_fields,
+            cleaned_params=cleaned_params,
+            resolved_patient=resolved_patient,
+            require_complete=require_complete,
+            allow_reviewed_provenance=allow_reviewed_provenance,
             warnings=warnings,
         )
 
@@ -1854,6 +2317,12 @@ async def validate_action_target_and_authority(
         currency=resolved_currency,
         payment_notes=resolved_payment_notes,
         current_patient_due=resolved_current_due,
+        treatment_procedure=resolved_treatment_procedure,
+        treatment_status=resolved_treatment_status,
+        treatment_cost=resolved_treatment_cost,
+        treatment_diagnosis=resolved_treatment_diagnosis,
+        tooth_condition=resolved_tooth_condition,
+        clinical_notes=resolved_clinical_notes,
     )
 
 
@@ -2082,6 +2551,12 @@ class AssistantActionsService:
             currency=validated.currency,
             payment_notes=validated.payment_notes,
             current_patient_due=validated.current_patient_due,
+            treatment_procedure=validated.treatment_procedure,
+            treatment_status=validated.treatment_status,
+            treatment_cost=validated.treatment_cost,
+            treatment_diagnosis=validated.treatment_diagnosis,
+            tooth_condition=validated.tooth_condition,
+            clinical_notes=validated.clinical_notes,
         )
 
     async def patch_action_draft(
@@ -2328,6 +2803,12 @@ class AssistantActionsService:
             currency=validated.currency,
             payment_notes=validated.payment_notes,
             current_patient_due=validated.current_patient_due,
+            treatment_procedure=validated.treatment_procedure,
+            treatment_status=validated.treatment_status,
+            treatment_cost=validated.treatment_cost,
+            treatment_diagnosis=validated.treatment_diagnosis,
+            tooth_condition=validated.tooth_condition,
+            clinical_notes=validated.clinical_notes,
         )
 
     async def _validate_locked_draft_for_confirmation(

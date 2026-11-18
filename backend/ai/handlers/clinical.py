@@ -117,120 +117,20 @@ class ClinicalHandler(BaseHandler):
 
     @risk_level(RiskLevel.CRITICAL)
     async def update_tooth_status(self, params: Dict) -> Dict:
-        """Update tooth status."""
-        patient_name = params.get("patient_name", "")
-        tooth_number = params.get("tooth_number")
-
-        if not tooth_number:
-            return {"error": "missing_tooth", "message": "رقم السن مطلوب"}
-
-        patient = await self._find_single_patient(patient_name)
-        if isinstance(patient, dict):
-            return patient  # Error/List
-        if not patient:
-            return {"error": "not_found", "message": "المريض غير موجود"}
-
-        try:
-            result = await self.clinical.update_tooth_status(
-                patient,
-                tooth_number,
-                params.get("condition", "Healthy"),
-                params.get("notes", ""),
-            )
-            return {
-                "message": f"✅ تم تحديث السن {result['fdi']} لـ {result['patient']}",
-                "action": "tooth_updated",
-                **result,
-            }
-        except ValueError as e:
-            return {"error": "invalid_tooth", "message": str(e)}
+        """Refuse direct unconfirmed tooth status writes; confirmed action draft review is mandatory."""
+        return {
+            "error": "confirmation_required",
+            "confirmation_required": True,
+            "message": "تحديث حالة السن يتطلب مراجعة مسودة الإجراء وتأكيدها صراحةً قبل التنفيذ.",
+        }
 
     @risk_level(RiskLevel.CRITICAL)
     async def add_treatment_voice(self, params: Dict) -> Dict:
-        """Add treatment from voice."""
-        patient_name = params.get("patient_name", "")
-        procedure = params.get("procedure", "")
-        cost = float(params.get("cost", 0) or 0)
-
-        # Handle paid amount
-        paid_amount = params.get("paid_amount")
-        if paid_amount:
-            try:
-                paid_amount = float(paid_amount)
-            except (ValueError, TypeError):
-                paid_amount = 0
-
-        if not procedure:
-            return {"error": "missing_procedure", "message": "الإجراء مطلوب"}
-
-        patient = await self._find_single_patient(patient_name)
-        if isinstance(patient, dict):
-            return patient
-
-        if not patient:
-            # Check if it was a price check
-            if cost <= 0:
-                # Redirect logic (simplified)
-                return {
-                    "message": f"سعر {procedure}: (تحتاج لتوجيه لسجل المالية)",
-                    "action": "redirect_finance",
-                }
-
-            return {
-                "message": f"⚠️ لم يتم تحديد المريض للإجراء: {procedure}",
-                "requires_patient": True,
-            }
-
-        # Create Treatment
-        treatment = await self.clinical.add_treatment(
-            patient,
-            procedure,
-            cost,
-            params.get("tooth_number"),
-            params.get("diagnosis"),
-            params.get("notes"),
-        )
-
-        response_msg = f"✅ تم إضافة العلاج: {procedure}"
-        if treatment.cost > 0:
-            response_msg += f" ({treatment.cost})"
-        else:
-            response_msg += " (سيتم تحديد التكلفة لاحقاً)"
-
-        if params.get("diagnosis"):
-            response_msg += f"\n🔍 التشخيص: {params.get('diagnosis')}"
-
-        # Add Payment if provided
-        if paid_amount and paid_amount > 0:
-            try:
-                # Use BillingService for standard payment processing
-                from ...services.billing_service import BillingService
-                from ...schemas.billing import PaymentCreate
-
-                billing_service = BillingService(self.db, self.tenant_id)
-                payment_data = PaymentCreate(
-                    patient_id=patient.id,
-                    amount=paid_amount,
-                    notes=f"دفعة تلقائية مع علاج: {procedure} [AI]",
-                )
-                await billing_service.create_payment(payment_data, doctor_id=self.user.id)
-                response_msg += f"\n💰 تم تسجيل دفعة: {paid_amount}"
-            except Exception as e:
-                response_msg += f"\n⚠️ فشل تسجيل الدفعة: {str(e)}"
-
-        tooth_input = params.get("tooth_number")
-        if tooth_input:
-            fdi = self.clinical._parse_tooth_number(tooth_input)
-            tooth_display = f"FDI {fdi}" if fdi else tooth_input
-            response_msg += f"\n🦷 السن: {tooth_display}"
-
+        """Refuse direct unconfirmed treatment writes; confirmed action draft review is mandatory."""
         return {
-            "message": response_msg,
-            "action": "treatment_added",
-            "treatment_id": treatment.id,
-            "files_updated": ["treatments", "payments"]
-            if paid_amount
-            else ["treatments"],
+            "error": "confirmation_required",
+            "confirmation_required": True,
+            "message": "إضافة العلاج تتطلب مراجعة مسودة الإجراء وتأكيدها صراحةً قبل التنفيذ.",
         }
 
     @risk_level(RiskLevel.SAFE)

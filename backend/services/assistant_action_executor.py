@@ -234,30 +234,30 @@ SUPPLIER_COMPOSABILITY_INVENTORY: Mapping[str, SupplierComposabilityEntry] = Map
         ),
         "add_treatment_voice": SupplierComposabilityEntry(
             tool_name="add_treatment_voice",
-            supplier="backend/services/clinical_service.py:ClinicalService.add_treatment",
+            supplier="backend/services/treatment_service.py:TreatmentService.create_treatment",
             supports_commit_false=True,
             has_internal_commit=False,
             has_external_io=False,
             target_card="T027",
-            notes="Supports commit=False (flushes & skips auto-tooth); legacy handler splits hidden payment in T027.",
+            notes="Unified in T027 via TreatmentService.create_treatment(..., commit=False); legacy handler sealed and paid_amount separated.",
         ),
         "add_treatment": SupplierComposabilityEntry(
             tool_name="add_treatment",
-            supplier="backend/services/clinical_service.py:ClinicalService.add_treatment",
+            supplier="backend/services/treatment_service.py:TreatmentService.create_treatment",
             supports_commit_false=True,
             has_internal_commit=False,
             has_external_io=False,
             target_card="T027",
-            notes="Alias of add_treatment_voice; T027 handles canonical split.",
+            notes="Alias of add_treatment_voice unified in T027 via TreatmentService.create_treatment(..., commit=False).",
         ),
         "update_tooth_status": SupplierComposabilityEntry(
             tool_name="update_tooth_status",
             supplier="backend/crud/patient.py:update_tooth_status",
-            supports_commit_false=False,
-            has_internal_commit=True,
+            supports_commit_false=True,
+            has_internal_commit=False,
             has_external_io=False,
             target_card="T027",
-            notes="Currently commits unconditionally at L227; T027 adds commit=False.",
+            notes="Wired in T027 via crud.patient.update_tooth_status(..., commit=False) with per-tooth advisory + row lock.",
         ),
         "learn_clinic_info": SupplierComposabilityEntry(
             tool_name="learn_clinic_info",
@@ -1615,6 +1615,423 @@ async def _execute_create_payment_writer(
     )
 
 
+async def _verify_live_clinical_t027_authority_under_lock(
+    ctx: ActionExecutionContext,
+    *,
+    require_treatment_plan_write: bool,
+) -> tuple[models.User, models.Patient]:
+    """Re-verify live tenant/actor/RBAC/commercial/rollout/patient/session under write lock."""
+    from backend.core.permissions import Permission, has_permission
+    from backend.services.assistant_actions_service import (
+        _ACTIVE_CARE_SESSION_STATUSES,
+        _patient_names_compatible,
+    )
+    from backend.services.visibility_service import get_visibility_service
+
+    live_tenant = (
+        await ctx.db.execute(
+            select(models.Tenant)
+            .options(
+                selectinload(models.Tenant.subscription_plan),
+                selectinload(models.Tenant.future_plan),
+            )
+            .where(models.Tenant.id == int(ctx.tenant_id))
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if (
+        live_tenant is None
+        or getattr(live_tenant, "is_deleted", False)
+        or not getattr(live_tenant, "is_active", True)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Clinic is no longer active for clinical recording.",
+        )
+
+    live_actor = (
+        await ctx.db.execute(
+            select(models.User)
+            .where(
+                models.User.tenant_id == int(ctx.tenant_id),
+                models.User.id == int(ctx.user_id),
+            )
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if (
+        live_actor is None
+        or not getattr(live_actor, "is_active", False)
+        or getattr(live_actor, "is_deleted", False)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Actor is no longer authorized in this clinic.",
+        )
+
+    live_executor = ToolExecutor(ctx.db, live_actor)
+    chat_perm_err = live_executor._permission_error("response")
+    if chat_perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=chat_perm_err.get("message", "ليس لديك صلاحية استخدام المساعد الذكي."),
+        )
+    perm_err = live_executor._permission_error(ctx.tool_name)
+    if perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=perm_err.get("message", "ليس لديك صلاحية لتنفيذ هذا الإجراء."),
+        )
+    if require_treatment_plan_write:
+        actor_role = str(getattr(live_actor, "role", "") or "").strip().lower()
+        if not has_permission(actor_role, Permission.TREATMENT_PLAN_WRITE):
+            raise HTTPException(
+                status_code=403,
+                detail="Role does not have permission to write treatment plans.",
+            )
+    cap_err = await live_executor._commercial_capability_error(ctx.tool_name)
+    if cap_err:
+        raise HTTPException(
+            status_code=403,
+            detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
+        )
+    rollout_err = await live_executor._rollout_error(ctx.tool_name)
+    if rollout_err:
+        raise HTTPException(
+            status_code=403,
+            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
+        )
+
+    live_patient = (
+        await ctx.db.execute(
+            select(models.Patient)
+            .where(
+                models.Patient.id == int(ctx.patient_id),
+                models.Patient.tenant_id == int(ctx.tenant_id),
+            )
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if live_patient is None or getattr(live_patient, "is_deleted", False):
+        raise HTTPException(
+            status_code=404,
+            detail="Target patient no longer exists in this clinic.",
+        )
+
+    vis = get_visibility_service(ctx.db, live_actor, int(ctx.tenant_id))
+    if not await vis.can_view_patient(int(ctx.patient_id)):
+        raise HTTPException(
+            status_code=403,
+            detail="Patient access is no longer available for this action.",
+        )
+
+    raw_pname = ctx.params.get("patient_name")
+    if isinstance(raw_pname, str) and raw_pname.strip():
+        if not _patient_names_compatible(raw_pname, live_patient.name or ""):
+            raise HTTPException(
+                status_code=409,
+                detail="Parameter patient_name mismatches the bound authoritative patient.",
+            )
+
+    if ctx.care_session_id is not None:
+        live_session = (
+            await ctx.db.execute(
+                select(models.CareSession)
+                .where(
+                    models.CareSession.id == int(ctx.care_session_id),
+                    models.CareSession.tenant_id == int(ctx.tenant_id),
+                )
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().first()
+        if live_session is None or int(live_session.patient_id) != int(live_patient.id):
+            raise HTTPException(
+                status_code=409,
+                detail="Target care_session_id does not belong to the bound patient.",
+            )
+        if live_session.status not in _ACTIVE_CARE_SESSION_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Target care session is '{live_session.status}' and cannot be modified directly.",
+            )
+
+    return live_actor, live_patient
+
+
+def _validate_bound_patient_param(ctx: ActionExecutionContext) -> None:
+    if ctx.patient_id is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Authoritative patient_id is required to execute {ctx.tool_name}.",
+        )
+    if "patient_id" in ctx.params and ctx.params["patient_id"] is not None:
+        raw_p = ctx.params["patient_id"]
+        if isinstance(raw_p, bool):
+            raise HTTPException(status_code=422, detail="Invalid patient_id parameter.")
+        try:
+            if int(raw_p) != int(ctx.patient_id):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Parameter patient_id mismatches the bound authoritative patient.",
+                )
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid patient_id parameter.") from exc
+
+
+async def _execute_add_treatment_writer(
+    ctx: ActionExecutionContext,
+) -> ActionWriteOutcome:
+    """T027 reviewed writer for `add_treatment_voice` and `add_treatment` in caller session."""
+    from decimal import Decimal
+
+    from backend import schemas
+    from backend.ai.clinical_treatment_semantics import normalize_clinical_tooth_key
+    from backend.core.money import parse_nonnegative_egp_money
+    from backend.crud.billing import schedule_dashboard_precompute
+    from backend.services.assistant_actions_service import _normalize_treatment_status_param
+    from backend.services.cache_service import invalidate_dashboard_cache
+    from backend.services.treatment_service import TreatmentService
+
+    _validate_bound_patient_param(ctx)
+
+    allowed_keys = {
+        "patient_name",
+        "procedure",
+        "tooth_number",
+        "diagnosis",
+        "notes",
+        "cost",
+        "paid_amount",
+        "status",
+        "patient_id",
+    }
+    extra_keys = sorted(set((ctx.params or {}).keys()) - allowed_keys)
+    if extra_keys:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported treatment parameter(s): {', '.join(extra_keys)}.",
+        )
+
+    # Hard invariant: clinical writer NEVER executes paid_amount
+    if ctx.params.get("paid_amount") not in (None, ""):
+        raise HTTPException(
+            status_code=422,
+            detail="paid_amount is not allowed on clinical treatment actions; use a separate payment action.",
+        )
+
+    raw_proc = ctx.params.get("procedure")
+    if not isinstance(raw_proc, str) or not raw_proc.strip():
+        raise HTTPException(
+            status_code=422, detail="Treatment procedure is required before confirmation."
+        )
+    clean_procedure = raw_proc.strip()
+    if len(clean_procedure) > 500:
+        raise HTTPException(
+            status_code=422, detail="Treatment procedure cannot exceed 500 characters."
+        )
+
+    clean_diagnosis: Optional[str] = None
+    if ctx.params.get("diagnosis") not in (None, ""):
+        raw_diag = ctx.params.get("diagnosis")
+        if not isinstance(raw_diag, str):
+            raise HTTPException(status_code=422, detail="Treatment diagnosis must be a string.")
+        trimmed_diag = raw_diag.strip()
+        if len(trimmed_diag) > 500:
+            raise HTTPException(
+                status_code=422, detail="Treatment diagnosis cannot exceed 500 characters."
+            )
+        if trimmed_diag:
+            clean_diagnosis = trimmed_diag
+
+    clean_notes: Optional[str] = None
+    if ctx.params.get("notes") not in (None, ""):
+        raw_notes = ctx.params.get("notes")
+        if not isinstance(raw_notes, str):
+            raise HTTPException(status_code=422, detail="Treatment notes must be a string.")
+        trimmed_notes = raw_notes.strip()
+        if len(trimmed_notes) > 1000:
+            raise HTTPException(
+                status_code=422, detail="Treatment notes cannot exceed 1000 characters."
+            )
+        if trimmed_notes:
+            clean_notes = trimmed_notes
+
+    clean_tooth_key: Optional[str] = None
+    raw_tooth = ctx.params.get("tooth_number")
+    if raw_tooth not in (None, ""):
+        if isinstance(raw_tooth, bool):
+            raise HTTPException(status_code=422, detail="Invalid tooth_number parameter.")
+        clean_tooth_key = normalize_clinical_tooth_key(raw_tooth)
+        if clean_tooth_key is None:
+            raise HTTPException(status_code=422, detail="Invalid tooth_number parameter.")
+
+    resolved_status = _normalize_treatment_status_param(ctx.params.get("status"))
+    if resolved_status is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Explicit treatment status (Pending, In Progress, or Done) is required before execution.",
+        )
+
+    raw_cost = ctx.params.get("cost")
+    if raw_cost in (None, ""):
+        dec_cost = Decimal("0.00")
+    else:
+        try:
+            dec_cost = parse_nonnegative_egp_money(raw_cost)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    lock_key = f"{int(ctx.tenant_id)}:treatment:{int(ctx.patient_id)}"
+    await ctx.db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": lock_key},
+    )
+    live_actor, _live_patient = await _verify_live_clinical_t027_authority_under_lock(
+        ctx, require_treatment_plan_write=True
+    )
+
+    try:
+        treatment_payload = schemas.TreatmentCreate(
+            patient_id=int(ctx.patient_id),
+            tooth_number=int(clean_tooth_key) if clean_tooth_key is not None else None,
+            tooth_key=clean_tooth_key,
+            diagnosis=clean_diagnosis,
+            procedure=clean_procedure,
+            doctor_id=None,
+            cost=dec_cost,
+            discount=Decimal("0.00"),
+            notes=clean_notes,
+            status=resolved_status,
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Treatment parameters failed canonical schema validation.",
+        ) from exc
+
+    created_treatment = await TreatmentService(
+        ctx.db, int(ctx.tenant_id), live_actor
+    ).create_treatment(treatment_payload, commit=False)
+    await ctx.db.flush()
+
+    if ctx.post_commit_hooks is not None:
+        tid = int(ctx.tenant_id)
+        ctx.post_commit_hooks.append(lambda tid=tid: invalidate_dashboard_cache(tid))
+        ctx.post_commit_hooks.append(lambda tid=tid: schedule_dashboard_precompute(tid))
+
+    return ActionWriteOutcome(
+        state="succeeded",
+        target_entity_type="treatment",
+        target_entity_id=str(int(created_treatment.id)),
+        outcome_code="treatment_added",
+    )
+
+
+async def _execute_update_tooth_status_writer(
+    ctx: ActionExecutionContext,
+) -> ActionWriteOutcome:
+    """T027 reviewed writer for `update_tooth_status` in caller's root PostgreSQL transaction."""
+    from backend import crud, schemas
+    from backend.ai.clinical_treatment_semantics import (
+        normalize_clinical_tooth_key,
+        normalize_tooth_status_condition,
+    )
+    from backend.services.cache_service import invalidate_dashboard_cache
+    from backend.utils.audit_logger import log_admin_action
+
+    _validate_bound_patient_param(ctx)
+
+    allowed_keys = {"patient_name", "tooth_number", "condition", "notes", "patient_id"}
+    extra_keys = sorted(set((ctx.params or {}).keys()) - allowed_keys)
+    if extra_keys:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported tooth status parameter(s): {', '.join(extra_keys)}.",
+        )
+
+    raw_tooth = ctx.params.get("tooth_number")
+    if isinstance(raw_tooth, bool) or raw_tooth in (None, ""):
+        raise HTTPException(
+            status_code=422, detail="Canonical tooth_number is required before updating tooth status."
+        )
+    clean_tooth_key = normalize_clinical_tooth_key(raw_tooth)
+    if clean_tooth_key is None:
+        raise HTTPException(status_code=422, detail="Invalid tooth_number parameter.")
+
+    raw_cond = ctx.params.get("condition")
+    if raw_cond in (None, ""):
+        raise HTTPException(
+            status_code=422, detail="Explicit tooth condition is required before updating tooth status."
+        )
+    clean_condition = normalize_tooth_status_condition(raw_cond)
+    if clean_condition is None:
+        raise HTTPException(status_code=422, detail="Unsupported clinical tooth condition.")
+
+    clean_notes: Optional[str] = None
+    if ctx.params.get("notes") not in (None, ""):
+        raw_notes = ctx.params.get("notes")
+        if not isinstance(raw_notes, str):
+            raise HTTPException(status_code=422, detail="Tooth status notes must be a string.")
+        trimmed_notes = raw_notes.strip()
+        if len(trimmed_notes) > 1000:
+            raise HTTPException(
+                status_code=422, detail="Tooth status notes cannot exceed 1000 characters."
+            )
+        if trimmed_notes:
+            clean_notes = trimmed_notes
+
+    try:
+        tooth_payload = schemas.ToothStatusCreate(
+            patient_id=int(ctx.patient_id),
+            tooth_number=int(clean_tooth_key),
+            tooth_key=clean_tooth_key,
+            condition=clean_condition,
+            notes=clean_notes,
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Tooth status parameters failed canonical schema validation.",
+        ) from exc
+
+    lock_key = f"{int(ctx.tenant_id)}:tooth_status:{int(ctx.patient_id)}:{int(clean_tooth_key)}"
+    await ctx.db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": lock_key},
+    )
+    live_actor, live_patient = await _verify_live_clinical_t027_authority_under_lock(
+        ctx, require_treatment_plan_write=False
+    )
+
+    updated_status = await crud.update_tooth_status(
+        ctx.db, tooth_payload, int(ctx.tenant_id), commit=False
+    )
+    log_admin_action(
+        db=ctx.db,
+        admin_user=live_actor,
+        action="update",
+        entity_type="tooth_status",
+        entity_id=updated_status.id,
+        details=f"Tooth {clean_tooth_key} status updated to {clean_condition} for patient {int(live_patient.id)}",
+    )
+    await ctx.db.flush()
+
+    if ctx.post_commit_hooks is not None:
+        tid = int(ctx.tenant_id)
+        ctx.post_commit_hooks.append(lambda tid=tid: invalidate_dashboard_cache(tid))
+
+    return ActionWriteOutcome(
+        state="succeeded",
+        target_entity_type="tooth_status",
+        target_entity_id=str(int(updated_status.id)),
+        outcome_code="tooth_status_updated",
+    )
+
+
 def _build_production_action_writer_registry() -> ActionWriterRegistry:
     reg = ActionWriterRegistry(frozen=False)
     reg.register_writer(
@@ -1661,6 +2078,36 @@ def _build_production_action_writer_registry() -> ActionWriterRegistry:
         tool_name="create_payment",
         writer_version="t026-v1",
         handler=_execute_create_payment_writer,
+        tx_mode="caller_session",
+        supports_commit_false=True,
+        no_internal_commit=True,
+        no_external_io=True,
+        reviewed=True,
+    )
+    reg.register_writer(
+        tool_name="add_treatment_voice",
+        writer_version="t027-v1",
+        handler=_execute_add_treatment_writer,
+        tx_mode="caller_session",
+        supports_commit_false=True,
+        no_internal_commit=True,
+        no_external_io=True,
+        reviewed=True,
+    )
+    reg.register_writer(
+        tool_name="add_treatment",
+        writer_version="t027-v1",
+        handler=_execute_add_treatment_writer,
+        tx_mode="caller_session",
+        supports_commit_false=True,
+        no_internal_commit=True,
+        no_external_io=True,
+        reviewed=True,
+    )
+    reg.register_writer(
+        tool_name="update_tooth_status",
+        writer_version="t027-v1",
+        handler=_execute_update_tooth_status_writer,
         tx_mode="caller_session",
         supports_commit_false=True,
         no_internal_commit=True,
@@ -1941,6 +2388,7 @@ class ActionExecutor:
             "appointment": (models.Appointment, True),
             "payment": (models.Payment, True),
             "treatment": (models.Treatment, True),
+            "tooth_status": (models.ToothStatus, True),
             "care_session": (models.CareSession, True),
         }
         model_spec = sql_models.get(outcome.target_entity_type)

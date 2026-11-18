@@ -338,6 +338,7 @@ def _build_core_definitions() -> List[ToolDefinition]:
                 "notes": "ملاحظات إضافية (اختياري)",
                 "cost": "التكلفة (رقم فقط)",
                 "paid_amount": "المبلغ المدفوع (رقم فقط)",
+                "status": "حالة العلاج (Pending | In Progress | Done) (اختياري)",
             },
             input_schema=AddTreatmentVoiceInput,
             output_schema=ClinicalWriteOutput,

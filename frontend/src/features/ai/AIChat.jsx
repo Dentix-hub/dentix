@@ -67,12 +67,7 @@ function generateIdempotencyKey() {
     return `act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function extractDraftFromResponse(responseData) {
-    const payload = responseData?.data;
-    if (!payload || typeof payload !== 'object') return null;
-    const rawDraft = Array.isArray(payload.action_drafts) && payload.action_drafts.length > 0
-        ? payload.action_drafts[0]
-        : (payload.action_id && payload.draft_id ? payload : null);
+function normalizeDraftItem(rawDraft, payload = {}) {
     if (!rawDraft || !rawDraft.action_id) return null;
     return {
         action_id: rawDraft.action_id,
@@ -100,6 +95,13 @@ function extractDraftFromResponse(responseData) {
         currency: rawDraft.currency ?? payload.currency ?? null,
         payment_notes: rawDraft.payment_notes ?? payload.payment_notes ?? null,
         current_patient_due: rawDraft.current_patient_due ?? payload.current_patient_due ?? null,
+        treatment_procedure: rawDraft.treatment_procedure ?? payload.treatment_procedure ?? null,
+        treatment_status: rawDraft.treatment_status ?? payload.treatment_status ?? null,
+        treatment_cost: rawDraft.treatment_cost ?? payload.treatment_cost ?? null,
+        treatment_diagnosis: rawDraft.treatment_diagnosis ?? payload.treatment_diagnosis ?? null,
+        tooth_condition: rawDraft.tooth_condition ?? payload.tooth_condition ?? null,
+        clinical_notes: rawDraft.clinical_notes ?? payload.clinical_notes ?? null,
+        deferred_payment_amount: rawDraft.deferred_payment_amount ?? payload.deferred_payment_amount ?? null,
         parameters: rawDraft.parameters ?? payload.parameters ?? {},
         payload_digest: rawDraft.payload_digest ?? null,
         missing_fields_count: Number(rawDraft.missing_fields_count ?? 0),
@@ -120,6 +122,18 @@ function extractDraftFromResponse(responseData) {
         executed: Boolean(rawDraft.executed ?? false),
         execution_status: rawDraft.execution_status ?? null,
     };
+}
+
+function extractDraftListFromResponse(responseData) {
+    const payload = responseData?.data;
+    if (!payload || typeof payload !== 'object') return [];
+    if (Array.isArray(payload.action_drafts) && payload.action_drafts.length > 0) {
+        return payload.action_drafts
+            .map((item) => normalizeDraftItem(item, item === payload.action_drafts[0] ? payload : {}))
+            .filter(Boolean);
+    }
+    const single = normalizeDraftItem(payload.action_id && payload.draft_id ? payload : null, payload);
+    return single ? [single] : [];
 }
 
 function isLocalRegistrationResponse(responseData) {
@@ -169,7 +183,7 @@ function parseEditedDraftParameters(editedValues, originalParameters) {
     const nextParams = {};
     for (const [key, rawVal] of Object.entries(editedValues)) {
         const trimmed = typeof rawVal === 'string' ? rawVal.trim() : rawVal;
-        if (key === 'amount') {
+        if (key === 'amount' || key === 'cost') {
             if (trimmed === '' && originalParameters?.[key] == null) {
                 continue;
             }
@@ -209,6 +223,7 @@ export default function AIChat() {
     const [isLoading, setIsLoading] = useState(false);
     const [isActionLoading, setIsActionLoading] = useState(false);
     const [activeDraft, setActiveDraft] = useState(null);
+    const [draftList, setDraftList] = useState([]);
     const [isEditingDraft, setIsEditingDraft] = useState(false);
     const [editedParams, setEditedParams] = useState({});
     const [nowMs, setNowMs] = useState(() => Date.now());
@@ -286,7 +301,8 @@ export default function AIChat() {
             });
             if (seq !== sendSeqRef.current) return;
             const responseData = response?.data;
-            const incomingDraft = extractDraftFromResponse(responseData);
+            const incomingDrafts = extractDraftListFromResponse(responseData);
+            const incomingDraft = incomingDrafts.length > 0 ? incomingDrafts[0] : null;
             const isExcludedTurn = isLocalRegistrationResponse(responseData);
             const assistantMessage = {
                 ...formatAIResponse(responseData),
@@ -314,6 +330,7 @@ export default function AIChat() {
                 draftGenRef.current += 1;
                 attemptKeyRef.current = { key: null, signature: null };
                 setIsEditingDraft(false);
+                setDraftList(incomingDrafts);
                 setActiveDraft(incomingDraft);
             } else if (
                 responseData?.data?.action_state === 'cancelled'
@@ -322,6 +339,7 @@ export default function AIChat() {
                 draftGenRef.current += 1;
                 attemptKeyRef.current = { key: null, signature: null };
                 setIsEditingDraft(false);
+                setDraftList([]);
                 setActiveDraft(prev => (
                     prev
                         ? {
@@ -344,6 +362,7 @@ export default function AIChat() {
                 draftGenRef.current += 1;
                 attemptKeyRef.current = { key: null, signature: null };
                 setIsEditingDraft(false);
+                setDraftList([]);
                 setActiveDraft(null);
             }
         } catch (err) {
@@ -429,6 +448,7 @@ export default function AIChat() {
             const preview = unwrapApiData(res);
             if (preview && preview.action_id) {
                 setActiveDraft(prev => (prev && prev.action_id === current.action_id ? { ...prev, ...preview } : preview));
+                setDraftList(prevList => prevList.map(d => (d.action_id === preview.action_id ? { ...d, ...preview } : d)));
             }
         } catch (err) {
             if (gen !== draftGenRef.current || isChatPendingRef.current) return;
@@ -466,6 +486,7 @@ export default function AIChat() {
             if (updated && updated.action_id) {
                 attemptKeyRef.current = { key: null, signature: null };
                 setActiveDraft(prev => (prev && prev.action_id === current.action_id ? { ...prev, ...updated } : updated));
+                setDraftList(prevList => prevList.map(d => (d.action_id === updated.action_id ? { ...d, ...updated } : d)));
                 setIsEditingDraft(false);
             }
         } catch (err) {
@@ -514,18 +535,22 @@ export default function AIChat() {
             if (gen !== draftGenRef.current || isChatPendingRef.current) return;
             const result = unwrapApiData(res);
             const isActuallySaved = Boolean(result?.saved === true && result?.executed === true);
+            const nextConfirmPatch = (prev) => ({
+                ...prev,
+                state: result?.state || prev.state,
+                saved: isActuallySaved,
+                executed: Boolean(result?.executed),
+                execution_status: result?.execution_status || 'execution_deferred',
+                current_patient_due: prev.tool_name === 'create_payment' ? null : prev.current_patient_due,
+            });
             setActiveDraft(prev => (
                 prev && prev.action_id === current.action_id
-                    ? {
-                        ...prev,
-                        state: result?.state || prev.state,
-                        saved: isActuallySaved,
-                        executed: Boolean(result?.executed),
-                        execution_status: result?.execution_status || 'execution_deferred',
-                        current_patient_due: prev.tool_name === 'create_payment' ? null : prev.current_patient_due,
-                    }
+                    ? nextConfirmPatch(prev)
                     : prev
             ));
+            setDraftList(prevList => prevList.map(d => (
+                d.action_id === current.action_id ? nextConfirmPatch(d) : d
+            )));
             setMessages(prev => [...prev, {
                 role: 'assistant',
                 content: result?.message || t('ai_chat.action_draft.states.execution_deferred', { defaultValue: 'Validated (executor pending)' }),
@@ -570,6 +595,16 @@ export default function AIChat() {
                     }
                     : prev
             ));
+            setDraftList(prevList => prevList.map(d => (
+                d.action_id === current.action_id
+                    ? {
+                        ...d,
+                        state: result?.state || 'cancelled',
+                        confirmation_eligible: false,
+                        confirmation_challenge: null,
+                    }
+                    : d
+            )));
             setMessages(prev => [...prev, {
                 role: 'assistant',
                 content: result?.message || t('ai_chat.action_draft.states.cancelled', { defaultValue: 'Cancelled' }),
@@ -857,6 +892,29 @@ export default function AIChat() {
                                         {t('ai_chat.action_draft.version', { defaultValue: 'v' })}{activeDraft.version}
                                     </span>
                                 </div>
+                                {draftList.length > 1 && (
+                                    <div data-testid="action-draft-companion-tabs" className="flex flex-wrap gap-1.5">
+                                        {draftList.map((dItem, idx) => (
+                                            <button
+                                                key={dItem.action_id}
+                                                type="button"
+                                                disabled={isDraftBusy}
+                                                onClick={() => {
+                                                    attemptKeyRef.current = { key: null, signature: null };
+                                                    setIsEditingDraft(false);
+                                                    setActiveDraft(dItem);
+                                                }}
+                                                className={`px-2 py-0.5 rounded-md border text-[11px] font-medium transition-colors ${
+                                                    dItem.action_id === activeDraft.action_id
+                                                        ? 'bg-cyan-600 text-white border-cyan-600'
+                                                        : 'bg-white/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                                                }`}
+                                            >
+                                                {idx + 1}. {dItem.tool_name}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
                                 {(activeDraft.patient_name || activeDraft.patient_id != null) && (
                                     <div className="text-slate-700 dark:text-slate-300">
                                         <span className="font-medium">{t('ai_chat.action_draft.patient', { defaultValue: 'Patient' })}:</span>{' '}
@@ -920,7 +978,7 @@ export default function AIChat() {
                                         <span>{activeDraft.reviewed_note_content}</span>
                                     </div>
                                 )}
-                                {(activeDraft.amount != null || activeDraft.currency) && (
+                                {(activeDraft.tool_name === 'create_payment' && (activeDraft.amount != null || activeDraft.currency)) && (
                                     <div data-testid="action-draft-payment-amount" className="text-slate-800 dark:text-slate-200 font-medium">
                                         <span>{t('ai_chat.action_draft.payment_amount', { defaultValue: 'المبلغ / Amount' })}:</span>{' '}
                                         <span>{activeDraft.amount ?? '—'} {activeDraft.currency || 'EGP'}</span>
@@ -936,6 +994,48 @@ export default function AIChat() {
                                     <div data-testid="action-draft-payment-notes" className="text-slate-700 dark:text-slate-300 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1 whitespace-pre-wrap">
                                         <span className="font-medium">{t('ai_chat.action_draft.payment_notes', { defaultValue: 'ملاحظات الدفعة / Payment notes' })}:</span>{' '}
                                         <span>{activeDraft.payment_notes}</span>
+                                    </div>
+                                )}
+                                {activeDraft.treatment_procedure && (
+                                    <div data-testid="action-draft-treatment-procedure" className="text-slate-800 dark:text-slate-200 font-medium">
+                                        <span>{t('ai_chat.action_draft.treatment_procedure', { defaultValue: 'الإجراء العلاجي / Treatment' })}:</span>{' '}
+                                        <span>{activeDraft.treatment_procedure}</span>
+                                    </div>
+                                )}
+                                {activeDraft.treatment_status && (
+                                    <div data-testid="action-draft-treatment-status" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.treatment_status', { defaultValue: 'الحالة / Status' })}:</span>{' '}
+                                        <span>{activeDraft.treatment_status}</span>
+                                    </div>
+                                )}
+                                {activeDraft.treatment_cost != null && (
+                                    <div data-testid="action-draft-treatment-cost" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.treatment_cost', { defaultValue: 'التكلفة / Cost' })}:</span>{' '}
+                                        <span>{activeDraft.treatment_cost} {activeDraft.currency || 'EGP'}</span>
+                                    </div>
+                                )}
+                                {activeDraft.treatment_diagnosis && (
+                                    <div data-testid="action-draft-treatment-diagnosis" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.treatment_diagnosis', { defaultValue: 'التشخيص / Diagnosis' })}:</span>{' '}
+                                        <span>{activeDraft.treatment_diagnosis}</span>
+                                    </div>
+                                )}
+                                {activeDraft.tooth_condition && (
+                                    <div data-testid="action-draft-tooth-condition" className="text-slate-800 dark:text-slate-200 font-medium">
+                                        <span>{t('ai_chat.action_draft.tooth_condition', { defaultValue: 'حالة السن / Tooth condition' })}:</span>{' '}
+                                        <span>{activeDraft.tooth_condition}</span>
+                                    </div>
+                                )}
+                                {activeDraft.clinical_notes && (
+                                    <div data-testid="action-draft-clinical-notes" className="text-slate-700 dark:text-slate-300 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1 whitespace-pre-wrap">
+                                        <span className="font-medium">{t('ai_chat.action_draft.clinical_notes', { defaultValue: 'الملاحظات / Notes' })}:</span>{' '}
+                                        <span>{activeDraft.clinical_notes}</span>
+                                    </div>
+                                )}
+                                {activeDraft.deferred_payment_amount && (
+                                    <div data-testid="action-draft-deferred-payment" className="text-amber-800 dark:text-amber-200 bg-amber-100/70 dark:bg-amber-900/30 rounded px-2 py-1">
+                                        <span className="font-medium">{t('ai_chat.action_draft.deferred_payment', { defaultValue: 'مراجعة دفع منفصلة مطلوبة / Separate payment review required' })}:</span>{' '}
+                                        <span>{activeDraft.deferred_payment_amount} EGP</span>
                                     </div>
                                 )}
                                 {Array.isArray(activeDraft.warnings) && activeDraft.warnings.length > 0 && (
