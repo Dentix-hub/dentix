@@ -2,6 +2,8 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- T028 accepted (2026-11-18) at 56e0210c. Confirmed tenant-scoped clinic knowledge writes with serialized authority and persistent effect reconciliation. 590 PG14 and 17 UI tests passed. Review docs/product/ai-assistant/tasks/results/T028_REVIEW_56e0210c.md. T029 next.
+
 - T027 accepted (2026-11-18) at 5cbb3122. Confirmed treatment and tooth chart writes with owned clinical intent, separate recipient-scoped payments and atomic receipts. 573 PG14 cases verified across both runs and 16 UI tests passed. Review docs/product/ai-assistant/tasks/results/T027_REVIEW_5cbb3122.md. T028 next.
 
 - T026 accepted (2026-11-18) at 2983daca. Exact authored EGP and confirmed patient, canonical payment and atomic receipt. 533 PG14 cases verified, 36 finance PG14 and 15 UI tests passed. Review docs/product/ai-assistant/tasks/results/T026_REVIEW_2983daca.md. T027 next.
