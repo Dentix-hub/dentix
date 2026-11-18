@@ -2,6 +2,8 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- T020 accepted (2026-11-18): DONE locally on 5b1b07e8. Encrypted conversation send and result replay, live ownership and visibility checks, post-I/O deletion guard, safe diagnostics, and zero-inference local actions. Codex 332 PG14 tests PASS, Ruff/diff PASS. Review: docs/product/ai-assistant/tasks/results/T020_REVIEW_5b1b07e8.md. A04 accepted locally; T021 eligible.
+
 - Assistant plan approved (2026-11-11): owner confirmed shared understanding and selected Flash implementation / Codex review. D01–D28 unchanged, including ZERO incremental spending. Added 50 bounded cards (41 core, 9 future expansions), dependency/status ledger, decision coverage, evidence/review protocol and a T001-only start prompt; parent slices retain coherent PR boundaries.
 - Status (2026-11-11): DONE T001 inventory and Codex review; ACCEPTED at 79bd8006 after four review corrections. Static audit 7/7 sections PASS, bundle verified; no runtime/schema/hosted changes or provider/audio probes. Runtime execution NOT_STARTED; ADR 0005 remains PROPOSED. Baseline locally recorded origin/staging 04cfaf0c. Review: docs/product/ai-assistant/tasks/results/T001_REVIEW.md.
 - T002 review (2026-11-11): DONE; report ACCEPTED at 2154514a after shared-capacity correction. Static verifier six sections PASS (exit 0), bundle valid, runtime unchanged. Account profile remains PARTIAL (Free/billing, ZDR and actual limits not verified); acceptance does not authorize inference. T004 gated on actual Free/privacy evidence and T003. Review: docs/product/ai-assistant/tasks/results/T002_REVIEW_2154514a.md.
