@@ -696,6 +696,8 @@ async def test_t025_contract_and_text_confirmation_never_executes():
         "add_treatment_voice",
         "add_treatment",
         "update_tooth_status",
+        "learn_clinic_info",
+        "forget_info",
     }
     entry = SUPPLIER_COMPOSABILITY_INVENTORY["record_medical_note"]
     assert entry.supports_commit_false is True

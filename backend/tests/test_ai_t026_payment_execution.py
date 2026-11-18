@@ -563,6 +563,8 @@ async def test_t026_contract_registry_money_and_handler_seal(pg_t026_env):
         "add_treatment_voice",
         "add_treatment",
         "update_tooth_status",
+        "learn_clinic_info",
+        "forget_info",
     }
     spec = PRODUCTION_ACTION_WRITER_REGISTRY.get("create_payment")
     assert spec is not None

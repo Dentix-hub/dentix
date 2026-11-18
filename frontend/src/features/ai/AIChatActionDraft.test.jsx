@@ -1238,4 +1238,112 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
         expect(screen.getByTestId('action-draft-tooth-condition')).toHaveTextContent('Fractured');
         expect(screen.getByTestId('action-draft-clinical-notes')).toHaveTextContent('Mesial cusp chip');
     });
+
+    it('renders learn_clinic_info and forget_info preview provenance and keeps snapshot_* fields read-only', async () => {
+        const expiry = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+        sendAIQuery.mockResolvedValueOnce({
+            data: {
+                success: true,
+                tool: 'response',
+                message: '⚠️ مراجعة حفظ معلومة العيادة.',
+                risk_level: 'CONFIRMATION_REQUIRED',
+                data: {
+                    action_id: 'act-t028-learn-1',
+                    draft_id: 'draft-t028-learn-1',
+                    tool_name: 'learn_clinic_info',
+                    draft_version: 1,
+                    draft_state: 'ready',
+                    knowledge_text: 'ساعات العمل من 9 صباحاً حتى 9 مساءً',
+                    knowledge_category: 'hours',
+                    knowledge_source: 'confirmed_assistant',
+                    knowledge_actor_name: 'Admin User',
+                    knowledge_actor_id: 102,
+                    parameters: {
+                        info_text: 'ساعات العمل من 9 صباحاً حتى 9 مساءً',
+                        category: 'hours',
+                    },
+                    expires_at: expiry,
+                    confirmation_eligible: true,
+                    confirmation_challenge: 'chal-t028-learn-1',
+                },
+            },
+        });
+
+        render(<AIChat />);
+        fireEvent.click(screen.getByLabelText(/Toggle assistant/i));
+        const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
+        fireEvent.change(input, { target: { value: 'احفظ ساعات العمل من 9 صباحاً حتى 9 مساءً' } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+
+        await waitFor(() => expect(screen.getByTestId('action-draft-knowledge-text')).toBeInTheDocument());
+        expect(screen.getByTestId('action-draft-knowledge-text')).toHaveTextContent('ساعات العمل من 9 صباحاً حتى 9 مساءً');
+        expect(screen.getByTestId('action-draft-knowledge-category')).toHaveTextContent('hours');
+        expect(screen.getByTestId('action-draft-knowledge-source')).toHaveTextContent('confirmed_assistant');
+        expect(screen.getByTestId('action-draft-knowledge-actor')).toHaveTextContent('Admin User');
+
+        confirmActionDraft.mockResolvedValueOnce({
+            data: {
+                action_id: 'act-t028-learn-1',
+                draft_id: 'draft-t028-learn-1',
+                version: 1,
+                state: 'succeeded',
+                saved: true,
+                executed: true,
+                execution_status: 'succeeded',
+                message: 'تم تنفيذ وحفظ الإجراء (learn_clinic_info) بنجاح.',
+            },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /Confirm pending action/ }));
+        await waitFor(() => expect(confirmActionDraft).toHaveBeenCalledWith('act-t028-learn-1', {
+            version: 1,
+            challenge: 'chal-t028-learn-1',
+            idempotency_key: expect.any(String),
+        }));
+
+        // forget_info renders resolved item provenance and hides server snapshot_* fields in edit mode
+        sendAIQuery.mockResolvedValueOnce({
+            data: {
+                success: true,
+                tool: 'response',
+                message: '⚠️ مراجعة حذف معلومة العيادة.',
+                risk_level: 'CONFIRMATION_REQUIRED',
+                data: {
+                    action_id: 'act-t028-forget-1',
+                    draft_id: 'draft-t028-forget-1',
+                    tool_name: 'forget_info',
+                    draft_version: 1,
+                    draft_state: 'ready',
+                    knowledge_item_id: '11111111-2222-3333-4444-555555555555',
+                    knowledge_text: 'ساعات العمل من 9 صباحاً حتى 9 مساءً',
+                    knowledge_category: 'hours',
+                    knowledge_source: 'confirmed_assistant',
+                    knowledge_created_at: '2026-11-18T10:00:00+00:00',
+                    knowledge_actor_name: 'Admin User',
+                    knowledge_actor_id: 102,
+                    parameters: {
+                        item_id: '11111111-2222-3333-4444-555555555555',
+                        snapshot_digest: 'abc123',
+                        snapshot_text: 'ساعات العمل من 9 صباحاً حتى 9 مساءً',
+                        snapshot_source: 'confirmed_assistant',
+                    },
+                    expires_at: expiry,
+                    confirmation_eligible: true,
+                    confirmation_challenge: 'chal-t028-forget-1',
+                },
+            },
+        });
+
+        fireEvent.change(input, { target: { value: 'انسي معلومة 11111111-2222-3333-4444-555555555555' } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+
+        await waitFor(() => expect(screen.getByTestId('action-draft-knowledge-item-id')).toBeInTheDocument());
+        expect(screen.getByTestId('action-draft-knowledge-item-id')).toHaveTextContent('11111111-2222-3333-4444-555555555555');
+        expect(screen.getByTestId('action-draft-knowledge-created-at')).toHaveTextContent('2026-11-18T10:00:00+00:00');
+        expect(screen.getByTestId('action-draft-knowledge-actor')).toHaveTextContent('Admin User');
+
+        fireEvent.click(screen.getByRole('button', { name: /Edit action draft/ }));
+        expect(screen.getByLabelText('item_id')).toBeInTheDocument();
+        expect(screen.queryByLabelText('snapshot_digest')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('snapshot_text')).not.toBeInTheDocument();
+    });
 });

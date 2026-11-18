@@ -38,7 +38,17 @@ import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
 
 const NUMERIC_PARAM_FIELDS = new Set(['age', 'cost', 'paid_amount', 'duration', 'doctor_id', 'price_list_id', 'work_item_id']);
-const SERVER_OWNED_DRAFT_PARAM_FIELDS = new Set(['patient_id', 'clinic_timezone']);
+const SERVER_OWNED_DRAFT_PARAM_FIELDS = new Set([
+    'patient_id',
+    'clinic_timezone',
+    'snapshot_digest',
+    'snapshot_text',
+    'snapshot_source',
+    'snapshot_created_at',
+    'snapshot_actor_id',
+    'snapshot_actor_name',
+    'snapshot_category',
+]);
 
 function unwrapApiData(response) {
     if (!response) return null;
@@ -102,6 +112,13 @@ function normalizeDraftItem(rawDraft, payload = {}) {
         tooth_condition: rawDraft.tooth_condition ?? payload.tooth_condition ?? null,
         clinical_notes: rawDraft.clinical_notes ?? payload.clinical_notes ?? null,
         deferred_payment_amount: rawDraft.deferred_payment_amount ?? payload.deferred_payment_amount ?? null,
+        knowledge_text: rawDraft.knowledge_text ?? payload.knowledge_text ?? null,
+        knowledge_category: rawDraft.knowledge_category ?? payload.knowledge_category ?? null,
+        knowledge_item_id: rawDraft.knowledge_item_id ?? payload.knowledge_item_id ?? null,
+        knowledge_source: rawDraft.knowledge_source ?? payload.knowledge_source ?? null,
+        knowledge_created_at: rawDraft.knowledge_created_at ?? payload.knowledge_created_at ?? null,
+        knowledge_actor_name: rawDraft.knowledge_actor_name ?? payload.knowledge_actor_name ?? null,
+        knowledge_actor_id: rawDraft.knowledge_actor_id ?? payload.knowledge_actor_id ?? null,
         parameters: rawDraft.parameters ?? payload.parameters ?? {},
         payload_digest: rawDraft.payload_digest ?? null,
         missing_fields_count: Number(rawDraft.missing_fields_count ?? 0),
@@ -698,7 +715,7 @@ export default function AIChat() {
         && !isDraftBusy
     );
     const paramEntries = activeDraft && activeDraft.parameters && typeof activeDraft.parameters === 'object'
-        ? Object.entries(activeDraft.parameters)
+        ? Object.entries(activeDraft.parameters).filter(([key]) => !key.startsWith('snapshot_'))
         : [];
 
     return (
@@ -1036,6 +1053,42 @@ export default function AIChat() {
                                     <div data-testid="action-draft-deferred-payment" className="text-amber-800 dark:text-amber-200 bg-amber-100/70 dark:bg-amber-900/30 rounded px-2 py-1">
                                         <span className="font-medium">{t('ai_chat.action_draft.deferred_payment', { defaultValue: 'مراجعة دفع منفصلة مطلوبة / Separate payment review required' })}:</span>{' '}
                                         <span>{activeDraft.deferred_payment_amount} EGP</span>
+                                    </div>
+                                )}
+                                {activeDraft.knowledge_text && (
+                                    <div data-testid="action-draft-knowledge-text" className="text-slate-700 dark:text-slate-300 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1 whitespace-pre-wrap">
+                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_text', { defaultValue: 'المعلومة / Knowledge' })}:</span>{' '}
+                                        <span>{activeDraft.knowledge_text}</span>
+                                    </div>
+                                )}
+                                {activeDraft.knowledge_item_id && (
+                                    <div data-testid="action-draft-knowledge-item-id" className="text-slate-700 dark:text-slate-300 break-all">
+                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_item_id', { defaultValue: 'معرف العنصر / Item ID' })}:</span>{' '}
+                                        <span>{activeDraft.knowledge_item_id}</span>
+                                    </div>
+                                )}
+                                {activeDraft.knowledge_category && (
+                                    <div data-testid="action-draft-knowledge-category" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_category', { defaultValue: 'التصنيف / Category' })}:</span>{' '}
+                                        <span>{activeDraft.knowledge_category}</span>
+                                    </div>
+                                )}
+                                {activeDraft.knowledge_source && (
+                                    <div data-testid="action-draft-knowledge-source" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_source', { defaultValue: 'المصدر / Source' })}:</span>{' '}
+                                        <span>{activeDraft.knowledge_source}</span>
+                                    </div>
+                                )}
+                                {activeDraft.knowledge_created_at && (
+                                    <div data-testid="action-draft-knowledge-created-at" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_created_at', { defaultValue: 'التاريخ / Date' })}:</span>{' '}
+                                        <span>{activeDraft.knowledge_created_at}</span>
+                                    </div>
+                                )}
+                                {(activeDraft.knowledge_actor_name || activeDraft.knowledge_actor_id != null) && (
+                                    <div data-testid="action-draft-knowledge-actor" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_actor', { defaultValue: 'الكاتب / Author' })}:</span>{' '}
+                                        <span>{activeDraft.knowledge_actor_name || `#${activeDraft.knowledge_actor_id}`}</span>
                                     </div>
                                 )}
                                 {Array.isArray(activeDraft.warnings) && activeDraft.warnings.length > 0 && (

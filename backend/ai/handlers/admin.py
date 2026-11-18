@@ -146,19 +146,11 @@ class AdminHandler(BaseHandler):
         return {"message": message, "stats": data}
 
     async def learn_clinic_info(self, params: Dict) -> Dict:
-        """Add info to RAG store."""
-        info_text = params.get("info_text")
-        category = params.get("category", "general")
-
-        if not info_text:
-            return {"error": "missing_info", "message": "لم يتم تحديد معلومة لحفظها"}
-
-        doc_id = self.knowledge.learn_info(info_text, category)
-
+        """Refuse direct unconfirmed knowledge writes; confirmed action draft review is mandatory."""
         return {
-            "message": "✅ تم حفظ المعلومة بنجاح في ذاكرة العيادة.",
-            "doc_id": doc_id,
-            "category": category,
+            "error": "confirmation_required",
+            "confirmation_required": True,
+            "message": "حفظ معلومة العيادة يتطلب مراجعة مسودة الإجراء وتأكيدها صراحةً قبل التنفيذ.",
         }
 
     async def list_my_knowledge(self, params: Dict) -> Dict:
@@ -178,18 +170,12 @@ class AdminHandler(BaseHandler):
         return {"message": output, "knowledge": results}
 
     async def forget_info(self, params: Dict) -> Dict:
-        """Delete from RAG store."""
-        item_id = params.get("item_id")
-
-        if not item_id:
-            return {"error": "missing_id", "message": "يرجى تحديد رقم المعلومة لحذفها."}
-
-        success = self.knowledge.forget_info(item_id)
-
-        if success:
-            return {"message": f"✅ تم حذف المعلومة [{item_id}] من الذاكرة."}
-        else:
-            return {"error": "delete_failed", "message": "لم ينجح الحذف."}
+        """Refuse direct unconfirmed knowledge deletes; confirmed action draft review is mandatory."""
+        return {
+            "error": "confirmation_required",
+            "confirmation_required": True,
+            "message": "حذف معلومة العيادة يتطلب مراجعة مسودة الإجراء وتأكيدها صراحةً قبل التنفيذ.",
+        }
 
     async def get_top_procedures(self, params: Dict) -> Dict:
         """Get top procedures by usage or revenue."""

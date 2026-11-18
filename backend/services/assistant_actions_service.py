@@ -39,6 +39,15 @@ from backend.ai.clinical_treatment_semantics import (
     normalize_tooth_status_condition,
 )
 from backend.ai.executor import CLINICAL_NATIVE_WRITE_TOOLS, ToolExecutor
+from backend.ai.knowledge_semantics import (
+    FORGET_KNOWLEDGE_TOOL,
+    KNOWLEDGE_PROVENANCE_PARAM_KEYS,
+    KNOWLEDGE_TOOLS,
+    LEARN_KNOWLEDGE_TOOL,
+    detect_untrusted_or_pii_knowledge_content,
+    normalize_knowledge_category,
+    validate_knowledge_item_ownership,
+)
 from backend.ai.policy.execution_policy import policy_engine
 from backend.ai.privacy.scrubber import normalize_digits
 from backend.ai.tools.definitions import APPROVED_CATALOG_TOOL_NAMES
@@ -78,6 +87,10 @@ from backend.schemas.assistant_actions import (
 from backend.schemas.assistant_conversations import AssistantActionDraftPreview
 from backend.services.ai_quota_service import AIQuotaService
 from backend.services.finance_summary_service import FINANCE_CURRENCY, FinanceSummaryService
+from backend.services.knowledge_service import (
+    KnowledgePersistenceUnavailableError,
+    KnowledgeService,
+)
 from backend.services.assistant_conversations_service import (
     _bind_postgres_rls_context,
     _require_tenant_and_user,
@@ -166,11 +179,20 @@ BLOCKING_CLINICAL_T027_WARNINGS: frozenset[str] = frozenset(
         "payment_must_be_separate",
     }
 )
+BLOCKING_KNOWLEDGE_WARNINGS: frozenset[str] = frozenset(
+    {
+        "knowledge_content_required",
+        "knowledge_item_required",
+        "knowledge_target_missing",
+        "stale_knowledge_snapshot",
+    }
+)
 ALL_BLOCKING_ACTION_WARNINGS: frozenset[str] = (
     BLOCKING_APPOINTMENT_WARNINGS
     | BLOCKING_NOTE_WARNINGS
     | BLOCKING_PAYMENT_WARNINGS
     | BLOCKING_CLINICAL_T027_WARNINGS
+    | BLOCKING_KNOWLEDGE_WARNINGS
 )
 
 
@@ -534,6 +556,13 @@ def build_action_draft_preview(
     tooth_condition: Optional[str] = None,
     clinical_notes: Optional[str] = None,
     deferred_payment_amount: Optional[str] = None,
+    knowledge_text: Optional[str] = None,
+    knowledge_category: Optional[str] = None,
+    knowledge_item_id: Optional[str] = None,
+    knowledge_source: Optional[str] = None,
+    knowledge_created_at: Optional[str] = None,
+    knowledge_actor_name: Optional[str] = None,
+    knowledge_actor_id: Optional[int] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted draft and project a truthful preview without sliding expiry."""
     active_cipher = cipher or _require_cipher()
@@ -694,6 +723,57 @@ def build_action_draft_preview(
         if resolved_tooth_key is None and params.get("tooth_number") not in (None, ""):
             resolved_tooth_key = normalize_clinical_tooth_key(params.get("tooth_number"))
 
+    resolved_knowledge_text = knowledge_text
+    resolved_knowledge_category = knowledge_category
+    resolved_knowledge_item_id = knowledge_item_id
+    resolved_knowledge_source = knowledge_source
+    resolved_knowledge_created_at = knowledge_created_at
+    resolved_knowledge_actor_name = knowledge_actor_name
+    resolved_knowledge_actor_id = knowledge_actor_id
+    if draft.tool_name == LEARN_KNOWLEDGE_TOOL:
+        if resolved_knowledge_text is None and isinstance(params.get("info_text"), str):
+            raw_kt = params["info_text"].strip()
+            if raw_kt:
+                resolved_knowledge_text = raw_kt
+        if resolved_knowledge_category is None:
+            resolved_knowledge_category = (
+                normalize_knowledge_category(params.get("category")) or "general"
+            )
+        if resolved_knowledge_source is None:
+            resolved_knowledge_source = "confirmed_assistant"
+        if resolved_knowledge_actor_id is None:
+            resolved_knowledge_actor_id = int(draft.owner_user_id)
+    elif draft.tool_name == FORGET_KNOWLEDGE_TOOL:
+        if resolved_knowledge_item_id is None and isinstance(params.get("item_id"), str):
+            raw_kid = params["item_id"].strip()
+            if raw_kid:
+                resolved_knowledge_item_id = raw_kid
+        if resolved_knowledge_text is None and isinstance(params.get("snapshot_text"), str):
+            raw_st = params["snapshot_text"].strip()
+            if raw_st:
+                resolved_knowledge_text = raw_st
+        if resolved_knowledge_category is None and isinstance(params.get("snapshot_category"), str):
+            raw_sc = params["snapshot_category"].strip()
+            if raw_sc:
+                resolved_knowledge_category = raw_sc
+        if resolved_knowledge_source is None and isinstance(params.get("snapshot_source"), str):
+            raw_ss = params["snapshot_source"].strip()
+            if raw_ss:
+                resolved_knowledge_source = raw_ss
+        if resolved_knowledge_created_at is None and isinstance(params.get("snapshot_created_at"), str):
+            raw_sct = params["snapshot_created_at"].strip()
+            if raw_sct:
+                resolved_knowledge_created_at = raw_sct
+        if resolved_knowledge_actor_name is None and isinstance(params.get("snapshot_actor_name"), str):
+            raw_san = params["snapshot_actor_name"].strip()
+            if raw_san:
+                resolved_knowledge_actor_name = raw_san
+        if resolved_knowledge_actor_id is None and params.get("snapshot_actor_id") not in (None, ""):
+            try:
+                resolved_knowledge_actor_id = int(params["snapshot_actor_id"])
+            except (TypeError, ValueError):
+                pass
+
     return AssistantActionDraftPreview(
         draft_id=draft.id,
         action_id=draft.action_id,
@@ -729,6 +809,13 @@ def build_action_draft_preview(
         tooth_condition=resolved_tooth_condition,
         clinical_notes=resolved_clinical_notes,
         deferred_payment_amount=resolved_deferred_payment_amount,
+        knowledge_text=resolved_knowledge_text,
+        knowledge_category=resolved_knowledge_category,
+        knowledge_item_id=resolved_knowledge_item_id,
+        knowledge_source=resolved_knowledge_source,
+        knowledge_created_at=resolved_knowledge_created_at,
+        knowledge_actor_name=resolved_knowledge_actor_name,
+        knowledge_actor_id=resolved_knowledge_actor_id,
         parameters=params,
         payload_digest=draft.payload_digest,
         missing_fields_count=int(draft.missing_fields_count or 0),
@@ -800,6 +887,13 @@ class ValidatedActionContext:
     treatment_diagnosis: Optional[str] = None
     tooth_condition: Optional[str] = None
     clinical_notes: Optional[str] = None
+    knowledge_text: Optional[str] = None
+    knowledge_category: Optional[str] = None
+    knowledge_item_id: Optional[str] = None
+    knowledge_source: Optional[str] = None
+    knowledge_created_at: Optional[str] = None
+    knowledge_actor_name: Optional[str] = None
+    knowledge_actor_id: Optional[int] = None
 
 
 _TREATMENT_STATUS_ALIASES: Dict[str, str] = {
@@ -1744,6 +1838,265 @@ async def _validate_medical_note_target(
     )
 
 
+async def _validate_learn_clinic_info_target(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: int,
+    cleaned_params: Dict[str, Any],
+    require_complete: bool,
+    warnings: List[str],
+) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str], Optional[int], List[str]]:
+    """Validate authored general clinic knowledge content, category, and absence of PII/injections."""
+    extra_missing: List[str] = []
+    raw_info = cleaned_params.get("info_text")
+    clean_info: Optional[str] = None
+    if raw_info in (None, ""):
+        extra_missing.append("info_text")
+        if "knowledge_content_required" not in warnings:
+            warnings.append("knowledge_content_required")
+    elif not isinstance(raw_info, str):
+        raise HTTPException(status_code=422, detail="info_text must be a string.")
+    else:
+        trimmed = raw_info.strip()
+        if not trimmed:
+            extra_missing.append("info_text")
+            if "knowledge_content_required" not in warnings:
+                warnings.append("knowledge_content_required")
+        elif len(trimmed) > 2000:
+            raise HTTPException(
+                status_code=422, detail="Clinic knowledge entry cannot exceed 2000 characters."
+            )
+        else:
+            clean_info = trimmed
+            cleaned_params["info_text"] = clean_info
+
+    raw_cat = cleaned_params.get("category")
+    norm_cat = normalize_knowledge_category(raw_cat)
+    if norm_cat is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Knowledge category must be one of: general, pricing, hours, policy.",
+        )
+    cleaned_params["category"] = norm_cat
+
+    if clean_info is not None:
+        patient_names = list(
+            (
+                await db.execute(
+                    select(models.Patient.name).where(
+                        models.Patient.tenant_id == int(tenant_id),
+                        models.Patient.is_deleted.is_(False),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        content_err = detect_untrusted_or_pii_knowledge_content(
+            clean_info, patient_names=patient_names
+        )
+        if content_err is not None:
+            raise HTTPException(status_code=422, detail=content_err[1])
+
+    if require_complete and extra_missing:
+        raise HTTPException(
+            status_code=422,
+            detail="Clinic knowledge content (info_text) is required before confirmation.",
+        )
+
+    actor_id = int(current_user.id) if getattr(current_user, "id", None) is not None else None
+    actor_name = _resolve_doctor_display_name(current_user)
+    return clean_info, norm_cat, "confirmed_assistant", actor_name, actor_id, extra_missing
+
+
+async def _validate_forget_info_target(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: int,
+    cleaned_params: Dict[str, Any],
+    require_complete: bool,
+    check_availability: bool,
+    allow_reviewed_provenance: bool,
+    warnings: List[str],
+) -> Tuple[
+    Optional[str],
+    Optional[str],
+    Optional[str],
+    Optional[str],
+    Optional[str],
+    Optional[str],
+    Optional[int],
+    List[str],
+]:
+    """Validate forget_info item_id, ownership, source, and live snapshot consistency."""
+    extra_missing: List[str] = []
+    raw_item_id = cleaned_params.get("item_id")
+    clean_item_id: Optional[str] = None
+    if raw_item_id in (None, ""):
+        extra_missing.append("item_id")
+        if "knowledge_item_required" not in warnings:
+            warnings.append("knowledge_item_required")
+    elif not isinstance(raw_item_id, str):
+        raise HTTPException(status_code=422, detail="item_id must be a string.")
+    else:
+        trimmed = raw_item_id.strip()
+        if not trimmed:
+            extra_missing.append("item_id")
+            if "knowledge_item_required" not in warnings:
+                warnings.append("knowledge_item_required")
+        elif len(trimmed) > 128:
+            raise HTTPException(status_code=422, detail="Invalid knowledge item_id.")
+        else:
+            clean_item_id = trimmed
+            cleaned_params["item_id"] = clean_item_id
+
+    if require_complete and extra_missing:
+        raise HTTPException(
+            status_code=422,
+            detail="Exact knowledge item_id is required before confirmation.",
+        )
+
+    # Finished/replay paths with check_availability=False rely on stored reviewed snapshot
+    if not check_availability and allow_reviewed_provenance:
+        s_text = cleaned_params.get("snapshot_text")
+        s_cat = cleaned_params.get("snapshot_category")
+        s_src = cleaned_params.get("snapshot_source")
+        s_ct = cleaned_params.get("snapshot_created_at")
+        s_aname = cleaned_params.get("snapshot_actor_name")
+        s_aid_raw = cleaned_params.get("snapshot_actor_id")
+        s_aid: Optional[int] = None
+        if s_aid_raw is not None and not isinstance(s_aid_raw, bool):
+            try:
+                s_aid = int(s_aid_raw)
+            except (TypeError, ValueError):
+                s_aid = None
+        return (
+            s_text if isinstance(s_text, str) else None,
+            s_cat if isinstance(s_cat, str) else None,
+            clean_item_id,
+            s_src if isinstance(s_src, str) else None,
+            s_ct if isinstance(s_ct, str) else None,
+            s_aname if isinstance(s_aname, str) else None,
+            s_aid,
+            extra_missing,
+        )
+
+    if clean_item_id is None:
+        return None, None, None, None, None, None, None, extra_missing
+
+    ksvc = KnowledgeService(tenant_id)
+    try:
+        ksvc.require_real_store()
+        live_item = ksvc.get_item(clean_item_id)
+    except KnowledgePersistenceUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Persistent clinic knowledge store is unavailable.",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Failed to verify clinic knowledge entry against persistent storage.",
+        ) from exc
+
+    if live_item is None:
+        if require_complete:
+            raise HTTPException(
+                status_code=409,
+                detail="Knowledge item no longer exists in this clinic.",
+            )
+        if allow_reviewed_provenance:
+            if "knowledge_target_missing" not in warnings:
+                warnings.append("knowledge_target_missing")
+            s_text = cleaned_params.get("snapshot_text")
+            s_cat = cleaned_params.get("snapshot_category")
+            s_src = cleaned_params.get("snapshot_source")
+            s_ct = cleaned_params.get("snapshot_created_at")
+            s_aname = cleaned_params.get("snapshot_actor_name")
+            s_aid = cleaned_params.get("snapshot_actor_id")
+            return (
+                s_text if isinstance(s_text, str) else None,
+                s_cat if isinstance(s_cat, str) else None,
+                clean_item_id,
+                s_src if isinstance(s_src, str) else None,
+                s_ct if isinstance(s_ct, str) else None,
+                s_aname if isinstance(s_aname, str) else None,
+                int(s_aid) if isinstance(s_aid, int) and not isinstance(s_aid, bool) else None,
+                extra_missing,
+            )
+        raise HTTPException(
+            status_code=404,
+            detail="Knowledge item not found in this clinic.",
+        )
+
+    own_err = validate_knowledge_item_ownership(live_item, current_user=current_user)
+    if own_err is not None:
+        raise HTTPException(status_code=403, detail=own_err[1])
+
+    live_meta = live_item.get("metadata") if isinstance(live_item.get("metadata"), dict) else {}
+    live_text = str(live_item.get("text") or "").strip()
+    live_source = str(live_meta.get("source") or "").strip() or None
+    live_created_at = str(live_meta.get("created_at") or "").strip() or None
+    live_cat = str(live_meta.get("category") or "general").strip() or "general"
+    live_actor_id: Optional[int] = None
+    raw_actor = live_meta.get("actor_user_id")
+    if raw_actor is not None and not isinstance(raw_actor, bool):
+        try:
+            live_actor_id = int(raw_actor)
+        except (TypeError, ValueError):
+            live_actor_id = None
+    live_actor_name: Optional[str] = None
+    if isinstance(live_meta.get("actor_username"), str) and live_meta["actor_username"].strip():
+        live_actor_name = live_meta["actor_username"].strip()
+    elif live_actor_id is not None:
+        actor_row = (
+            await db.execute(
+                select(models.User).where(
+                    models.User.id == live_actor_id,
+                    models.User.tenant_id == int(tenant_id),
+                )
+            )
+        ).scalars().first()
+        live_actor_name = _resolve_doctor_display_name(actor_row)
+
+    live_digest = KnowledgeService.compute_item_snapshot_digest(tenant_id, live_item)
+    expected_digest = cleaned_params.get("snapshot_digest")
+    if allow_reviewed_provenance and isinstance(expected_digest, str) and expected_digest:
+        if expected_digest != live_digest:
+            if require_complete:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Knowledge item changed since preview; please create a new draft.",
+                )
+            if "stale_knowledge_snapshot" not in warnings:
+                warnings.append("stale_knowledge_snapshot")
+    else:
+        cleaned_params["snapshot_digest"] = live_digest
+        cleaned_params["snapshot_text"] = live_text
+        cleaned_params["snapshot_category"] = live_cat
+        if live_source is not None:
+            cleaned_params["snapshot_source"] = live_source
+        if live_created_at is not None:
+            cleaned_params["snapshot_created_at"] = live_created_at
+        if live_actor_id is not None:
+            cleaned_params["snapshot_actor_id"] = live_actor_id
+        if live_actor_name is not None:
+            cleaned_params["snapshot_actor_name"] = live_actor_name
+
+    return (
+        live_text,
+        live_cat,
+        clean_item_id,
+        live_source,
+        live_created_at,
+        live_actor_name,
+        live_actor_id,
+        extra_missing,
+    )
+
+
 async def validate_action_target_and_authority(
     db: AsyncSession,
     *,
@@ -1827,15 +2180,23 @@ async def validate_action_target_and_authority(
             )
 
     schema_fields = set(defn.input_schema.model_fields.keys()) if defn.input_schema else set()
-    allowed_keys = schema_fields | {"patient_id"}
+    allowed_keys = schema_fields if tool_name in KNOWLEDGE_TOOLS else (schema_fields | {"patient_id"})
     if allow_reviewed_provenance and tool_name in APPOINTMENT_BOOKING_TOOLS:
         allowed_keys = allowed_keys | {"clinic_timezone"}
+    if allow_reviewed_provenance and tool_name == FORGET_KNOWLEDGE_TOOL:
+        allowed_keys = allowed_keys | KNOWLEDGE_PROVENANCE_PARAM_KEYS
     for key in cleaned_params.keys():
         if key in _FORBIDDEN_PARAM_KEYS or key not in allowed_keys:
             raise HTTPException(
                 status_code=422,
                 detail=f"Unauthorized or unknown action parameter: {key}",
             )
+
+    if tool_name in KNOWLEDGE_TOOLS and conv is not None and conv.kind == "patient":
+        raise HTTPException(
+            status_code=409,
+            detail="General clinic knowledge actions cannot be executed inside a patient conversation.",
+        )
 
     # Validate patient & conversation scope strictly (never retarget silently by name)
     resolved_patient_id = patient_id
@@ -1855,7 +2216,19 @@ async def validate_action_target_and_authority(
     duplicate_candidates: List[Dict[str, Any]] = []
     warnings: List[str] = []
 
-    if tool_name == "create_patient":
+    if tool_name in KNOWLEDGE_TOOLS:
+        if (
+            resolved_patient_id is not None
+            or care_session_id is not None
+            or cleaned_params.get("patient_id") is not None
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Clinic knowledge actions cannot target a patient_id or care_session_id.",
+            )
+        resolved_patient = None
+        resolved_session = None
+    elif tool_name == "create_patient":
         actor_role = str(getattr(current_user, "role", "") or "").strip().lower()
         if not policy_engine.check_permission("patient_registration", actor_role):
             raise HTTPException(
@@ -2151,6 +2524,13 @@ async def validate_action_target_and_authority(
     resolved_treatment_diagnosis: Optional[str] = None
     resolved_tooth_condition: Optional[str] = None
     resolved_clinical_notes: Optional[str] = None
+    resolved_knowledge_text: Optional[str] = None
+    resolved_knowledge_category: Optional[str] = None
+    resolved_knowledge_item_id: Optional[str] = None
+    resolved_knowledge_source: Optional[str] = None
+    resolved_knowledge_created_at: Optional[str] = None
+    resolved_knowledge_actor_name: Optional[str] = None
+    resolved_knowledge_actor_id: Optional[int] = None
     extra_missing_fields: List[str] = []
     if tool_name in APPOINTMENT_BOOKING_TOOLS:
         (
@@ -2246,6 +2626,42 @@ async def validate_action_target_and_authority(
             allow_reviewed_provenance=allow_reviewed_provenance,
             warnings=warnings,
         )
+    elif tool_name == LEARN_KNOWLEDGE_TOOL:
+        (
+            resolved_knowledge_text,
+            resolved_knowledge_category,
+            resolved_knowledge_source,
+            resolved_knowledge_actor_name,
+            resolved_knowledge_actor_id,
+            extra_missing_fields,
+        ) = await _validate_learn_clinic_info_target(
+            db,
+            current_user=current_user,
+            tenant_id=tenant_id,
+            cleaned_params=cleaned_params,
+            require_complete=require_complete,
+            warnings=warnings,
+        )
+    elif tool_name == FORGET_KNOWLEDGE_TOOL:
+        (
+            resolved_knowledge_text,
+            resolved_knowledge_category,
+            resolved_knowledge_item_id,
+            resolved_knowledge_source,
+            resolved_knowledge_created_at,
+            resolved_knowledge_actor_name,
+            resolved_knowledge_actor_id,
+            extra_missing_fields,
+        ) = await _validate_forget_info_target(
+            db,
+            current_user=current_user,
+            tenant_id=tenant_id,
+            cleaned_params=cleaned_params,
+            require_complete=require_complete,
+            check_availability=check_availability,
+            allow_reviewed_provenance=allow_reviewed_provenance,
+            warnings=warnings,
+        )
 
     # Validate against canonical Pydantic input_schema
     missing_fields: List[str] = []
@@ -2323,6 +2739,13 @@ async def validate_action_target_and_authority(
         treatment_diagnosis=resolved_treatment_diagnosis,
         tooth_condition=resolved_tooth_condition,
         clinical_notes=resolved_clinical_notes,
+        knowledge_text=resolved_knowledge_text,
+        knowledge_category=resolved_knowledge_category,
+        knowledge_item_id=resolved_knowledge_item_id,
+        knowledge_source=resolved_knowledge_source,
+        knowledge_created_at=resolved_knowledge_created_at,
+        knowledge_actor_name=resolved_knowledge_actor_name,
+        knowledge_actor_id=resolved_knowledge_actor_id,
     )
 
 
@@ -2496,7 +2919,7 @@ class AssistantActionsService:
             care_session_id=target.care_session_id,
             require_complete=False,
             check_care_session_open=is_unexpired_mutable,
-            check_availability=False,
+            check_availability=is_unexpired_mutable if target.tool_name == FORGET_KNOWLEDGE_TOOL else False,
             allow_reviewed_provenance=True,
         )
         exec_row = (
@@ -2557,6 +2980,13 @@ class AssistantActionsService:
             treatment_diagnosis=validated.treatment_diagnosis,
             tooth_condition=validated.tooth_condition,
             clinical_notes=validated.clinical_notes,
+            knowledge_text=validated.knowledge_text,
+            knowledge_category=validated.knowledge_category,
+            knowledge_item_id=validated.knowledge_item_id,
+            knowledge_source=validated.knowledge_source,
+            knowledge_created_at=validated.knowledge_created_at,
+            knowledge_actor_name=validated.knowledge_actor_name,
+            knowledge_actor_id=validated.knowledge_actor_id,
         )
 
     async def patch_action_draft(
@@ -2648,10 +3078,22 @@ class AssistantActionsService:
                 status_code=422,
                 detail="clinic_timezone is server-managed and cannot be modified directly.",
             )
+        if latest.tool_name in KNOWLEDGE_TOOLS and isinstance(payload.parameters, dict):
+            forbidden_k = sorted(
+                set(payload.parameters.keys()) & KNOWLEDGE_PROVENANCE_PARAM_KEYS
+            )
+            if forbidden_k:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Knowledge snapshot provenance fields are server-managed and cannot be modified directly.",
+                )
 
         merged_params = dict(current_params)
         if latest.tool_name in APPOINTMENT_BOOKING_TOOLS:
             merged_params.pop("clinic_timezone", None)
+        if latest.tool_name == FORGET_KNOWLEDGE_TOOL:
+            for k_prov in KNOWLEDGE_PROVENANCE_PARAM_KEYS:
+                merged_params.pop(k_prov, None)
         if payload.parameters is not None:
             if not isinstance(payload.parameters, dict):
                 raise HTTPException(status_code=422, detail="parameters must be a JSON object.")
@@ -2809,6 +3251,13 @@ class AssistantActionsService:
             treatment_diagnosis=validated.treatment_diagnosis,
             tooth_condition=validated.tooth_condition,
             clinical_notes=validated.clinical_notes,
+            knowledge_text=validated.knowledge_text,
+            knowledge_category=validated.knowledge_category,
+            knowledge_item_id=validated.knowledge_item_id,
+            knowledge_source=validated.knowledge_source,
+            knowledge_created_at=validated.knowledge_created_at,
+            knowledge_actor_name=validated.knowledge_actor_name,
+            knowledge_actor_id=validated.knowledge_actor_id,
         )
 
     async def _validate_locked_draft_for_confirmation(

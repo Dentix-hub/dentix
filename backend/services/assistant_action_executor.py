@@ -20,15 +20,17 @@ Responsibilities:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import logging
 import re
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from types import MappingProxyType
-from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Literal, Mapping, Optional
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -101,6 +103,8 @@ ALLOWED_EXECUTION_OUTCOME_CODES: frozenset[str] = frozenset(
         "payment_recorded",
         "treatment_added",
         "tooth_status_updated",
+        "knowledge_learned",
+        "knowledge_forgotten",
         "slot_conflict",
         "validation_rejected",
         "target_not_found",
@@ -124,6 +128,7 @@ ALLOWED_SAFE_ERROR_CODES: frozenset[str] = frozenset(
         "writer_failed",
         "writer_contract_violation",
         "persistence_failed",
+        "unavailable_persistence",
     }
 )
 
@@ -265,8 +270,12 @@ SUPPLIER_COMPOSABILITY_INVENTORY: Mapping[str, SupplierComposabilityEntry] = Map
             supports_commit_false=False,
             has_internal_commit=False,
             has_external_io=True,
-            target_card="T027",
-            notes="Writes to ChromaDB outside SQL transaction; non-composable until explicit boundary.",
+            target_card="T028",
+            notes=(
+                "Audited two-phase seam (tx_mode='external_two_phase'): durable PostgreSQL claim "
+                "+ deterministic UUIDv5 ChromaDB PersistentClient write + read-back verification "
+                "+ PG receipt reconciliation; does not claim PostgreSQL root-tx atomicity."
+            ),
         ),
         "forget_info": SupplierComposabilityEntry(
             tool_name="forget_info",
@@ -274,8 +283,12 @@ SUPPLIER_COMPOSABILITY_INVENTORY: Mapping[str, SupplierComposabilityEntry] = Map
             supports_commit_false=False,
             has_internal_commit=False,
             has_external_io=True,
-            target_card="T027",
-            notes="Deletes from ChromaDB outside SQL transaction; non-composable until explicit boundary.",
+            target_card="T028",
+            notes=(
+                "Audited two-phase seam (tx_mode='external_two_phase'): snapshot-digest/ownership-bound "
+                "PostgreSQL claim + tenant-scoped ChromaDB delete + read-back verification + PG receipt "
+                "reconciliation; never replays deletion or re-deletes replacements."
+            ),
         ),
         "send_appointment_reminders": SupplierComposabilityEntry(
             tool_name="send_appointment_reminders",
@@ -416,6 +429,31 @@ class ActionWriterSpec:
             )
         if not isinstance(self.writer_version, str) or not self.writer_version.strip():
             raise WriterContractError("writer_version must be a non-empty string.")
+        if self.tx_mode == "external_two_phase":
+            if self.tool_name not in {"learn_clinic_info", "forget_info"}:
+                raise WriterContractError(
+                    f"Writer '{self.tool_name}' is not authorized for 'external_two_phase' mode."
+                )
+            if self.supports_commit_false is not False:
+                raise WriterContractError(
+                    f"External two-phase writer '{self.tool_name}' must declare supports_commit_false=False."
+                )
+            if self.no_internal_commit is not False:
+                raise WriterContractError(
+                    f"External two-phase writer '{self.tool_name}' must declare no_internal_commit=False."
+                )
+            if self.no_external_io is not False:
+                raise WriterContractError(
+                    f"External two-phase writer '{self.tool_name}' must declare no_external_io=False."
+                )
+            if self.reviewed is not True:
+                raise WriterContractError(f"Writer '{self.tool_name}' must be explicitly reviewed.")
+            if not inspect.iscoroutinefunction(self.handler):
+                raise WriterContractError(
+                    f"Writer '{self.tool_name}' handler must be an async coroutine."
+                )
+            return
+
         if self.tx_mode != "caller_session":
             raise WriterContractError(
                 f"Writer '{self.tool_name}' tx_mode must be 'caller_session' (got {self.tx_mode!r})."
@@ -2032,6 +2070,370 @@ async def _execute_update_tooth_status_writer(
     )
 
 
+class _ExternalOutcomeUncertainError(RuntimeError):
+    """Raised when an external store call fails ambiguously after a durable claim."""
+
+
+@asynccontextmanager
+async def _tenant_knowledge_advisory_lock(
+    async_bind: AsyncEngine,
+    tenant_id: int,
+    *,
+    wait: bool = False,
+    wait_timeout_seconds: float = 0.06,
+) -> AsyncIterator[bool]:
+    """Acquire a session-level PostgreSQL advisory lock via bounded nonblocking try-lock polling."""
+    lock_key = f"t028:tenant:{int(tenant_id)}:knowledge"
+    conn = await async_bind.connect()
+    conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+    acquired = False
+    try:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + (max(0.0, float(wait_timeout_seconds)) if wait else 0.0)
+        while True:
+            acquired = bool(
+                (
+                    await conn.execute(
+                        text("SELECT pg_try_advisory_lock(hashtextextended(:lock_key, 0))"),
+                        {"lock_key": lock_key},
+                    )
+                ).scalar()
+            )
+            if acquired or not wait or loop.time() >= deadline:
+                break
+            await asyncio.sleep(0.01)
+        yield acquired
+    finally:
+        if acquired:
+            try:
+                unlocked = bool(
+                    (
+                        await asyncio.shield(
+                            conn.execute(
+                                text("SELECT pg_advisory_unlock(hashtextextended(:lock_key, 0))"),
+                                {"lock_key": lock_key},
+                            )
+                        )
+                    ).scalar()
+                )
+                if not unlocked:
+                    await conn.invalidate()
+            except BaseException:
+                try:
+                    await conn.invalidate()
+                except BaseException:
+                    pass
+        try:
+            await asyncio.shield(conn.close())
+        except BaseException:
+            try:
+                await conn.invalidate()
+            except BaseException:
+                pass
+
+
+async def _verify_live_knowledge_t028_authority_under_lock(
+    db: AsyncSession,
+    *,
+    tenant_id: int,
+    user_id: int,
+    tool_name: str,
+) -> models.User:
+    """Re-verify live tenant, active actor role, RBAC, capability, and rollout under serialized lock."""
+    live_tenant = (
+        await db.execute(
+            select(models.Tenant)
+            .options(
+                selectinload(models.Tenant.subscription_plan),
+                selectinload(models.Tenant.future_plan),
+            )
+            .where(models.Tenant.id == int(tenant_id))
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if (
+        live_tenant is None
+        or getattr(live_tenant, "is_deleted", False)
+        or not getattr(live_tenant, "is_active", True)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Clinic is no longer active for knowledge updates.",
+        )
+
+    live_actor = (
+        await db.execute(
+            select(models.User)
+            .where(
+                models.User.tenant_id == int(tenant_id),
+                models.User.id == int(user_id),
+            )
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if (
+        live_actor is None
+        or not getattr(live_actor, "is_active", False)
+        or getattr(live_actor, "is_deleted", False)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Actor is no longer authorized in this clinic.",
+        )
+
+    live_executor = ToolExecutor(db, live_actor)
+    chat_perm_err = live_executor._permission_error("response")
+    if chat_perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=chat_perm_err.get("message", "ليس لديك صلاحية استخدام المساعد الذكي."),
+        )
+    perm_err = live_executor._permission_error(tool_name)
+    if perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=perm_err.get("message", "ليس لديك صلاحية لتنفيذ هذا الإجراء."),
+        )
+    cap_err = await live_executor._commercial_capability_error(tool_name)
+    if cap_err:
+        raise HTTPException(
+            status_code=403,
+            detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
+        )
+    rollout_err = await live_executor._rollout_error(tool_name)
+    if rollout_err:
+        raise HTTPException(
+            status_code=403,
+            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
+        )
+    return live_actor
+
+
+async def _execute_learn_clinic_info_external_writer(
+    ctx: ActionExecutionContext,
+) -> ActionWriteOutcome:
+    """T028 audited external two-phase writer for `learn_clinic_info`."""
+    from backend.ai.knowledge_semantics import (
+        compute_deterministic_knowledge_doc_id,
+        normalize_knowledge_category,
+    )
+    from backend.services.knowledge_service import (
+        KnowledgePersistenceUnavailableError,
+        KnowledgeService,
+    )
+
+    clean_info = str((ctx.params or {}).get("info_text") or "").strip()
+    if not clean_info:
+        return ActionWriteOutcome(
+            state="failed",
+            outcome_code="validation_rejected",
+            safe_error_code="validation_rejected",
+        )
+    category = normalize_knowledge_category((ctx.params or {}).get("category"))
+    if category is None:
+        return ActionWriteOutcome(
+            state="failed",
+            outcome_code="validation_rejected",
+            safe_error_code="validation_rejected",
+        )
+
+    target_doc_id = compute_deterministic_knowledge_doc_id(
+        int(ctx.tenant_id),
+        ctx.action_id,
+        int(ctx.draft_version),
+        ctx.payload_digest,
+    )
+    ksvc = KnowledgeService(int(ctx.tenant_id))
+    try:
+        ksvc.require_real_store()
+    except KnowledgePersistenceUnavailableError as exc:
+        raise _ExternalOutcomeUncertainError(str(exc)) from exc
+
+    actor_username = (
+        getattr(ctx.user, "full_name", None)
+        or getattr(ctx.user, "username", None)
+        or f"user-{int(ctx.user_id)}"
+    )
+
+    try:
+        existing = ksvc.get_item(target_doc_id)
+    except Exception as exc:
+        raise _ExternalOutcomeUncertainError(
+            "Unable to inspect knowledge store prior to write."
+        ) from exc
+
+    if existing is not None:
+        meta = existing.get("metadata") if isinstance(existing.get("metadata"), dict) else {}
+        if (
+            meta.get("tenant_id") == int(ctx.tenant_id)
+            and str(existing.get("text") or "").strip() == clean_info
+            and meta.get("execution_id") == ctx.execution_id
+            and meta.get("payload_digest") == ctx.payload_digest
+        ):
+            return ActionWriteOutcome(
+                state="succeeded",
+                target_entity_type="knowledge_entry",
+                target_entity_id=target_doc_id,
+                outcome_code="knowledge_learned",
+            )
+        return ActionWriteOutcome(
+            state="failed",
+            outcome_code="target_conflict",
+            safe_error_code="target_conflict",
+        )
+
+    try:
+        ksvc.learn_info(
+            clean_info,
+            category,
+            source="confirmed_assistant",
+            doc_id=target_doc_id,
+            actor_user_id=int(ctx.user_id),
+            actor_username=str(actor_username),
+            extra_metadata={
+                "action_id": ctx.action_id,
+                "draft_version": int(ctx.draft_version),
+                "execution_id": ctx.execution_id,
+                "payload_digest": ctx.payload_digest,
+            },
+        )
+    except ValueError:
+        # Explicit pre-write validation failure -> verify absent before reporting failed
+        try:
+            if ksvc.get_item(target_doc_id) is None:
+                return ActionWriteOutcome(
+                    state="failed",
+                    outcome_code="validation_rejected",
+                    safe_error_code="validation_rejected",
+                )
+        except Exception as check_exc:
+            raise _ExternalOutcomeUncertainError(
+                "Knowledge write validation failed and post-check was unreachable."
+            ) from check_exc
+        raise _ExternalOutcomeUncertainError("Knowledge write threw after storing item.")
+    except Exception as exc:
+        raise _ExternalOutcomeUncertainError(
+            "Knowledge write to persistent store failed ambiguously."
+        ) from exc
+
+    try:
+        persisted = ksvc.get_item(target_doc_id)
+    except Exception as exc:
+        raise _ExternalOutcomeUncertainError(
+            "Knowledge write read-back verification failed."
+        ) from exc
+
+    if persisted is None:
+        return ActionWriteOutcome(
+            state="failed",
+            outcome_code="writer_failed",
+            safe_error_code="writer_failed",
+        )
+    pmeta = persisted.get("metadata") if isinstance(persisted.get("metadata"), dict) else {}
+    if (
+        pmeta.get("tenant_id") != int(ctx.tenant_id)
+        or str(persisted.get("text") or "").strip() != clean_info
+        or pmeta.get("execution_id") != ctx.execution_id
+    ):
+        raise _ExternalOutcomeUncertainError(
+            "Persisted knowledge entry did not match expected metadata."
+        )
+
+    return ActionWriteOutcome(
+        state="succeeded",
+        target_entity_type="knowledge_entry",
+        target_entity_id=target_doc_id,
+        outcome_code="knowledge_learned",
+    )
+
+
+async def _execute_forget_info_external_writer(
+    ctx: ActionExecutionContext,
+) -> ActionWriteOutcome:
+    """T028 audited external two-phase writer for `forget_info`."""
+    from backend.ai.knowledge_semantics import validate_knowledge_item_ownership
+    from backend.services.knowledge_service import (
+        KnowledgePersistenceUnavailableError,
+        KnowledgeService,
+    )
+
+    item_id = str((ctx.params or {}).get("item_id") or "").strip()
+    expected_digest = str((ctx.params or {}).get("snapshot_digest") or "").strip()
+    if not item_id or not expected_digest:
+        return ActionWriteOutcome(
+            state="failed",
+            outcome_code="validation_rejected",
+            safe_error_code="validation_rejected",
+        )
+
+    ksvc = KnowledgeService(int(ctx.tenant_id))
+    try:
+        ksvc.require_real_store()
+        existing = ksvc.get_item(item_id)
+    except KnowledgePersistenceUnavailableError as exc:
+        raise _ExternalOutcomeUncertainError(str(exc)) from exc
+    except Exception as exc:
+        raise _ExternalOutcomeUncertainError(
+            "Unable to inspect knowledge store prior to deletion."
+        ) from exc
+
+    if existing is None:
+        return ActionWriteOutcome(
+            state="failed",
+            outcome_code="target_not_found",
+            safe_error_code="target_not_found",
+        )
+
+    own_err = validate_knowledge_item_ownership(existing, current_user=ctx.user)
+    if own_err is not None:
+        return ActionWriteOutcome(
+            state="failed",
+            outcome_code="permission_denied",
+            safe_error_code="permission_denied",
+        )
+
+    live_digest = KnowledgeService.compute_item_snapshot_digest(int(ctx.tenant_id), existing)
+    if live_digest != expected_digest:
+        return ActionWriteOutcome(
+            state="failed",
+            outcome_code="target_conflict",
+            safe_error_code="target_conflict",
+        )
+
+    try:
+        deleted = ksvc.forget_info(
+            item_id,
+            execution_id=ctx.execution_id,
+            action_id=ctx.action_id,
+            draft_version=int(ctx.draft_version),
+            payload_digest=ctx.payload_digest,
+            snapshot_digest=expected_digest,
+            actor_user_id=int(ctx.user_id),
+        )
+        after = ksvc.get_item(item_id)
+    except Exception as exc:
+        raise _ExternalOutcomeUncertainError(
+            "Knowledge deletion or post-delete verification failed ambiguously."
+        ) from exc
+
+    if deleted and after is None:
+        return ActionWriteOutcome(
+            state="succeeded",
+            target_entity_type="knowledge_entry",
+            target_entity_id=item_id,
+            outcome_code="knowledge_forgotten",
+        )
+    if not deleted and after is not None:
+        return ActionWriteOutcome(
+            state="failed",
+            outcome_code="target_not_found",
+            safe_error_code="target_not_found",
+        )
+    raise _ExternalOutcomeUncertainError("Knowledge deletion state could not be verified.")
+
+
 def _build_production_action_writer_registry() -> ActionWriterRegistry:
     reg = ActionWriterRegistry(frozen=False)
     reg.register_writer(
@@ -2112,6 +2514,26 @@ def _build_production_action_writer_registry() -> ActionWriterRegistry:
         supports_commit_false=True,
         no_internal_commit=True,
         no_external_io=True,
+        reviewed=True,
+    )
+    reg.register_writer(
+        tool_name="learn_clinic_info",
+        writer_version="t028-v1",
+        handler=_execute_learn_clinic_info_external_writer,
+        tx_mode="external_two_phase",
+        supports_commit_false=False,
+        no_internal_commit=False,
+        no_external_io=False,
+        reviewed=True,
+    )
+    reg.register_writer(
+        tool_name="forget_info",
+        writer_version="t028-v1",
+        handler=_execute_forget_info_external_writer,
+        tx_mode="external_two_phase",
+        supports_commit_false=False,
+        no_internal_commit=False,
+        no_external_io=False,
         reviewed=True,
     )
     reg._frozen = True
@@ -2748,10 +3170,36 @@ class ActionExecutor:
         conv_id, action_id, matched_specific_draft = await actions_svc._discover_action_identity(
             action_or_draft_id
         )
+        check_now = _as_utc(now) or _utcnow()
+
+        peek_tool_name = (
+            await self.db.execute(
+                select(AssistantActionDraft.tool_name)
+                .where(
+                    AssistantActionDraft.tenant_id == self.tenant_id,
+                    AssistantActionDraft.owner_user_id == self.user_id,
+                    AssistantActionDraft.action_id == action_id,
+                )
+                .order_by(AssistantActionDraft.version.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        peek_writer = self.writer_registry.get(str(peek_tool_name or ""))
+        if peek_writer is not None and peek_writer.tx_mode == "external_two_phase":
+            return await self._confirm_external_two_phase_with_lock_hierarchy(
+                action_or_draft_id=action_or_draft_id,
+                conv_id=conv_id,
+                action_id=action_id,
+                matched_specific_draft=matched_specific_draft,
+                writer=peek_writer,
+                payload=payload,
+                check_now=check_now,
+                cipher=cipher,
+            )
+
         conv, action_drafts = await actions_svc._lock_conversation_and_drafts(
             conversation_id=conv_id, action_id=action_id, for_update=True
         )
-        check_now = _as_utc(now) or _utcnow()
         latest = action_drafts[0]
         key_digest = compute_idempotency_key_digest(payload.idempotency_key)
         run_client_req_id = _normalize_action_run_id(payload.idempotency_key)
@@ -2840,6 +3288,23 @@ class ActionExecutor:
                 target_draft=target_draft,
                 for_confirm_replay=True,
             )
+            replay_writer = self.writer_registry.get(target_draft.tool_name)
+            if (
+                replay_writer is not None
+                and replay_writer.tx_mode == "external_two_phase"
+                and exec_by_key.state in ("executing", "uncertain")
+            ):
+                return await self._reconcile_external_two_phase_replay(
+                    actions_svc=actions_svc,
+                    conv=conv,
+                    target_draft=target_draft,
+                    exec_row=exec_by_key,
+                    existing_run=existing_run,
+                    payload=payload,
+                    confirm_fp=confirm_fp,
+                    run_client_req_id=run_client_req_id,
+                    cipher=cipher,
+                )
             return self._build_result_from_execution(
                 exec_by_key,
                 draft=target_draft,
@@ -2962,6 +3427,19 @@ class ActionExecutor:
         if compute_payload_digest(validated.params) != validated_draft.payload_digest:
             raise HTTPException(
                 status_code=409, detail="Action draft payload digest verification failed."
+            )
+
+        if writer.tx_mode == "external_two_phase":
+            return await self._execute_external_two_phase_action(
+                actions_svc=actions_svc,
+                writer=writer,
+                conv=conv,
+                validated_draft=validated_draft,
+                validated=validated,
+                payload=payload,
+                key_digest=key_digest,
+                run_client_req_id=run_client_req_id,
+                confirm_fp=confirm_fp,
             )
 
         claim_now = _utcnow()
@@ -3278,6 +3756,1076 @@ class ActionExecutor:
         return self._build_result_from_execution(
             exec_row,
             draft=validated_draft,
+            idempotency_key=payload.idempotency_key,
+            request_id=request_id,
+            policy_version=policy_ver,
+            replayed=False,
+        )
+
+    async def _confirm_external_two_phase_with_lock_hierarchy(
+        self,
+        *,
+        action_or_draft_id: str,
+        conv_id: str,
+        action_id: str,
+        matched_specific_draft: bool,
+        writer: ActionWriterSpec,
+        payload: ActionDraftConfirmRequest,
+        check_now: datetime,
+        cipher: Any,
+    ) -> ActionConfirmResult:
+        """Acquire tenant knowledge advisory lock BEFORE locking SQL rows to prevent lock inversion."""
+        from backend.services.assistant_actions_service import (
+            AssistantActionsService,
+            _normalize_action_run_id,
+            compute_tool_policy_version,
+            verify_action_challenge,
+        )
+
+        try:
+            writer.validate_contract()
+        except WriterContractError as exc:
+            raise NonComposableWriterError(str(exc)) from exc
+
+        key_digest = compute_idempotency_key_digest(payload.idempotency_key)
+        run_client_req_id = _normalize_action_run_id(payload.idempotency_key)
+        confirm_fp = AssistantActionsService._confirm_fingerprint(
+            tenant_id=self.tenant_id,
+            user_id=self.user_id,
+            action_id=action_id,
+            version=payload.version,
+            challenge=payload.challenge,
+        )
+
+        # Release any pre-lock read snapshot/locks before waiting on or acquiring the tenant advisory lock.
+        await self.db.rollback()
+        async_bind = self.db.bind
+        assert isinstance(async_bind, AsyncEngine)
+
+        async with _tenant_knowledge_advisory_lock(
+            async_bind, self.tenant_id, wait=True
+        ) as acquired:
+            await _bind_postgres_rls_context(
+                self.db, tenant_id=self.tenant_id, user_id=self.user_id
+            )
+            live_actor = await _verify_live_knowledge_t028_authority_under_lock(
+                self.db,
+                tenant_id=self.tenant_id,
+                user_id=self.user_id,
+                tool_name=writer.tool_name,
+            )
+            self.user = live_actor
+
+            if not acquired:
+                inflight_exec = (
+                    await self.db.execute(
+                        select(AssistantExecution)
+                        .where(
+                            AssistantExecution.tenant_id == self.tenant_id,
+                            AssistantExecution.owner_user_id == self.user_id,
+                            AssistantExecution.idempotency_key_digest == key_digest,
+                        )
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalars().first()
+                if inflight_exec is not None and inflight_exec.action_id == action_id and int(inflight_exec.draft_version) == int(payload.version):
+                    inflight_draft = (
+                        await self.db.execute(
+                            select(AssistantActionDraft).where(
+                                AssistantActionDraft.tenant_id == self.tenant_id,
+                                AssistantActionDraft.owner_user_id == self.user_id,
+                                AssistantActionDraft.action_id == action_id,
+                                AssistantActionDraft.version == int(payload.version),
+                            )
+                        )
+                    ).scalars().first()
+                    if inflight_draft is not None and inflight_exec.payload_digest == inflight_draft.payload_digest:
+                        verify_action_challenge(
+                            challenge=payload.challenge,
+                            draft=inflight_draft,
+                            tenant_id=self.tenant_id,
+                            owner_user_id=self.user_id,
+                            expected_version=payload.version,
+                            now=check_now,
+                            cipher=cipher,
+                            check_expiry=False,
+                        )
+                        res = self._build_result_from_execution(
+                            inflight_exec,
+                            draft=inflight_draft,
+                            idempotency_key=payload.idempotency_key,
+                            request_id=inflight_exec.id,
+                            policy_version=compute_tool_policy_version(inflight_draft.tool_name),
+                            replayed=True,
+                        )
+                        await self.db.rollback()
+                        return res
+                await self.db.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail="Another clinic knowledge confirmation is currently in progress; please retry.",
+                )
+
+            actions_svc = AssistantActionsService(
+                self.db,
+                live_actor,
+                tenant_id=self.tenant_id,
+                writer_registry=self.writer_registry,
+                fresh_session_factory=self.fresh_session_factory,
+            )
+            conv, action_drafts = await actions_svc._lock_conversation_and_drafts(
+                conversation_id=conv_id, action_id=action_id, for_update=True
+            )
+            exec_rows = list(
+                (
+                    await self.db.execute(
+                        select(AssistantExecution)
+                        .where(
+                            AssistantExecution.tenant_id == self.tenant_id,
+                            AssistantExecution.owner_user_id == self.user_id,
+                            or_(
+                                AssistantExecution.idempotency_key_digest == key_digest,
+                                (
+                                    (AssistantExecution.action_id == action_id)
+                                    & (AssistantExecution.draft_version == int(payload.version))
+                                ),
+                            ),
+                        )
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalars().all()
+            )
+            exec_by_key = next(
+                (e for e in exec_rows if e.idempotency_key_digest == key_digest), None
+            )
+            exec_by_identity = next(
+                (
+                    e
+                    for e in exec_rows
+                    if e.action_id == action_id and int(e.draft_version) == int(payload.version)
+                ),
+                None,
+            )
+            existing_run = (
+                await self.db.execute(
+                    select(AssistantRequestRun)
+                    .where(
+                        AssistantRequestRun.tenant_id == self.tenant_id,
+                        AssistantRequestRun.owner_user_id == self.user_id,
+                        AssistantRequestRun.client_request_id == run_client_req_id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).scalars().first()
+
+            if exec_by_key is not None:
+                target_draft = next(
+                    (d for d in action_drafts if int(d.version) == int(payload.version)),
+                    None,
+                )
+                if (
+                    exec_by_key.action_id != action_id
+                    or int(exec_by_key.draft_version) != int(payload.version)
+                    or target_draft is None
+                    or exec_by_key.payload_digest != target_draft.payload_digest
+                    or (matched_specific_draft and target_draft.id != action_or_draft_id)
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Conflicting replay for idempotency_key.",
+                    )
+                verify_action_challenge(
+                    challenge=payload.challenge,
+                    draft=target_draft,
+                    tenant_id=self.tenant_id,
+                    owner_user_id=self.user_id,
+                    expected_version=payload.version,
+                    now=check_now,
+                    cipher=cipher,
+                    check_expiry=False,
+                )
+                await self._revalidate_receipt_access(
+                    self.db,
+                    exec_row=exec_by_key,
+                    conv=conv,
+                    target_draft=target_draft,
+                    for_confirm_replay=True,
+                )
+                if exec_by_key.state in ("executing", "uncertain"):
+                    return await self._reconcile_external_two_phase_replay(
+                        actions_svc=actions_svc,
+                        conv=conv,
+                        target_draft=target_draft,
+                        exec_row=exec_by_key,
+                        existing_run=existing_run,
+                        payload=payload,
+                        confirm_fp=confirm_fp,
+                        run_client_req_id=run_client_req_id,
+                        cipher=cipher,
+                        live_actor=live_actor,
+                    )
+                return self._build_result_from_execution(
+                    exec_by_key,
+                    draft=target_draft,
+                    idempotency_key=payload.idempotency_key,
+                    request_id=existing_run.id if existing_run is not None else exec_by_key.id,
+                    policy_version=compute_tool_policy_version(target_draft.tool_name),
+                    replayed=True,
+                )
+
+            if exec_by_identity is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Action draft version is already '{exec_by_identity.state}' under another request.",
+                )
+
+            _, validated_draft, validated, _, _ = (
+                await actions_svc._validate_locked_draft_for_confirmation(
+                    action_or_draft_id=action_or_draft_id,
+                    payload=payload,
+                    conv=conv,
+                    action_drafts=action_drafts,
+                    matched_specific_draft=matched_specific_draft,
+                    now=check_now,
+                    cipher=cipher,
+                )
+            )
+            if compute_payload_digest(validated.params) != validated_draft.payload_digest:
+                raise HTTPException(
+                    status_code=409, detail="Action draft payload digest verification failed."
+                )
+
+            return await self._execute_external_two_phase_action(
+                actions_svc=actions_svc,
+                writer=writer,
+                conv=conv,
+                validated_draft=validated_draft,
+                validated=validated,
+                payload=payload,
+                key_digest=key_digest,
+                run_client_req_id=run_client_req_id,
+                confirm_fp=confirm_fp,
+                live_actor=live_actor,
+            )
+
+    async def _reconcile_external_two_phase_replay(
+        self,
+        *,
+        actions_svc: Any,
+        conv: AssistantConversation,
+        target_draft: AssistantActionDraft,
+        exec_row: AssistantExecution,
+        existing_run: Optional[AssistantRequestRun],
+        payload: ActionDraftConfirmRequest,
+        confirm_fp: str,
+        run_client_req_id: str,
+        cipher: Any,
+        live_actor: Optional[models.User] = None,
+    ) -> ActionConfirmResult:
+        """Recover an interrupted two-phase external knowledge execution via read-only store inspection."""
+        from backend.ai.knowledge_semantics import (
+            FORGET_KNOWLEDGE_TOOL,
+            LEARN_KNOWLEDGE_TOOL,
+            compute_deterministic_knowledge_doc_id,
+        )
+        from backend.services.assistant_actions_service import compute_tool_policy_version
+        from backend.services.knowledge_service import (
+            KnowledgePersistenceUnavailableError,
+            KnowledgeService,
+        )
+        from backend.utils.audit_logger import log_admin_action
+
+        _ = actions_svc
+        actor = live_actor or self.user
+        policy_ver = compute_tool_policy_version(target_draft.tool_name)
+        req_id = existing_run.id if existing_run is not None else exec_row.id
+
+        try:
+            draft_params = read_assistant_draft_parameters(target_draft, cipher=cipher)
+        except (EncryptionError, DecryptionError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Action draft parameters cannot be decrypted."
+            ) from exc
+
+        existing_refs: Dict[str, Any] = (
+            dict(existing_run.execution_receipt_refs)
+            if (existing_run is not None and isinstance(existing_run.execution_receipt_refs, dict))
+            else {}
+        )
+        recorded_internal_target = str(
+            exec_row.target_entity_id
+            or existing_refs.get("internal_target_entity_id")
+            or ""
+        ).strip()
+        expected_collection_id = str(existing_refs.get("store_collection_id") or "").strip()
+
+        target_id = recorded_internal_target
+        target_valid = True
+        if target_draft.tool_name == LEARN_KNOWLEDGE_TOOL:
+            expected_doc_id = compute_deterministic_knowledge_doc_id(
+                self.tenant_id,
+                target_draft.action_id,
+                int(target_draft.version),
+                target_draft.payload_digest,
+            )
+            if not target_id:
+                target_id = expected_doc_id
+            elif target_id != expected_doc_id:
+                target_valid = False
+        elif target_draft.tool_name == FORGET_KNOWLEDGE_TOOL:
+            param_item_id = str(draft_params.get("item_id") or "").strip()
+            if not target_id:
+                target_id = param_item_id
+            elif param_item_id and target_id != param_item_id:
+                target_valid = False
+
+        ksvc = KnowledgeService(self.tenant_id)
+        store_reachable = True
+        live_collection_id = ""
+        live_item: Optional[Dict[str, Any]] = None
+        if not target_id or not target_valid:
+            store_reachable = False
+        else:
+            try:
+                store = ksvc.require_real_store()
+                live_collection_id = str(
+                    getattr(getattr(store, "collection", None), "id", "") or ""
+                ).strip()
+                if (
+                    expected_collection_id
+                    and live_collection_id
+                    and expected_collection_id != live_collection_id
+                ):
+                    store_reachable = False
+                else:
+                    live_item = ksvc.get_item(target_id)
+            except (KnowledgePersistenceUnavailableError, Exception):
+                store_reachable = False
+
+        new_state: Optional[str] = None
+        new_outcome_code: Optional[str] = None
+        new_error_code: Optional[str] = None
+        audit_details: Optional[str] = None
+
+        if not target_valid:
+            new_state = "failed"
+            new_outcome_code = "target_conflict"
+            new_error_code = "target_conflict"
+        elif not store_reachable:
+            new_state = "uncertain"
+            new_outcome_code = "execution_uncertain"
+            new_error_code = "execution_uncertain"
+        elif target_draft.tool_name == LEARN_KNOWLEDGE_TOOL:
+            expected_text = str(draft_params.get("info_text") or "").strip()
+            if live_item is not None:
+                meta = (
+                    live_item.get("metadata")
+                    if isinstance(live_item.get("metadata"), dict)
+                    else {}
+                )
+                if (
+                    meta.get("tenant_id") == self.tenant_id
+                    and str(live_item.get("text") or "").strip() == expected_text
+                    and meta.get("execution_id") == exec_row.id
+                    and meta.get("payload_digest") == exec_row.payload_digest
+                ):
+                    new_state = "succeeded"
+                    new_outcome_code = "knowledge_learned"
+                    audit_details = (
+                        f"Reconciled clinic knowledge entry {target_id} "
+                        f"(category={meta.get('category', 'general')})"
+                    )
+                else:
+                    new_state = "failed"
+                    new_outcome_code = "target_conflict"
+                    new_error_code = "target_conflict"
+            else:
+                new_state = "failed"
+                new_outcome_code = "execution_failed"
+                new_error_code = "execution_failed"
+        elif target_draft.tool_name == FORGET_KNOWLEDGE_TOOL:
+            expected_snap = str(draft_params.get("snapshot_digest") or "").strip()
+            del_record = None
+            try:
+                del_record = ksvc.get_deletion_record(target_id)
+            except Exception:
+                del_record = None
+            if live_item is None:
+                other_deleted = (
+                    await self.db.execute(
+                        select(AssistantExecution.id).where(
+                            AssistantExecution.tenant_id == self.tenant_id,
+                            AssistantExecution.id != exec_row.id,
+                            AssistantExecution.tool_name == FORGET_KNOWLEDGE_TOOL,
+                            AssistantExecution.target_entity_id == target_id,
+                            AssistantExecution.state == "succeeded",
+                        )
+                    )
+                ).scalars().first()
+                if other_deleted is not None:
+                    new_state = "failed"
+                    new_outcome_code = "target_not_found"
+                    new_error_code = "target_not_found"
+                elif (
+                    isinstance(del_record, dict)
+                    and del_record.get("tenant_id") == self.tenant_id
+                    and del_record.get("doc_id") == target_id
+                    and del_record.get("execution_id") == exec_row.id
+                    and del_record.get("payload_digest") == exec_row.payload_digest
+                    and (not expected_snap or del_record.get("snapshot_digest") == expected_snap)
+                ):
+                    new_state = "succeeded"
+                    new_outcome_code = "knowledge_forgotten"
+                    audit_details = f"Reconciled deletion of clinic knowledge entry {target_id}"
+                elif isinstance(del_record, dict) and del_record.get("execution_id") != exec_row.id:
+                    new_state = "failed"
+                    new_outcome_code = "target_not_found"
+                    new_error_code = "target_not_found"
+                else:
+                    # Unchecked absence with no durable deletion attribution for this execution -> remain uncertain
+                    new_state = "uncertain"
+                    new_outcome_code = "execution_uncertain"
+                    new_error_code = "execution_uncertain"
+            else:
+                live_digest = KnowledgeService.compute_item_snapshot_digest(
+                    self.tenant_id, live_item
+                )
+                if live_digest != expected_snap:
+                    new_state = "failed"
+                    new_outcome_code = "target_conflict"
+                    new_error_code = "target_conflict"
+                else:
+                    new_state = "failed"
+                    new_outcome_code = "execution_failed"
+                    new_error_code = "execution_failed"
+
+        if new_state is None:
+            return self._build_result_from_execution(
+                exec_row,
+                draft=target_draft,
+                idempotency_key=payload.idempotency_key,
+                request_id=req_id,
+                policy_version=policy_ver,
+                replayed=True,
+            )
+
+        completed_now = _utcnow()
+        if completed_now < (_as_utc(exec_row.started_at) or completed_now):
+            completed_now = _as_utc(exec_row.started_at) or completed_now
+
+        exec_row.state = new_state
+        exec_row.outcome_code = new_outcome_code
+        exec_row.safe_error_code = new_error_code
+        exec_row.completed_at = completed_now
+        if new_state == "succeeded":
+            exec_row.target_entity_type = "knowledge_entry"
+            exec_row.target_entity_id = target_id
+        elif new_state == "failed":
+            exec_row.target_entity_type = None
+            exec_row.target_entity_id = None
+        else:
+            exec_row.target_entity_type = "knowledge_entry"
+            exec_row.target_entity_id = target_id or None
+        target_draft.state = new_state
+
+        if new_state == "succeeded" and audit_details:
+            log_admin_action(
+                db=self.db,
+                admin_user=actor,
+                action="delete" if target_draft.tool_name == FORGET_KNOWLEDGE_TOOL else "create",
+                entity_type="knowledge_entry",
+                details=audit_details,
+                tenant_id=self.tenant_id,
+            )
+
+        receipt_refs: Dict[str, Any] = {
+            "version": 1,
+            "operation": "action_confirm",
+            "action_id": target_draft.action_id,
+            "draft_id": target_draft.id,
+            "draft_version": int(target_draft.version),
+            "execution_id": exec_row.id,
+            "tool": AIQuotaService._safe_tool(target_draft.tool_name),
+            "tool_version": target_draft.tool_version or "1",
+            "policy_version": policy_ver,
+            "payload_digest": target_draft.payload_digest,
+            "request_fingerprint": confirm_fp,
+            "internal_target_entity_type": "knowledge_entry" if target_id else None,
+            "internal_target_entity_id": target_id or None,
+            "store_collection_id": expected_collection_id or live_collection_id or None,
+            "execution_status": new_state,
+            "outcome": new_outcome_code,
+            "target_entity_type": "knowledge_entry" if new_state == "succeeded" else None,
+            "target_entity_id": target_id if new_state == "succeeded" else None,
+            "saved": new_state == "succeeded",
+            "executed": new_state == "succeeded",
+        }
+        if existing_run is None:
+            run_id = str(uuid.uuid4())
+            existing_run = AssistantRequestRun(
+                id=run_id,
+                tenant_id=self.tenant_id,
+                owner_user_id=self.user_id,
+                conversation_id=conv.id,
+                client_request_id=run_client_req_id,
+                provider_profile_id="local",
+                limit_group="local",
+                model_name="local",
+                dispatch_state=new_state,
+                safe_error_code=new_error_code,
+                execution_receipt_refs=receipt_refs,
+                diagnostic_expires_at=default_diagnostic_expires_at(),
+            )
+            self.db.add(existing_run)
+            req_id = run_id
+        else:
+            existing_run.dispatch_state = new_state
+            existing_run.safe_error_code = new_error_code
+            existing_run.execution_receipt_refs = receipt_refs
+            req_id = existing_run.id
+
+        draft_snapshot = {
+            "action_id": target_draft.action_id,
+            "draft_id": target_draft.id,
+            "conversation_id": target_draft.conversation_id,
+            "tool_name": target_draft.tool_name,
+            "tool_version": target_draft.tool_version or "1",
+            "version": int(target_draft.version),
+            "patient_id": target_draft.patient_id,
+            "care_session_id": target_draft.care_session_id,
+            "payload_digest": target_draft.payload_digest,
+        }
+        await self.db.flush()
+        root_commit_verified = False
+        sync_conn = (await self.db.connection()).sync_connection
+
+        def _on_root_commit(conn: Any) -> None:
+            nonlocal root_commit_verified
+            if not conn.in_nested_transaction():
+                root_commit_verified = True
+
+        event.listen(sync_conn, "commit", _on_root_commit)
+        try:
+            try:
+                await self.db.commit()
+            finally:
+                if event.contains(sync_conn, "commit", _on_root_commit):
+                    event.remove(sync_conn, "commit", _on_root_commit)
+        except Exception:
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
+            return await self._fresh_lookup_after_commit_uncertainty(
+                draft_snapshot=draft_snapshot,
+                key_digest=exec_row.idempotency_key_digest,
+                idempotency_key=payload.idempotency_key,
+                policy_version=policy_ver,
+                fallback_request_id=req_id,
+            )
+
+        if not root_commit_verified:
+            return await self._fresh_lookup_after_commit_uncertainty(
+                draft_snapshot=draft_snapshot,
+                key_digest=exec_row.idempotency_key_digest,
+                idempotency_key=payload.idempotency_key,
+                policy_version=policy_ver,
+                fallback_request_id=req_id,
+            )
+
+        return self._build_result_from_execution(
+            exec_row,
+            draft=target_draft,
+            idempotency_key=payload.idempotency_key,
+            request_id=req_id,
+            policy_version=policy_ver,
+            replayed=True,
+        )
+
+    async def _execute_external_two_phase_action(
+        self,
+        *,
+        actions_svc: Any,
+        writer: ActionWriterSpec,
+        conv: AssistantConversation,
+        validated_draft: AssistantActionDraft,
+        validated: Any,
+        payload: ActionDraftConfirmRequest,
+        key_digest: str,
+        run_client_req_id: str,
+        confirm_fp: str,
+        live_actor: Optional[models.User] = None,
+    ) -> ActionConfirmResult:
+        """Execute an audited two-phase external knowledge action (PG claim -> Chroma -> PG receipt)."""
+        from backend.ai.knowledge_semantics import (
+            FORGET_KNOWLEDGE_TOOL,
+            compute_deterministic_knowledge_doc_id,
+            validate_knowledge_item_ownership,
+        )
+        from backend.services.assistant_actions_service import compute_tool_policy_version
+        from backend.services.knowledge_service import (
+            KnowledgePersistenceUnavailableError,
+            KnowledgeService,
+        )
+        from backend.utils.audit_logger import log_admin_action
+
+        actor = live_actor or self.user
+        policy_ver = compute_tool_policy_version(validated_draft.tool_name)
+        action_id = validated_draft.action_id
+        draft_id = validated_draft.id
+        draft_version = int(validated_draft.version)
+        conversation_id = conv.id
+        draft_snapshot = {
+            "action_id": action_id,
+            "draft_id": draft_id,
+            "conversation_id": conversation_id,
+            "tool_name": validated_draft.tool_name,
+            "tool_version": validated_draft.tool_version or "1",
+            "version": draft_version,
+            "patient_id": None,
+            "care_session_id": None,
+            "payload_digest": validated_draft.payload_digest,
+        }
+
+        # Re-verify persistent store & live target preconditions under held tenant serialization lock
+        ksvc = KnowledgeService(self.tenant_id)
+        try:
+            store = ksvc.require_real_store()
+            store_collection_id = str(
+                getattr(getattr(store, "collection", None), "id", "") or ""
+            ).strip()
+        except KnowledgePersistenceUnavailableError as exc:
+            await self.db.rollback()
+            raise HTTPException(
+                status_code=503,
+                detail="Persistent clinic knowledge store is unavailable.",
+            ) from exc
+
+        if validated_draft.tool_name == FORGET_KNOWLEDGE_TOOL:
+            target_doc_id = str(validated.params.get("item_id") or "").strip()
+            try:
+                live_item = ksvc.get_item(target_doc_id)
+            except Exception as exc:
+                await self.db.rollback()
+                raise HTTPException(
+                    status_code=503,
+                    detail="Persistent clinic knowledge store is unavailable.",
+                ) from exc
+            if live_item is None:
+                await self.db.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail="Knowledge item no longer exists in this clinic.",
+                )
+            own_err = validate_knowledge_item_ownership(live_item, current_user=actor)
+            if own_err is not None:
+                await self.db.rollback()
+                raise HTTPException(status_code=403, detail=own_err[1])
+            live_digest = KnowledgeService.compute_item_snapshot_digest(
+                self.tenant_id, live_item
+            )
+            if live_digest != validated.params.get("snapshot_digest"):
+                await self.db.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail="Knowledge item changed since preview; please create a new draft.",
+                )
+        else:
+            target_doc_id = compute_deterministic_knowledge_doc_id(
+                self.tenant_id,
+                action_id,
+                draft_version,
+                validated_draft.payload_digest,
+            )
+
+        # Phase 1: Durable PostgreSQL 'executing' claim + pending receipt committed BEFORE external mutation
+        claim_now = _utcnow()
+        execution_id = str(uuid.uuid4())
+        request_id = str(uuid.uuid4())
+        exec_row = AssistantExecution(
+            id=execution_id,
+            tenant_id=self.tenant_id,
+            owner_user_id=self.user_id,
+            conversation_id=conversation_id,
+            draft_id=draft_id,
+            action_id=action_id,
+            draft_version=draft_version,
+            group_id=validated_draft.group_id,
+            depends_on_action_id=validated_draft.depends_on_action_id,
+            tool_name=validated_draft.tool_name,
+            tool_version=validated_draft.tool_version or "1",
+            idempotency_key_digest=key_digest,
+            payload_digest=validated_draft.payload_digest,
+            state="executing",
+            patient_id=None,
+            care_session_id=None,
+            target_entity_type="knowledge_entry",
+            target_entity_id=target_doc_id,
+            started_at=claim_now,
+        )
+        phase1_refs: Dict[str, Any] = {
+            "version": 1,
+            "operation": "action_confirm",
+            "action_id": action_id,
+            "draft_id": draft_id,
+            "draft_version": draft_version,
+            "execution_id": execution_id,
+            "tool": AIQuotaService._safe_tool(validated_draft.tool_name),
+            "tool_version": validated_draft.tool_version or "1",
+            "policy_version": policy_ver,
+            "payload_digest": validated_draft.payload_digest,
+            "request_fingerprint": confirm_fp,
+            "internal_target_entity_type": "knowledge_entry",
+            "internal_target_entity_id": target_doc_id,
+            "store_collection_id": store_collection_id or None,
+            "execution_status": "executing",
+            "outcome": "execution_in_progress",
+            "target_entity_type": None,
+            "target_entity_id": None,
+            "saved": False,
+            "executed": False,
+        }
+        phase1_run = AssistantRequestRun(
+            id=request_id,
+            tenant_id=self.tenant_id,
+            owner_user_id=self.user_id,
+            conversation_id=conversation_id,
+            client_request_id=run_client_req_id,
+            provider_profile_id="local",
+            limit_group="local",
+            model_name="local",
+            dispatch_state="pending",
+            safe_error_code=None,
+            execution_receipt_refs=phase1_refs,
+            diagnostic_expires_at=default_diagnostic_expires_at(),
+        )
+        validated_draft.state = "executing"
+        validated_draft.confirmed_at = claim_now
+        self.db.add(exec_row)
+        self.db.add(phase1_run)
+
+        try:
+            await self.db.flush()
+        except IntegrityError as exc:
+            await self.db.rollback()
+            await _bind_postgres_rls_context(
+                self.db, tenant_id=self.tenant_id, user_id=self.user_id
+            )
+            raise HTTPException(
+                status_code=409,
+                detail="Action draft execution claim conflicted with an existing execution.",
+            ) from exc
+
+        p1_commit_verified = False
+        sync_conn_p1 = (await self.db.connection()).sync_connection
+
+        def _on_p1_commit(conn: Any) -> None:
+            nonlocal p1_commit_verified
+            if not conn.in_nested_transaction():
+                p1_commit_verified = True
+
+        event.listen(sync_conn_p1, "commit", _on_p1_commit)
+        try:
+            try:
+                await self.db.commit()
+            finally:
+                if event.contains(sync_conn_p1, "commit", _on_p1_commit):
+                    event.remove(sync_conn_p1, "commit", _on_p1_commit)
+        except IntegrityError as exc:
+            await self.db.rollback()
+            await _bind_postgres_rls_context(
+                self.db, tenant_id=self.tenant_id, user_id=self.user_id
+            )
+            raise HTTPException(
+                status_code=409,
+                detail="Action draft execution claim conflicted during commit.",
+            ) from exc
+        except Exception:
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
+            return await self._fresh_lookup_after_commit_uncertainty(
+                draft_snapshot=draft_snapshot,
+                key_digest=key_digest,
+                idempotency_key=payload.idempotency_key,
+                policy_version=policy_ver,
+                fallback_request_id=request_id,
+            )
+
+        if not p1_commit_verified:
+            return await self._fresh_lookup_after_commit_uncertainty(
+                draft_snapshot=draft_snapshot,
+                key_digest=key_digest,
+                idempotency_key=payload.idempotency_key,
+                policy_version=policy_ver,
+                fallback_request_id=request_id,
+            )
+
+        # External Store Mutation (outside PG transaction, under held tenant knowledge lock)
+        exec_ctx = ActionExecutionContext(
+            db=self.db,
+            user=actor,
+            tenant_id=self.tenant_id,
+            user_id=self.user_id,
+            execution_id=execution_id,
+            action_id=action_id,
+            draft_id=draft_id,
+            draft_version=draft_version,
+            tool_name=validated_draft.tool_name,
+            tool_version=validated_draft.tool_version or "1",
+            payload_digest=validated_draft.payload_digest,
+            idempotency_key_digest=key_digest,
+            patient=None,
+            care_session=None,
+            patient_id=None,
+            care_session_id=None,
+            params=MappingProxyType(dict(validated.params)),
+            post_commit_hooks=None,
+        )
+
+        phase2_state: str
+        outcome: Optional[ActionWriteOutcome] = None
+        try:
+            outcome = await writer.handler(exec_ctx)
+            phase2_state = outcome.state
+        except _ExternalOutcomeUncertainError as exc:
+            logger.warning(
+                "External knowledge store outcome uncertain for action_id=%s (%s)",
+                action_id,
+                type(exc).__name__,
+            )
+            phase2_state = "uncertain"
+        except Exception as exc:
+            logger.warning(
+                "Unexpected external knowledge store exception for action_id=%s (%s)",
+                action_id,
+                type(exc).__name__,
+            )
+            phase2_state = "uncertain"
+
+        # Phase 2: Re-lock PG rows (under already-held tenant knowledge lock) and commit authoritative receipt
+        await _bind_postgres_rls_context(
+            self.db, tenant_id=self.tenant_id, user_id=self.user_id
+        )
+        conv_locked, locked_drafts = await actions_svc._lock_conversation_and_drafts(
+            conversation_id=conversation_id, action_id=action_id, for_update=True
+        )
+        locked_draft = next(
+            (d for d in locked_drafts if int(d.version) == draft_version),
+            locked_drafts[0],
+        )
+        locked_exec = (
+            await self.db.execute(
+                select(AssistantExecution)
+                .where(
+                    AssistantExecution.id == execution_id,
+                    AssistantExecution.tenant_id == self.tenant_id,
+                    AssistantExecution.owner_user_id == self.user_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().one()
+        locked_run = (
+            await self.db.execute(
+                select(AssistantRequestRun)
+                .where(
+                    AssistantRequestRun.id == request_id,
+                    AssistantRequestRun.tenant_id == self.tenant_id,
+                    AssistantRequestRun.owner_user_id == self.user_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().first()
+
+        completed_now = _utcnow()
+        if completed_now < claim_now:
+            completed_now = claim_now
+
+        if phase2_state == "succeeded" and outcome is not None:
+            locked_exec.state = "succeeded"
+            locked_exec.target_entity_type = _normalize_target_entity_type(
+                outcome.target_entity_type
+            )
+            locked_exec.target_entity_id = _normalize_target_entity_id(
+                outcome.target_entity_id
+            )
+            if not locked_exec.target_entity_type or not locked_exec.target_entity_id:
+                raise NonComposableWriterError(
+                    "External knowledge writer succeeded without bounded target entity ref."
+                )
+            locked_exec.outcome_code = (
+                _normalize_outcome_code(
+                    outcome.outcome_code, default="execution_succeeded"
+                )
+                or "execution_succeeded"
+            )
+            locked_exec.safe_error_code = None
+            locked_exec.completed_at = completed_now
+            locked_draft.state = "succeeded"
+            run_dispatch_state = "succeeded"
+            run_exec_status = "succeeded"
+            run_outcome = locked_exec.outcome_code
+            is_saved = True
+            is_executed = True
+            log_admin_action(
+                db=self.db,
+                admin_user=actor,
+                action="delete" if locked_draft.tool_name == FORGET_KNOWLEDGE_TOOL else "create",
+                entity_type="knowledge_entry",
+                details=(
+                    f"{locked_draft.tool_name} entry {locked_exec.target_entity_id} "
+                    f"via execution {execution_id}"
+                ),
+                tenant_id=self.tenant_id,
+            )
+        elif phase2_state == "failed" and outcome is not None:
+            locked_exec.state = "failed"
+            locked_exec.target_entity_type = None
+            locked_exec.target_entity_id = None
+            locked_exec.outcome_code = (
+                _normalize_outcome_code(outcome.outcome_code, default="execution_failed")
+                or "execution_failed"
+            )
+            locked_exec.safe_error_code = (
+                _normalize_safe_error_code(
+                    outcome.safe_error_code, default="execution_failed"
+                )
+                or "execution_failed"
+            )
+            locked_exec.completed_at = completed_now
+            locked_draft.state = "failed"
+            run_dispatch_state = "failed"
+            run_exec_status = "failed"
+            run_outcome = locked_exec.outcome_code
+            is_saved = False
+            is_executed = False
+        else:
+            locked_exec.state = "uncertain"
+            # Preserve internal claim target identity on AssistantExecution for replay reconciliation!
+            locked_exec.target_entity_type = "knowledge_entry"
+            locked_exec.target_entity_id = target_doc_id
+            locked_exec.outcome_code = "execution_uncertain"
+            locked_exec.safe_error_code = "execution_uncertain"
+            locked_exec.completed_at = completed_now
+            locked_draft.state = "uncertain"
+            run_dispatch_state = "uncertain"
+            run_exec_status = "uncertain"
+            run_outcome = "execution_uncertain"
+            is_saved = False
+            is_executed = False
+
+        receipt_refs: Dict[str, Any] = {
+            "version": 1,
+            "operation": "action_confirm",
+            "action_id": locked_draft.action_id,
+            "draft_id": locked_draft.id,
+            "draft_version": int(locked_draft.version),
+            "execution_id": execution_id,
+            "tool": AIQuotaService._safe_tool(locked_draft.tool_name),
+            "tool_version": locked_draft.tool_version or "1",
+            "policy_version": policy_ver,
+            "payload_digest": locked_draft.payload_digest,
+            "request_fingerprint": confirm_fp,
+            "internal_target_entity_type": "knowledge_entry",
+            "internal_target_entity_id": target_doc_id,
+            "store_collection_id": store_collection_id or None,
+            "execution_status": run_exec_status,
+            "outcome": run_outcome,
+            "target_entity_type": locked_exec.target_entity_type if is_saved else None,
+            "target_entity_id": locked_exec.target_entity_id if is_saved else None,
+            "saved": is_saved,
+            "executed": is_executed,
+        }
+        if locked_run is not None:
+            locked_run.dispatch_state = run_dispatch_state
+            locked_run.safe_error_code = locked_exec.safe_error_code
+            locked_run.execution_receipt_refs = receipt_refs
+        else:
+            run_row = AssistantRequestRun(
+                id=request_id,
+                tenant_id=self.tenant_id,
+                owner_user_id=self.user_id,
+                conversation_id=conv_locked.id,
+                client_request_id=run_client_req_id,
+                provider_profile_id="local",
+                limit_group="local",
+                model_name="local",
+                dispatch_state=run_dispatch_state,
+                safe_error_code=locked_exec.safe_error_code,
+                execution_receipt_refs=receipt_refs,
+                diagnostic_expires_at=default_diagnostic_expires_at(),
+            )
+            self.db.add(run_row)
+        await self.db.flush()
+
+        p2_commit_verified = False
+        sync_conn_p2 = (await self.db.connection()).sync_connection
+
+        def _on_p2_commit(conn: Any) -> None:
+            nonlocal p2_commit_verified
+            if not conn.in_nested_transaction():
+                p2_commit_verified = True
+
+        event.listen(sync_conn_p2, "commit", _on_p2_commit)
+        try:
+            try:
+                await self.db.commit()
+            finally:
+                if event.contains(sync_conn_p2, "commit", _on_p2_commit):
+                    event.remove(sync_conn_p2, "commit", _on_p2_commit)
+        except Exception as p2_exc:
+            logger.warning(
+                "Phase 2 commit uncertainty for knowledge action_id=%s (%s)",
+                action_id,
+                type(p2_exc).__name__,
+            )
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
+            return await self._fresh_lookup_after_commit_uncertainty(
+                draft_snapshot=draft_snapshot,
+                key_digest=key_digest,
+                idempotency_key=payload.idempotency_key,
+                policy_version=policy_ver,
+                fallback_request_id=request_id,
+            )
+
+        if not p2_commit_verified:
+            return await self._fresh_lookup_after_commit_uncertainty(
+                draft_snapshot=draft_snapshot,
+                key_digest=key_digest,
+                idempotency_key=payload.idempotency_key,
+                policy_version=policy_ver,
+                fallback_request_id=request_id,
+            )
+
+        if phase2_state == "succeeded":
+            try:
+                from backend.ai.agent.state_manager import state_manager
+
+                sess = state_manager.get_session(self.tenant_id, self.user_id)
+                pending = sess.pending_confirmation
+                if isinstance(pending, dict) and pending.get("action_id") in (
+                    None,
+                    locked_draft.action_id,
+                ):
+                    state_manager.update_session(
+                        self.tenant_id,
+                        self.user_id,
+                        {"pending_confirmation": None},
+                    )
+            except Exception:
+                pass
+
+        return self._build_result_from_execution(
+            locked_exec,
+            draft=locked_draft,
             idempotency_key=payload.idempotency_key,
             request_id=request_id,
             policy_version=policy_ver,

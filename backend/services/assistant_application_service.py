@@ -424,6 +424,13 @@ def build_draft_preview(
     tooth_condition: Optional[str] = None,
     clinical_notes: Optional[str] = None,
     deferred_payment_amount: Optional[str] = None,
+    knowledge_text: Optional[str] = None,
+    knowledge_category: Optional[str] = None,
+    knowledge_item_id: Optional[str] = None,
+    knowledge_source: Optional[str] = None,
+    knowledge_created_at: Optional[str] = None,
+    knowledge_actor_name: Optional[str] = None,
+    knowledge_actor_id: Optional[int] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted AssistantActionDraft and return a non-approved preview."""
     from backend.services.assistant_actions_service import build_action_draft_preview
@@ -459,6 +466,13 @@ def build_draft_preview(
         tooth_condition=tooth_condition,
         clinical_notes=clinical_notes,
         deferred_payment_amount=deferred_payment_amount,
+        knowledge_text=knowledge_text,
+        knowledge_category=knowledge_category,
+        knowledge_item_id=knowledge_item_id,
+        knowledge_source=knowledge_source,
+        knowledge_created_at=knowledge_created_at,
+        knowledge_actor_name=knowledge_actor_name,
+        knowledge_actor_id=knowledge_actor_id,
     )
 
 
@@ -684,6 +698,18 @@ async def validate_authoritative_tool_scope(
             "message": "معاملات الأداة غير صالحة.",
         }, None
 
+    if tool_name in ("learn_clinic_info", "forget_info"):
+        if bound_patient_id is not None:
+            return {
+                "error": "target_scope_invalid",
+                "message": "لا يمكن حفظ أو حذف معرفة العيادة العامة داخل محادثة مرتبطة بمريض؛ استخدم المحادثة العامة.",
+            }, None
+        if isinstance(params, dict) and "patient_id" in params and params["patient_id"] is not None:
+            return {
+                "error": "invalid_tool_arguments",
+                "message": "تحتوي معاملات الأداة على حقول غير مصرح بها.",
+            }, None
+
     if isinstance(params, dict) and defn.input_schema is not None:
         forbidden_keys = {
             "confirmed",
@@ -696,7 +722,11 @@ async def validate_authoritative_tool_scope(
             "source_refs",
         }
         schema_fields = set(defn.input_schema.model_fields.keys())
-        allowed_keys = schema_fields | {"patient_id"}
+        allowed_keys = (
+            schema_fields
+            if tool_name in ("learn_clinic_info", "forget_info")
+            else (schema_fields | {"patient_id"})
+        )
         for k in params.keys():
             if k in forbidden_keys or k not in allowed_keys:
                 return {
@@ -1387,6 +1417,13 @@ class AssistantApplicationService:
                         treatment_diagnosis=validated_d.treatment_diagnosis,
                         tooth_condition=validated_d.tooth_condition,
                         clinical_notes=validated_d.clinical_notes,
+                        knowledge_text=validated_d.knowledge_text,
+                        knowledge_category=validated_d.knowledge_category,
+                        knowledge_item_id=validated_d.knowledge_item_id,
+                        knowledge_source=validated_d.knowledge_source,
+                        knowledge_created_at=validated_d.knowledge_created_at,
+                        knowledge_actor_name=validated_d.knowledge_actor_name,
+                        knowledge_actor_id=validated_d.knowledge_actor_id,
                         deferred_payment_amount=(
                             stored_deferred_payment_amount if int(d_row.step_index or 0) == 0 else None
                         ),
@@ -1779,6 +1816,13 @@ class AssistantApplicationService:
                         treatment_diagnosis=validated_d.treatment_diagnosis,
                         tooth_condition=validated_d.tooth_condition,
                         clinical_notes=validated_d.clinical_notes,
+                        knowledge_text=validated_d.knowledge_text,
+                        knowledge_category=validated_d.knowledge_category,
+                        knowledge_item_id=validated_d.knowledge_item_id,
+                        knowledge_source=validated_d.knowledge_source,
+                        knowledge_created_at=validated_d.knowledge_created_at,
+                        knowledge_actor_name=validated_d.knowledge_actor_name,
+                        knowledge_actor_id=validated_d.knowledge_actor_id,
                     )
                 )
             first_preview = draft_previews[0]
@@ -2573,6 +2617,20 @@ def turn_result_to_ai_query_response(
             data["payment_notes"] = first_draft.payment_notes
         if first_draft.current_patient_due is not None:
             data["current_patient_due"] = first_draft.current_patient_due
+        if first_draft.knowledge_text is not None:
+            data["knowledge_text"] = first_draft.knowledge_text
+        if first_draft.knowledge_category is not None:
+            data["knowledge_category"] = first_draft.knowledge_category
+        if first_draft.knowledge_item_id is not None:
+            data["knowledge_item_id"] = first_draft.knowledge_item_id
+        if first_draft.knowledge_source is not None:
+            data["knowledge_source"] = first_draft.knowledge_source
+        if first_draft.knowledge_created_at is not None:
+            data["knowledge_created_at"] = first_draft.knowledge_created_at
+        if first_draft.knowledge_actor_name is not None:
+            data["knowledge_actor_name"] = first_draft.knowledge_actor_name
+        if first_draft.knowledge_actor_id is not None:
+            data["knowledge_actor_id"] = first_draft.knowledge_actor_id
         data["action_drafts"] = [d.model_dump(mode="json") for d in turn.action_drafts]
     if turn.source_refs:
         data["source_refs"] = [{"kind": r.kind, "id": r.id} for r in turn.source_refs]

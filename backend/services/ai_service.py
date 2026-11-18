@@ -143,6 +143,7 @@ _POLICY_DENIAL_ERROR_CODES = frozenset(
         "ai_egress_denied",
         "permission_denied",
         "patient_visibility_denied",
+        "knowledge_ownership_denied",
         "security_risk",
         "untrusted_role_rejected",
         "context_sanitization_depth_exceeded",
@@ -1919,6 +1920,151 @@ class AIService:
         )
         return cleaned, prep_err, prep_msg, None, None, warnings
 
+    async def _prepare_t028_knowledge_turn_draft(
+        self,
+        *,
+        tool_name: str,
+        source_text: str,
+        params: Dict[str, Any],
+        conv_kind: str,
+        bound_patient_id: Optional[int],
+        validated_client_refs: Optional[List[Dict[str, Any]]],
+    ) -> tuple[Dict[str, Any], Optional[str], Optional[str]]:
+        """Validate user-origin, non-PII, and target selection for T028 knowledge write drafts."""
+        from backend.ai.knowledge_semantics import (
+            FORGET_KNOWLEDGE_TOOL,
+            LEARN_KNOWLEDGE_TOOL,
+            detect_untrusted_or_pii_knowledge_content,
+            normalize_knowledge_category,
+            resolve_forget_knowledge_selection,
+            validate_knowledge_item_ownership,
+            verify_learn_knowledge_origin,
+        )
+        from backend.services.knowledge_service import (
+            KnowledgePersistenceUnavailableError,
+            KnowledgeService,
+        )
+
+        if conv_kind == "patient" or bound_patient_id is not None or any(
+            isinstance(ref, dict)
+            and ref.get("kind")
+            in {"patient", "appointment", "care_session", "treatment", "treatment_plan", "payment"}
+            for ref in (validated_client_refs or [])
+        ):
+            return (
+                {},
+                "target_scope_invalid",
+                "لا يمكن حفظ أو حذف معرفة العيادة العامة داخل محادثة مرتبطة بمريض؛ استخدم المحادثة العامة.",
+            )
+
+        tenant_id = getattr(self.user, "tenant_id", None) if self.user else None
+        if not tenant_id:
+            return {}, "tenant_required", "عفواً، لا يمكن تنفيذ هذا الإجراء بدون عيادة مرتبطة."
+
+        cleaned = dict(params or {})
+
+        if tool_name == LEARN_KNOWLEDGE_TOOL:
+            ksvc = KnowledgeService(int(tenant_id))
+            try:
+                ksvc.require_real_store()
+            except KnowledgePersistenceUnavailableError:
+                return {}, "unavailable_persistence", "مخزن معرفة العيادة الدائم غير متاح حالياً."
+
+            patient_names: List[str] = []
+            if hasattr(self.db, "execute") and not isinstance(self.db, Mock):
+                patient_names = list(
+                    (
+                        await self.db.execute(
+                            select(models.Patient.name).where(
+                                models.Patient.tenant_id == int(tenant_id),
+                                models.Patient.is_deleted.is_(False),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+
+            src_err = detect_untrusted_or_pii_knowledge_content(
+                source_text, patient_names=patient_names
+            )
+            if src_err is not None:
+                return {}, src_err[0], src_err[1]
+
+            raw_info = cleaned.get("info_text")
+            if raw_info is not None and not isinstance(raw_info, str):
+                return {}, "invalid_tool_arguments", "نص المعلومة يجب أن يكون نصاً صالحاً."
+
+            clean_info = raw_info.strip() if isinstance(raw_info, str) else ""
+            origin_err = verify_learn_knowledge_origin(source_text, clean_info)
+            if origin_err is not None:
+                return {}, origin_err[0], origin_err[1]
+
+            if clean_info:
+                info_err = detect_untrusted_or_pii_knowledge_content(
+                    clean_info, patient_names=patient_names
+                )
+                if info_err is not None:
+                    return {}, info_err[0], info_err[1]
+                cleaned["info_text"] = clean_info
+            else:
+                cleaned.pop("info_text", None)
+
+            norm_cat = normalize_knowledge_category(cleaned.get("category"))
+            if norm_cat is None:
+                return (
+                    {},
+                    "invalid_tool_arguments",
+                    "التصنيف يجب أن يكون أحد القيم المعتمدة: general أو pricing أو hours أو policy.",
+                )
+            cleaned["category"] = norm_cat
+            return cleaned, None, None
+
+        if tool_name == FORGET_KNOWLEDGE_TOOL:
+            ksvc = KnowledgeService(int(tenant_id))
+            try:
+                ksvc.require_real_store()
+                tenant_items = ksvc.list_knowledge()
+            except KnowledgePersistenceUnavailableError:
+                return {}, "unavailable_persistence", "مخزن معرفة العيادة الدائم غير متاح حالياً."
+            except Exception:
+                return {}, "unavailable_persistence", "تعذر قراءة مخزن معرفة العيادة الدائم."
+
+            raw_item_id = cleaned.get("item_id")
+            if raw_item_id is not None and not isinstance(raw_item_id, str):
+                return {}, "invalid_tool_arguments", "معرف المعلومة يجب أن يكون نصاً."
+
+            proposed_id = raw_item_id.strip() if isinstance(raw_item_id, str) else ""
+            resolved_item, sel_err, sel_msg, cand_items = resolve_forget_knowledge_selection(
+                source_text=source_text,
+                proposed_item_id=proposed_id or None,
+                tenant_items=tenant_items,
+            )
+            if sel_err is not None:
+                # Allow empty omission to remain a non-confirmable collecting draft for explicit selection
+                if sel_err == "knowledge_item_selection_required" and not proposed_id:
+                    cleaned.pop("item_id", None)
+                    return cleaned, None, None
+                if sel_err == "ambiguous_knowledge_item" and cand_items:
+                    preview_lines = []
+                    for ci in cand_items[:5]:
+                        cid_short = str(ci.get("id") or "")
+                        ctext = str(ci.get("text") or "")[:80]
+                        preview_lines.append(f"- [{cid_short}] {ctext}")
+                    detail_msg = (sel_msg or "") + "\n" + "\n".join(preview_lines)
+                    return {}, sel_err, detail_msg
+                return {}, sel_err, sel_msg
+
+            assert resolved_item is not None
+            own_err = validate_knowledge_item_ownership(resolved_item, current_user=self.user)
+            if own_err is not None:
+                return {}, own_err[0], own_err[1]
+
+            cleaned["item_id"] = str(resolved_item["id"])
+            return cleaned, None, None
+
+        return cleaned, None, None
+
     @staticmethod
     def _build_action_preview_dict(
         *,
@@ -1997,6 +2143,20 @@ class AIService:
                 payload["clinical_notes"] = draft.clinical_notes
             if getattr(draft, "deferred_payment_amount", None) is not None:
                 payload["deferred_payment_amount"] = draft.deferred_payment_amount
+            if getattr(draft, "knowledge_text", None) is not None:
+                payload["knowledge_text"] = draft.knowledge_text
+            if getattr(draft, "knowledge_category", None) is not None:
+                payload["knowledge_category"] = draft.knowledge_category
+            if getattr(draft, "knowledge_item_id", None) is not None:
+                payload["knowledge_item_id"] = draft.knowledge_item_id
+            if getattr(draft, "knowledge_source", None) is not None:
+                payload["knowledge_source"] = draft.knowledge_source
+            if getattr(draft, "knowledge_created_at", None) is not None:
+                payload["knowledge_created_at"] = draft.knowledge_created_at
+            if getattr(draft, "knowledge_actor_name", None) is not None:
+                payload["knowledge_actor_name"] = draft.knowledge_actor_name
+            if getattr(draft, "knowledge_actor_id", None) is not None:
+                payload["knowledge_actor_id"] = draft.knowledge_actor_id
         return payload
 
     @staticmethod
@@ -2442,6 +2602,13 @@ class AIService:
                     treatment_diagnosis=validated_ctx.treatment_diagnosis,
                     tooth_condition=validated_ctx.tooth_condition,
                     clinical_notes=validated_ctx.clinical_notes,
+                    knowledge_text=validated_ctx.knowledge_text,
+                    knowledge_category=validated_ctx.knowledge_category,
+                    knowledge_item_id=validated_ctx.knowledge_item_id,
+                    knowledge_source=validated_ctx.knowledge_source,
+                    knowledge_created_at=validated_ctx.knowledge_created_at,
+                    knowledge_actor_name=validated_ctx.knowledge_actor_name,
+                    knowledge_actor_id=validated_ctx.knowledge_actor_id,
                     deferred_payment_amount=deferred_pay_amt,
                 )
             )
@@ -4095,6 +4262,58 @@ class AIService:
                             ),
                             tool=tool_name,
                         )
+                elif tool_name in ("learn_clinic_info", "forget_info"):
+                    params, prep_err, prep_msg = await self._prepare_t028_knowledge_turn_draft(
+                        tool_name=tool_name,
+                        source_text=text_input,
+                        params=params,
+                        conv_kind=conv_kind,
+                        bound_patient_id=resolved_patient_id,
+                        validated_client_refs=validated_client_refs,
+                    )
+                    if prep_err is not None:
+                        is_perm_err = prep_err in {"knowledge_ownership_denied"}
+                        await self._settle_reservation(
+                            reservation.reservation_id,
+                            evidence=QuotaSettlementEvidence(
+                                outcome=(
+                                    QuotaSettlementOutcome.PRE_DISPATCH_DENIED
+                                    if is_perm_err
+                                    else QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT
+                                ),
+                                source="output_validation",
+                                provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                error_code=prep_err,
+                                dispatched=True,
+                            ),
+                            error_reason=prep_err,
+                        )
+                        rec_id = await self._record_noncommitted_request_run(
+                            request_id=request_id,
+                            conversation_id=conv_id,
+                            eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                            tenant_id=owner_tenant_id,
+                            user_id=owner_user_id,
+                            run_client_req_id=run_client_req_id,
+                            req_fingerprint=req_fingerprint,
+                            operation=operation,
+                            request_status="denied" if is_perm_err else "failed",
+                            safe_error_code=prep_err,
+                            dispatched=True,
+                            tool_name=tool_name,
+                            has_patient_scope=has_patient_scope,
+                        )
+                        diag_metrics["status"] = "FAILURE"
+                        diag_metrics["error_type"] = prep_err
+                        if is_perm_err:
+                            diag_policy_check = False
+                        return _error_turn(
+                            req_id=rec_id,
+                            request_status="denied" if is_perm_err else "failed",
+                            safe_error=prep_err,
+                            message=prep_msg or "تم رفض مسودة معرفة العيادة.",
+                            tool=tool_name,
+                        )
 
                 raw_draft_msg = (
                     ai_result.get("message")
@@ -5388,6 +5607,38 @@ class AIService:
                                                 if tool_name == "update_tooth_status"
                                                 else "تم رفض مسودة العلاج."
                                             ),
+                                            tool=tool_name,
+                                        )
+                                elif tool_name in ("learn_clinic_info", "forget_info"):
+                                    params, prep_err, prep_msg = await self._prepare_t028_knowledge_turn_draft(
+                                        tool_name=tool_name,
+                                        source_text=text,
+                                        params=params,
+                                        conv_kind="patient" if resolved_patient_id is not None else "general",
+                                        bound_patient_id=resolved_patient_id,
+                                        validated_client_refs=compat_validated_refs,
+                                    )
+                                    if prep_err is not None:
+                                        if prep_err == "knowledge_ownership_denied":
+                                            diag_policy_check = False
+                                        if reservation:
+                                            await self._settle_reservation(
+                                                reservation.reservation_id,
+                                                evidence=QuotaSettlementEvidence(
+                                                    outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                                                    source="output_validation",
+                                                    provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                                    error_code=prep_err,
+                                                    dispatched=True,
+                                                ),
+                                                error_reason=prep_err,
+                                            )
+                                        diag_metrics["status"] = "FAILURE"
+                                        diag_metrics["error_type"] = prep_err
+                                        return AIQueryResponse(
+                                            success=False,
+                                            error=prep_err,
+                                            message=prep_msg or "تم رفض مسودة معرفة العيادة.",
                                             tool=tool_name,
                                         )
 

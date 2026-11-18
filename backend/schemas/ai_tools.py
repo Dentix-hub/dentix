@@ -203,7 +203,9 @@ class CreatePaymentInput(BaseModel):
 # 5. RAG KNOWLEDGE BASE
 # ============================================================
 class LearnClinicInfoInput(BaseModel):
-    info_text: str = Field(..., description="المعلومة المراد حفظها")
+    model_config = ConfigDict(extra="forbid")
+
+    info_text: str = Field(..., max_length=2000, description="المعلومة المراد حفظها")
     category: Optional[str] = Field(None, description="Category")
 
 
@@ -212,7 +214,9 @@ class ListMyKnowledgeInput(BaseModel):
 
 
 class ForgetInfoInput(BaseModel):
-    item_id: str = Field(..., description="رقم المعلومة")
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str = Field(..., max_length=128, description="رقم المعلومة")
 
 
 # ============================================================

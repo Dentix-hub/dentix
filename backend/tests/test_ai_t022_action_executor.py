@@ -606,6 +606,8 @@ async def test_t022_contract_inventory_production_deferred_and_non_composable_re
         "add_treatment_voice",
         "add_treatment",
         "update_tooth_status",
+        "learn_clinic_info",
+        "forget_info",
     }
     with pytest.raises(WriterContractError):
         PRODUCTION_ACTION_WRITER_REGISTRY.register_writer(
@@ -711,9 +713,10 @@ async def test_t022_contract_inventory_production_deferred_and_non_composable_re
                 _completion(
                     json.dumps(
                         {
-                            "tool": "learn_clinic_info",
+                            "tool": "create_payment",
                             "parameters": {
-                                "info_text": "Deferred rule check",
+                                "patient_name": "Ahmed Visible Patient",
+                                "amount": 250,
                             },
                         }
                     )
@@ -736,14 +739,16 @@ async def test_t022_contract_inventory_production_deferred_and_non_composable_re
         agent.client = make_async_test_double(mock_create)
         monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
 
-        async with _http_client_for_user(factory, admin2) as prod_client:
+        async with _http_client_for_user(
+            factory, admin2, writer_registry=ActionWriterRegistry()
+        ) as prod_client:
             conv = await prod_client.post(
                 "/api/v1/ai/conversations", json={"kind": "patient", "patient_id": 1001}
             )
             assert conv.status_code == 201
             turn_res = await prod_client.post(
                 f"/api/v1/ai/conversations/{conv.json()['data']['id']}/send",
-                json={"text": "احفظ معلومة Deferred rule check", "client_request_id": "t022-deferred-pay"},
+                json={"text": "سجل دفعة 250", "client_request_id": "t022-deferred-pay"},
             )
             assert turn_res.status_code == 200
             draft = turn_res.json()["data"]["action_drafts"][0]

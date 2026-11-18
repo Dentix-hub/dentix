@@ -50,6 +50,10 @@ from backend.models.assistant import (
 )
 from backend.routers.auth.dependencies import get_current_user
 from backend.scripts import preflight_migrations
+from backend.services.assistant_action_executor import (
+    ActionWriterRegistry,
+    get_action_writer_registry,
+)
 from backend.tests.provider_profile_test_helper import (
     configure_synthetic_provider_env,
     make_async_test_double,
@@ -470,6 +474,7 @@ async def _http_client_for_user(
     user: models.User,
     *,
     use_bearer_header: bool = True,
+    writer_registry: Any = None,
 ) -> AsyncIterator[AsyncClient]:
     async def _override_db():
         async with factory() as session:
@@ -491,6 +496,8 @@ async def _http_client_for_user(
     app.dependency_overrides[get_async_db] = _override_db
     app.dependency_overrides[get_current_user] = _override_user
     app.dependency_overrides[get_current_tenant_id] = _override_tenant
+    if writer_registry is not None:
+        app.dependency_overrides[get_action_writer_registry] = lambda: writer_registry
     headers = {"Authorization": "Bearer synthetic-test-token"} if use_bearer_header else {}
     try:
         async with AsyncClient(
@@ -516,11 +523,12 @@ async def test_t021_ready_draft_ttl_challenge_confirm_zero_side_effects_and_idem
             return_value=_completion(
                 json.dumps(
                     {
-                        "tool": "learn_clinic_info",
+                        "tool": "create_payment",
                         "parameters": {
-                            "info_text": "ساعات العمل من 9 صباحاً حتى 9 مساءً",
+                            "patient_name": "Ahmed Visible Patient",
+                            "amount": 250,
                         },
-                        "message": "تم تجهيز مسودة حفظ المعلومة الإدارية.",
+                        "message": "تم تجهيز مسودة الدفعة.",
                     }
                 )
             )
@@ -529,7 +537,9 @@ async def test_t021_ready_draft_ttl_challenge_confirm_zero_side_effects_and_idem
         agent.client = make_async_test_double(mock_create)
         monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
 
-        async with _http_client_for_user(factory, admin2) as client:
+        async with _http_client_for_user(
+            factory, admin2, writer_registry=ActionWriterRegistry()
+        ) as client:
             conv = await client.post(
                 "/api/v1/ai/conversations", json={"kind": "patient", "patient_id": 1001}
             )
@@ -538,7 +548,7 @@ async def test_t021_ready_draft_ttl_challenge_confirm_zero_side_effects_and_idem
 
             turn_res = await client.post(
                 f"/api/v1/ai/conversations/{cid}/send",
-                json={"text": "احفظ معلومة أن ساعات العمل من 9 صباحاً", "client_request_id": "t021-trt-1"},
+                json={"text": "سجل دفعة 250", "client_request_id": "t021-trt-1"},
             )
             assert turn_res.status_code == 200, turn_res.text
             assert turn_res.json()["data"]["outcome_type"] == "action_draft", turn_res.json()
@@ -1269,9 +1279,10 @@ async def test_t021_mixed_negative_untrusted_history_exhausted_quota_and_read_pa
                 _completion(
                     json.dumps(
                         {
-                            "tool": "learn_clinic_info",
+                            "tool": "create_payment",
                             "parameters": {
-                                "info_text": "تنظيف جير متاح يوميا",
+                                "patient_name": "Ahmed Visible Patient",
+                                "amount": 250,
                             },
                         }
                     )
@@ -1296,7 +1307,9 @@ async def test_t021_mixed_negative_untrusted_history_exhausted_quota_and_read_pa
         agent.client = make_async_test_double(mock_create)
         monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
 
-        async with _http_client_for_user(factory, admin2) as client:
+        async with _http_client_for_user(
+            factory, admin2, writer_registry=ActionWriterRegistry()
+        ) as client:
             conv = await client.post(
                 "/api/v1/ai/conversations", json={"kind": "patient", "patient_id": 1001}
             )
@@ -1304,7 +1317,7 @@ async def test_t021_mixed_negative_untrusted_history_exhausted_quota_and_read_pa
 
             d_res = await client.post(
                 f"/api/v1/ai/conversations/{cid}/send",
-                json={"text": "احفظ معلومة تنظيف جير متاح يوميا", "client_request_id": "t021-mixed-1"},
+                json={"text": "سجل دفعة 250", "client_request_id": "t021-mixed-1"},
             )
             draft = d_res.json()["data"]["action_drafts"][0]
             aid = draft["action_id"]
@@ -1353,7 +1366,7 @@ async def test_t021_mixed_negative_untrusted_history_exhausted_quota_and_read_pa
             assert (await client.get(f"/api/v1/ai/actions/{aid}")).status_code == 200
             patched = await client.patch(
                 f"/api/v1/ai/actions/{aid}",
-                json={"version": 1, "parameters": {"info_text": "تنظيف جير متاح من 10 صباحا"}},
+                json={"version": 1, "parameters": {"amount": 300}},
             )
             assert patched.status_code == 200
             v2_chal = patched.json()["data"]["confirmation_challenge"]
@@ -1672,9 +1685,10 @@ async def test_t021_historic_t020_retention_cap_enforced_across_get_replay_patch
                     _completion(
                         json.dumps(
                             {
-                                "tool": "learn_clinic_info",
+                                "tool": "create_payment",
                                 "parameters": {
-                                    "info_text": "Historic rule 1",
+                                    "patient_name": "Ahmed Visible Patient",
+                                    "amount": 320,
                                 },
                             }
                         )
@@ -1682,9 +1696,10 @@ async def test_t021_historic_t020_retention_cap_enforced_across_get_replay_patch
                     _completion(
                         json.dumps(
                             {
-                                "tool": "learn_clinic_info",
+                                "tool": "create_payment",
                                 "parameters": {
-                                    "info_text": "Historic rule 2",
+                                    "patient_name": "Ahmed Visible Patient",
+                                    "amount": 420,
                                 },
                             }
                         )
@@ -1694,7 +1709,9 @@ async def test_t021_historic_t020_retention_cap_enforced_across_get_replay_patch
         )
         monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
 
-        async with _http_client_for_user(factory, admin2) as client:
+        async with _http_client_for_user(
+            factory, admin2, writer_registry=ActionWriterRegistry()
+        ) as client:
             conv_res = await client.post(
                 "/api/v1/ai/conversations", json={"kind": "patient", "patient_id": 1001}
             )
