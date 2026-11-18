@@ -37,7 +37,7 @@ import { formatAIResponse } from '@/utils/aiResponseFormatter';
 import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
 
-const NUMERIC_PARAM_FIELDS = new Set(['amount', 'age', 'cost', 'paid_amount', 'duration', 'doctor_id', 'price_list_id', 'work_item_id']);
+const NUMERIC_PARAM_FIELDS = new Set(['age', 'cost', 'paid_amount', 'duration', 'doctor_id', 'price_list_id', 'work_item_id']);
 const SERVER_OWNED_DRAFT_PARAM_FIELDS = new Set(['patient_id', 'clinic_timezone']);
 
 function unwrapApiData(response) {
@@ -96,6 +96,10 @@ function extractDraftFromResponse(responseData) {
         tooth_key: rawDraft.tooth_key ?? payload.tooth_key ?? null,
         reviewed_note_content: rawDraft.reviewed_note_content ?? payload.reviewed_note_content ?? null,
         addendum_reason: rawDraft.addendum_reason ?? payload.addendum_reason ?? null,
+        amount: rawDraft.amount ?? payload.amount ?? null,
+        currency: rawDraft.currency ?? payload.currency ?? null,
+        payment_notes: rawDraft.payment_notes ?? payload.payment_notes ?? null,
+        current_patient_due: rawDraft.current_patient_due ?? payload.current_patient_due ?? null,
         parameters: rawDraft.parameters ?? payload.parameters ?? {},
         payload_digest: rawDraft.payload_digest ?? null,
         missing_fields_count: Number(rawDraft.missing_fields_count ?? 0),
@@ -165,6 +169,13 @@ function parseEditedDraftParameters(editedValues, originalParameters) {
     const nextParams = {};
     for (const [key, rawVal] of Object.entries(editedValues)) {
         const trimmed = typeof rawVal === 'string' ? rawVal.trim() : rawVal;
+        if (key === 'amount') {
+            if (trimmed === '' && originalParameters?.[key] == null) {
+                continue;
+            }
+            nextParams[key] = trimmed;
+            continue;
+        }
         if (NUMERIC_PARAM_FIELDS.has(key) || typeof originalParameters?.[key] === 'number') {
             if (trimmed === '' && originalParameters?.[key] == null) {
                 continue;
@@ -511,6 +522,7 @@ export default function AIChat() {
                         saved: isActuallySaved,
                         executed: Boolean(result?.executed),
                         execution_status: result?.execution_status || 'execution_deferred',
+                        current_patient_due: prev.tool_name === 'create_payment' ? null : prev.current_patient_due,
                     }
                     : prev
             ));
@@ -906,6 +918,24 @@ export default function AIChat() {
                                     <div data-testid="action-draft-note-content" className="text-slate-800 dark:text-slate-200 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1 whitespace-pre-wrap">
                                         <span className="font-medium">{t('ai_chat.action_draft.note_content', { defaultValue: 'النص المراجع / Reviewed note' })}:</span>{' '}
                                         <span>{activeDraft.reviewed_note_content}</span>
+                                    </div>
+                                )}
+                                {(activeDraft.amount != null || activeDraft.currency) && (
+                                    <div data-testid="action-draft-payment-amount" className="text-slate-800 dark:text-slate-200 font-medium">
+                                        <span>{t('ai_chat.action_draft.payment_amount', { defaultValue: 'المبلغ / Amount' })}:</span>{' '}
+                                        <span>{activeDraft.amount ?? '—'} {activeDraft.currency || 'EGP'}</span>
+                                    </div>
+                                )}
+                                {activeDraft.current_patient_due != null && (
+                                    <div data-testid="action-draft-payment-due" className="text-slate-700 dark:text-slate-300">
+                                        <span>{t('ai_chat.action_draft.current_patient_due', { defaultValue: 'الرصيد المستحق الحالي / Current due' })}:</span>{' '}
+                                        <span>{activeDraft.current_patient_due} {activeDraft.currency || 'EGP'}</span>
+                                    </div>
+                                )}
+                                {activeDraft.payment_notes && (
+                                    <div data-testid="action-draft-payment-notes" className="text-slate-700 dark:text-slate-300 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1 whitespace-pre-wrap">
+                                        <span className="font-medium">{t('ai_chat.action_draft.payment_notes', { defaultValue: 'ملاحظات الدفعة / Payment notes' })}:</span>{' '}
+                                        <span>{activeDraft.payment_notes}</span>
                                     </div>
                                 )}
                                 {Array.isArray(activeDraft.warnings) && activeDraft.warnings.length > 0 && (

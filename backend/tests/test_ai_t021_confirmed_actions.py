@@ -511,14 +511,18 @@ async def test_t021_ready_draft_ttl_challenge_confirm_zero_side_effects_and_idem
     engine = create_async_engine(pg_t021_env["restricted_async_url"], future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
-        rec = await _load_user(factory, 103, 1)
+        admin2 = await _load_user(factory, 102, 1)
         mock_create = AsyncMock(
             return_value=_completion(
                 json.dumps(
                     {
-                        "tool": "create_payment",
-                        "parameters": {"patient_name": "Ahmed Visible Patient", "amount": 250},
-                        "message": "تم تجهيز مسودة الدفعة.",
+                        "tool": "add_treatment_voice",
+                        "parameters": {
+                            "patient_name": "Ahmed Visible Patient",
+                            "procedure": "حشو تجميلي",
+                            "cost": 250,
+                        },
+                        "message": "تم تجهيز مسودة الإجراء العلاجي.",
                     }
                 )
             )
@@ -527,7 +531,7 @@ async def test_t021_ready_draft_ttl_challenge_confirm_zero_side_effects_and_idem
         agent.client = make_async_test_double(mock_create)
         monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
 
-        async with _http_client_for_user(factory, rec) as client:
+        async with _http_client_for_user(factory, admin2) as client:
             conv = await client.post(
                 "/api/v1/ai/conversations", json={"kind": "patient", "patient_id": 1001}
             )
@@ -536,7 +540,7 @@ async def test_t021_ready_draft_ttl_challenge_confirm_zero_side_effects_and_idem
 
             turn_res = await client.post(
                 f"/api/v1/ai/conversations/{cid}/send",
-                json={"text": "سجل دفعة 250", "client_request_id": "t021-pay-1"},
+                json={"text": "سجل إجراء حشو تجميلي بتكلفة 250", "client_request_id": "t021-trt-1"},
             )
             assert turn_res.status_code == 200, turn_res.text
             assert turn_res.json()["data"]["outcome_type"] == "action_draft", turn_res.json()
@@ -728,7 +732,7 @@ async def test_t021_patch_versioning_scope_guards_and_cancel_without_version_col
             v2 = patch_res.json()["data"]
             assert v2["version"] == 2
             assert v2["state"] == "ready"
-            assert v2["parameters"]["amount"] == 450.0
+            assert v2["parameters"]["amount"] == "450.00"
             assert v2["payload_digest"] != v1["payload_digest"]
             assert v2["confirmation_challenge"] != v1_chal
 
@@ -1258,14 +1262,18 @@ async def test_t021_mixed_negative_untrusted_history_exhausted_quota_and_read_pa
     engine = create_async_engine(pg_t021_env["restricted_async_url"], future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
-        rec = await _load_user(factory, 103, 1)
+        admin2 = await _load_user(factory, 102, 1)
         mock_create = AsyncMock(
             side_effect=[
                 _completion(
                     json.dumps(
                         {
-                            "tool": "create_payment",
-                            "parameters": {"patient_name": "Ahmed Visible Patient", "amount": 150},
+                            "tool": "add_treatment_voice",
+                            "parameters": {
+                                "patient_name": "Ahmed Visible Patient",
+                                "procedure": "تنظيف جير",
+                                "cost": 150,
+                            },
                         }
                     )
                 ),
@@ -1289,7 +1297,7 @@ async def test_t021_mixed_negative_untrusted_history_exhausted_quota_and_read_pa
         agent.client = make_async_test_double(mock_create)
         monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
 
-        async with _http_client_for_user(factory, rec) as client:
+        async with _http_client_for_user(factory, admin2) as client:
             conv = await client.post(
                 "/api/v1/ai/conversations", json={"kind": "patient", "patient_id": 1001}
             )
@@ -1297,7 +1305,7 @@ async def test_t021_mixed_negative_untrusted_history_exhausted_quota_and_read_pa
 
             d_res = await client.post(
                 f"/api/v1/ai/conversations/{cid}/send",
-                json={"text": "سجل دفعة 150", "client_request_id": "t021-mixed-1"},
+                json={"text": "سجل إجراء تنظيف جير بتكلفة 150", "client_request_id": "t021-mixed-1"},
             )
             draft = d_res.json()["data"]["action_drafts"][0]
             aid = draft["action_id"]
@@ -1346,7 +1354,7 @@ async def test_t021_mixed_negative_untrusted_history_exhausted_quota_and_read_pa
             assert (await client.get(f"/api/v1/ai/actions/{aid}")).status_code == 200
             patched = await client.patch(
                 f"/api/v1/ai/actions/{aid}",
-                json={"version": 1, "parameters": {"amount": 200}},
+                json={"version": 1, "parameters": {"cost": 200}},
             )
             assert patched.status_code == 200
             v2_chal = patched.json()["data"]["confirmation_challenge"]

@@ -591,10 +591,10 @@ class AIAgent:
 
         schema_model = defn.input_schema
         try:
-            # Validate and potentially coerce types
+            # Validate and potentially coerce types without leaving Decimal in JSON params
             validated = schema_model(**params)
-            # Update params with validated (coerced) values
-            result["parameters"] = validated.model_dump()
+            # Update params with JSON-safe validated values
+            result["parameters"] = validated.model_dump(mode="json")
         except ValidationError as e:
             # Format friendly error message
             errors = []

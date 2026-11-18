@@ -1,6 +1,16 @@
+from decimal import Decimal
 from typing import Optional, Literal, Annotated, Any, Dict, List
-from pydantic import BaseModel, ConfigDict, Field, BeforeValidator
+from pydantic import BaseModel, ConfigDict, Field, BeforeValidator, PlainSerializer
 import re
+
+from backend.core.money import format_canonical_money, parse_exact_egp_money
+
+
+ExactPaymentMoney = Annotated[
+    Annotated[Decimal, Field(gt=0, max_digits=14, decimal_places=2)],
+    BeforeValidator(parse_exact_egp_money),
+    PlainSerializer(lambda v: format_canonical_money(v), return_type=str, when_used="json"),
+]
 
 
 def parse_float_safely(v: Any) -> Optional[float]:
@@ -179,8 +189,11 @@ class GetClinicInfoInput(BaseModel):
 
 
 class CreatePaymentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_name: str = Field(..., description="اسم المريض")
-    amount: RequiredFlexibleFloat = Field(..., gt=0, description="المبلغ المدفوع")
+    amount: ExactPaymentMoney = Field(..., description="المبلغ المدفوع")
+    notes: Optional[str] = Field(None, max_length=1000, description="ملاحظات أو مرجع الدفعة (اختياري)")
 
 
 # ============================================================

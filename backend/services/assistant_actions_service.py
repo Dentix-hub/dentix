@@ -21,6 +21,7 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
@@ -38,6 +39,8 @@ from backend.ai.privacy.scrubber import normalize_digits
 from backend.ai.tools.definitions import APPROVED_CATALOG_TOOL_NAMES
 from backend.ai.tools.registry import tool_registry
 from backend.auth import SECRET_KEY
+from backend.core.money import format_canonical_money, parse_exact_egp_money, quantize_money
+from backend.core.permissions import Permission, has_permission
 from backend.core.security import (
     AssistantContentEncryption,
     DecryptionError,
@@ -63,6 +66,7 @@ from backend.schemas.assistant_actions import (
 )
 from backend.schemas.assistant_conversations import AssistantActionDraftPreview
 from backend.services.ai_quota_service import AIQuotaService
+from backend.services.finance_summary_service import FINANCE_CURRENCY, FinanceSummaryService
 from backend.services.assistant_conversations_service import (
     _bind_postgres_rls_context,
     _require_tenant_and_user,
@@ -129,8 +133,15 @@ BLOCKING_NOTE_WARNINGS: frozenset[str] = frozenset(
         "invalid_tooth_number",
     }
 )
+PAYMENT_TOOL_NAME = "create_payment"
+BLOCKING_PAYMENT_WARNINGS: frozenset[str] = frozenset(
+    {
+        "patient_required",
+        "amount_required",
+    }
+)
 ALL_BLOCKING_ACTION_WARNINGS: frozenset[str] = (
-    BLOCKING_APPOINTMENT_WARNINGS | BLOCKING_NOTE_WARNINGS
+    BLOCKING_APPOINTMENT_WARNINGS | BLOCKING_NOTE_WARNINGS | BLOCKING_PAYMENT_WARNINGS
 )
 
 
@@ -471,6 +482,10 @@ def build_action_draft_preview(
     tooth_key: Optional[str] = None,
     reviewed_note_content: Optional[str] = None,
     addendum_reason: Optional[str] = None,
+    amount: Optional[str] = None,
+    currency: Optional[str] = None,
+    payment_notes: Optional[str] = None,
+    current_patient_due: Optional[str] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted draft and project a truthful preview without sliding expiry."""
     active_cipher = cipher or _require_cipher()
@@ -564,6 +579,27 @@ def build_action_draft_preview(
             if raw_r:
                 resolved_addendum_reason = raw_r
 
+    resolved_amount = amount
+    resolved_currency = currency
+    resolved_payment_notes = payment_notes
+    resolved_current_due = (
+        None
+        if effective_state in ("executing", "failed", "uncertain")
+        else current_patient_due
+    )
+    if draft.tool_name == PAYMENT_TOOL_NAME:
+        if resolved_amount is None and params.get("amount") not in (None, ""):
+            try:
+                resolved_amount = format_canonical_money(params["amount"])
+            except ValueError:
+                resolved_amount = None
+        if resolved_currency is None:
+            resolved_currency = FINANCE_CURRENCY
+        if resolved_payment_notes is None and isinstance(params.get("notes"), str):
+            raw_pn = params["notes"].strip()
+            if raw_pn:
+                resolved_payment_notes = raw_pn
+
     return AssistantActionDraftPreview(
         draft_id=draft.id,
         action_id=draft.action_id,
@@ -588,6 +624,10 @@ def build_action_draft_preview(
         tooth_key=resolved_tooth_key,
         reviewed_note_content=resolved_note_content,
         addendum_reason=resolved_addendum_reason,
+        amount=resolved_amount,
+        currency=resolved_currency,
+        payment_notes=resolved_payment_notes,
+        current_patient_due=resolved_current_due,
         parameters=params,
         payload_digest=draft.payload_digest,
         missing_fields_count=int(draft.missing_fields_count or 0),
@@ -649,6 +689,94 @@ class ValidatedActionContext:
     tooth_key: Optional[str] = None
     reviewed_note_content: Optional[str] = None
     addendum_reason: Optional[str] = None
+    amount: Optional[str] = None
+    currency: Optional[str] = None
+    payment_notes: Optional[str] = None
+    current_patient_due: Optional[str] = None
+
+
+async def _validate_create_payment_target(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: int,
+    schema_fields: set[str],
+    cleaned_params: Dict[str, Any],
+    resolved_patient: Optional[models.Patient],
+    require_complete: bool,
+    warnings: List[str],
+) -> tuple[Optional[str], str, Optional[str], Optional[str]]:
+    """Validate and bind canonical Decimal EGP payment parameters and canonical due read."""
+    allowed_keys = schema_fields | {"patient_id"}
+    unknown_keys = sorted(set(cleaned_params.keys()) - allowed_keys)
+    if unknown_keys:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported payment parameter(s): {', '.join(unknown_keys)}.",
+        )
+
+    resolved_payment_notes: Optional[str] = None
+    if "notes" in cleaned_params:
+        raw_notes = cleaned_params.get("notes")
+        if raw_notes is None:
+            cleaned_params.pop("notes", None)
+        elif not isinstance(raw_notes, str):
+            raise HTTPException(status_code=422, detail="Payment notes must be a string.")
+        else:
+            trimmed_notes = raw_notes.strip()
+            if not trimmed_notes:
+                cleaned_params.pop("notes", None)
+            elif len(trimmed_notes) > 1000:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Payment notes cannot exceed 1000 characters.",
+                )
+            else:
+                cleaned_params["notes"] = trimmed_notes
+                resolved_payment_notes = trimmed_notes
+
+    resolved_amount: Optional[str] = None
+    raw_amount = cleaned_params.get("amount")
+    if raw_amount in (None, ""):
+        cleaned_params.pop("amount", None)
+        if "amount_required" not in warnings:
+            warnings.append("amount_required")
+        if require_complete:
+            raise HTTPException(
+                status_code=422,
+                detail="Payment amount is required before confirmation.",
+            )
+    else:
+        try:
+            dec_amount = parse_exact_egp_money(raw_amount)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        resolved_amount = format_canonical_money(dec_amount)
+        cleaned_params["amount"] = resolved_amount
+
+    resolved_current_due: Optional[str] = None
+    if resolved_patient is None:
+        if "patient_required" not in warnings:
+            warnings.append("patient_required")
+        if require_complete:
+            raise HTTPException(
+                status_code=409,
+                detail="Authoritative patient_id is required before confirming this payment.",
+            )
+    else:
+        actor_role = str(getattr(current_user, "role", "") or "").strip().lower()
+        if has_permission(actor_role, Permission.RECEIVABLE_READ):
+            due_decimal = await FinanceSummaryService(
+                db, tenant_id
+            ).get_current_patient_debt(patient_id=resolved_patient.id)
+            resolved_current_due = f"{quantize_money(due_decimal):.2f}"
+
+    return (
+        resolved_amount,
+        FINANCE_CURRENCY,
+        resolved_payment_notes,
+        resolved_current_due,
+    )
 
 
 async def _validate_appointment_booking_target(
@@ -1592,6 +1720,10 @@ async def validate_action_target_and_authority(
     resolved_tooth_key: Optional[str] = None
     resolved_note_content: Optional[str] = None
     resolved_addendum_reason: Optional[str] = None
+    resolved_amount: Optional[str] = None
+    resolved_currency: Optional[str] = None
+    resolved_payment_notes: Optional[str] = None
+    resolved_current_due: Optional[str] = None
     extra_missing_fields: List[str] = []
     if tool_name in APPOINTMENT_BOOKING_TOOLS:
         (
@@ -1633,6 +1765,22 @@ async def validate_action_target_and_authority(
             require_complete=require_complete,
             check_care_session_open=check_care_session_open,
             allow_reviewed_provenance=allow_reviewed_provenance,
+            warnings=warnings,
+        )
+    elif tool_name == PAYMENT_TOOL_NAME:
+        (
+            resolved_amount,
+            resolved_currency,
+            resolved_payment_notes,
+            resolved_current_due,
+        ) = await _validate_create_payment_target(
+            db,
+            current_user=current_user,
+            tenant_id=tenant_id,
+            schema_fields=schema_fields,
+            cleaned_params=cleaned_params,
+            resolved_patient=resolved_patient,
+            require_complete=require_complete,
             warnings=warnings,
         )
 
@@ -1702,6 +1850,10 @@ async def validate_action_target_and_authority(
         tooth_key=resolved_tooth_key,
         reviewed_note_content=resolved_note_content,
         addendum_reason=resolved_addendum_reason,
+        amount=resolved_amount,
+        currency=resolved_currency,
+        payment_notes=resolved_payment_notes,
+        current_patient_due=resolved_current_due,
     )
 
 
@@ -1926,6 +2078,10 @@ class AssistantActionsService:
             tooth_key=validated.tooth_key,
             reviewed_note_content=validated.reviewed_note_content,
             addendum_reason=validated.addendum_reason,
+            amount=validated.amount,
+            currency=validated.currency,
+            payment_notes=validated.payment_notes,
+            current_patient_due=validated.current_patient_due,
         )
 
     async def patch_action_draft(
@@ -2051,6 +2207,16 @@ class AssistantActionsService:
         patient_name_explicitly_sent = "patient_name" in explicit_params
         patient_id_in_params_explicitly_sent = "patient_id" in explicit_params
         if (
+            latest.tool_name == PAYMENT_TOOL_NAME
+            and target_patient_id is None
+            and patient_name_explicitly_sent
+            and explicit_params.get("patient_name") not in (None, "")
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Payment patient target must be bound via an authoritative patient_id selection.",
+            )
+        if (
             "care_session_id" in fields_set
             and payload.care_session_id is None
             and "storage_location" not in explicit_params
@@ -2158,6 +2324,10 @@ class AssistantActionsService:
             tooth_key=validated.tooth_key,
             reviewed_note_content=validated.reviewed_note_content,
             addendum_reason=validated.addendum_reason,
+            amount=validated.amount,
+            currency=validated.currency,
+            payment_notes=validated.payment_notes,
+            current_patient_due=validated.current_patient_due,
         )
 
     async def _validate_locked_draft_for_confirmation(

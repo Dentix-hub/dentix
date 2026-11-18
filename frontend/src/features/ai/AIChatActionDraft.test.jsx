@@ -194,7 +194,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
         fireEvent.click(screen.getByRole('button', { name: /Save edit/ }));
         await waitFor(() => expect(patchActionDraft).toHaveBeenCalledWith('act-t021-1', {
             version: 1,
-            parameters: { patient_name: 'Ahmed Synthetic', amount: 450 },
+            parameters: { patient_name: 'Ahmed Synthetic', amount: '450' },
         }));
 
         expect(screen.getByTestId('action-draft-preview')).toHaveTextContent('450');
@@ -926,5 +926,135 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
         expect(screen.getByTestId('action-draft-note-content')).toHaveTextContent(
             'No active bleeding; suspected cracked cusp on #36, 4 mm pocket'
         );
+    });
+
+    it('renders create_payment Decimal/EGP preview, preserves exact string amount on edit (including trailing zero & Arabic-Indic digits), and clears stale due after confirm', async () => {
+        const expiry = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+        await openAndIssueDraft({
+            action_id: 'act-t026-pay-1',
+            draft_id: 'draft-t026-pay-1',
+            tool_name: 'create_payment',
+            version: 1,
+            state: 'ready',
+            patient_id: 2001,
+            patient_name: 'Mona Hassan',
+            amount: '250.50',
+            currency: 'EGP',
+            payment_notes: 'Cash desk receipt #88',
+            current_patient_due: '1000.00',
+            parameters: {
+                patient_name: 'Mona Hassan',
+                amount: '250.50',
+                notes: 'Cash desk receipt #88',
+            },
+            expires_at: expiry,
+            confirmation_eligible: true,
+            confirmation_challenge: 'chal-t026-v1',
+            warnings: [],
+            saved: false,
+            approved: false,
+        });
+
+        expect(screen.getByTestId('action-draft-payment-amount')).toHaveTextContent('250.50 EGP');
+        expect(screen.getByTestId('action-draft-payment-due')).toHaveTextContent('1000.00 EGP');
+        expect(screen.getByTestId('action-draft-payment-notes')).toHaveTextContent('Cash desk receipt #88');
+
+        fireEvent.click(screen.getByRole('button', { name: /Edit action draft/ }));
+        const amountInput = screen.getByDisplayValue('250.50');
+        fireEvent.change(amountInput, { target: { value: '200.50' } });
+
+        patchActionDraft.mockResolvedValueOnce({
+            data: {
+                action_id: 'act-t026-pay-1',
+                draft_id: 'draft-t026-pay-2',
+                tool_name: 'create_payment',
+                version: 2,
+                state: 'ready',
+                patient_id: 2001,
+                patient_name: 'Mona Hassan',
+                amount: '200.50',
+                currency: 'EGP',
+                payment_notes: 'Cash desk receipt #88',
+                current_patient_due: '1000.00',
+                parameters: {
+                    patient_name: 'Mona Hassan',
+                    amount: '200.50',
+                    notes: 'Cash desk receipt #88',
+                },
+                expires_at: expiry,
+                confirmation_eligible: true,
+                confirmation_challenge: 'chal-t026-v2',
+                saved: false,
+            },
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: /Save edit/ }));
+        await waitFor(() => expect(patchActionDraft).toHaveBeenCalledWith('act-t026-pay-1', {
+            version: 1,
+            parameters: {
+                patient_name: 'Mona Hassan',
+                amount: '200.50',
+                notes: 'Cash desk receipt #88',
+            },
+        }));
+        expect(screen.getByTestId('action-draft-payment-amount')).toHaveTextContent('200.50 EGP');
+
+        // Also verify Arabic-Indic decimal string does not get coerced or NaN-corrupted
+        fireEvent.click(screen.getByRole('button', { name: /Edit action draft/ }));
+        fireEvent.change(screen.getByDisplayValue('200.50'), { target: { value: '٢٠٠٫٥٠' } });
+        patchActionDraft.mockResolvedValueOnce({
+            data: {
+                action_id: 'act-t026-pay-1',
+                draft_id: 'draft-t026-pay-3',
+                tool_name: 'create_payment',
+                version: 3,
+                state: 'ready',
+                patient_id: 2001,
+                patient_name: 'Mona Hassan',
+                amount: '200.50',
+                currency: 'EGP',
+                current_patient_due: '1000.00',
+                parameters: {
+                    patient_name: 'Mona Hassan',
+                    amount: '200.50',
+                    notes: 'Cash desk receipt #88',
+                },
+                expires_at: expiry,
+                confirmation_eligible: true,
+                confirmation_challenge: 'chal-t026-v3',
+                saved: false,
+            },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /Save edit/ }));
+        await waitFor(() => expect(patchActionDraft).toHaveBeenLastCalledWith('act-t026-pay-1', {
+            version: 2,
+            parameters: {
+                patient_name: 'Mona Hassan',
+                amount: '٢٠٠٫٥٠',
+                notes: 'Cash desk receipt #88',
+            },
+        }));
+
+        confirmActionDraft.mockResolvedValueOnce({
+            data: {
+                action_id: 'act-t026-pay-1',
+                draft_id: 'draft-t026-pay-3',
+                version: 3,
+                state: 'succeeded',
+                saved: true,
+                executed: true,
+                execution_status: 'succeeded',
+                target_entity_type: 'payment',
+                target_entity_id: '551',
+                message: 'Payment recorded',
+            },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /Confirm pending action/ }));
+        await waitFor(() => expect(confirmActionDraft).toHaveBeenCalledWith('act-t026-pay-1', {
+            version: 3,
+            challenge: 'chal-t026-v3',
+            idempotency_key: expect.any(String),
+        }));
+        expect(screen.queryByTestId('action-draft-payment-due')).not.toBeInTheDocument();
     });
 });

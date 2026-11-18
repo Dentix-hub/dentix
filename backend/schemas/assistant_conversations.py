@@ -177,6 +177,10 @@ class AssistantActionDraftPreview(BaseModel):
     tooth_key: Optional[str] = None
     reviewed_note_content: Optional[str] = None
     addendum_reason: Optional[str] = None
+    amount: Optional[str] = None
+    currency: Optional[str] = None
+    payment_notes: Optional[str] = None
+    current_patient_due: Optional[str] = None
     parameters: Dict[str, Any] = Field(default_factory=dict)
     payload_digest: str
     missing_fields_count: int = 0

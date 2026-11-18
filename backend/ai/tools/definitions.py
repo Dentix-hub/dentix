@@ -459,7 +459,11 @@ def _build_core_definitions() -> List[ToolDefinition]:
             name="create_payment",
             canonical_name="create_payment",
             description="تسجيل دفعة مالية جديدة للمريض.",
-            parameters={"patient_name": "الاسم", "amount": "المبلغ المدفوع"},
+            parameters={
+                "patient_name": "الاسم",
+                "amount": "المبلغ المدفوع",
+                "notes": "ملاحظات أو مرجع الدفعة (اختياري)",
+            },
             input_schema=CreatePaymentInput,
             output_schema=FinanceWriteOutput,
             complexity="simple",

@@ -39,6 +39,11 @@ from backend.ai.policy.execution_policy import policy_engine
 from backend.ai.agent.state_manager import state_manager
 from backend.ai.tools.definitions import APPROVED_CATALOG_TOOL_NAMES
 from backend.ai.tools.registry import tool_registry
+from backend.core.money import (
+    extract_author_payment_amount,
+    format_canonical_money,
+    parse_exact_egp_money,
+)
 from backend.services.visibility_service import get_visibility_service
 from backend.services.ai_egress_policy import AIEgressDenied
 from backend.services.commercial_ai_guard import (
@@ -1218,6 +1223,147 @@ class AIService:
 
         return cleaned, None, None
 
+    def _prepare_create_payment_draft_params(
+        self,
+        *,
+        source_text: str,
+        params: Dict[str, Any],
+        bound_patient_id: Optional[int],
+        bound_patient_name: Optional[str],
+    ) -> tuple[Dict[str, Any], Optional[str], Optional[str]]:
+        """Bind exact author EGP amount and authoritative patient target for create_payment drafts."""
+        cleaned = dict(params or {})
+        cleaned.pop("patient_id", None)
+
+        for forbidden_field in ("doctor_id", "date", "commission", "recipient"):
+            if forbidden_field in cleaned and cleaned[forbidden_field] is not None:
+                return (
+                    cleaned,
+                    "invalid_tool_arguments",
+                    "لا يُسمح للنموذج بتحديد الطبيب أو التاريخ أو العمولة أو المستلم تلقائياً للدفعة.",
+                )
+            cleaned.pop(forbidden_field, None)
+
+        if "currency" in cleaned:
+            raw_cur = cleaned.pop("currency")
+            if raw_cur is not None and str(raw_cur).strip().upper() not in (
+                "",
+                "EGP",
+                "L.E",
+                "L.E.",
+                "ج.م",
+                "ج.م.",
+                "جنيه",
+                "جنيه مصري",
+            ):
+                return (
+                    cleaned,
+                    "unsupported_currency",
+                    "العملة غير مدعومة؛ يُدعم الجنيه المصري (EGP) فقط للدفعات.",
+                )
+
+        amount_status, auth_amount = extract_author_payment_amount(source_text)
+        if amount_status == "non_affirmative":
+            return (
+                cleaned,
+                "non_affirmative_payment",
+                "لم يتم تجهيز دفعة لأن الصياغة تحتوي على نفي أو شرط أو استفهام؛ لن يتم تنفيذ أي قيد مالي تلقائياً.",
+            )
+        if amount_status == "non_write_instruction":
+            return (
+                cleaned,
+                "payment_instruction_required",
+                "النص يبدو استعلاماً أو وصفاً سابقاً وليس طلباً صريحاً لتسجيل دفعة جديدة.",
+            )
+        if amount_status == "unsupported_instruction":
+            return (
+                cleaned,
+                "unsupported_payment_instruction",
+                "التعليمات تتضمن تاريخاً مخصصاً أو تخصيصاً لفاتورة/علاج أو عمولة لا يدعمها قيد الدفعة الحالي؛ يرجى التسجيل من شاشة الفواتير.",
+            )
+        if amount_status == "unsupported_currency":
+            return (
+                cleaned,
+                "unsupported_currency",
+                "العملة غير مدعومة؛ يُدعم الجنيه المصري (EGP) فقط للدفعات.",
+            )
+        if amount_status == "ambiguous":
+            return (
+                cleaned,
+                "ambiguous_payment_amount",
+                "تم ذكر أكثر من مبلغ أو قيمة غير محددة؛ يرجى تحديد مبلغ دفعة واحد دقيق بالجنيه المصري.",
+            )
+        if amount_status == "invalid":
+            return (
+                cleaned,
+                "invalid_payment_amount",
+                "المبلغ المذكور غير صالح؛ يرجى إدخال مبلغ صحيح أكبر من صفر بحد أقصى خانتين عشريتين.",
+            )
+        if amount_status == "none":
+            # Provider cannot invent a payable amount when the author did not supply one.
+            cleaned.pop("amount", None)
+        elif auth_amount is not None:
+            raw_provider_amount = cleaned.get("amount")
+            if raw_provider_amount not in (None, ""):
+                try:
+                    provider_dec = parse_exact_egp_money(raw_provider_amount)
+                except ValueError:
+                    return (
+                        cleaned,
+                        "invalid_payment_amount",
+                        "المبلغ المقترح غير صالح؛ يرجى إدخال مبلغ دقيق بالجنيه المصري.",
+                    )
+                if provider_dec != auth_amount:
+                    return (
+                        cleaned,
+                        "conflicting_payment_amount",
+                        "المبلغ المقترح يختلف عن المبلغ الذي طلبه المستخدم؛ لم يتم إنشاء مسودة الدفع.",
+                    )
+            cleaned["amount"] = format_canonical_money(auth_amount)
+
+        if bound_patient_id is None:
+            # Provider-guessed patient_name alone cannot select a payable patient target.
+            cleaned.pop("patient_name", None)
+        elif bound_patient_name:
+            raw_pname = cleaned.get("patient_name")
+            if isinstance(raw_pname, str) and raw_pname.strip():
+                from backend.services.assistant_actions_service import (
+                    _patient_names_compatible,
+                )
+
+                if not _patient_names_compatible(raw_pname, bound_patient_name):
+                    return (
+                        cleaned,
+                        "target_scope_invalid",
+                        "اسم المريض المقترح لا يطابق المريض المحدد؛ لم يتم إنشاء مسودة الدفع.",
+                    )
+            cleaned["patient_name"] = bound_patient_name
+
+        if "notes" in cleaned:
+            raw_notes = cleaned.get("notes")
+            if raw_notes is None:
+                cleaned.pop("notes", None)
+            elif not isinstance(raw_notes, str):
+                return (
+                    cleaned,
+                    "invalid_tool_arguments",
+                    "ملاحظات الدفعة يجب أن تكون نصاً صالحاً.",
+                )
+            else:
+                trimmed_notes = raw_notes.strip()
+                if not trimmed_notes:
+                    cleaned.pop("notes", None)
+                elif len(trimmed_notes) > 1000:
+                    return (
+                        cleaned,
+                        "invalid_tool_arguments",
+                        "ملاحظات الدفعة تجاوزت الحد الأقصى المسموح.",
+                    )
+                else:
+                    cleaned["notes"] = trimmed_notes
+
+        return cleaned, None, None
+
     @staticmethod
     def _build_action_preview_dict(
         *,
@@ -1274,6 +1420,14 @@ class AIService:
                 payload["reviewed_note_content"] = draft.reviewed_note_content
             if getattr(draft, "addendum_reason", None) is not None:
                 payload["addendum_reason"] = draft.addendum_reason
+            if getattr(draft, "amount", None) is not None:
+                payload["amount"] = draft.amount
+            if getattr(draft, "currency", None) is not None:
+                payload["currency"] = draft.currency
+            if getattr(draft, "payment_notes", None) is not None:
+                payload["payment_notes"] = draft.payment_notes
+            if getattr(draft, "current_patient_due", None) is not None:
+                payload["current_patient_due"] = draft.current_patient_due
         return payload
 
     @staticmethod
@@ -1565,7 +1719,11 @@ class AIService:
             bound_pname_final = (
                 validated_ctx.patient.name
                 if validated_ctx.patient is not None
-                else write_draft_spec.get("patient_name")
+                else (
+                    None
+                    if draft_tool == "create_payment"
+                    else write_draft_spec.get("patient_name")
+                )
             )
 
             intake_warnings = [
@@ -1700,6 +1858,10 @@ class AIService:
                     tooth_key=validated_ctx.tooth_key,
                     reviewed_note_content=validated_ctx.reviewed_note_content,
                     addendum_reason=validated_ctx.addendum_reason,
+                    amount=validated_ctx.amount,
+                    currency=validated_ctx.currency,
+                    payment_notes=validated_ctx.payment_notes,
+                    current_patient_due=validated_ctx.current_patient_due,
                 )
             )
             first_draft = draft_previews[0]
@@ -2999,8 +3161,52 @@ class AIService:
                                 extra_safe_data={"clarification_needed": True, "candidates": cands},
                             )
 
+                if tool_name == "create_payment":
+                    params, prep_err, prep_msg = self._prepare_create_payment_draft_params(
+                        source_text=text_input,
+                        params=params,
+                        bound_patient_id=resolved_patient_id,
+                        bound_patient_name=resolved_patient_name,
+                    )
+                    if prep_err is not None:
+                        await self._settle_reservation(
+                            reservation.reservation_id,
+                            evidence=QuotaSettlementEvidence(
+                                outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                                source="output_validation",
+                                provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                error_code=prep_err,
+                                dispatched=True,
+                            ),
+                            error_reason=prep_err,
+                        )
+                        rec_id = await self._record_noncommitted_request_run(
+                            request_id=request_id,
+                            conversation_id=conv_id,
+                            eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                            tenant_id=owner_tenant_id,
+                            user_id=owner_user_id,
+                            run_client_req_id=run_client_req_id,
+                            req_fingerprint=req_fingerprint,
+                            operation=operation,
+                            request_status="failed",
+                            safe_error_code=prep_err,
+                            dispatched=True,
+                            tool_name=tool_name,
+                            has_patient_scope=has_patient_scope,
+                        )
+                        diag_metrics["status"] = "FAILURE"
+                        diag_metrics["error_type"] = prep_err
+                        return _error_turn(
+                            req_id=rec_id,
+                            request_status="failed",
+                            safe_error=prep_err,
+                            message=prep_msg or "تم رفض مسودة الدفع.",
+                            tool=tool_name,
+                        )
+
                 if (
-                    tool_name in ("create_appointment", "smart_book_appointment", "record_medical_note")
+                    tool_name in ("create_appointment", "smart_book_appointment", "record_medical_note", "create_payment")
                     and resolved_patient_id is None
                     and isinstance(params.get("patient_name"), str)
                     and params["patient_name"].strip()
@@ -4282,7 +4488,51 @@ class AIService:
                                     resolved_patient_id = validated_pid
                                     has_patient_scope = True
 
-                                if tool_name == "record_medical_note":
+                                if tool_name == "create_payment":
+                                    compat_bound_pname: Optional[str] = None
+                                    if (
+                                        resolved_patient_id is not None
+                                        and self.user.tenant_id
+                                        and hasattr(self.db, "execute")
+                                        and not isinstance(self.db, Mock)
+                                    ):
+                                        compat_bound_pname = (
+                                            await self.db.execute(
+                                                select(models.Patient.name).where(
+                                                    models.Patient.id == int(resolved_patient_id),
+                                                    models.Patient.tenant_id == int(self.user.tenant_id),
+                                                    models.Patient.is_deleted.is_(False),
+                                                )
+                                            )
+                                        ).scalar_one_or_none()
+                                    params, prep_err, prep_msg = self._prepare_create_payment_draft_params(
+                                        source_text=text,
+                                        params=params,
+                                        bound_patient_id=resolved_patient_id,
+                                        bound_patient_name=compat_bound_pname,
+                                    )
+                                    if prep_err is not None:
+                                        if reservation:
+                                            await self._settle_reservation(
+                                                reservation.reservation_id,
+                                                evidence=QuotaSettlementEvidence(
+                                                    outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                                                    source="output_validation",
+                                                    provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                                    error_code=prep_err,
+                                                    dispatched=True,
+                                                ),
+                                                error_reason=prep_err,
+                                            )
+                                        diag_metrics["status"] = "FAILURE"
+                                        diag_metrics["error_type"] = prep_err
+                                        return AIQueryResponse(
+                                            success=False,
+                                            error=prep_err,
+                                            message=prep_msg or "تم رفض مسودة الدفع.",
+                                            tool=tool_name,
+                                        )
+                                elif tool_name == "record_medical_note":
                                     compat_cs_refs = [
                                         int(r["id"])
                                         for r in (compat_validated_refs or [])

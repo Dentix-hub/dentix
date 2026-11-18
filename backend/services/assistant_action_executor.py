@@ -1362,6 +1362,259 @@ async def _execute_record_medical_note_writer(
     )
 
 
+async def _verify_live_payment_authority_under_lock(
+    ctx: ActionExecutionContext,
+) -> tuple[models.User, models.Patient]:
+    """Re-verify live tenant/actor/RBAC/commercial/rollout/patient visibility under payment lock."""
+    from backend.services.assistant_actions_service import _patient_names_compatible
+    from backend.services.visibility_service import get_visibility_service
+
+    live_tenant = (
+        await ctx.db.execute(
+            select(models.Tenant)
+            .options(
+                selectinload(models.Tenant.subscription_plan),
+                selectinload(models.Tenant.future_plan),
+            )
+            .where(models.Tenant.id == int(ctx.tenant_id))
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if (
+        live_tenant is None
+        or getattr(live_tenant, "is_deleted", False)
+        or not getattr(live_tenant, "is_active", True)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Clinic is no longer active for payment recording.",
+        )
+
+    live_actor = (
+        await ctx.db.execute(
+            select(models.User)
+            .where(
+                models.User.tenant_id == int(ctx.tenant_id),
+                models.User.id == int(ctx.user_id),
+            )
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if (
+        live_actor is None
+        or not getattr(live_actor, "is_active", False)
+        or getattr(live_actor, "is_deleted", False)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Actor is no longer authorized in this clinic.",
+        )
+
+    live_executor = ToolExecutor(ctx.db, live_actor)
+    chat_perm_err = live_executor._permission_error("response")
+    if chat_perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=chat_perm_err.get("message", "ليس لديك صلاحية استخدام المساعد الذكي."),
+        )
+    perm_err = live_executor._permission_error(ctx.tool_name)
+    if perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=perm_err.get("message", "ليس لديك صلاحية لتنفيذ هذا الإجراء."),
+        )
+    cap_err = await live_executor._commercial_capability_error(ctx.tool_name)
+    if cap_err:
+        raise HTTPException(
+            status_code=403,
+            detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
+        )
+    rollout_err = await live_executor._rollout_error(ctx.tool_name)
+    if rollout_err:
+        raise HTTPException(
+            status_code=403,
+            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
+        )
+
+    live_patient = (
+        await ctx.db.execute(
+            select(models.Patient)
+            .where(
+                models.Patient.id == int(ctx.patient_id),
+                models.Patient.tenant_id == int(ctx.tenant_id),
+            )
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if live_patient is None or getattr(live_patient, "is_deleted", False):
+        raise HTTPException(
+            status_code=404,
+            detail="Target patient no longer exists in this clinic.",
+        )
+
+    vis = get_visibility_service(ctx.db, live_actor, int(ctx.tenant_id))
+    if not await vis.can_view_patient(int(ctx.patient_id)):
+        raise HTTPException(
+            status_code=403,
+            detail="Patient access is no longer available for this action.",
+        )
+
+    raw_pname = ctx.params.get("patient_name")
+    if isinstance(raw_pname, str) and raw_pname.strip():
+        if not _patient_names_compatible(raw_pname, live_patient.name or ""):
+            raise HTTPException(
+                status_code=409,
+                detail="Parameter patient_name mismatches the bound authoritative patient.",
+            )
+
+    return live_actor, live_patient
+
+
+async def _execute_create_payment_writer(
+    ctx: ActionExecutionContext,
+) -> ActionWriteOutcome:
+    """T026 reviewed writer for `create_payment` in caller's root PostgreSQL transaction."""
+    from backend import schemas
+    from backend.core.money import format_canonical_money, parse_exact_egp_money
+    from backend.crud.billing import schedule_dashboard_precompute
+    from backend.services.billing_service import BillingService
+    from backend.services.cache_service import invalidate_dashboard_cache
+    from backend.services.event_service import EventService
+    from backend.utils.audit_logger import log_admin_action
+
+    if ctx.patient_id is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Authoritative patient_id is required to execute create_payment.",
+        )
+    if ctx.care_session_id is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="create_payment does not accept care_session_id.",
+        )
+
+    allowed_keys = {"patient_name", "amount", "notes", "patient_id"}
+    extra_keys = sorted(set((ctx.params or {}).keys()) - allowed_keys)
+    if extra_keys:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported payment parameter(s): {', '.join(extra_keys)}.",
+        )
+
+    if "patient_id" in ctx.params and ctx.params["patient_id"] is not None:
+        raw_p = ctx.params["patient_id"]
+        if isinstance(raw_p, bool):
+            raise HTTPException(status_code=422, detail="Invalid patient_id parameter.")
+        try:
+            if int(raw_p) != int(ctx.patient_id):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Parameter patient_id mismatches the bound authoritative patient.",
+                )
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid patient_id parameter.") from exc
+
+    try:
+        dec_amount = parse_exact_egp_money(ctx.params.get("amount"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    canonical_amount = format_canonical_money(dec_amount)
+
+    clean_notes: Optional[str] = None
+    if "notes" in ctx.params and ctx.params.get("notes") is not None:
+        raw_notes = ctx.params.get("notes")
+        if not isinstance(raw_notes, str):
+            raise HTTPException(status_code=422, detail="Payment notes must be a string.")
+        trimmed = raw_notes.strip()
+        if len(trimmed) > 1000:
+            raise HTTPException(
+                status_code=422,
+                detail="Payment notes cannot exceed 1000 characters.",
+            )
+        if trimmed:
+            clean_notes = trimmed
+
+    try:
+        payment_payload = schemas.PaymentCreate(
+            patient_id=int(ctx.patient_id),
+            doctor_id=None,
+            amount=dec_amount,
+            date=None,
+            notes=clean_notes,
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Payment parameters failed canonical schema validation.",
+        ) from exc
+
+    # Serialize concurrent payments per (tenant_id, patient_id), then share-lock and re-verify
+    # live clinic status, actor permissions, commercial capability, and patient visibility.
+    lock_key = f"{int(ctx.tenant_id)}:patient_payment:{int(ctx.patient_id)}"
+    await ctx.db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": lock_key},
+    )
+    live_actor, live_patient = await _verify_live_payment_authority_under_lock(ctx)
+
+    try:
+        created_payment = await BillingService(
+            ctx.db, int(ctx.tenant_id)
+        ).create_payment(
+            payment_payload,
+            doctor_id=None,
+            commit=False,
+            defer_post_commit_effects=True,
+        )
+    except ValueError as exc:
+        err_msg = str(exc)
+        if "Patient not found" in err_msg:
+            raise HTTPException(
+                status_code=404,
+                detail="Target patient no longer exists in this clinic.",
+            ) from exc
+        raise HTTPException(
+            status_code=422,
+            detail="Payment parameters failed domain validation.",
+        ) from exc
+
+    log_admin_action(
+        db=ctx.db,
+        admin_user=live_actor,
+        action="create",
+        entity_type="payment",
+        entity_id=created_payment.id,
+        details=f"Payment of {canonical_amount} for patient {int(live_patient.id)}",
+    )
+    EventService.emit_event(
+        ctx.db,
+        event_type="payment.created",
+        aggregate_type="payment",
+        aggregate_id=str(created_payment.id),
+        payload={
+            "patient_id": int(live_patient.id),
+            "amount": canonical_amount,
+        },
+        tenant_id=int(ctx.tenant_id),
+    )
+    await ctx.db.flush()
+
+    if ctx.post_commit_hooks is not None:
+        tid = int(ctx.tenant_id)
+        ctx.post_commit_hooks.append(lambda tid=tid: invalidate_dashboard_cache(tid))
+        ctx.post_commit_hooks.append(lambda tid=tid: schedule_dashboard_precompute(tid))
+
+    return ActionWriteOutcome(
+        state="succeeded",
+        target_entity_type="payment",
+        target_entity_id=str(int(created_payment.id)),
+        outcome_code="payment_recorded",
+    )
+
+
 def _build_production_action_writer_registry() -> ActionWriterRegistry:
     reg = ActionWriterRegistry(frozen=False)
     reg.register_writer(
@@ -1398,6 +1651,16 @@ def _build_production_action_writer_registry() -> ActionWriterRegistry:
         tool_name="record_medical_note",
         writer_version="t025-v1",
         handler=_execute_record_medical_note_writer,
+        tx_mode="caller_session",
+        supports_commit_false=True,
+        no_internal_commit=True,
+        no_external_io=True,
+        reviewed=True,
+    )
+    reg.register_writer(
+        tool_name="create_payment",
+        writer_version="t026-v1",
+        handler=_execute_create_payment_writer,
         tx_mode="caller_session",
         supports_commit_false=True,
         no_internal_commit=True,

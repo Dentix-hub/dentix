@@ -408,6 +408,10 @@ def build_draft_preview(
     tooth_key: Optional[str] = None,
     reviewed_note_content: Optional[str] = None,
     addendum_reason: Optional[str] = None,
+    amount: Optional[str] = None,
+    currency: Optional[str] = None,
+    payment_notes: Optional[str] = None,
+    current_patient_due: Optional[str] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted AssistantActionDraft and return a non-approved preview."""
     from backend.services.assistant_actions_service import build_action_draft_preview
@@ -432,6 +436,10 @@ def build_draft_preview(
         tooth_key=tooth_key,
         reviewed_note_content=reviewed_note_content,
         addendum_reason=addendum_reason,
+        amount=amount,
+        currency=currency,
+        payment_notes=payment_notes,
+        current_patient_due=current_patient_due,
     )
 
 
@@ -713,7 +721,8 @@ def _sanitize_draft_params_for_storage(
     if bound_patient_name and (
         ("patient_name" in cleaned and not str(cleaned.get("patient_name") or "").strip())
         or (
-            tool_name in ("create_appointment", "smart_book_appointment", "record_medical_note")
+            tool_name
+            in ("create_appointment", "smart_book_appointment", "record_medical_note", "create_payment")
             and not str(cleaned.get("patient_name") or "").strip()
         )
     ):
@@ -1325,6 +1334,10 @@ class AssistantApplicationService:
                         tooth_key=validated_d.tooth_key,
                         reviewed_note_content=validated_d.reviewed_note_content,
                         addendum_reason=validated_d.addendum_reason,
+                        amount=validated_d.amount,
+                        currency=validated_d.currency,
+                        payment_notes=validated_d.payment_notes,
+                        current_patient_due=validated_d.current_patient_due,
                     )
                 )
 
@@ -1690,6 +1703,10 @@ class AssistantApplicationService:
                         tooth_key=validated_d.tooth_key,
                         reviewed_note_content=validated_d.reviewed_note_content,
                         addendum_reason=validated_d.addendum_reason,
+                        amount=validated_d.amount,
+                        currency=validated_d.currency,
+                        payment_notes=validated_d.payment_notes,
+                        current_patient_due=validated_d.current_patient_due,
                     )
                 )
             first_preview = draft_previews[0]
@@ -2476,6 +2493,14 @@ def turn_result_to_ai_query_response(
             data["reviewed_note_content"] = first_draft.reviewed_note_content
         if first_draft.addendum_reason is not None:
             data["addendum_reason"] = first_draft.addendum_reason
+        if first_draft.amount is not None:
+            data["amount"] = first_draft.amount
+        if first_draft.currency is not None:
+            data["currency"] = first_draft.currency
+        if first_draft.payment_notes is not None:
+            data["payment_notes"] = first_draft.payment_notes
+        if first_draft.current_patient_due is not None:
+            data["current_patient_due"] = first_draft.current_patient_due
         data["action_drafts"] = [d.model_dump(mode="json") for d in turn.action_drafts]
     if turn.source_refs:
         data["source_refs"] = [{"kind": r.kind, "id": r.id} for r in turn.source_refs]

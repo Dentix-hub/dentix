@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+import json
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -45,18 +47,52 @@ async def get_assistant_action_draft(
     return success_response(data=preview, message="Action draft retrieved")
 
 
+def _reject_nonfinite_json_constant(token: str) -> None:
+    raise ValueError(f"Non-finite JSON constant {token!r} is not supported.")
+
+
+def _parse_lossless_json_float(token: str) -> Decimal:
+    try:
+        return Decimal(token)
+    except (ArithmeticError, ValueError) as exc:
+        raise ValueError("Out-of-range JSON numeric value.") from exc
+
+
 @router.patch(
     "/{action_id}",
     response_model=StandardResponse[AssistantActionDraftPreview],
 )
 async def patch_assistant_action_draft(
     action_id: str,
+    request: Request,
     payload: ActionDraftPatchRequest,
     db: AsyncSession = Depends(database.get_async_db),
     current_user: models.User = Depends(require_permission(Permission.AI_CHAT)),
     tenant_id: Optional[int] = Depends(get_current_tenant_id),
 ):
     """Edit an active action draft, creating a new version and invalidating old authority."""
+    if payload.parameters is not None and "amount" in payload.parameters:
+        raw_body = await request.body()
+        if raw_body:
+            try:
+                raw_decoded = json.loads(
+                    raw_body,
+                    parse_float=_parse_lossless_json_float,
+                    parse_constant=_reject_nonfinite_json_constant,
+                )
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError, ArithmeticError) as exc:
+                raise HTTPException(
+                    status_code=422, detail="Invalid JSON payment parameter."
+                ) from exc
+            if (
+                isinstance(raw_decoded, dict)
+                and isinstance(raw_decoded.get("parameters"), dict)
+                and "amount" in raw_decoded["parameters"]
+            ):
+                updated_params = dict(payload.parameters)
+                updated_params["amount"] = raw_decoded["parameters"]["amount"]
+                payload = payload.model_copy(update={"parameters": updated_params})
+
     service = AssistantActionsService(db, current_user, tenant_id=tenant_id)
     preview = await service.patch_action_draft(action_id, payload)
     return success_response(data=preview, message="Action draft updated")

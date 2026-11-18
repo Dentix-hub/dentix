@@ -602,6 +602,7 @@ async def test_t022_contract_inventory_production_deferred_and_non_composable_re
         "create_appointment",
         "smart_book_appointment",
         "record_medical_note",
+        "create_payment",
     }
     with pytest.raises(WriterContractError):
         PRODUCTION_ACTION_WRITER_REGISTRY.register_writer(
