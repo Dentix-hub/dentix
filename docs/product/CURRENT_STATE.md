@@ -2,6 +2,8 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- T026 accepted (2026-11-18) at 2983daca. Exact authored EGP and confirmed patient, canonical payment and atomic receipt. 533 PG14 cases verified, 36 finance PG14 and 15 UI tests passed. Review docs/product/ai-assistant/tasks/results/T026_REVIEW_2983daca.md. T027 next.
+
 - T025 accepted (2026-11-18) at e59611a2. Author-origin note and reviewed destination, shared writer locks, atomic receipts and line occurrence protection for manual edits. 511 PG14, 82 clinical PG14 and 14 UI tests passed. Review docs/product/ai-assistant/tasks/results/T025_REVIEW_e59611a2.md. T026 next.
 
 - T024 accepted (2026-11-18): DONE locally on 68108b3d. Reviewed appointment booking with canonical slot lock, live authority and timezone recheck, shared manual conflict rules, atomic outbox/receipt and safe edits. Codex verified 479 distinct PG14 cases across runs and 14 UI tests. Review: docs/product/ai-assistant/tasks/results/T024_REVIEW_68108b3d.md. T025 next.
