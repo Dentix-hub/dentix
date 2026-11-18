@@ -2,6 +2,8 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- T023 accepted (2026-11-18): DONE locally on 3df555dd. Private intake and history filtering, reviewed confirmation and canonical patient registration writer with one durable receipt. Codex 405 PG14 and 11 UI tests PASS; Ruff/ESLint/diff PASS. Review: docs/product/ai-assistant/tasks/results/T023_REVIEW_3df555dd.md. T024 eligible.
+
 - T022 accepted (2026-11-18): DONE locally on 06b4974d. Scoped unique action claim, verified root commit, single-transaction effect and receipt, transaction-event guards and closed receipt data. Codex 346 PG14 tests PASS, Ruff/diff PASS. Review: docs/product/ai-assistant/tasks/results/T022_REVIEW_06b4974d.md. Production confirmation remains execution_deferred; T023 eligible.
 
 - T021 accepted (2026-11-18): DONE locally on 95f3f75b in A05. Bound encrypted action drafts, fixed confirmation TTL, scoped edit/cancel/replay and AIChat preview. Confirmation remains execution_deferred. Codex 339 PG14 and 36 frontend tests PASS, Ruff/ESLint/diff PASS. Review: docs/product/ai-assistant/tasks/results/T021_REVIEW_95f3f75b.md. T022 eligible.
