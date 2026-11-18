@@ -1068,8 +1068,8 @@ class AssistantApplicationService:
                 "expires_at": first_draft.expires_at.isoformat(),
                 "confirmation_eligible": first_draft.confirmation_eligible,
                 "parameters": first_draft.parameters,
-                "saved": False,
-                "approved": False,
+                "saved": bool(first_draft.saved),
+                "approved": bool(first_draft.approved),
             }
             rehydrated_data = {**(rehydrated_data or {}), **draft_meta}
             if not first_draft.confirmation_challenge:
@@ -1680,8 +1680,8 @@ def turn_result_to_ai_query_response(
             data["confirmation_challenge"] = first_draft.confirmation_challenge
         else:
             data.pop("confirmation_challenge", None)
-        data["saved"] = False
-        data["approved"] = False
+        data["saved"] = bool(first_draft.saved)
+        data["approved"] = bool(first_draft.approved)
         data["action_drafts"] = [d.model_dump(mode="json") for d in turn.action_drafts]
     if turn.source_refs:
         data["source_refs"] = [{"kind": r.kind, "id": r.id} for r in turn.source_refs]

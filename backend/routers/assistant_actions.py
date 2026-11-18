@@ -20,6 +20,10 @@ from backend.schemas.assistant_actions import (
     ActionDraftPatchRequest,
 )
 from backend.schemas.assistant_conversations import AssistantActionDraftPreview
+from backend.services.assistant_action_executor import (
+    ActionWriterRegistry,
+    get_action_writer_registry,
+)
 from backend.services.assistant_actions_service import AssistantActionsService
 
 router = APIRouter(prefix="/ai/actions", tags=["AI Assistant Actions"])
@@ -69,17 +73,40 @@ async def confirm_assistant_action_draft(
     db: AsyncSession = Depends(database.get_async_db),
     current_user: models.User = Depends(require_permission(Permission.AI_CHAT)),
     tenant_id: Optional[int] = Depends(get_current_tenant_id),
+    writer_registry: ActionWriterRegistry = Depends(get_action_writer_registry),
 ):
-    """Verify server-bound confirmation challenge, version, and authority (T021 local outcome)."""
+    """Verify server-bound confirmation challenge, version, and authority (T021/T022)."""
     header_idem = request.headers.get("X-Idempotency-Key") or request.headers.get("Idempotency-Key")
     trace_id = getattr(request.state, "trace_id", None)
-    service = AssistantActionsService(db, current_user, tenant_id=tenant_id)
+    service = AssistantActionsService(
+        db, current_user, tenant_id=tenant_id, writer_registry=writer_registry
+    )
     result = await service.confirm_action_draft(
         action_id,
         payload,
         header_idempotency_key=header_idem,
         trace_id=trace_id,
     )
+    if result.execution_status == "uncertain":
+        return JSONResponse(
+            status_code=503,
+            content={
+                "success": False,
+                "detail": result.message,
+                "message": result.message,
+                "data": result.model_dump(mode="json"),
+            },
+        )
+    if result.execution_status in ("failed", "executing"):
+        return JSONResponse(
+            status_code=409,
+            content={
+                "success": False,
+                "detail": result.message,
+                "message": result.message,
+                "data": result.model_dump(mode="json"),
+            },
+        )
     return success_response(data=result, message=result.message)
 
 

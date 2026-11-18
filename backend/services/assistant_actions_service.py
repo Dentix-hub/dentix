@@ -142,13 +142,13 @@ def _expires_epoch_us(expires_at: datetime) -> int:
 
 
 def effective_confirmation_deadline(draft: AssistantActionDraft) -> Optional[datetime]:
-    """Return effective confirmation deadline, capping ready versions at created_at + 10m.
+    """Return effective confirmation deadline, capping ready/executed versions at created_at + 10m.
 
     Historic T020 ready drafts stored a 30-day content retention timestamp; confirmation
     validity must still terminate 10 minutes after that ready version was issued.
     """
     expires_utc = _as_utc(draft.expires_at)
-    if draft.state != "ready":
+    if draft.state not in ("ready", "executing", "succeeded", "failed", "uncertain"):
         return expires_utc
     created_utc = _as_utc(draft.created_at)
     if expires_utc is None or created_utc is None:
@@ -220,6 +220,7 @@ def verify_action_challenge(
     expected_version: int,
     now: Optional[datetime] = None,
     cipher: Optional[AssistantContentEncryption] = None,
+    check_expiry: bool = True,
 ) -> Dict[str, Any]:
     """Verify an opaque confirmation challenge against server secrets and the locked draft row."""
     if not isinstance(challenge, str) or not challenge.strip():
@@ -286,12 +287,13 @@ def verify_action_challenge(
             detail="Confirmation challenge does not match the current draft version or actor.",
         )
 
-    check_now = _as_utc(now) or _utcnow()
-    if check_now >= expires_utc or int(check_now.timestamp() * 1_000_000) >= int(claims["exp"]):
-        raise HTTPException(
-            status_code=409,
-            detail="Action draft confirmation challenge has expired.",
-        )
+    if check_expiry:
+        check_now = _as_utc(now) or _utcnow()
+        if check_now >= expires_utc or int(check_now.timestamp() * 1_000_000) >= int(claims["exp"]):
+            raise HTTPException(
+                status_code=409,
+                detail="Action draft confirmation challenge has expired.",
+            )
 
     return claims
 
@@ -302,6 +304,7 @@ def build_action_draft_preview(
     now: Optional[datetime] = None,
     patient_name: Optional[str] = None,
     cipher: Optional[AssistantContentEncryption] = None,
+    execution: Optional[AssistantExecution] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted draft and project a truthful preview without sliding expiry."""
     active_cipher = cipher or _require_cipher()
@@ -321,8 +324,8 @@ def build_action_draft_preview(
     check_now = _as_utc(now) or _utcnow()
     deadline_utc = effective_confirmation_deadline(draft)
     expires_utc = deadline_utc if draft.state == "ready" else _as_utc(draft.expires_at)
-    effective_state = draft.state
-    if draft.state == "ready" and (deadline_utc is None or deadline_utc <= check_now):
+    effective_state = execution.state if execution is not None else draft.state
+    if effective_state == "ready" and (deadline_utc is None or deadline_utc <= check_now):
         effective_state = "expired"
 
     confirmation_eligible = (
@@ -342,6 +345,16 @@ def build_action_draft_preview(
         raw_pn = params["patient_name"].strip()
         if raw_pn:
             display_patient_name = raw_pn
+
+    is_succeeded = effective_state == "succeeded"
+    is_approved = is_succeeded or (
+        draft.confirmed_at is not None and effective_state in ("executing", "failed")
+    )
+    exec_status = (
+        effective_state
+        if effective_state in ("succeeded", "executing", "failed", "uncertain")
+        else "not_executed"
+    )
 
     return AssistantActionDraftPreview(
         draft_id=draft.id,
@@ -364,14 +377,10 @@ def build_action_draft_preview(
         confirmed_at=_as_utc(draft.confirmed_at),
         confirmation_eligible=confirmation_eligible,
         confirmation_challenge=challenge,
-        saved=False,
-        approved=False,
-        executed=(effective_state == "succeeded"),
-        execution_status=(
-            "succeeded"
-            if effective_state == "succeeded"
-            else ("executing" if effective_state == "executing" else "not_executed")
-        ),
+        saved=is_succeeded,
+        approved=is_approved,
+        executed=is_succeeded,
+        execution_status=exec_status,
     )
 
 
@@ -663,10 +672,14 @@ class AssistantActionsService:
         current_user: models.User,
         *,
         tenant_id: Optional[int] = None,
+        writer_registry: Optional[Any] = None,
+        fresh_session_factory: Optional[Any] = None,
     ) -> None:
         self.db = db
         self.user = current_user
         self.tenant_id, self.user_id = _require_tenant_and_user(current_user, tenant_id)
+        self.writer_registry = writer_registry
+        self.fresh_session_factory = fresh_session_factory
 
     async def _discover_action_identity(
         self, action_or_draft_id: str
@@ -808,11 +821,22 @@ class AssistantActionsService:
             check_care_session_open=is_unexpired_mutable,
             check_availability=False,
         )
+        exec_row = (
+            await self.db.execute(
+                select(AssistantExecution).where(
+                    AssistantExecution.tenant_id == self.tenant_id,
+                    AssistantExecution.owner_user_id == self.user_id,
+                    AssistantExecution.action_id == target.action_id,
+                    AssistantExecution.draft_version == int(target.version),
+                )
+            )
+        ).scalars().first()
         return build_action_draft_preview(
             target,
             now=check_now,
             patient_name=validated.patient.name if validated.patient is not None else None,
             cipher=cipher,
+            execution=exec_row,
         )
 
     async def patch_action_draft(
@@ -841,6 +865,21 @@ class AssistantActionsService:
             raise HTTPException(
                 status_code=409,
                 detail=f"Action draft is '{latest.state}' and cannot be edited.",
+            )
+        existing_exec = (
+            await self.db.execute(
+                select(AssistantExecution.state).where(
+                    AssistantExecution.tenant_id == self.tenant_id,
+                    AssistantExecution.owner_user_id == self.user_id,
+                    AssistantExecution.action_id == latest.action_id,
+                    AssistantExecution.draft_version == int(latest.version),
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_exec is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Action draft is '{existing_exec}' and cannot be edited.",
             )
         if latest.state in ("cancelled", "expired", "superseded") or latest.invalidated_at is not None:
             raise HTTPException(
@@ -992,12 +1031,16 @@ class AssistantActionsService:
             cipher=cipher,
         )
 
-    async def validate_and_lock_for_confirmation(
+    async def _validate_locked_draft_for_confirmation(
         self,
+        *,
         action_or_draft_id: str,
         payload: ActionDraftConfirmRequest,
-        *,
+        conv: AssistantConversation,
+        action_drafts: List[AssistantActionDraft],
+        matched_specific_draft: bool,
         now: Optional[datetime] = None,
+        cipher: Optional[AssistantContentEncryption] = None,
     ) -> Tuple[
         AssistantConversation,
         AssistantActionDraft,
@@ -1005,19 +1048,7 @@ class AssistantActionsService:
         AssistantContentEncryption,
         bool,
     ]:
-        """Composable transactional confirmation gate for T021 & T022 ActionExecutor.
-
-        Acquires `Conversation FOR UPDATE` -> `ActionDraft FOR UPDATE`, verifies version,
-        draft readiness/expiry, encrypted parameter digest, HMAC/AEAD challenge, and live
-        RBAC/commercial/rollout/visibility/care-session authority.
-        """
-        cipher = _require_cipher()
-        conv_id, action_id, matched_specific_draft = await self._discover_action_identity(
-            action_or_draft_id
-        )
-        conv, action_drafts = await self._lock_conversation_and_drafts(
-            conversation_id=conv_id, action_id=action_id, for_update=True
-        )
+        active_cipher = cipher or _require_cipher()
         check_now = _as_utc(now) or _utcnow()
         latest = action_drafts[0]
 
@@ -1061,7 +1092,7 @@ class AssistantActionsService:
             )
 
         try:
-            params = read_assistant_draft_parameters(latest, cipher=cipher)
+            params = read_assistant_draft_parameters(latest, cipher=active_cipher)
         except (EncryptionError, DecryptionError) as exc:
             raise HTTPException(
                 status_code=503, detail="Action draft parameters cannot be decrypted."
@@ -1079,7 +1110,7 @@ class AssistantActionsService:
             owner_user_id=self.user_id,
             expected_version=payload.version,
             now=check_now,
-            cipher=cipher,
+            cipher=active_cipher,
         )
 
         validated = await validate_action_target_and_authority(
@@ -1093,7 +1124,43 @@ class AssistantActionsService:
             care_session_id=latest.care_session_id,
             require_complete=True,
         )
-        return conv, latest, validated, cipher, matched_specific_draft
+        return conv, latest, validated, active_cipher, matched_specific_draft
+
+    async def validate_and_lock_for_confirmation(
+        self,
+        action_or_draft_id: str,
+        payload: ActionDraftConfirmRequest,
+        *,
+        now: Optional[datetime] = None,
+    ) -> Tuple[
+        AssistantConversation,
+        AssistantActionDraft,
+        ValidatedActionContext,
+        AssistantContentEncryption,
+        bool,
+    ]:
+        """Composable transactional confirmation gate for T021 & T022 ActionExecutor.
+
+        Acquires `Conversation FOR UPDATE` -> `ActionDraft FOR UPDATE`, verifies version,
+        draft readiness/expiry, encrypted parameter digest, HMAC/AEAD challenge, and live
+        RBAC/commercial/rollout/visibility/care-session authority.
+        """
+        cipher = _require_cipher()
+        conv_id, action_id, matched_specific_draft = await self._discover_action_identity(
+            action_or_draft_id
+        )
+        conv, action_drafts = await self._lock_conversation_and_drafts(
+            conversation_id=conv_id, action_id=action_id, for_update=True
+        )
+        return await self._validate_locked_draft_for_confirmation(
+            action_or_draft_id=action_or_draft_id,
+            payload=payload,
+            conv=conv,
+            action_drafts=action_drafts,
+            matched_specific_draft=matched_specific_draft,
+            now=now,
+            cipher=cipher,
+        )
 
     @staticmethod
     def _confirm_fingerprint(
@@ -1165,6 +1232,45 @@ class AssistantActionsService:
             conversation_id=conv_id, action_id=action_id, for_update=True
         )
         latest = action_drafts[0]
+
+        from backend.services.assistant_action_executor import (
+            PRODUCTION_ACTION_WRITER_REGISTRY,
+            ActionExecutor,
+            compute_idempotency_key_digest,
+        )
+
+        active_registry = self.writer_registry or PRODUCTION_ACTION_WRITER_REGISTRY
+        key_digest = compute_idempotency_key_digest(payload.idempotency_key)
+        existing_exec = (
+            await self.db.execute(
+                select(AssistantExecution.id).where(
+                    AssistantExecution.tenant_id == self.tenant_id,
+                    AssistantExecution.owner_user_id == self.user_id,
+                    or_(
+                        AssistantExecution.idempotency_key_digest == key_digest,
+                        (
+                            (AssistantExecution.action_id == action_id)
+                            & (AssistantExecution.draft_version == int(payload.version))
+                        ),
+                    ),
+                )
+            )
+        ).first()
+        if existing_exec is not None or active_registry.has_writer(latest.tool_name):
+            executor = ActionExecutor(
+                self.db,
+                self.user,
+                tenant_id=self.tenant_id,
+                writer_registry=active_registry,
+                fresh_session_factory=self.fresh_session_factory,
+            )
+            return await executor.execute_confirmed_action(
+                action_or_draft_id,
+                payload,
+                header_idempotency_key=header_idempotency_key,
+                trace_id=trace_id,
+            )
+
         run_client_req_id = _normalize_action_run_id(payload.idempotency_key)
         confirm_fp = self._confirm_fingerprint(
             tenant_id=self.tenant_id,

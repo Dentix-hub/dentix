@@ -58,7 +58,7 @@ class ActionDraftCancelRequest(BaseModel):
 
 
 class ActionConfirmResult(BaseModel):
-    """Controlled T021 local confirmation outcome (zero domain writes until T022 executor)."""
+    """Server-bound confirmation & bounded execution receipt outcome (T021/T022 / Slice A05)."""
 
     action_id: str
     draft_id: str
@@ -80,6 +80,12 @@ class ActionConfirmResult(BaseModel):
     replayed: bool = False
     idempotency_key: str
     request_id: str
+    execution_id: Optional[str] = None
+    target_entity_type: Optional[str] = None
+    target_entity_id: Optional[str] = None
+    outcome_code: Optional[str] = None
+    safe_error_code: Optional[str] = None
+    completed_at: Optional[datetime] = None
     message: str
 
 
