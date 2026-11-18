@@ -1,0 +1,1727 @@
+"""Server-bound AI assistant action draft preview, edit (PATCH), confirm, and cancel service (T021 / Slice A05).
+
+Responsibilities:
+- Issue and verify opaque server-minted confirmation challenges bound to exact tenant, owner,
+  action_id, draft_id, version, payload_digest, tool_version, policy_version, patient_id,
+  care_session_id, and fixed 10-minute expiry (`CONFIRMATION_TTL_MINUTES`).
+- Enforce consistent lock ordering (`AssistantConversation FOR UPDATE` -> `AssistantActionDraft FOR UPDATE`)
+  matching T015 deletion and T020 local cancellation.
+- Revalidate ToolCatalog, RBAC, commercial capabilities, rollout flags, patient visibility,
+  and clinical save location (`CareSession`) on every read/edit/confirm transition.
+- Provide controlled local confirmation outcomes with zero domain writes, zero inference,
+  zero quota consumption, and composable validation for T022 `ActionExecutor`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend import models
+from backend.ai.executor import CLINICAL_NATIVE_WRITE_TOOLS, ToolExecutor
+from backend.ai.tools.definitions import APPROVED_CATALOG_TOOL_NAMES
+from backend.ai.tools.registry import tool_registry
+from backend.auth import SECRET_KEY
+from backend.core.security import (
+    AssistantContentEncryption,
+    DecryptionError,
+    EncryptionError,
+    get_assistant_content_encryption,
+)
+from backend.models.assistant import (
+    CONFIRMATION_TTL_MINUTES,
+    AssistantActionDraft,
+    AssistantConversation,
+    AssistantDeletionRecord,
+    AssistantExecution,
+    AssistantRequestRun,
+    default_conversation_expires_at,
+    default_diagnostic_expires_at,
+)
+from backend.schemas.assistant_actions import (
+    ActionCancelResult,
+    ActionConfirmResult,
+    ActionDraftCancelRequest,
+    ActionDraftConfirmRequest,
+    ActionDraftPatchRequest,
+)
+from backend.schemas.assistant_conversations import AssistantActionDraftPreview
+from backend.services.ai_quota_service import AIQuotaService
+from backend.services.assistant_conversations_service import (
+    _bind_postgres_rls_context,
+    _require_tenant_and_user,
+)
+from backend.services.assistant_storage import (
+    compute_payload_digest,
+    read_assistant_draft_parameters,
+    store_assistant_action_draft,
+)
+from backend.services.visibility_service import get_visibility_service
+from backend.utils.patient_search_normalization import normalize_patient_name_for_search
+
+logger = logging.getLogger(__name__)
+
+ACTION_POLICY_VERSION = "a05-t021-v1"
+_CHALLENGE_DOMAIN = b"dentix:ai_action_challenge:v1:"
+_MUTABLE_DRAFT_STATES = frozenset({"collecting", "ready"})
+_ACTIVE_CARE_SESSION_STATUSES = frozenset({"in_progress", "active", "paused"})
+_FINISHED_DRAFT_STATES = frozenset({"succeeded", "failed", "uncertain"})
+_FORBIDDEN_PARAM_KEYS = frozenset(
+    {"confirmed", "approved", "saved", "tenant_id", "user_id", "role", "roles", "source_refs"}
+)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _as_utc(value: Optional[datetime]) -> Optional[datetime]:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _require_cipher() -> AssistantContentEncryption:
+    try:
+        return get_assistant_content_encryption()
+    except EncryptionError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Assistant content encryption is unavailable.",
+        ) from exc
+
+
+def compute_tool_policy_version(tool_name: str) -> str:
+    """Compute a deterministic non-secret policy & tool contract version digest."""
+    defn = tool_registry.get_definition(tool_name)
+    if defn is None or tool_name not in APPROVED_CATALOG_TOOL_NAMES:
+        return f"{ACTION_POLICY_VERSION}:unknown"
+    schema_fields = sorted(defn.input_schema.model_fields.keys()) if defn.input_schema else []
+    spec = {
+        "policy_version": ACTION_POLICY_VERSION,
+        "name": defn.name,
+        "canonical_name": defn.canonical_name,
+        "is_write": bool(defn.is_write),
+        "requires_confirmation": bool(defn.requires_confirmation),
+        "required_permission": defn.required_permission.value if defn.required_permission else None,
+        "capability": defn.capability,
+        "allowed_roles": sorted(str(r).lower() for r in (defn.allowed_roles or [])),
+        "schema_fields": schema_fields,
+    }
+    raw = json.dumps(spec, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    return f"{ACTION_POLICY_VERSION}:{digest}"
+
+
+def _challenge_mac(claims: Dict[str, Any]) -> str:
+    canonical = json.dumps(claims, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode(
+        "utf-8"
+    )
+    key = SECRET_KEY.encode("utf-8") if isinstance(SECRET_KEY, str) else SECRET_KEY
+    return hmac.new(key, _CHALLENGE_DOMAIN + canonical, hashlib.sha256).hexdigest()
+
+
+def _expires_epoch_us(expires_at: datetime) -> int:
+    utc_dt = _as_utc(expires_at)
+    assert utc_dt is not None
+    return int(utc_dt.timestamp() * 1_000_000)
+
+
+def effective_confirmation_deadline(draft: AssistantActionDraft) -> Optional[datetime]:
+    """Return effective confirmation deadline, capping ready versions at created_at + 10m.
+
+    Historic T020 ready drafts stored a 30-day content retention timestamp; confirmation
+    validity must still terminate 10 minutes after that ready version was issued.
+    """
+    expires_utc = _as_utc(draft.expires_at)
+    if draft.state != "ready":
+        return expires_utc
+    created_utc = _as_utc(draft.created_at)
+    if expires_utc is None or created_utc is None:
+        return None
+    ready_cap = created_utc + timedelta(minutes=CONFIRMATION_TTL_MINUTES)
+    return expires_utc if expires_utc <= ready_cap else ready_cap
+
+
+def _is_tool_confirmable(tool_name: str) -> bool:
+    defn = tool_registry.get_definition(tool_name)
+    return (
+        defn is not None
+        and tool_name in APPROVED_CATALOG_TOOL_NAMES
+        and bool(defn.is_write)
+        and getattr(defn, "availability_status", "available")
+        != "unavailable_external_integration"
+    )
+
+
+def mint_action_challenge(
+    draft: AssistantActionDraft,
+    *,
+    now: Optional[datetime] = None,
+    cipher: Optional[AssistantContentEncryption] = None,
+) -> str:
+    """Mint an opaque server-authenticated challenge bound to the exact reviewed draft version."""
+    check_now = _as_utc(now) or _utcnow()
+    expires_utc = effective_confirmation_deadline(draft)
+    if (
+        draft.state != "ready"
+        or draft.invalidated_at is not None
+        or int(draft.missing_fields_count or 0) != 0
+        or not _is_tool_confirmable(draft.tool_name)
+        or expires_utc is None
+        or expires_utc <= check_now
+    ):
+        raise ValueError("Confirmation challenge can only be minted for an active ready draft.")
+
+    active_cipher = cipher or _require_cipher()
+    claims: Dict[str, Any] = {
+        "v": 1,
+        "op": "action_confirm",
+        "tid": int(draft.tenant_id),
+        "uid": int(draft.owner_user_id),
+        "did": str(draft.id),
+        "aid": str(draft.action_id),
+        "ver": int(draft.version),
+        "dig": str(draft.payload_digest),
+        "tool": str(draft.tool_name),
+        "tver": str(draft.tool_version or "1"),
+        "pver": compute_tool_policy_version(draft.tool_name),
+        "pid": int(draft.patient_id) if draft.patient_id is not None else None,
+        "csid": int(draft.care_session_id) if draft.care_session_id is not None else None,
+        "exp": _expires_epoch_us(expires_utc),
+    }
+    envelope = dict(claims)
+    envelope["mac"] = _challenge_mac(claims)
+    serialized = json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    token, _ = active_cipher.encrypt(serialized)
+    return token
+
+
+def verify_action_challenge(
+    *,
+    challenge: str,
+    draft: AssistantActionDraft,
+    tenant_id: int,
+    owner_user_id: int,
+    expected_version: int,
+    now: Optional[datetime] = None,
+    cipher: Optional[AssistantContentEncryption] = None,
+) -> Dict[str, Any]:
+    """Verify an opaque confirmation challenge against server secrets and the locked draft row."""
+    if not isinstance(challenge, str) or not challenge.strip():
+        raise HTTPException(status_code=403, detail="Confirmation challenge is required.")
+
+    active_cipher = cipher or _require_cipher()
+    try:
+        plaintext = active_cipher.decrypt(challenge.strip())
+    except DecryptionError as exc:
+        raise HTTPException(
+            status_code=403, detail="Invalid or tampered confirmation challenge."
+        ) from exc
+    except EncryptionError as exc:
+        raise HTTPException(
+            status_code=503, detail="Assistant content encryption is unavailable."
+        ) from exc
+
+    try:
+        envelope = json.loads(plaintext)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=403, detail="Invalid or tampered confirmation challenge."
+        ) from exc
+
+    if not isinstance(envelope, dict):
+        raise HTTPException(status_code=403, detail="Invalid or tampered confirmation challenge.")
+
+    provided_mac = envelope.get("mac")
+    if not isinstance(provided_mac, str) or not provided_mac:
+        raise HTTPException(status_code=403, detail="Invalid or tampered confirmation challenge.")
+
+    claims = {k: v for k, v in envelope.items() if k != "mac"}
+    expected_mac = _challenge_mac(claims)
+    if not hmac.compare_digest(provided_mac, expected_mac):
+        raise HTTPException(status_code=403, detail="Invalid or tampered confirmation challenge.")
+
+    expires_utc = effective_confirmation_deadline(draft)
+    expected_exp_us = _expires_epoch_us(expires_utc) if expires_utc is not None else None
+    expected_pver = compute_tool_policy_version(draft.tool_name)
+
+    if (
+        claims.get("v") != 1
+        or claims.get("op") != "action_confirm"
+        or claims.get("tid") != int(tenant_id)
+        or claims.get("tid") != int(draft.tenant_id)
+        or claims.get("uid") != int(owner_user_id)
+        or claims.get("uid") != int(draft.owner_user_id)
+        or claims.get("did") != str(draft.id)
+        or claims.get("aid") != str(draft.action_id)
+        or claims.get("ver") != int(expected_version)
+        or claims.get("ver") != int(draft.version)
+        or claims.get("dig") != str(draft.payload_digest)
+        or claims.get("tool") != str(draft.tool_name)
+        or claims.get("tver") != str(draft.tool_version or "1")
+        or claims.get("pver") != expected_pver
+        or claims.get("pid") != (int(draft.patient_id) if draft.patient_id is not None else None)
+        or claims.get("csid")
+        != (int(draft.care_session_id) if draft.care_session_id is not None else None)
+        or expected_exp_us is None
+        or claims.get("exp") != expected_exp_us
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Confirmation challenge does not match the current draft version or actor.",
+        )
+
+    check_now = _as_utc(now) or _utcnow()
+    if check_now >= expires_utc or int(check_now.timestamp() * 1_000_000) >= int(claims["exp"]):
+        raise HTTPException(
+            status_code=409,
+            detail="Action draft confirmation challenge has expired.",
+        )
+
+    return claims
+
+
+def build_action_draft_preview(
+    draft: AssistantActionDraft,
+    *,
+    now: Optional[datetime] = None,
+    patient_name: Optional[str] = None,
+    cipher: Optional[AssistantContentEncryption] = None,
+) -> AssistantActionDraftPreview:
+    """Decrypt a persisted draft and project a truthful preview without sliding expiry."""
+    active_cipher = cipher or _require_cipher()
+    try:
+        params = read_assistant_draft_parameters(draft, cipher=active_cipher)
+    except (EncryptionError, DecryptionError) as exc:
+        logger.error(
+            "Failed to decrypt action draft id=%s: %s",
+            draft.id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Action draft parameters cannot be decrypted.",
+        ) from exc
+
+    check_now = _as_utc(now) or _utcnow()
+    deadline_utc = effective_confirmation_deadline(draft)
+    expires_utc = deadline_utc if draft.state == "ready" else _as_utc(draft.expires_at)
+    effective_state = draft.state
+    if draft.state == "ready" and (deadline_utc is None or deadline_utc <= check_now):
+        effective_state = "expired"
+
+    confirmation_eligible = (
+        effective_state == "ready"
+        and _is_tool_confirmable(draft.tool_name)
+        and draft.invalidated_at is None
+        and int(draft.missing_fields_count or 0) == 0
+        and deadline_utc is not None
+        and deadline_utc > check_now
+    )
+    challenge: Optional[str] = None
+    if confirmation_eligible:
+        challenge = mint_action_challenge(draft, now=check_now, cipher=active_cipher)
+
+    display_patient_name = patient_name
+    if not display_patient_name and isinstance(params.get("patient_name"), str):
+        raw_pn = params["patient_name"].strip()
+        if raw_pn:
+            display_patient_name = raw_pn
+
+    return AssistantActionDraftPreview(
+        draft_id=draft.id,
+        action_id=draft.action_id,
+        conversation_id=draft.conversation_id,
+        tool_name=draft.tool_name,
+        tool_version=draft.tool_version or "1",
+        policy_version=compute_tool_policy_version(draft.tool_name),
+        state=effective_state,
+        version=draft.version,
+        patient_id=draft.patient_id,
+        patient_name=display_patient_name,
+        care_session_id=draft.care_session_id,
+        parameters=params,
+        payload_digest=draft.payload_digest,
+        missing_fields_count=int(draft.missing_fields_count or 0),
+        issued_at=_as_utc(draft.created_at),
+        expires_at=expires_utc or draft.expires_at,
+        invalidated_at=_as_utc(draft.invalidated_at),
+        confirmed_at=_as_utc(draft.confirmed_at),
+        confirmation_eligible=confirmation_eligible,
+        confirmation_challenge=challenge,
+        saved=False,
+        approved=False,
+        executed=(effective_state == "succeeded"),
+        execution_status=(
+            "succeeded"
+            if effective_state == "succeeded"
+            else ("executing" if effective_state == "executing" else "not_executed")
+        ),
+    )
+
+
+def _normalize_action_run_id(idempotency_key: str) -> str:
+    clean = str(idempotency_key).strip()
+    tagged = f"act:{clean}"
+    if len(tagged) <= 64:
+        return tagged
+    return f"act:{hashlib.sha256(tagged.encode('utf-8')).hexdigest()[:58]}"
+
+
+def _patient_names_compatible(supplied_name: str, authoritative_name: str) -> bool:
+    norm_sup = normalize_patient_name_for_search(supplied_name)
+    norm_auth = normalize_patient_name_for_search(authoritative_name)
+    if not norm_sup or not norm_auth:
+        return False
+    return norm_sup == norm_auth or norm_sup in norm_auth
+
+
+@dataclass
+class ValidatedActionContext:
+    """Result of authoritative RBAC, visibility, schema, patient, and care-session revalidation."""
+
+    tool_name: str
+    params: Dict[str, Any]
+    missing_fields_count: int
+    patient: Optional[models.Patient]
+    care_session: Optional[models.CareSession]
+    patient_id: Optional[int]
+    care_session_id: Optional[int]
+
+
+async def validate_action_target_and_authority(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: int,
+    conv: Optional[AssistantConversation],
+    tool_name: str,
+    params: Dict[str, Any],
+    patient_id: Optional[int],
+    care_session_id: Optional[int],
+    require_complete: bool = False,
+    auto_fill_patient_name: bool = False,
+    check_care_session_open: bool = True,
+    check_availability: bool = True,
+) -> ValidatedActionContext:
+    """Revalidate ToolCatalog, RBAC, commercial capability, rollout, patient, and care-session scope.
+
+    Composable across draft issuance, GET, PATCH, confirm, and future T022 ActionExecutor.
+    """
+    defn = tool_registry.get_definition(tool_name)
+    if defn is None or tool_name not in APPROVED_CATALOG_TOOL_NAMES or not defn.is_write:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Tool '{tool_name}' is not an authorized write action.",
+        )
+
+    if (
+        check_availability
+        and getattr(defn, "availability_status", "available")
+        == "unavailable_external_integration"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="External integration is unavailable; action cannot be confirmed.",
+        )
+
+    executor = ToolExecutor(db, current_user)
+    chat_perm_err = executor._permission_error("response")
+    if chat_perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=chat_perm_err.get("message", "ليس لديك صلاحية استخدام المساعد الذكي."),
+        )
+
+    perm_err = executor._permission_error(tool_name)
+    if perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=perm_err.get("message", "ليس لديك صلاحية لتنفيذ هذا الإجراء."),
+        )
+
+    cap_err = await executor._commercial_capability_error(tool_name)
+    if cap_err:
+        raise HTTPException(
+            status_code=403,
+            detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
+        )
+
+    rollout_err = await executor._rollout_error(tool_name)
+    if rollout_err:
+        raise HTTPException(
+            status_code=403,
+            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
+        )
+
+    if not isinstance(params, dict):
+        raise HTTPException(status_code=422, detail="Draft parameters must be a JSON object.")
+
+    cleaned_params = dict(params)
+    schema_fields = set(defn.input_schema.model_fields.keys()) if defn.input_schema else set()
+    allowed_keys = schema_fields | {"patient_id"}
+    for key in cleaned_params.keys():
+        if key in _FORBIDDEN_PARAM_KEYS or key not in allowed_keys:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unauthorized or unknown action parameter: {key}",
+            )
+
+    # Validate patient & conversation scope strictly (never retarget silently by name)
+    resolved_patient_id = patient_id
+    if conv is not None and conv.kind == "patient":
+        if conv.patient_id is None:
+            raise HTTPException(
+                status_code=403,
+                detail="Patient access is no longer available for this conversation.",
+            )
+        if resolved_patient_id is not None and int(resolved_patient_id) != int(conv.patient_id):
+            raise HTTPException(
+                status_code=409,
+                detail="Action patient_id does not match the patient-bound conversation.",
+            )
+        resolved_patient_id = int(conv.patient_id)
+
+    if tool_name == "create_patient":
+        if resolved_patient_id is not None or care_session_id is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="create_patient cannot target an existing patient_id or care_session_id.",
+            )
+        resolved_patient: Optional[models.Patient] = None
+        resolved_session: Optional[models.CareSession] = None
+    else:
+        vis = get_visibility_service(db, current_user, tenant_id)
+        requires_patient = (
+            defn.input_schema is not None
+            and "patient_name" in defn.input_schema.model_fields
+            and defn.input_schema.model_fields["patient_name"].is_required()
+        )
+        if require_complete and requires_patient and resolved_patient_id is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Authoritative patient_id is required before confirming this action.",
+            )
+
+        # Validate param-level patient_id BEFORE any normalization so contradictions fail closed
+        if "patient_id" in cleaned_params and cleaned_params["patient_id"] is not None:
+            raw_p_in_params = cleaned_params["patient_id"]
+            if isinstance(raw_p_in_params, bool):
+                raise HTTPException(status_code=422, detail="Invalid patient_id parameter.")
+            try:
+                p_in_params = int(raw_p_in_params)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail="Invalid patient_id parameter.") from exc
+            if resolved_patient_id is None or p_in_params != int(resolved_patient_id):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Parameter patient_id mismatches bound patient.",
+                )
+            cleaned_params["patient_id"] = p_in_params
+
+        resolved_patient = None
+        if resolved_patient_id is not None:
+            resolved_patient = (
+                await db.execute(
+                    select(models.Patient).where(
+                        models.Patient.id == int(resolved_patient_id),
+                        models.Patient.tenant_id == tenant_id,
+                        models.Patient.is_deleted.is_(False),
+                    )
+                )
+            ).scalars().first()
+            if resolved_patient is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Target patient no longer exists in this clinic.",
+                )
+            if not await vis.can_view_patient(resolved_patient.id):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Patient access is no longer available for this action.",
+                )
+
+            raw_pname = cleaned_params.get("patient_name")
+            if isinstance(raw_pname, str) and raw_pname.strip():
+                if not _patient_names_compatible(raw_pname, resolved_patient.name or ""):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Parameter patient_name mismatches the bound authoritative patient.",
+                    )
+            elif auto_fill_patient_name and "patient_name" in schema_fields:
+                cleaned_params["patient_name"] = resolved_patient.name
+
+        # Check CareSession save location if bound
+        resolved_session = None
+        if care_session_id is not None:
+            if tool_name not in CLINICAL_NATIVE_WRITE_TOOLS:
+                raise HTTPException(
+                    status_code=422,
+                    detail="care_session_id is only valid for clinical write actions.",
+                )
+            resolved_session = (
+                await db.execute(
+                    select(models.CareSession).where(
+                        models.CareSession.id == int(care_session_id),
+                        models.CareSession.tenant_id == tenant_id,
+                    )
+                )
+            ).scalars().first()
+            if resolved_session is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Target clinical care session was not found.",
+                )
+            if resolved_patient_id is None or int(resolved_session.patient_id) != int(
+                resolved_patient_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Target care_session_id does not belong to the bound patient.",
+                )
+            if check_care_session_open and resolved_session.status not in _ACTIVE_CARE_SESSION_STATUSES:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Target care session is '{resolved_session.status}' and cannot be modified directly.",
+                )
+
+    # Validate against canonical Pydantic input_schema
+    missing_count = 0
+    if defn.input_schema is not None:
+        schema_params = {k: v for k, v in cleaned_params.items() if k in schema_fields}
+        try:
+            defn.input_schema.model_validate(schema_params)
+        except ValidationError as exc:
+            if require_complete:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Action draft parameters failed canonical tool schema validation.",
+                ) from exc
+            non_missing = [e for e in exc.errors() if e.get("type") != "missing"]
+            if non_missing:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Action draft parameters failed canonical tool schema validation.",
+                ) from exc
+        for fname, finfo in defn.input_schema.model_fields.items():
+            if finfo.is_required() and (
+                fname not in cleaned_params or cleaned_params[fname] in (None, "")
+            ):
+                missing_count += 1
+        if require_complete and missing_count > 0:
+            raise HTTPException(
+                status_code=422,
+                detail="Action draft has missing required parameters.",
+            )
+
+    return ValidatedActionContext(
+        tool_name=tool_name,
+        params=cleaned_params,
+        missing_fields_count=missing_count,
+        patient=resolved_patient,
+        care_session=resolved_session,
+        patient_id=resolved_patient.id if resolved_patient is not None else None,
+        care_session_id=resolved_session.id if resolved_session is not None else None,
+    )
+
+
+def _clear_legacy_state_manager_if_matching(
+    tenant_id: int, user_id: int, action_id: str
+) -> None:
+    try:
+        from backend.ai.agent.state_manager import state_manager
+
+        sess = state_manager.get_session(tenant_id, user_id)
+        pending = sess.pending_confirmation
+        if isinstance(pending, dict) and pending.get("action_id") in (None, action_id):
+            state_manager.update_session(tenant_id, user_id, {"pending_confirmation": None})
+    except Exception:
+        pass
+
+
+class AssistantActionsService:
+    """Owner- and tenant-scoped service for action draft GET, PATCH, confirm, and cancel."""
+
+    def __init__(
+        self,
+        db: AsyncSession,
+        current_user: models.User,
+        *,
+        tenant_id: Optional[int] = None,
+    ) -> None:
+        self.db = db
+        self.user = current_user
+        self.tenant_id, self.user_id = _require_tenant_and_user(current_user, tenant_id)
+
+    async def _discover_action_identity(
+        self, action_or_draft_id: str
+    ) -> Tuple[str, str, bool]:
+        """Resolve (conversation_id, canonical_action_id, matched_specific_draft_row) under RLS."""
+        await _bind_postgres_rls_context(
+            self.db, tenant_id=self.tenant_id, user_id=self.user_id
+        )
+        stmt = (
+            select(
+                AssistantActionDraft.conversation_id,
+                AssistantActionDraft.action_id,
+                AssistantActionDraft.id,
+            )
+            .where(
+                AssistantActionDraft.tenant_id == self.tenant_id,
+                AssistantActionDraft.owner_user_id == self.user_id,
+                or_(
+                    AssistantActionDraft.action_id == action_or_draft_id,
+                    AssistantActionDraft.id == action_or_draft_id,
+                ),
+            )
+            .order_by(AssistantActionDraft.version.desc())
+        )
+        rows = (await self.db.execute(stmt)).all()
+        if not rows:
+            raise HTTPException(status_code=404, detail="Action draft not found")
+        conv_id, action_id, _ = rows[0]
+        matched_specific_draft = any(
+            row_id == action_or_draft_id and row_aid != action_or_draft_id
+            for _, row_aid, row_id in rows
+        )
+        return str(conv_id), str(action_id), matched_specific_draft
+
+    async def _lock_conversation_and_drafts(
+        self,
+        *,
+        conversation_id: str,
+        action_id: str,
+        for_update: bool,
+    ) -> Tuple[AssistantConversation, List[AssistantActionDraft]]:
+        """Acquire Conversation -> ActionDrafts (ordered by id ASC) matching T015/T020 lock order."""
+        await _bind_postgres_rls_context(
+            self.db, tenant_id=self.tenant_id, user_id=self.user_id
+        )
+        now = _utcnow()
+        conv_stmt = (
+            select(AssistantConversation)
+            .where(
+                AssistantConversation.id == conversation_id,
+                AssistantConversation.tenant_id == self.tenant_id,
+                AssistantConversation.owner_user_id == self.user_id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if for_update:
+            conv_stmt = conv_stmt.with_for_update()
+        conv = (await self.db.execute(conv_stmt)).scalars().first()
+        tombstone = (
+            await self.db.execute(
+                select(AssistantDeletionRecord.id).where(
+                    AssistantDeletionRecord.tenant_id == self.tenant_id,
+                    AssistantDeletionRecord.owner_user_id == self.user_id,
+                    AssistantDeletionRecord.conversation_id == conversation_id,
+                )
+            )
+        ).first()
+        if (
+            conv is None
+            or tombstone is not None
+            or conv.deleted_at is not None
+            or (_as_utc(conv.expires_at) or now) <= now
+        ):
+            raise HTTPException(status_code=404, detail="Action draft not found")
+
+        drafts_stmt = (
+            select(AssistantActionDraft)
+            .where(
+                AssistantActionDraft.conversation_id == conv.id,
+                AssistantActionDraft.tenant_id == self.tenant_id,
+                AssistantActionDraft.owner_user_id == self.user_id,
+            )
+            .order_by(AssistantActionDraft.id.asc())
+            .execution_options(populate_existing=True)
+        )
+        if for_update:
+            drafts_stmt = drafts_stmt.with_for_update()
+        all_conv_drafts = list((await self.db.execute(drafts_stmt)).scalars().all())
+        action_drafts = sorted(
+            [d for d in all_conv_drafts if d.action_id == action_id],
+            key=lambda d: int(d.version),
+            reverse=True,
+        )
+        if not action_drafts:
+            raise HTTPException(status_code=404, detail="Action draft not found")
+        return conv, action_drafts
+
+    async def get_action_draft(self, action_or_draft_id: str) -> AssistantActionDraftPreview:
+        """Return an authorized preview of the action draft without sliding expiry or renewing challenges."""
+        cipher = _require_cipher()
+        conv_id, action_id, matched_specific_draft = await self._discover_action_identity(
+            action_or_draft_id
+        )
+        conv, action_drafts = await self._lock_conversation_and_drafts(
+            conversation_id=conv_id, action_id=action_id, for_update=False
+        )
+        target = (
+            next((d for d in action_drafts if d.id == action_or_draft_id), action_drafts[0])
+            if matched_specific_draft
+            else action_drafts[0]
+        )
+
+        # Read decrypted params + verify digest, then revalidate live authority/visibility/save location
+        try:
+            params = read_assistant_draft_parameters(target, cipher=cipher)
+        except (EncryptionError, DecryptionError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Action draft parameters cannot be decrypted."
+            ) from exc
+
+        check_now = _utcnow()
+        deadline_utc = effective_confirmation_deadline(target)
+        is_unexpired_mutable = (
+            target.state in _MUTABLE_DRAFT_STATES
+            and target.invalidated_at is None
+            and not (target.state == "ready" and (deadline_utc is None or deadline_utc <= check_now))
+        )
+
+        validated = await validate_action_target_and_authority(
+            self.db,
+            current_user=self.user,
+            tenant_id=self.tenant_id,
+            conv=conv,
+            tool_name=target.tool_name,
+            params=params,
+            patient_id=target.patient_id,
+            care_session_id=target.care_session_id,
+            require_complete=False,
+            check_care_session_open=is_unexpired_mutable,
+            check_availability=False,
+        )
+        return build_action_draft_preview(
+            target,
+            now=check_now,
+            patient_name=validated.patient.name if validated.patient is not None else None,
+            cipher=cipher,
+        )
+
+    async def patch_action_draft(
+        self,
+        action_or_draft_id: str,
+        payload: ActionDraftPatchRequest,
+    ) -> AssistantActionDraftPreview:
+        """Edit an active draft version inside a transaction, creating version+1 and superseding old authority."""
+        cipher = _require_cipher()
+        conv_id, action_id, matched_specific_draft = await self._discover_action_identity(
+            action_or_draft_id
+        )
+        conv, action_drafts = await self._lock_conversation_and_drafts(
+            conversation_id=conv_id, action_id=action_id, for_update=True
+        )
+        now = _utcnow()
+        latest = action_drafts[0]
+
+        if matched_specific_draft and latest.id != action_or_draft_id:
+            raise HTTPException(
+                status_code=409,
+                detail="Stale action draft reference; review the latest version before editing.",
+            )
+
+        if latest.state in ("executing", "succeeded", "failed", "uncertain"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Action draft is '{latest.state}' and cannot be edited.",
+            )
+        if latest.state in ("cancelled", "expired", "superseded") or latest.invalidated_at is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Action draft is '{latest.state}' and cannot be edited.",
+            )
+        deadline_utc = effective_confirmation_deadline(latest)
+        if latest.state == "ready" and (deadline_utc is None or deadline_utc <= now):
+            raise HTTPException(
+                status_code=409,
+                detail="Action draft confirmation has expired; prepare a new draft.",
+            )
+        if int(payload.version) != int(latest.version):
+            raise HTTPException(
+                status_code=409,
+                detail="Stale draft version; please review the latest version.",
+            )
+
+        try:
+            current_params = read_assistant_draft_parameters(latest, cipher=cipher)
+        except (EncryptionError, DecryptionError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Action draft parameters cannot be decrypted."
+            ) from exc
+
+        # Verify current authority to review the existing draft and its current patient/target
+        # BEFORE carrying forward protected parameters or allowing any retargeting.
+        await validate_action_target_and_authority(
+            self.db,
+            current_user=self.user,
+            tenant_id=self.tenant_id,
+            conv=conv,
+            tool_name=latest.tool_name,
+            params=current_params,
+            patient_id=latest.patient_id,
+            care_session_id=latest.care_session_id,
+            require_complete=False,
+            check_care_session_open=False,
+        )
+
+        merged_params = dict(current_params)
+        if payload.parameters is not None:
+            if not isinstance(payload.parameters, dict):
+                raise HTTPException(status_code=422, detail="parameters must be a JSON object.")
+            merged_params.update(payload.parameters)
+
+        fields_set = payload.model_fields_set
+        target_patient_id = (
+            payload.patient_id if "patient_id" in fields_set else latest.patient_id
+        )
+        patient_changed = (
+            "patient_id" in fields_set and target_patient_id != latest.patient_id
+        )
+
+        if "care_session_id" in fields_set:
+            target_care_session_id = payload.care_session_id
+        elif patient_changed:
+            # Changing patient invalidates any previous patient's care_session_id unless explicitly rebound
+            if latest.care_session_id is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Changing patient requires updating or clearing care_session_id explicitly.",
+                )
+            target_care_session_id = None
+        else:
+            target_care_session_id = latest.care_session_id
+
+        explicit_params = payload.parameters or {}
+        patient_name_explicitly_sent = "patient_name" in explicit_params
+        patient_id_in_params_explicitly_sent = "patient_id" in explicit_params
+        if patient_changed:
+            # Allow explicit authoritative patient_id retarget to replace inherited patient_name/patient_id,
+            # while preserving explicitly supplied parameter values so contradictions fail closed.
+            if not patient_name_explicitly_sent:
+                merged_params.pop("patient_name", None)
+            if not patient_id_in_params_explicitly_sent:
+                merged_params.pop("patient_id", None)
+
+        validated = await validate_action_target_and_authority(
+            self.db,
+            current_user=self.user,
+            tenant_id=self.tenant_id,
+            conv=conv,
+            tool_name=latest.tool_name,
+            params=merged_params,
+            patient_id=target_patient_id,
+            care_session_id=target_care_session_id,
+            require_complete=False,
+            auto_fill_patient_name=patient_changed,
+        )
+
+        # Ensure patient-requiring tools with unresolved patient_id remain 'collecting'
+        defn = tool_registry.get_definition(latest.tool_name)
+        requires_patient = (
+            latest.tool_name != "create_patient"
+            and defn is not None
+            and defn.input_schema is not None
+            and "patient_name" in defn.input_schema.model_fields
+            and defn.input_schema.model_fields["patient_name"].is_required()
+        )
+        can_be_ready = validated.missing_fields_count == 0 and (
+            not requires_patient or validated.patient_id is not None
+        )
+        new_state = "ready" if can_be_ready else "collecting"
+        new_expires_at = (
+            now + timedelta(minutes=CONFIRMATION_TTL_MINUTES)
+            if new_state == "ready"
+            else default_conversation_expires_at()
+        )
+        new_version = int(latest.version) + 1
+
+        # Invalidate old version in place without changing its version number
+        latest.state = "superseded"
+        latest.invalidated_at = now
+        await self.db.flush()
+
+        new_draft = store_assistant_action_draft(
+            self.db,  # type: ignore[arg-type]
+            tenant_id=self.tenant_id,
+            owner_user_id=self.user_id,
+            conversation_id=conv.id,
+            action_id=latest.action_id,
+            group_id=latest.group_id,
+            step_index=latest.step_index,
+            tool_name=latest.tool_name,
+            tool_version=latest.tool_version or "1",
+            patient_id=validated.patient_id,
+            care_session_id=validated.care_session_id,
+            parameters=validated.params,
+            state=new_state,
+            version=new_version,
+            missing_fields_count=validated.missing_fields_count,
+            expires_at=new_expires_at,
+            created_at=now,
+            cipher=cipher,
+        )
+        conv.version = int(conv.version or 1) + 1
+        await self.db.commit()
+        await _bind_postgres_rls_context(
+            self.db, tenant_id=self.tenant_id, user_id=self.user_id
+        )
+        await self.db.refresh(new_draft)
+        _clear_legacy_state_manager_if_matching(self.tenant_id, self.user_id, latest.action_id)
+
+        return build_action_draft_preview(
+            new_draft,
+            now=now,
+            patient_name=validated.patient.name if validated.patient is not None else None,
+            cipher=cipher,
+        )
+
+    async def validate_and_lock_for_confirmation(
+        self,
+        action_or_draft_id: str,
+        payload: ActionDraftConfirmRequest,
+        *,
+        now: Optional[datetime] = None,
+    ) -> Tuple[
+        AssistantConversation,
+        AssistantActionDraft,
+        ValidatedActionContext,
+        AssistantContentEncryption,
+        bool,
+    ]:
+        """Composable transactional confirmation gate for T021 & T022 ActionExecutor.
+
+        Acquires `Conversation FOR UPDATE` -> `ActionDraft FOR UPDATE`, verifies version,
+        draft readiness/expiry, encrypted parameter digest, HMAC/AEAD challenge, and live
+        RBAC/commercial/rollout/visibility/care-session authority.
+        """
+        cipher = _require_cipher()
+        conv_id, action_id, matched_specific_draft = await self._discover_action_identity(
+            action_or_draft_id
+        )
+        conv, action_drafts = await self._lock_conversation_and_drafts(
+            conversation_id=conv_id, action_id=action_id, for_update=True
+        )
+        check_now = _as_utc(now) or _utcnow()
+        latest = action_drafts[0]
+
+        if matched_specific_draft and latest.id != action_or_draft_id:
+            raise HTTPException(
+                status_code=409,
+                detail="Stale action draft reference; review the latest version.",
+            )
+        if int(payload.version) != int(latest.version):
+            raise HTTPException(
+                status_code=409,
+                detail="Stale action draft version; review the latest version.",
+            )
+
+        if latest.state == "collecting":
+            raise HTTPException(
+                status_code=409,
+                detail="Action draft is incomplete and not ready for confirmation.",
+            )
+        if latest.state in ("cancelled", "superseded", "expired"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Action draft is '{latest.state}' and cannot be confirmed.",
+            )
+        if latest.state in ("executing", "succeeded", "failed", "uncertain"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Action draft is already in state '{latest.state}'.",
+            )
+        if latest.state != "ready" or latest.invalidated_at is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Action draft is not in an active confirmable state.",
+            )
+
+        expires_utc = effective_confirmation_deadline(latest)
+        if expires_utc is None or expires_utc <= check_now:
+            raise HTTPException(
+                status_code=409,
+                detail="Action draft confirmation has expired.",
+            )
+
+        try:
+            params = read_assistant_draft_parameters(latest, cipher=cipher)
+        except (EncryptionError, DecryptionError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Action draft parameters cannot be decrypted."
+            ) from exc
+
+        if compute_payload_digest(params) != latest.payload_digest:
+            raise HTTPException(
+                status_code=409, detail="Action draft payload digest verification failed."
+            )
+
+        verify_action_challenge(
+            challenge=payload.challenge,
+            draft=latest,
+            tenant_id=self.tenant_id,
+            owner_user_id=self.user_id,
+            expected_version=payload.version,
+            now=check_now,
+            cipher=cipher,
+        )
+
+        validated = await validate_action_target_and_authority(
+            self.db,
+            current_user=self.user,
+            tenant_id=self.tenant_id,
+            conv=conv,
+            tool_name=latest.tool_name,
+            params=params,
+            patient_id=latest.patient_id,
+            care_session_id=latest.care_session_id,
+            require_complete=True,
+        )
+        return conv, latest, validated, cipher, matched_specific_draft
+
+    @staticmethod
+    def _confirm_fingerprint(
+        *,
+        tenant_id: int,
+        user_id: int,
+        action_id: str,
+        version: int,
+        challenge: str,
+    ) -> str:
+        raw = json.dumps(
+            {
+                "op": "action_confirm",
+                "tenant_id": int(tenant_id),
+                "user_id": int(user_id),
+                "action_id": str(action_id),
+                "version": int(version),
+                "challenge_sha256": hashlib.sha256(challenge.encode("utf-8")).hexdigest(),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+        )
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _cancel_fingerprint(
+        *,
+        tenant_id: int,
+        user_id: int,
+        action_id: str,
+        version: Optional[int],
+    ) -> str:
+        raw = json.dumps(
+            {
+                "op": "action_cancel",
+                "tenant_id": int(tenant_id),
+                "user_id": int(user_id),
+                "action_id": str(action_id),
+                "version": int(version) if version is not None else None,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+        )
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    async def confirm_action_draft(
+        self,
+        action_or_draft_id: str,
+        payload: ActionDraftConfirmRequest,
+        *,
+        header_idempotency_key: Optional[str] = None,
+        trace_id: Optional[str] = None,
+    ) -> ActionConfirmResult:
+        """Validate server-bound confirmation and return a controlled T021 local outcome (no writes)."""
+        _ = trace_id
+        if (
+            header_idempotency_key
+            and header_idempotency_key.strip() != payload.idempotency_key
+        ):
+            raise HTTPException(
+                status_code=409, detail="Conflicting idempotency key between header and body."
+            )
+
+        cipher = _require_cipher()
+        conv_id, action_id, _ = await self._discover_action_identity(action_or_draft_id)
+        conv, action_drafts = await self._lock_conversation_and_drafts(
+            conversation_id=conv_id, action_id=action_id, for_update=True
+        )
+        latest = action_drafts[0]
+        run_client_req_id = _normalize_action_run_id(payload.idempotency_key)
+        confirm_fp = self._confirm_fingerprint(
+            tenant_id=self.tenant_id,
+            user_id=self.user_id,
+            action_id=action_id,
+            version=payload.version,
+            challenge=payload.challenge,
+        )
+
+        # Idempotent replay check under lock (never leaks challenge or plaintext params)
+        existing_run = (
+            await self.db.execute(
+                select(AssistantRequestRun)
+                .where(
+                    AssistantRequestRun.tenant_id == self.tenant_id,
+                    AssistantRequestRun.owner_user_id == self.user_id,
+                    AssistantRequestRun.client_request_id == run_client_req_id,
+                )
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().first()
+        if existing_run is not None:
+            refs = (
+                existing_run.execution_receipt_refs
+                if isinstance(existing_run.execution_receipt_refs, dict)
+                else {}
+            )
+            if (
+                refs.get("operation") != "action_confirm"
+                or refs.get("action_id") != action_id
+                or refs.get("draft_version") != int(payload.version)
+                or refs.get("request_fingerprint") != confirm_fp
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Conflicting replay for idempotency_key.",
+                )
+            # Revalidate live access before returning replayed confirmation result
+            target_row = next(
+                (d for d in action_drafts if int(d.version) == int(payload.version)),
+                latest,
+            )
+            try:
+                replay_params = read_assistant_draft_parameters(target_row, cipher=cipher)
+            except (EncryptionError, DecryptionError) as exc:
+                raise HTTPException(
+                    status_code=503, detail="Action draft parameters cannot be decrypted."
+                ) from exc
+            await validate_action_target_and_authority(
+                self.db,
+                current_user=self.user,
+                tenant_id=self.tenant_id,
+                conv=conv,
+                tool_name=target_row.tool_name,
+                params=replay_params,
+                patient_id=target_row.patient_id,
+                care_session_id=target_row.care_session_id,
+                require_complete=True,
+            )
+            return ActionConfirmResult(
+                action_id=action_id,
+                draft_id=str(refs.get("draft_id") or target_row.id),
+                conversation_id=conv.id,
+                tool_name=target_row.tool_name,
+                tool_version=target_row.tool_version or "1",
+                policy_version=str(
+                    refs.get("policy_version")
+                    or compute_tool_policy_version(target_row.tool_name)
+                ),
+                version=int(payload.version),
+                state=target_row.state,
+                patient_id=target_row.patient_id,
+                care_session_id=target_row.care_session_id,
+                payload_digest=target_row.payload_digest,
+                confirmed=True,
+                saved=False,
+                approved=False,
+                executed=False,
+                execution_status="execution_deferred",
+                outcome="confirmation_validated_not_executed",
+                replayed=True,
+                idempotency_key=payload.idempotency_key,
+                request_id=existing_run.id,
+                message=(
+                    f"تم التحقق من تأكيد المسودة ({target_row.tool_name})؛ "
+                    "منفذ التنفيذ الآمن غير مفعّل بعد ولم يتم حفظ أي تعديل."
+                ),
+            )
+
+        # Full server-bound validation (version, state, expiry, digest, challenge, RBAC, visibility, save location)
+        _, validated_draft, _, _, _ = await self.validate_and_lock_for_confirmation(
+            action_or_draft_id, payload
+        )
+
+        request_id = str(uuid.uuid4())
+        policy_ver = compute_tool_policy_version(validated_draft.tool_name)
+        receipt_refs: Dict[str, Any] = {
+            "version": 1,
+            "operation": "action_confirm",
+            "action_id": validated_draft.action_id,
+            "draft_id": validated_draft.id,
+            "draft_version": int(validated_draft.version),
+            "tool": AIQuotaService._safe_tool(validated_draft.tool_name),
+            "tool_version": validated_draft.tool_version or "1",
+            "policy_version": policy_ver,
+            "payload_digest": validated_draft.payload_digest,
+            "request_fingerprint": confirm_fp,
+            "execution_status": "execution_deferred",
+            "outcome": "confirmation_validated_not_executed",
+            "saved": False,
+            "executed": False,
+        }
+        if validated_draft.patient_id is not None:
+            receipt_refs["patient_scope_digest"] = AIQuotaService.patient_scope_digest(
+                self.tenant_id, int(validated_draft.patient_id)
+            )
+
+        run_row = AssistantRequestRun(
+            id=request_id,
+            tenant_id=self.tenant_id,
+            owner_user_id=self.user_id,
+            conversation_id=conv.id,
+            client_request_id=run_client_req_id,
+            provider_profile_id="local",
+            limit_group="local",
+            model_name="local",
+            dispatch_state="succeeded",
+            safe_error_code=None,
+            execution_receipt_refs=receipt_refs,
+            diagnostic_expires_at=default_diagnostic_expires_at(),
+        )
+        self.db.add(run_row)
+        try:
+            await self.db.commit()
+        except IntegrityError as exc:
+            await self.db.rollback()
+            await _bind_postgres_rls_context(
+                self.db, tenant_id=self.tenant_id, user_id=self.user_id
+            )
+            race_run = (
+                await self.db.execute(
+                    select(AssistantRequestRun).where(
+                        AssistantRequestRun.tenant_id == self.tenant_id,
+                        AssistantRequestRun.owner_user_id == self.user_id,
+                        AssistantRequestRun.client_request_id == run_client_req_id,
+                    )
+                )
+            ).scalars().first()
+            if race_run is not None:
+                r_refs = (
+                    race_run.execution_receipt_refs
+                    if isinstance(race_run.execution_receipt_refs, dict)
+                    else {}
+                )
+                if (
+                    r_refs.get("operation") != "action_confirm"
+                    or r_refs.get("action_id") != action_id
+                    or r_refs.get("draft_version") != int(payload.version)
+                    or r_refs.get("request_fingerprint") != confirm_fp
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Conflicting replay for idempotency_key.",
+                    ) from exc
+                return ActionConfirmResult(
+                    action_id=action_id,
+                    draft_id=str(r_refs.get("draft_id") or validated_draft.id),
+                    conversation_id=conv.id,
+                    tool_name=validated_draft.tool_name,
+                    tool_version=validated_draft.tool_version or "1",
+                    policy_version=policy_ver,
+                    version=int(payload.version),
+                    state=validated_draft.state,
+                    patient_id=validated_draft.patient_id,
+                    care_session_id=validated_draft.care_session_id,
+                    payload_digest=validated_draft.payload_digest,
+                    confirmed=True,
+                    saved=False,
+                    approved=False,
+                    executed=False,
+                    execution_status="execution_deferred",
+                    outcome="confirmation_validated_not_executed",
+                    replayed=True,
+                    idempotency_key=payload.idempotency_key,
+                    request_id=race_run.id,
+                    message=(
+                        f"تم التحقق من تأكيد المسودة ({validated_draft.tool_name})؛ "
+                        "منفذ التنفيذ الآمن غير مفعّل بعد ولم يتم حفظ أي تعديل."
+                    ),
+                )
+            raise
+
+        return ActionConfirmResult(
+            action_id=validated_draft.action_id,
+            draft_id=validated_draft.id,
+            conversation_id=conv.id,
+            tool_name=validated_draft.tool_name,
+            tool_version=validated_draft.tool_version or "1",
+            policy_version=policy_ver,
+            version=int(validated_draft.version),
+            state=validated_draft.state,
+            patient_id=validated_draft.patient_id,
+            care_session_id=validated_draft.care_session_id,
+            payload_digest=validated_draft.payload_digest,
+            confirmed=True,
+            saved=False,
+            approved=False,
+            executed=False,
+            execution_status="execution_deferred",
+            outcome="confirmation_validated_not_executed",
+            replayed=False,
+            idempotency_key=payload.idempotency_key,
+            request_id=request_id,
+            message=(
+                f"تم التحقق من تأكيد المسودة ({validated_draft.tool_name})؛ "
+                "منفذ التنفيذ الآمن غير مفعّل بعد ولم يتم حفظ أي تعديل."
+            ),
+        )
+
+    async def cancel_action_draft(
+        self,
+        action_or_draft_id: str,
+        payload: Optional[ActionDraftCancelRequest] = None,
+        *,
+        header_idempotency_key: Optional[str] = None,
+    ) -> Tuple[int, ActionCancelResult]:
+        """Cancel an unexecuted draft version without mutating version identity.
+
+        Returns `(http_status_code, ActionCancelResult)` so already executing / finished /
+        expired / superseded drafts return HTTP 409 with their actual stored state preserved.
+        """
+        cipher = _require_cipher()
+        idem_key = (
+            payload.idempotency_key
+            if payload and payload.idempotency_key
+            else header_idempotency_key
+        )
+        if (
+            payload
+            and payload.idempotency_key
+            and header_idempotency_key
+            and payload.idempotency_key != header_idempotency_key.strip()
+        ):
+            raise HTTPException(
+                status_code=409, detail="Conflicting idempotency key between header and body."
+            )
+
+        conv_id, action_id, matched_specific_draft = await self._discover_action_identity(
+            action_or_draft_id
+        )
+        conv, action_drafts = await self._lock_conversation_and_drafts(
+            conversation_id=conv_id, action_id=action_id, for_update=True
+        )
+        now = _utcnow()
+        latest = action_drafts[0]
+        requested_version = payload.version if payload else None
+
+        # Revalidate live tool/RBAC/commercial/rollout and patient/target access BEFORE
+        # mutating state, returning early 409 state, or returning an idempotency replay.
+        target_for_auth = latest
+        if matched_specific_draft and latest.id != action_or_draft_id:
+            target_for_auth = next(
+                (d for d in action_drafts if d.id == action_or_draft_id), latest
+            )
+        try:
+            cancel_params = read_assistant_draft_parameters(target_for_auth, cipher=cipher)
+        except (EncryptionError, DecryptionError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Action draft parameters cannot be decrypted."
+            ) from exc
+        await validate_action_target_and_authority(
+            self.db,
+            current_user=self.user,
+            tenant_id=self.tenant_id,
+            conv=conv,
+            tool_name=target_for_auth.tool_name,
+            params=cancel_params,
+            patient_id=target_for_auth.patient_id,
+            care_session_id=target_for_auth.care_session_id,
+            require_complete=False,
+            check_care_session_open=False,
+            check_availability=False,
+        )
+
+        cancel_fp = self._cancel_fingerprint(
+            tenant_id=self.tenant_id,
+            user_id=self.user_id,
+            action_id=action_id,
+            version=requested_version,
+        )
+        run_client_req_id = _normalize_action_run_id(idem_key) if idem_key else None
+
+        if run_client_req_id:
+            existing_run = (
+                await self.db.execute(
+                    select(AssistantRequestRun)
+                    .where(
+                        AssistantRequestRun.tenant_id == self.tenant_id,
+                        AssistantRequestRun.owner_user_id == self.user_id,
+                        AssistantRequestRun.client_request_id == run_client_req_id,
+                    )
+                    .execution_options(populate_existing=True)
+                )
+            ).scalars().first()
+            if existing_run is not None:
+                refs = (
+                    existing_run.execution_receipt_refs
+                    if isinstance(existing_run.execution_receipt_refs, dict)
+                    else {}
+                )
+                if (
+                    refs.get("operation") != "action_cancel"
+                    or refs.get("action_id") != action_id
+                    or refs.get("request_fingerprint") != cancel_fp
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Conflicting replay for idempotency_key.",
+                    )
+                stored_status = int(refs.get("http_status") or 200)
+                stored_state = str(refs.get("stored_state") or latest.state)
+                return stored_status, ActionCancelResult(
+                    action_id=action_id,
+                    draft_id=str(refs.get("draft_id") or latest.id),
+                    conversation_id=conv.id,
+                    tool_name=latest.tool_name,
+                    version=int(refs.get("draft_version") or latest.version),
+                    state=stored_state,
+                    cancelled=bool(refs.get("cancelled", stored_state == "cancelled")),
+                    already_cancelled=bool(refs.get("already_cancelled", False)),
+                    already_executing=bool(refs.get("already_executing", False)),
+                    already_finished=bool(refs.get("already_finished", False)),
+                    invalidated_at=_as_utc(latest.invalidated_at),
+                    replayed=True,
+                    request_id=existing_run.id,
+                    message=str(refs.get("message") or "تم استرجاع نتيجة الإلغاء."),
+                )
+
+        if matched_specific_draft and latest.id != action_or_draft_id:
+            specific_row = next(
+                (d for d in action_drafts if d.id == action_or_draft_id), latest
+            )
+            return 409, ActionCancelResult(
+                action_id=action_id,
+                draft_id=specific_row.id,
+                conversation_id=conv.id,
+                tool_name=specific_row.tool_name,
+                version=specific_row.version,
+                state=specific_row.state,
+                cancelled=False,
+                invalidated_at=_as_utc(specific_row.invalidated_at),
+                message="هذه النسخة مستبدلة بنسخة أحدث؛ يرجى مراجعة النسخة الحالية.",
+            )
+
+        if requested_version is not None and int(requested_version) != int(latest.version):
+            return 409, ActionCancelResult(
+                action_id=action_id,
+                draft_id=latest.id,
+                conversation_id=conv.id,
+                tool_name=latest.tool_name,
+                version=latest.version,
+                state=latest.state,
+                cancelled=False,
+                invalidated_at=_as_utc(latest.invalidated_at),
+                message="رقم النسخة غير مطابق للنسخة الحالية من المسودة.",
+            )
+
+        # Check actual stored execution row as well as draft state
+        exec_row = (
+            await self.db.execute(
+                select(AssistantExecution).where(
+                    AssistantExecution.tenant_id == self.tenant_id,
+                    AssistantExecution.owner_user_id == self.user_id,
+                    AssistantExecution.action_id == action_id,
+                    AssistantExecution.draft_version == latest.version,
+                )
+            )
+        ).scalars().first()
+
+        actual_state = exec_row.state if exec_row is not None else latest.state
+        if actual_state == "executing":
+            return 409, ActionCancelResult(
+                action_id=action_id,
+                draft_id=latest.id,
+                conversation_id=conv.id,
+                tool_name=latest.tool_name,
+                version=latest.version,
+                state="executing",
+                cancelled=False,
+                already_executing=True,
+                invalidated_at=_as_utc(latest.invalidated_at),
+                message="الإجراء قيد التنفيذ بالفعل ولا يمكن إلغاؤه.",
+            )
+        if actual_state in _FINISHED_DRAFT_STATES:
+            return 409, ActionCancelResult(
+                action_id=action_id,
+                draft_id=latest.id,
+                conversation_id=conv.id,
+                tool_name=latest.tool_name,
+                version=latest.version,
+                state=actual_state,
+                cancelled=False,
+                already_finished=True,
+                invalidated_at=_as_utc(latest.invalidated_at),
+                message=f"الإجراء انتهى بالفعل بالحالة '{actual_state}' ولا يمكن إلغاؤه.",
+            )
+
+        deadline_utc = effective_confirmation_deadline(latest)
+        if actual_state == "expired" or (
+            actual_state == "ready" and (deadline_utc is None or deadline_utc <= now)
+        ):
+            return 409, ActionCancelResult(
+                action_id=action_id,
+                draft_id=latest.id,
+                conversation_id=conv.id,
+                tool_name=latest.tool_name,
+                version=latest.version,
+                state="expired",
+                cancelled=False,
+                invalidated_at=_as_utc(latest.invalidated_at),
+                message="انتهت صلاحية المسودة بالفعل.",
+            )
+
+        if actual_state == "superseded":
+            return 409, ActionCancelResult(
+                action_id=action_id,
+                draft_id=latest.id,
+                conversation_id=conv.id,
+                tool_name=latest.tool_name,
+                version=latest.version,
+                state="superseded",
+                cancelled=False,
+                invalidated_at=_as_utc(latest.invalidated_at),
+                message="تم استبدال هذه النسخة بنسخة أحدث.",
+            )
+
+        already_cancelled = actual_state == "cancelled"
+        if not already_cancelled:
+            if actual_state not in _MUTABLE_DRAFT_STATES:
+                return 409, ActionCancelResult(
+                    action_id=action_id,
+                    draft_id=latest.id,
+                    conversation_id=conv.id,
+                    tool_name=latest.tool_name,
+                    version=latest.version,
+                    state=actual_state,
+                    cancelled=False,
+                    invalidated_at=_as_utc(latest.invalidated_at),
+                    message=f"تعذر إلغاء المسودة في الحالة '{actual_state}'.",
+                )
+            latest.state = "cancelled"
+            latest.invalidated_at = now
+            # Never increment latest.version in place on cancellation
+
+        request_id: Optional[str] = None
+        msg_text = (
+            "تم إلغاء المسودة مسبقاً."
+            if already_cancelled
+            else "تم إلغاء المسودة المعلقة؛ لم يتم حفظ أي تعديل."
+        )
+        if run_client_req_id is not None:
+            request_id = str(uuid.uuid4())
+            run_row = AssistantRequestRun(
+                id=request_id,
+                tenant_id=self.tenant_id,
+                owner_user_id=self.user_id,
+                conversation_id=conv.id,
+                client_request_id=run_client_req_id,
+                provider_profile_id="local",
+                limit_group="local",
+                model_name="local",
+                dispatch_state="succeeded",
+                safe_error_code=None,
+                execution_receipt_refs={
+                    "version": 1,
+                    "operation": "action_cancel",
+                    "action_id": action_id,
+                    "draft_id": latest.id,
+                    "draft_version": int(latest.version),
+                    "request_fingerprint": cancel_fp,
+                    "http_status": 200,
+                    "stored_state": "cancelled",
+                    "cancelled": True,
+                    "already_cancelled": already_cancelled,
+                    "already_executing": False,
+                    "already_finished": False,
+                    "message": msg_text,
+                },
+                diagnostic_expires_at=default_diagnostic_expires_at(),
+            )
+            self.db.add(run_row)
+
+        try:
+            await self.db.commit()
+        except IntegrityError as exc:
+            await self.db.rollback()
+            if run_client_req_id is None:
+                raise
+            await _bind_postgres_rls_context(
+                self.db, tenant_id=self.tenant_id, user_id=self.user_id
+            )
+            race_run = (
+                await self.db.execute(
+                    select(AssistantRequestRun).where(
+                        AssistantRequestRun.tenant_id == self.tenant_id,
+                        AssistantRequestRun.owner_user_id == self.user_id,
+                        AssistantRequestRun.client_request_id == run_client_req_id,
+                    )
+                )
+            ).scalars().first()
+            if race_run is not None:
+                r_refs = (
+                    race_run.execution_receipt_refs
+                    if isinstance(race_run.execution_receipt_refs, dict)
+                    else {}
+                )
+                if (
+                    r_refs.get("operation") != "action_cancel"
+                    or r_refs.get("action_id") != action_id
+                    or r_refs.get("request_fingerprint") != cancel_fp
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Conflicting replay for idempotency_key.",
+                    ) from exc
+                return 200, ActionCancelResult(
+                    action_id=action_id,
+                    draft_id=str(r_refs.get("draft_id") or latest.id),
+                    conversation_id=conv.id,
+                    tool_name=latest.tool_name,
+                    version=int(r_refs.get("draft_version") or latest.version),
+                    state="cancelled",
+                    cancelled=True,
+                    already_cancelled=bool(r_refs.get("already_cancelled", False)),
+                    already_executing=False,
+                    already_finished=False,
+                    invalidated_at=_as_utc(latest.invalidated_at),
+                    replayed=True,
+                    request_id=race_run.id,
+                    message=str(r_refs.get("message") or msg_text),
+                )
+            raise
+
+        _clear_legacy_state_manager_if_matching(self.tenant_id, self.user_id, action_id)
+        return 200, ActionCancelResult(
+            action_id=action_id,
+            draft_id=latest.id,
+            conversation_id=conv.id,
+            tool_name=latest.tool_name,
+            version=latest.version,
+            state="cancelled",
+            cancelled=True,
+            already_cancelled=already_cancelled,
+            already_executing=False,
+            already_finished=False,
+            invalidated_at=_as_utc(latest.invalidated_at),
+            replayed=False,
+            request_id=request_id,
+            message=msg_text,
+        )

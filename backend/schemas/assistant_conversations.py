@@ -156,18 +156,28 @@ class AssistantActionDraftPreview(BaseModel):
 
     draft_id: str
     action_id: str
+    conversation_id: Optional[str] = None
     tool_name: str
     tool_version: str = "1"
+    policy_version: Optional[str] = None
     state: str
     version: int
     patient_id: Optional[int] = None
+    patient_name: Optional[str] = None
     care_session_id: Optional[int] = None
     parameters: Dict[str, Any] = Field(default_factory=dict)
     payload_digest: str
     missing_fields_count: int = 0
+    issued_at: Optional[datetime] = None
     expires_at: datetime
+    invalidated_at: Optional[datetime] = None
+    confirmed_at: Optional[datetime] = None
+    confirmation_eligible: bool = False
+    confirmation_challenge: Optional[str] = None
     saved: bool = False
     approved: bool = False
+    executed: bool = False
+    execution_status: Optional[str] = None
 
 
 class AssistantTurnResult(BaseModel):

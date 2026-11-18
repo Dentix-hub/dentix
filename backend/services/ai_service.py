@@ -30,7 +30,7 @@ from backend.ai.provider_gateway import (
     ProviderOutcome,
     _extract_usage,
 )
-from backend.ai.executor import ToolExecutor
+from backend.ai.executor import CLINICAL_NATIVE_WRITE_TOOLS, ToolExecutor
 from backend.ai.tools.security import get_tool_risk
 from backend.ai.validation_layer import AIValidationLayer
 from backend.ai.security.sanitizer import AISanitizer
@@ -57,6 +57,7 @@ from backend.services.ai_quota_service import (
 )
 from backend.models.ai_accounting import ReservationStatus
 from backend.models.assistant import (
+    CONFIRMATION_TTL_MINUTES,
     CONVERSATION_RETENTION_DAYS,
     AssistantActionDraft,
     AssistantConversation,
@@ -1216,6 +1217,61 @@ class AIService:
                 bound_patient_id=write_draft_spec.get("patient_id"),
                 bound_patient_name=write_draft_spec.get("patient_name"),
             )
+            draft_patient_id = write_draft_spec.get("patient_id")
+            draft_care_session_id = write_draft_spec.get("care_session_id")
+            if draft_care_session_id is None and validated_client_refs and draft_tool in CLINICAL_NATIVE_WRITE_TOOLS:
+                cs_refs = [
+                    int(r["id"])
+                    for r in validated_client_refs
+                    if isinstance(r, dict) and r.get("kind") == "care_session"
+                ]
+                if len(cs_refs) == 1:
+                    draft_care_session_id = cs_refs[0]
+
+            from backend.services.assistant_actions_service import (
+                validate_action_target_and_authority,
+            )
+
+            validated_ctx = await validate_action_target_and_authority(
+                self.db,
+                current_user=self.user,
+                tenant_id=tenant_id,
+                conv=conv,
+                tool_name=draft_tool,
+                params=cleaned_params,
+                patient_id=draft_patient_id,
+                care_session_id=draft_care_session_id,
+                require_complete=False,
+            )
+            cleaned_params = validated_ctx.params
+            missing_cnt = validated_ctx.missing_fields_count
+            bound_pid_final = validated_ctx.patient_id
+            bound_csid_final = validated_ctx.care_session_id
+            bound_pname_final = (
+                validated_ctx.patient.name
+                if validated_ctx.patient is not None
+                else write_draft_spec.get("patient_name")
+            )
+
+            defn_draft = tool_registry.get_definition(draft_tool)
+            requires_patient = (
+                draft_tool != "create_patient"
+                and defn_draft is not None
+                and defn_draft.input_schema is not None
+                and "patient_name" in defn_draft.input_schema.model_fields
+                and defn_draft.input_schema.model_fields["patient_name"].is_required()
+            )
+            is_ready_draft = missing_cnt == 0 and (
+                not requires_patient or bound_pid_final is not None
+            )
+            draft_state = "ready" if is_ready_draft else "collecting"
+            issued_at = datetime.now(timezone.utc)
+            draft_expires_at = (
+                issued_at + timedelta(minutes=CONFIRMATION_TTL_MINUTES)
+                if is_ready_draft
+                else default_conversation_expires_at()
+            )
+
             action_id = str(uuid.uuid4())
             draft_row = store_assistant_action_draft(
                 self.db,
@@ -1227,13 +1283,21 @@ class AIService:
                 tool_name=draft_tool,
                 tool_version="1",
                 parameters=cleaned_params,
-                patient_id=write_draft_spec.get("patient_id"),
+                patient_id=bound_pid_final,
+                care_session_id=bound_csid_final,
                 missing_fields_count=missing_cnt,
-                expires_at=datetime.now(timezone.utc) + timedelta(days=CONVERSATION_RETENTION_DAYS),
-                state="collecting" if missing_cnt > 0 else "ready",
+                expires_at=draft_expires_at,
+                created_at=issued_at,
+                state=draft_state,
             )
             await self.db.flush()
-            draft_previews.append(build_draft_preview(draft_row))
+            draft_previews.append(
+                build_draft_preview(
+                    draft_row,
+                    now=issued_at,
+                    patient_name=bound_pname_final,
+                )
+            )
             first_draft = draft_previews[0]
             draft_meta = self._build_action_preview_dict(
                 tool_name=first_draft.tool_name,
@@ -1846,7 +1910,13 @@ class AIService:
                     if hasattr(self.db, "rollback"):
                         await self.db.rollback()
                     err_code = (
-                        "patient_visibility_denied" if http_exc.status_code == 403 else "conversation_deleted"
+                        "patient_visibility_denied"
+                        if http_exc.status_code == 403
+                        else (
+                            "target_scope_invalid"
+                            if http_exc.status_code in (409, 422)
+                            else "conversation_deleted"
+                        )
                     )
                     await self._record_noncommitted_request_run(
                         request_id=request_id,
@@ -1903,6 +1973,31 @@ class AIService:
                     patient_id=bound_patient.id,
                     patient_name=bound_patient.name,
                 )
+            elif validated_client_refs:
+                ref_pids = [
+                    int(r["id"])
+                    for r in validated_client_refs
+                    if isinstance(r, dict) and r.get("kind") == "patient"
+                ]
+                if len(ref_pids) == 1:
+                    ref_patient = (
+                        await self.db.execute(
+                            select(models.Patient).where(
+                                models.Patient.id == ref_pids[0],
+                                models.Patient.tenant_id == owner_tenant_id,
+                                models.Patient.is_deleted.is_(False),
+                            )
+                        )
+                    ).scalars().first()
+                    if ref_patient is not None:
+                        resolved_patient_id = ref_patient.id
+                        resolved_patient_name = ref_patient.name
+                        has_patient_scope = True
+                        resolution = PatientResolution(
+                            status="resolved",
+                            patient_id=ref_patient.id,
+                            patient_name=ref_patient.name,
+                        )
 
             # Release DB transaction before external provider network I/O
             if hasattr(self.db, "commit"):
@@ -2128,7 +2223,13 @@ class AIService:
                     if hasattr(self.db, "rollback"):
                         await self.db.rollback()
                     err_code = (
-                        "patient_visibility_denied" if http_exc.status_code == 403 else "conversation_deleted"
+                        "patient_visibility_denied"
+                        if http_exc.status_code == 403
+                        else (
+                            "target_scope_invalid"
+                            if http_exc.status_code in (409, 422)
+                            else "conversation_deleted"
+                        )
                     )
                     await self._record_noncommitted_request_run(
                         request_id=request_id,
@@ -2314,7 +2415,13 @@ class AIService:
                     if hasattr(self.db, "rollback"):
                         await self.db.rollback()
                     err_code = (
-                        "patient_visibility_denied" if http_exc.status_code == 403 else "conversation_deleted"
+                        "patient_visibility_denied"
+                        if http_exc.status_code == 403
+                        else (
+                            "target_scope_invalid"
+                            if http_exc.status_code in (409, 422)
+                            else "conversation_deleted"
+                        )
                     )
                     await self._record_noncommitted_request_run(
                         request_id=request_id,
@@ -3368,6 +3475,22 @@ class AIService:
                                         "patient_name": resolved_server_patient_name,
                                     },
                                 )
+                                if turn.action_drafts:
+                                    d0 = turn.action_drafts[0]
+                                    state_manager.update_session(
+                                        self.user.tenant_id,
+                                        self.user.id,
+                                        {
+                                            "pending_confirmation": {
+                                                "tool": d0.tool_name,
+                                                "params": d0.parameters,
+                                                "parent_reservation_id": reservation.reservation_id if reservation else None,
+                                                "patient_id": d0.patient_id,
+                                                "action_id": d0.action_id,
+                                                "draft_id": d0.draft_id,
+                                            }
+                                        },
+                                    )
                                 return turn_result_to_ai_query_response(turn)
                             return AIQueryResponse(**final_response_data)
 
@@ -3812,6 +3935,36 @@ class AIService:
                     message=str(exc),
                 )
 
+        if session.pending_confirmation and can_query_db and session.pending_confirmation.get("action_id"):
+            pending_aid = session.pending_confirmation["action_id"]
+            now_check = datetime.now(timezone.utc)
+            latest_db_draft = (
+                await self.db.execute(
+                    select(AssistantActionDraft)
+                    .where(
+                        AssistantActionDraft.tenant_id == int(self.user.tenant_id),
+                        AssistantActionDraft.owner_user_id == int(self.user.id),
+                        AssistantActionDraft.action_id == str(pending_aid),
+                    )
+                    .order_by(AssistantActionDraft.version.desc())
+                )
+            ).scalars().first()
+            if latest_db_draft is not None:
+                from backend.services.assistant_actions_service import (
+                    effective_confirmation_deadline,
+                )
+
+                exp_dt = effective_confirmation_deadline(latest_db_draft)
+                if (
+                    latest_db_draft.state not in ("collecting", "ready")
+                    or latest_db_draft.invalidated_at is not None
+                    or (latest_db_draft.state == "ready" and (exp_dt is None or exp_dt <= now_check))
+                ):
+                    state_manager.update_session(
+                        self.user.tenant_id, self.user.id, {"pending_confirmation": None}
+                    )
+                    session = state_manager.get_session(self.user.tenant_id, self.user.id)
+
         if session.pending_confirmation:
             if is_yes and not is_no:
                 pending = session.pending_confirmation
@@ -4009,6 +4162,16 @@ class AIService:
                 state_manager.update_session(
                     self.user.tenant_id, self.user.id, {"pending_confirmation": None}
                 )
+                if can_query_db and pending.get("action_id"):
+                    try:
+                        from backend.services.assistant_actions_service import AssistantActionsService
+
+                        act_svc = AssistantActionsService(
+                            self.db, self.user, tenant_id=int(self.user.tenant_id)
+                        )
+                        await act_svc.cancel_action_draft(str(pending["action_id"]))
+                    except Exception:
+                        pass
                 cancel_resp = {
                     "success": True,
                     "tool": "response",

@@ -92,6 +92,7 @@ _VALID_RISK_LEVELS = frozenset({"SAFE", "LOW", "MEDIUM", "HIGH", "CRITICAL", "CO
 _OP_RUN_PREFIXES = {
     "conversation_send": "send",
     "ai_chat": "chat",
+    "action_transition": "act",
 }
 _CONFIRMATION_WORDS = frozenset(
     {"اه", "نعم", "تمام", "اوكي", "ok", "yes", "ايوه", "ايوا", "احفظ", "سجل", "confirm"}
@@ -253,37 +254,16 @@ def require_assistant_cipher():
         ) from exc
 
 
-def build_draft_preview(draft: AssistantActionDraft) -> AssistantActionDraftPreview:
+def build_draft_preview(
+    draft: AssistantActionDraft,
+    *,
+    now: Optional[datetime] = None,
+    patient_name: Optional[str] = None,
+) -> AssistantActionDraftPreview:
     """Decrypt a persisted AssistantActionDraft and return a non-approved preview."""
-    try:
-        params = read_assistant_draft_parameters(draft)
-    except (EncryptionError, DecryptionError) as exc:
-        logger.error(
-            "Failed to decrypt action draft id=%s: %s",
-            draft.id,
-            type(exc).__name__,
-        )
-        raise HTTPException(
-            status_code=503,
-            detail="Action draft parameters cannot be decrypted.",
-        ) from exc
+    from backend.services.assistant_actions_service import build_action_draft_preview
 
-    return AssistantActionDraftPreview(
-        draft_id=draft.id,
-        action_id=draft.action_id,
-        tool_name=draft.tool_name,
-        tool_version=draft.tool_version or "1",
-        state=draft.state,
-        version=draft.version,
-        patient_id=draft.patient_id,
-        care_session_id=draft.care_session_id,
-        parameters=params,
-        payload_digest=draft.payload_digest,
-        missing_fields_count=draft.missing_fields_count,
-        expires_at=draft.expires_at,
-        saved=False,
-        approved=False,
-    )
+    return build_action_draft_preview(draft, now=now, patient_name=patient_name)
 
 
 def _derive_trusted_source_refs(
@@ -1016,6 +996,11 @@ class AssistantApplicationService:
         draft_previews: List[AssistantActionDraftPreview] = []
         draft_ids = refs.get("draft_ids") or []
         if isinstance(draft_ids, list) and draft_ids:
+            from backend.services.assistant_actions_service import (
+                validate_action_target_and_authority,
+            )
+            from backend.services.assistant_storage import read_assistant_draft_parameters
+
             draft_rows = list(
                 (
                     await self.db.execute(
@@ -1040,6 +1025,20 @@ class AssistantApplicationService:
                         status_code=403,
                         detail="Patient access is no longer available for this action draft.",
                     )
+                d_params = read_assistant_draft_parameters(d_row)
+                await validate_action_target_and_authority(
+                    self.db,
+                    current_user=self.user,
+                    tenant_id=self.effective_tenant_id,
+                    conv=conv,
+                    tool_name=d_row.tool_name,
+                    params=d_params,
+                    patient_id=d_row.patient_id,
+                    care_session_id=d_row.care_session_id,
+                    require_complete=False,
+                    check_care_session_open=False,
+                    check_availability=False,
+                )
                 draft_previews.append(build_draft_preview(d_row))
 
         outcome_type = refs.get("outcome_type") or (
@@ -1056,18 +1055,25 @@ class AssistantApplicationService:
         if draft_previews:
             first_draft = draft_previews[0]
             draft_meta = {
-                "required_confirmation": True,
+                "required_confirmation": first_draft.state in {"collecting", "ready"},
                 "pending_tool": first_draft.tool_name,
                 "draft_id": first_draft.draft_id,
                 "action_id": first_draft.action_id,
                 "draft_version": first_draft.version,
                 "draft_state": first_draft.state,
+                "policy_version": first_draft.policy_version,
+                "patient_id": first_draft.patient_id,
+                "patient_name": first_draft.patient_name,
+                "care_session_id": first_draft.care_session_id,
                 "expires_at": first_draft.expires_at.isoformat(),
+                "confirmation_eligible": first_draft.confirmation_eligible,
                 "parameters": first_draft.parameters,
                 "saved": False,
                 "approved": False,
             }
             rehydrated_data = {**(rehydrated_data or {}), **draft_meta}
+            if not first_draft.confirmation_challenge:
+                rehydrated_data.pop("confirmation_challenge", None)
 
         rehydrated_suggestions = (
             sanitize_suggestions(payload_dict.get("suggestions"))
@@ -1174,8 +1180,10 @@ class AssistantApplicationService:
         if intent is None:
             return None
 
+        from backend.services.assistant_actions_service import effective_confirmation_deadline
+
         now = _utcnow()
-        drafts_probe = list(
+        drafts_probe_raw = list(
             (
                 await self.db.execute(
                     select(AssistantActionDraft)
@@ -1191,6 +1199,12 @@ class AssistantApplicationService:
                 )
             ).scalars().all()
         )
+        drafts_probe = [
+            d
+            for d in drafts_probe_raw
+            if d.state != "ready"
+            or ((dl := effective_confirmation_deadline(d)) is not None and dl > now)
+        ]
         if not drafts_probe:
             return None
 
@@ -1236,7 +1250,7 @@ class AssistantApplicationService:
                     raw_client_request_id=raw_client_request_id,
                 )
 
-        active_drafts = list(
+        active_drafts_raw = list(
             (
                 await self.db.execute(
                     select(AssistantActionDraft)
@@ -1254,6 +1268,12 @@ class AssistantApplicationService:
                 )
             ).scalars().all()
         )
+        active_drafts = [
+            d
+            for d in active_drafts_raw
+            if d.state != "ready"
+            or ((dl := effective_confirmation_deadline(d)) is not None and dl > now)
+        ]
 
         from backend.services.ai_service import AIService
 
@@ -1272,6 +1292,18 @@ class AssistantApplicationService:
                 raise HTTPException(
                     status_code=403,
                     detail=tool_perm_err.get("message", "ليس لديك صلاحية للوصول إلى هذا الإجراء."),
+                )
+            cap_err = await ai_svc.executor._commercial_capability_error(d_row.tool_name)
+            if cap_err:
+                raise HTTPException(
+                    status_code=403,
+                    detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
+                )
+            rollout_err = await ai_svc.executor._rollout_error(d_row.tool_name)
+            if rollout_err:
+                raise HTTPException(
+                    status_code=403,
+                    detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
                 )
             if d_row.patient_id is not None and not await vis.can_view_patient(d_row.patient_id):
                 raise HTTPException(
@@ -1342,7 +1374,14 @@ class AssistantApplicationService:
                 for d_row in target_drafts:
                     d_row.state = "cancelled"
                     d_row.invalidated_at = now
-                    d_row.version = int(d_row.version or 1) + 1
+                from backend.services.assistant_actions_service import (
+                    _clear_legacy_state_manager_if_matching,
+                )
+
+                for d_row in target_drafts:
+                    _clear_legacy_state_manager_if_matching(
+                        self.effective_tenant_id, self.user_id, d_row.action_id
+                    )
                 outcome_type = "answer"
                 risk_level = "SAFE"
                 msg_text = "تم إلغاء المسودة المعلقة؛ لم يتم حفظ أي تعديل."
@@ -1625,13 +1664,22 @@ def turn_result_to_ai_query_response(
             data["candidates"] = turn.clarification["candidates"]
     if turn.action_drafts:
         first_draft = turn.action_drafts[0]
-        data["required_confirmation"] = True
+        data["required_confirmation"] = first_draft.state in {"collecting", "ready"}
         data["pending_tool"] = first_draft.tool_name
         data["draft_id"] = first_draft.draft_id
         data["action_id"] = first_draft.action_id
         data["draft_version"] = first_draft.version
         data["draft_state"] = first_draft.state
+        data["policy_version"] = first_draft.policy_version
+        data["patient_id"] = first_draft.patient_id
+        data["patient_name"] = first_draft.patient_name
+        data["care_session_id"] = first_draft.care_session_id
         data["expires_at"] = first_draft.expires_at.isoformat()
+        data["confirmation_eligible"] = first_draft.confirmation_eligible
+        if first_draft.confirmation_challenge:
+            data["confirmation_challenge"] = first_draft.confirmation_challenge
+        else:
+            data.pop("confirmation_challenge", None)
         data["saved"] = False
         data["approved"] = False
         data["action_drafts"] = [d.model_dump(mode="json") for d in turn.action_drafts]

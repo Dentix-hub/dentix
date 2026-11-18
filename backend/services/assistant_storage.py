@@ -115,6 +115,7 @@ def store_assistant_action_draft(
     version: int = 1,
     missing_fields_count: int = 0,
     expires_at: Optional[datetime] = None,
+    created_at: Optional[datetime] = None,
     draft_id: Optional[str] = None,
     cipher: Optional[AssistantContentEncryption] = None,
 ) -> AssistantActionDraft:
@@ -128,26 +129,30 @@ def store_assistant_action_draft(
     ciphertext, key_id = active_cipher.encrypt(serialized)
     assert_encrypted_payload(ciphertext, plaintext_sample=serialized)
 
-    draft = AssistantActionDraft(
-        id=draft_id or str(uuid.uuid4()),
-        tenant_id=tenant_id,
-        owner_user_id=owner_user_id,
-        conversation_id=conversation_id,
-        action_id=action_id or str(uuid.uuid4()),
-        group_id=group_id,
-        step_index=step_index,
-        tool_name=tool_name,
-        tool_version=tool_version,
-        patient_id=patient_id,
-        care_session_id=care_session_id,
-        state=state,
-        version=version,
-        encrypted_parameters=ciphertext,
-        encryption_key_id=key_id,
-        payload_digest=digest,
-        missing_fields_count=missing_fields_count,
-        expires_at=expires_at or default_draft_expires_at(),
-    )
+    draft_kwargs: dict[str, Any] = {
+        "id": draft_id or str(uuid.uuid4()),
+        "tenant_id": tenant_id,
+        "owner_user_id": owner_user_id,
+        "conversation_id": conversation_id,
+        "action_id": action_id or str(uuid.uuid4()),
+        "group_id": group_id,
+        "step_index": step_index,
+        "tool_name": tool_name,
+        "tool_version": tool_version,
+        "patient_id": patient_id,
+        "care_session_id": care_session_id,
+        "state": state,
+        "version": version,
+        "encrypted_parameters": ciphertext,
+        "encryption_key_id": key_id,
+        "payload_digest": digest,
+        "missing_fields_count": missing_fields_count,
+        "expires_at": expires_at or default_draft_expires_at(),
+    }
+    if created_at is not None:
+        draft_kwargs["created_at"] = created_at
+        draft_kwargs["updated_at"] = created_at
+    draft = AssistantActionDraft(**draft_kwargs)
     session.add(draft)
     return draft
 

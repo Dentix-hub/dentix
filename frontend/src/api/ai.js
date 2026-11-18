@@ -10,3 +10,15 @@ export const sendAIQuery = (text, options = {}) => {
     }, { skipUnwrap: true });
 };
 export const getAITools = () => api.get('/api/v1/ai/tools');
+
+export const getActionDraft = (actionId) =>
+    api.get(`/api/v1/ai/actions/${encodeURIComponent(actionId)}`);
+
+export const patchActionDraft = (actionId, payload) =>
+    api.patch(`/api/v1/ai/actions/${encodeURIComponent(actionId)}`, payload);
+
+export const confirmActionDraft = (actionId, payload) =>
+    api.post(`/api/v1/ai/actions/${encodeURIComponent(actionId)}/confirm`, payload);
+
+export const cancelActionDraft = (actionId, payload = {}) =>
+    api.post(`/api/v1/ai/actions/${encodeURIComponent(actionId)}/cancel`, payload);

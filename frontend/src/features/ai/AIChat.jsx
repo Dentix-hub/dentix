@@ -1,17 +1,134 @@
 /**
  * AI Chat Component - Smart Dent Clinic
  * Floating chat interface for natural language queries with voice support
- * Features: Context Memory, Medical Scribe Mode
+ * Features: Context Memory, Medical Scribe Mode, Draft-Bound Action Preview (T021)
  */
 import { useState, useRef, useEffect, useCallback } from 'react';
 import logger from '@/utils/logger';
-import { Send, X, Bot, Loader2, Mic, MicOff, Calendar, Users, DollarSign, Building2, Volume2, VolumeX, FileEdit } from 'lucide-react';
-import { sendAIQuery } from '@/api';
+import {
+    Send,
+    X,
+    Bot,
+    Loader2,
+    Mic,
+    MicOff,
+    Calendar,
+    Users,
+    DollarSign,
+    Building2,
+    Volume2,
+    VolumeX,
+    FileEdit,
+    RefreshCw,
+    Pencil,
+    CheckCircle2,
+    Ban,
+} from 'lucide-react';
+import {
+    sendAIQuery,
+    getActionDraft,
+    patchActionDraft,
+    confirmActionDraft,
+    cancelActionDraft,
+} from '@/api';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useTextToSpeech } from '@/hooks/useTextToSpeech';
 import { formatAIResponse } from '@/utils/aiResponseFormatter';
 import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
+
+const NUMERIC_PARAM_FIELDS = new Set(['amount', 'age', 'cost', 'paid_amount', 'duration']);
+
+function unwrapApiData(response) {
+    if (!response) return null;
+    if (response.data && typeof response.data === 'object' && 'success' in response.data && 'data' in response.data) {
+        return response.data.data;
+    }
+    return response.data ?? response;
+}
+
+function getSafeActionErrorMeta(operation, err) {
+    const rawStatus = err?.response?.status;
+    const status = typeof rawStatus === 'number' && Number.isFinite(rawStatus) ? rawStatus : null;
+    const rawCode = err?.code;
+    const code = typeof rawCode === 'string' && rawCode.length > 0 && rawCode.length <= 40 ? rawCode : null;
+    return {
+        operation,
+        status,
+        code,
+    };
+}
+
+function generateIdempotencyKey() {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto?.randomUUID) {
+        return globalThis.crypto.randomUUID();
+    }
+    return `act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function extractDraftFromResponse(responseData) {
+    const payload = responseData?.data;
+    if (!payload || typeof payload !== 'object') return null;
+    const rawDraft = Array.isArray(payload.action_drafts) && payload.action_drafts.length > 0
+        ? payload.action_drafts[0]
+        : (payload.action_id && payload.draft_id ? payload : null);
+    if (!rawDraft || !rawDraft.action_id) return null;
+    return {
+        action_id: rawDraft.action_id,
+        draft_id: rawDraft.draft_id,
+        conversation_id: rawDraft.conversation_id ?? payload.conversation_id ?? null,
+        tool_name: rawDraft.tool_name ?? payload.pending_tool ?? '',
+        version: Number(rawDraft.version ?? payload.draft_version ?? 1),
+        state: rawDraft.state ?? payload.draft_state ?? 'ready',
+        patient_id: rawDraft.patient_id ?? payload.patient_id ?? null,
+        patient_name: rawDraft.patient_name ?? payload.patient_name ?? rawDraft.parameters?.patient_name ?? null,
+        care_session_id: rawDraft.care_session_id ?? payload.care_session_id ?? null,
+        parameters: rawDraft.parameters ?? payload.parameters ?? {},
+        payload_digest: rawDraft.payload_digest ?? null,
+        missing_fields_count: Number(rawDraft.missing_fields_count ?? 0),
+        expires_at: rawDraft.expires_at ?? payload.expires_at ?? null,
+        confirmation_eligible: Boolean(rawDraft.confirmation_eligible ?? payload.confirmation_eligible ?? false),
+        confirmation_challenge: rawDraft.confirmation_challenge ?? payload.confirmation_challenge ?? null,
+        saved: Boolean(rawDraft.saved ?? false),
+        approved: Boolean(rawDraft.approved ?? false),
+        executed: Boolean(rawDraft.executed ?? false),
+        execution_status: rawDraft.execution_status ?? null,
+    };
+}
+
+function isDraftExpiredAt(draft, nowMs) {
+    if (!draft) return false;
+    if (draft.state === 'expired') return true;
+    if (!draft.expires_at) return false;
+    const parsed = Date.parse(draft.expires_at);
+    return Number.isFinite(parsed) && parsed <= nowMs;
+}
+
+function getEditableDraftFields(parameters) {
+    const editable = {};
+    if (!parameters || typeof parameters !== 'object') return editable;
+    for (const [key, value] of Object.entries(parameters)) {
+        if (key === 'patient_id') continue;
+        editable[key] = value == null ? '' : String(value);
+    }
+    return editable;
+}
+
+function parseEditedDraftParameters(editedValues, originalParameters) {
+    const nextParams = {};
+    for (const [key, rawVal] of Object.entries(editedValues)) {
+        const trimmed = typeof rawVal === 'string' ? rawVal.trim() : rawVal;
+        if (NUMERIC_PARAM_FIELDS.has(key) || typeof originalParameters?.[key] === 'number') {
+            if (trimmed !== '' && !Number.isNaN(Number(trimmed))) {
+                nextParams[key] = Number(trimmed);
+                continue;
+            }
+        }
+        nextParams[key] = trimmed;
+    }
+    return nextParams;
+}
+
 export default function AIChat() {
     const { t } = useTranslation();
     const { entitlements } = useTenantStore();
@@ -29,11 +146,37 @@ export default function AIChat() {
     const [isOpen, setIsOpen] = useState(false);
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
+    const [isActionLoading, setIsActionLoading] = useState(false);
+    const [activeDraft, setActiveDraft] = useState(null);
+    const [isEditingDraft, setIsEditingDraft] = useState(false);
+    const [editedParams, setEditedParams] = useState({});
+    const [nowMs, setNowMs] = useState(() => Date.now());
     const [autoSendAfterSpeech, setAutoSendAfterSpeech] = useState(false);
     const [lastPatientName, setLastPatientName] = useState(null); // For context memory
     const [scribeMode, setScribeMode] = useState(false); // Medical Scribe Mode
     const messagesEndRef = useRef(null);
     const inputRef = useRef(null);
+    const sendSeqRef = useRef(0);
+    const isChatPendingRef = useRef(false);
+    const actionSeqRef = useRef(0);
+    const draftGenRef = useRef(0);
+    const activeDraftRef = useRef(null);
+    const attemptKeyRef = useRef({ key: null, signature: null });
+
+    useEffect(() => {
+        activeDraftRef.current = activeDraft;
+    }, [activeDraft]);
+
+    // Refresh local clock periodically while an active ready draft is shown so expiry reflects real time
+    useEffect(() => {
+        if (!activeDraft || activeDraft.state !== 'ready' || !activeDraft.expires_at) return undefined;
+        setNowMs(Date.now());
+        const timer = setInterval(() => {
+            setNowMs(Date.now());
+        }, 15000);
+        return () => clearInterval(timer);
+    }, [activeDraft]);
+
     // Custom Hooks
     const {
         isListening,
@@ -53,12 +196,16 @@ export default function AIChat() {
         speakText
     } = useTextToSpeech(false);
 
-    const handleSend = useCallback(async (overrideInput, confirmationOnly = false) => {
+    const handleSend = useCallback(async (overrideInput) => {
         const messageText = typeof overrideInput === 'string' ? overrideInput.trim() : input.trim();
-        if (!messageText || isLoading || (isQuotaExhausted && !confirmationOnly)) return;
+        if (!messageText || isLoading || isChatPendingRef.current || isQuotaExhausted) return;
         if (isListening) {
             stopListening();
         }
+        const seq = ++sendSeqRef.current;
+        isChatPendingRef.current = true;
+        draftGenRef.current += 1;
+        const previousPatient = lastPatientName;
         setInput('');
         setMessages(prev => [...prev, { role: 'user', content: messageText }]);
         setIsLoading(true);
@@ -72,19 +219,62 @@ export default function AIChat() {
                 last_patient_name: lastPatientName,
                 scribe_mode: scribeMode
             });
+            if (seq !== sendSeqRef.current) return;
             const responseData = response?.data;
             const assistantMessage = formatAIResponse(responseData);
             setMessages(prev => [...prev, assistantMessage]);
             if (ttsEnabled && assistantMessage.content) {
                 speakText(assistantMessage.content);
             }
-            if (response.data?.data?.patient?.name) {
-                setLastPatientName(response.data.data.patient.name);
-            } else if (response.data?.data?.patient_name) {
-                setLastPatientName(response.data.data.patient_name);
+            const responsePatientName = responseData?.data?.patient?.name || responseData?.data?.patient_name || null;
+            const responsePatientId = responseData?.data?.patient?.id ?? responseData?.data?.patient_id ?? null;
+
+            const incomingDraft = extractDraftFromResponse(responseData);
+            if (incomingDraft?.patient_name) {
+                setLastPatientName(incomingDraft.patient_name);
+            } else if (responsePatientName) {
+                setLastPatientName(responsePatientName);
+            }
+
+            if (incomingDraft) {
+                draftGenRef.current += 1;
+                attemptKeyRef.current = { key: null, signature: null };
+                setIsEditingDraft(false);
+                setActiveDraft(incomingDraft);
+            } else if (
+                responseData?.data?.action_state === 'cancelled'
+                || responseData?.data?.action_state === 'no_active_draft'
+            ) {
+                draftGenRef.current += 1;
+                attemptKeyRef.current = { key: null, signature: null };
+                setIsEditingDraft(false);
+                setActiveDraft(prev => (
+                    prev
+                        ? {
+                            ...prev,
+                            state: 'cancelled',
+                            confirmation_eligible: false,
+                            confirmation_challenge: null,
+                        }
+                        : null
+                ));
+            } else if (
+                activeDraftRef.current
+                && (
+                    (responsePatientId != null && activeDraftRef.current.patient_id != null && Number(responsePatientId) !== Number(activeDraftRef.current.patient_id))
+                    || (responsePatientName && activeDraftRef.current.patient_name && responsePatientName !== activeDraftRef.current.patient_name)
+                    || (responsePatientName && previousPatient && responsePatientName !== previousPatient)
+                )
+            ) {
+                // Context switched to a different patient: invalidate prior client preview state
+                draftGenRef.current += 1;
+                attemptKeyRef.current = { key: null, signature: null };
+                setIsEditingDraft(false);
+                setActiveDraft(null);
             }
         } catch (err) {
-            logger.error('AI Query Error:', err);
+            if (seq !== sendSeqRef.current) return;
+            logger.error('AI query error', getSafeActionErrorMeta('chat_send', err));
             const detail = err.response?.data?.detail;
             const isCommercialDenied = err.response?.status === 403 || err.response?.status === 429;
             setMessages(prev => [...prev, {
@@ -97,9 +287,229 @@ export default function AIChat() {
             }
         } finally {
             useTenantStore.getState().fetchTenant();
-            setIsLoading(false);
+            if (seq === sendSeqRef.current) {
+                isChatPendingRef.current = false;
+                setIsLoading(false);
+            }
         }
     }, [input, isLoading, isListening, isQuotaExhausted, lastPatientName, messages, scribeMode, speakText, stopListening, t, ttsEnabled]);
+
+    const handleActionError = useCallback((err, targetDraft) => {
+        const status = err?.response?.status;
+        const detail = err?.response?.data?.detail;
+        const serverData = err?.response?.data?.data;
+        const detailStr = typeof detail === 'string' ? detail : '';
+        const lower = detailStr.toLowerCase();
+
+        if (status === 403 || status === 429) {
+            useTenantStore.getState().fetchTenant();
+        }
+
+        if (serverData && typeof serverData === 'object' && serverData.state) {
+            setActiveDraft(prev => (
+                prev && prev.action_id === targetDraft.action_id
+                    ? {
+                        ...prev,
+                        state: serverData.state,
+                        confirmation_eligible: false,
+                        confirmation_challenge: null,
+                    }
+                    : prev
+            ));
+        } else if (status === 403) {
+            setActiveDraft(prev => (
+                prev && prev.action_id === targetDraft.action_id
+                    ? { ...prev, state: 'revoked', confirmation_eligible: false, confirmation_challenge: null }
+                    : prev
+            ));
+        } else if (status === 404 || status === 409) {
+            let nextState = targetDraft.state;
+            if (lower.includes('expired')) nextState = 'expired';
+            else if (lower.includes('cancelled')) nextState = 'cancelled';
+            else if (lower.includes('superseded') || lower.includes('stale')) nextState = 'superseded';
+            else if (status === 404) nextState = 'cancelled';
+            setActiveDraft(prev => (
+                prev && prev.action_id === targetDraft.action_id
+                    ? { ...prev, state: nextState, confirmation_eligible: false, confirmation_challenge: null }
+                    : prev
+            ));
+        }
+
+        setMessages(prev => [...prev, {
+            role: 'assistant',
+            content: detailStr || t('ai_chat.chat.connection_error'),
+            type: status === 403 ? 'error' : 'warning'
+        }]);
+    }, [t]);
+
+    const handleReviewDraft = useCallback(async () => {
+        const current = activeDraftRef.current;
+        if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
+        const gen = draftGenRef.current;
+        const actionSeq = ++actionSeqRef.current;
+        setIsActionLoading(true);
+        setNowMs(Date.now());
+        try {
+            const res = await getActionDraft(current.action_id);
+            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            const preview = unwrapApiData(res);
+            if (preview && preview.action_id) {
+                setActiveDraft(prev => (prev && prev.action_id === current.action_id ? { ...prev, ...preview } : preview));
+            }
+        } catch (err) {
+            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            logger.error('Action draft error', getSafeActionErrorMeta('review', err));
+            handleActionError(err, current);
+        } finally {
+            useTenantStore.getState().fetchTenant();
+            if (actionSeq === actionSeqRef.current) {
+                setIsActionLoading(false);
+            }
+        }
+    }, [handleActionError, isActionLoading, isLoading]);
+
+    const handleStartEditDraft = useCallback(() => {
+        const current = activeDraftRef.current;
+        if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
+        setEditedParams(getEditableDraftFields(current.parameters));
+        setIsEditingDraft(true);
+    }, [isActionLoading, isLoading]);
+
+    const handleSaveEditDraft = useCallback(async () => {
+        const current = activeDraftRef.current;
+        if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
+        const gen = draftGenRef.current;
+        const actionSeq = ++actionSeqRef.current;
+        setIsActionLoading(true);
+        try {
+            const nextParams = parseEditedDraftParameters(editedParams, current.parameters);
+            const res = await patchActionDraft(current.action_id, {
+                version: current.version,
+                parameters: nextParams,
+            });
+            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            const updated = unwrapApiData(res);
+            if (updated && updated.action_id) {
+                attemptKeyRef.current = { key: null, signature: null };
+                setActiveDraft(prev => (prev && prev.action_id === current.action_id ? { ...prev, ...updated } : updated));
+                setIsEditingDraft(false);
+            }
+        } catch (err) {
+            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            logger.error('Action draft error', getSafeActionErrorMeta('patch', err));
+            handleActionError(err, current);
+        } finally {
+            useTenantStore.getState().fetchTenant();
+            if (actionSeq === actionSeqRef.current) {
+                setIsActionLoading(false);
+            }
+        }
+    }, [editedParams, handleActionError, isActionLoading, isLoading]);
+
+    const handleConfirmDraft = useCallback(async () => {
+        const current = activeDraftRef.current;
+        const currentNow = Date.now();
+        setNowMs(currentNow);
+        if (
+            !current
+            || isActionLoading
+            || isLoading
+            || isChatPendingRef.current
+            || current.state !== 'ready'
+            || !current.confirmation_eligible
+            || !current.confirmation_challenge
+            || isDraftExpiredAt(current, currentNow)
+        ) {
+            return;
+        }
+        const gen = draftGenRef.current;
+        const actionSeq = ++actionSeqRef.current;
+        const sig = `${current.action_id}:${current.version}:${current.confirmation_challenge}`;
+        const idemKey = attemptKeyRef.current.signature === sig && attemptKeyRef.current.key
+            ? attemptKeyRef.current.key
+            : generateIdempotencyKey();
+        attemptKeyRef.current = { key: idemKey, signature: sig };
+
+        setIsActionLoading(true);
+        try {
+            const res = await confirmActionDraft(current.action_id, {
+                version: current.version,
+                challenge: current.confirmation_challenge,
+                idempotency_key: idemKey,
+            });
+            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            const result = unwrapApiData(res);
+            const isActuallySaved = Boolean(result?.saved === true && result?.executed === true);
+            setActiveDraft(prev => (
+                prev && prev.action_id === current.action_id
+                    ? {
+                        ...prev,
+                        state: result?.state || prev.state,
+                        saved: isActuallySaved,
+                        executed: Boolean(result?.executed),
+                        execution_status: result?.execution_status || 'execution_deferred',
+                    }
+                    : prev
+            ));
+            setMessages(prev => [...prev, {
+                role: 'assistant',
+                content: result?.message || t('ai_chat.action_draft.states.execution_deferred', { defaultValue: 'Validated (executor pending)' }),
+                type: isActuallySaved ? 'success' : 'warning',
+            }]);
+        } catch (err) {
+            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            logger.error('Action draft error', getSafeActionErrorMeta('confirm', err));
+            handleActionError(err, current);
+        } finally {
+            useTenantStore.getState().fetchTenant();
+            if (actionSeq === actionSeqRef.current) {
+                setIsActionLoading(false);
+            }
+        }
+    }, [handleActionError, isActionLoading, isLoading, t]);
+
+    const handleCancelDraft = useCallback(async () => {
+        const current = activeDraftRef.current;
+        if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
+        const gen = draftGenRef.current;
+        const actionSeq = ++actionSeqRef.current;
+        const cancelKey = generateIdempotencyKey();
+        setIsActionLoading(true);
+        try {
+            const res = await cancelActionDraft(current.action_id, {
+                version: current.version,
+                idempotency_key: cancelKey,
+            });
+            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            const result = unwrapApiData(res);
+            attemptKeyRef.current = { key: null, signature: null };
+            setIsEditingDraft(false);
+            setActiveDraft(prev => (
+                prev && prev.action_id === current.action_id
+                    ? {
+                        ...prev,
+                        state: result?.state || 'cancelled',
+                        confirmation_eligible: false,
+                        confirmation_challenge: null,
+                    }
+                    : prev
+            ));
+            setMessages(prev => [...prev, {
+                role: 'assistant',
+                content: result?.message || t('ai_chat.action_draft.states.cancelled', { defaultValue: 'Cancelled' }),
+                type: 'info',
+            }]);
+        } catch (err) {
+            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            logger.error('Action draft error', getSafeActionErrorMeta('cancel', err));
+            handleActionError(err, current);
+        } finally {
+            useTenantStore.getState().fetchTenant();
+            if (actionSeq === actionSeqRef.current) {
+                setIsActionLoading(false);
+            }
+        }
+    }, [handleActionError, isActionLoading, isLoading, t]);
 
     // Sync transcript to input
     useEffect(() => {
@@ -110,7 +520,7 @@ export default function AIChat() {
     // Auto-scroll to bottom
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [messages]);
+    }, [messages, activeDraft]);
     // Focus input when opened
     useEffect(() => {
         if (isOpen) {
@@ -134,13 +544,9 @@ export default function AIChat() {
     }, [isListening, scribeMode, startListening, stopListening]);
     // Quick action handler - transmits the exact query to backend
     const handleQuickAction = (displayLabel, queryText) => {
-        // We display the queryText in input for clarity, but the button label was translated
         setInput(queryText);
-        // Trigger send after a short delay
         setTimeout(() => {
             if (inputRef.current) {
-                // const event = new KeyboardEvent('keypress', { key: 'Enter' }); 
-                // Removed unused event
                 handleSend(queryText);
             }
         }, 100);
@@ -159,11 +565,35 @@ export default function AIChat() {
             default: return 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700';
         }
     };
+
+    const isDraftBusy = isActionLoading || isLoading;
+    const isDraftExpired = isDraftExpiredAt(activeDraft, nowMs);
+    const effectiveDraftState = activeDraft
+        ? (activeDraft.state === 'ready' && isDraftExpired ? 'expired' : activeDraft.state)
+        : null;
+    const canConfirmDraft = Boolean(
+        activeDraft
+        && effectiveDraftState === 'ready'
+        && activeDraft.confirmation_eligible
+        && activeDraft.confirmation_challenge
+        && !isDraftExpired
+        && !isDraftBusy
+    );
+    const canEditOrCancelDraft = Boolean(
+        activeDraft
+        && ['ready', 'collecting'].includes(effectiveDraftState)
+        && !isDraftExpired
+        && !isDraftBusy
+    );
+    const paramEntries = activeDraft && activeDraft.parameters && typeof activeDraft.parameters === 'object'
+        ? Object.entries(activeDraft.parameters)
+        : [];
+
     return (
         <>
             {/* Floating Button */}
             <button
-                aria-label={t("ai_chat.toggle_assistant", { defaultValue: "فتح أو إغلاق المساعد / Toggle assistant" })}
+                aria-label={t('ai_chat.toggle_assistant', { defaultValue: 'فتح أو إغلاق المساعد / Toggle assistant' })}
                 onClick={() => setIsOpen(!isOpen)}
                 className={`fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-50 p-0 rounded-full shadow-2xl transition-all duration-300 end-6 ${isOpen
                     ? 'bg-slate-700 hover:bg-slate-800 rotate-90 w-14 h-14 flex items-center justify-center'
@@ -218,6 +648,7 @@ export default function AIChat() {
                         )}
                         {/* TTS Toggle */}
                         <button
+                            type="button"
                             onClick={() => setTtsEnabled(!ttsEnabled)}
                             className={`p-2 rounded-lg transition-all ${ttsEnabled ? 'bg-green-500 text-white' : 'bg-white/20 text-white/70 hover:bg-white/30'}`}
                             title={ttsEnabled ? t('ai_chat.toggle_sound_off') : t('ai_chat.toggle_sound_on')}
@@ -225,22 +656,19 @@ export default function AIChat() {
                             {ttsEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
                         </button>
                     </div>
-                    {/* Quota Exhausted Warning */}
+                    {/* Quota Exhausted Warning (inference disabled; local draft review/confirm/edit/cancel remain available below) */}
                     {isQuotaExhausted && (
                         <div className="bg-amber-500/10 border-b border-amber-500/20 px-3 py-1.5 text-center text-xs text-amber-600 dark:text-amber-400 font-medium">
                             {t('ai_chat.quota_exhausted', {
                                 timezone: aiQuota.timezone || 'Africa/Cairo',
                                 defaultValue: `تم استهلاك الحصة اليومية بالكامل. تتجدد الحصة تلقائياً عند منتصف الليل (${aiQuota.timezone || 'Africa/Cairo'})`
                             })}
-                            <div className="mt-1 flex justify-center gap-3">
-                                <button disabled={isLoading} onClick={() => handleSend('نعم', true)}>{t('ai_chat.confirm_pending', { defaultValue: 'تأكيد الإجراء المعلّق / Confirm pending action' })}</button>
-                                <button disabled={isLoading} onClick={() => handleSend('لا', true)}>{t('ai_chat.cancel_pending', { defaultValue: 'إلغاء الإجراء المعلّق / Cancel pending action' })}</button>
-                            </div>
                         </div>
                     )}
                     {/* Quick Actions */}
                     <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-700 flex gap-2 overflow-x-auto">
                         <button
+                            type="button"
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.appointments'), t('ai_chat.quick_queries.appointments'))}
                             className="flex items-center gap-1 px-3 py-1.5 bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 rounded-full text-xs whitespace-nowrap hover:bg-cyan-200 dark:hover:bg-cyan-900/50 transition-all"
                         >
@@ -248,6 +676,7 @@ export default function AIChat() {
                             <span>{t('ai_chat.quick_actions.appointments')}</span>
                         </button>
                         <button
+                            type="button"
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.debtors'), t('ai_chat.quick_queries.debtors'))}
                             className="flex items-center gap-1 px-3 py-1.5 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 rounded-full text-xs whitespace-nowrap hover:bg-amber-200 dark:hover:bg-amber-900/50 transition-all"
                         >
@@ -255,6 +684,7 @@ export default function AIChat() {
                             <span>{t('ai_chat.quick_actions.debtors')}</span>
                         </button>
                         <button
+                            type="button"
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.staff'), t('ai_chat.quick_queries.staff'))}
                             className="flex items-center gap-1 px-3 py-1.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded-full text-xs whitespace-nowrap hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-all"
                         >
@@ -262,6 +692,7 @@ export default function AIChat() {
                             <span>{t('ai_chat.quick_actions.staff')}</span>
                         </button>
                         <button
+                            type="button"
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.clinic'), t('ai_chat.quick_queries.clinic'))}
                             className="flex items-center gap-1 px-3 py-1.5 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 rounded-full text-xs whitespace-nowrap hover:bg-emerald-200 dark:hover:bg-emerald-900/50 transition-all"
                         >
@@ -270,6 +701,7 @@ export default function AIChat() {
                         </button>
                         {/* Medical Scribe Mode Toggle */}
                         <button
+                            type="button"
                             onClick={() => setScribeMode(!scribeMode)}
                             className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-xs whitespace-nowrap transition-all ${scribeMode
                                 ? 'bg-rose-500 text-white animate-pulse'
@@ -286,6 +718,7 @@ export default function AIChat() {
                         <div className="px-3 py-2 bg-gradient-to-r from-rose-500 to-pink-500 text-white text-xs flex items-center justify-between">
                             <span>{t('ai_chat.scribe_mode.banner')}</span>
                             <button
+                                type="button"
                                 onClick={() => setScribeMode(false)}
                                 className="px-2 py-0.5 bg-white/20 rounded hover:bg-white/30"
                             >
@@ -317,6 +750,7 @@ export default function AIChat() {
                                         <div className="mt-3 pt-2 border-t border-slate-200 dark:border-slate-600 flex flex-wrap gap-2">
                                             {msg.suggestions.map((suggestion, si) => (
                                                 <button
+                                                    type="button"
                                                     key={si}
                                                     onClick={() => handleQuickAction(suggestion, suggestion)}
                                                     className="text-xs px-2 py-1 bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 rounded-full hover:bg-cyan-200 dark:hover:bg-cyan-900/50 transition-all"
@@ -329,6 +763,135 @@ export default function AIChat() {
                                 </div>
                             </div>
                         ))}
+                        {/* Scoped Action Draft Preview Card (T021) */}
+                        {activeDraft && (
+                            <div
+                                data-testid="action-draft-preview"
+                                dir="auto"
+                                className="border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/30 rounded-xl p-3 text-xs space-y-2 text-start"
+                            >
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="font-bold text-slate-800 dark:text-slate-100">
+                                        {t('ai_chat.action_draft.title', { defaultValue: 'معاينة الإجراء / Action preview' })}: {activeDraft.tool_name}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium">
+                                        {t(`ai_chat.action_draft.states.${effectiveDraftState}`, { defaultValue: effectiveDraftState })}
+                                        {' · '}
+                                        {t('ai_chat.action_draft.version', { defaultValue: 'v' })}{activeDraft.version}
+                                    </span>
+                                </div>
+                                {(activeDraft.patient_name || activeDraft.patient_id != null) && (
+                                    <div className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.patient', { defaultValue: 'Patient' })}:</span>{' '}
+                                        <span>{activeDraft.patient_name || `#${activeDraft.patient_id}`}</span>
+                                    </div>
+                                )}
+                                {activeDraft.care_session_id != null && (
+                                    <div className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.target_session', { defaultValue: 'Care session' })}:</span>{' '}
+                                        <span>#{activeDraft.care_session_id}</span>
+                                    </div>
+                                )}
+                                {activeDraft.expires_at && (
+                                    <div className="text-slate-600 dark:text-slate-400">
+                                        <span className="font-medium">{t('ai_chat.action_draft.expires_at', { defaultValue: 'Expires at' })}:</span>{' '}
+                                        <span>{new Date(activeDraft.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                                    </div>
+                                )}
+                                {!isEditingDraft ? (
+                                    <div className="space-y-1 bg-white/70 dark:bg-slate-900/50 rounded-lg p-2 border border-slate-200 dark:border-slate-700">
+                                        {paramEntries.length > 0 ? paramEntries.map(([k, v]) => (
+                                            <div key={k} className="flex justify-between gap-2">
+                                                <span className="text-slate-500 dark:text-slate-400">{k}:</span>
+                                                <span className="font-medium text-slate-800 dark:text-slate-200 break-all">{String(v ?? '')}</span>
+                                            </div>
+                                        )) : (
+                                            <span className="text-slate-500">{t('ai_chat.action_draft.no_parameters', { defaultValue: 'No fields to display' })}</span>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <div className="space-y-2 bg-white/80 dark:bg-slate-900/60 rounded-lg p-2 border border-slate-200 dark:border-slate-700">
+                                        {Object.entries(editedParams).map(([k, val]) => (
+                                            <label key={k} className="block space-y-1">
+                                                <span className="text-slate-600 dark:text-slate-300 font-medium">{k}</span>
+                                                <input
+                                                    type="text"
+                                                    dir="auto"
+                                                    aria-label={k}
+                                                    value={val}
+                                                    onChange={(e) => setEditedParams(prev => ({ ...prev, [k]: e.target.value }))}
+                                                    className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
+                                                />
+                                            </label>
+                                        ))}
+                                        <div className="flex gap-2 justify-end">
+                                            <button
+                                                type="button"
+                                                disabled={isDraftBusy}
+                                                onClick={() => setIsEditingDraft(false)}
+                                                aria-label={t('ai_chat.action_draft.cancel_edit', { defaultValue: 'إغلاق التعديل / Close edit' })}
+                                                className="px-2 py-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-50"
+                                            >
+                                                {t('ai_chat.action_draft.cancel_edit', { defaultValue: 'Close edit' })}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={isDraftBusy}
+                                                onClick={handleSaveEditDraft}
+                                                aria-label={t('ai_chat.action_draft.save_edit', { defaultValue: 'حفظ التعديل / Save edit' })}
+                                                className="px-2 py-1 rounded bg-cyan-600 text-white disabled:opacity-50"
+                                            >
+                                                {t('ai_chat.action_draft.save_edit', { defaultValue: 'Save edit' })}
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                                <div className="flex flex-wrap gap-2 pt-1">
+                                    <button
+                                        type="button"
+                                        disabled={isDraftBusy}
+                                        onClick={handleReviewDraft}
+                                        aria-label={t('ai_chat.action_draft.review', { defaultValue: 'مراجعة المسودة / Review action draft' })}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-300 disabled:opacity-50"
+                                    >
+                                        <RefreshCw size={12} />
+                                        <span>{t('ai_chat.action_draft.review', { defaultValue: 'Review' })}</span>
+                                    </button>
+                                    {canEditOrCancelDraft && Object.keys(getEditableDraftFields(activeDraft.parameters)).length > 0 && !isEditingDraft && (
+                                        <button
+                                            type="button"
+                                            disabled={isDraftBusy}
+                                            onClick={handleStartEditDraft}
+                                            aria-label={t('ai_chat.action_draft.edit', { defaultValue: 'تعديل المسودة / Edit action draft' })}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 text-indigo-800 dark:text-indigo-200 hover:bg-indigo-200 disabled:opacity-50"
+                                        >
+                                            <Pencil size={12} />
+                                            <span>{t('ai_chat.action_draft.edit', { defaultValue: 'Edit' })}</span>
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        disabled={!canConfirmDraft}
+                                        onClick={handleConfirmDraft}
+                                        aria-label={t('ai_chat.action_draft.confirm', { defaultValue: 'تأكيد الإجراء المعلّق / Confirm pending action' })}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                                    >
+                                        <CheckCircle2 size={12} />
+                                        <span>{t('ai_chat.action_draft.confirm', { defaultValue: 'Confirm' })}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={!canEditOrCancelDraft}
+                                        onClick={handleCancelDraft}
+                                        aria-label={t('ai_chat.action_draft.cancel', { defaultValue: 'إلغاء الإجراء المعلّق / Cancel pending action' })}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-200 hover:bg-rose-200 disabled:opacity-50"
+                                    >
+                                        <Ban size={12} />
+                                        <span>{t('ai_chat.action_draft.cancel', { defaultValue: 'Cancel' })}</span>
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                         {isLoading && (
                             <div className="flex justify-start">
                                 <div className="bg-slate-100 dark:bg-slate-800 rounded-2xl rounded-bl-sm p-4 flex items-center gap-2">
@@ -345,6 +908,7 @@ export default function AIChat() {
                             {/* Voice Button */}
                             {speechSupported && (
                                 <button
+                                    type="button"
                                     onClick={toggleListening}
                                     disabled={isLoading}
                                     className={`px-4 py-3 rounded-xl transition-all ${isListening
@@ -367,6 +931,7 @@ export default function AIChat() {
                                 dir="auto"
                             />
                             <button
+                                type="button"
                                 onClick={handleSend}
                                 disabled={!input.trim() || isLoading || isQuotaExhausted}
                                 className="bg-gradient-to-r from-cyan-600 to-indigo-600 text-white px-4 py-3 rounded-xl hover:shadow-lg hover:scale-105 transition-all disabled:opacity-50 disabled:hover:scale-100 md:w-auto"

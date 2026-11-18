@@ -1729,7 +1729,34 @@
     "quota_unavailable": "Quota temporarily unavailable",
     "confirm_pending": "Confirm pending action",
     "cancel_pending": "Cancel pending action",
-    "toggle_assistant": "Toggle assistant"
+    "toggle_assistant": "Toggle assistant",
+    "action_draft": {
+      "title": "Action preview",
+      "patient": "Patient",
+      "target_session": "Care session",
+      "version": "Version",
+      "expires_at": "Expires at",
+      "review": "Review",
+      "edit": "Edit",
+      "save_edit": "Save edit",
+      "cancel_edit": "Close edit",
+      "confirm": "Confirm action",
+      "cancel": "Cancel action",
+      "no_parameters": "No fields to display",
+      "states": {
+        "ready": "Ready for confirmation",
+        "collecting": "Needs details",
+        "expired": "Expired",
+        "cancelled": "Cancelled",
+        "superseded": "Superseded",
+        "revoked": "Access revoked",
+        "executing": "Executing",
+        "succeeded": "Saved",
+        "failed": "Failed",
+        "uncertain": "Uncertain",
+        "execution_deferred": "Validated (executor pending)"
+      }
+    }
   },
   "billing": {
     "title": "Billing",

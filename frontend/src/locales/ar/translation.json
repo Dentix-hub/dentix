@@ -1729,7 +1729,34 @@
     "quota_unavailable": "الحصة غير متاحة مؤقتًا",
     "confirm_pending": "تأكيد الإجراء المعلّق",
     "cancel_pending": "إلغاء الإجراء المعلّق",
-    "toggle_assistant": "فتح أو إغلاق المساعد"
+    "toggle_assistant": "فتح أو إغلاق المساعد",
+    "action_draft": {
+      "title": "معاينة الإجراء",
+      "patient": "المريض",
+      "target_session": "الجلسة السريرية",
+      "version": "النسخة",
+      "expires_at": "تنتهي الصلاحية",
+      "review": "مراجعة",
+      "edit": "تعديل",
+      "save_edit": "حفظ التعديل",
+      "cancel_edit": "إغلاق التعديل",
+      "confirm": "تأكيد الإجراء",
+      "cancel": "إلغاء الإجراء",
+      "no_parameters": "لا توجد حقول للعرض",
+      "states": {
+        "ready": "جاهز للتأكيد",
+        "collecting": "بانتظار استكمال البيانات",
+        "expired": "منتهي الصلاحية",
+        "cancelled": "ملغى",
+        "superseded": "تم استبدال النسخة",
+        "revoked": "تم سحب الصلاحية",
+        "executing": "جاري التنفيذ",
+        "succeeded": "محفوظ",
+        "failed": "فشل",
+        "uncertain": "غير محسوم",
+        "execution_deferred": "تم التحقق (بانتظار المنفذ الآمن)"
+      }
+    }
   },
   "billing": {
     "title": "الحسابات",
