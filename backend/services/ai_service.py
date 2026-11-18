@@ -135,6 +135,13 @@ _POLICY_DENIAL_ERROR_CODES = frozenset(
     }
 )
 
+_PATIENT_PRONOUN_OR_ANTECEDENT_RE = re.compile(
+    r"(?:احجز\s*ل(?:ه|ها)|سجل\s*ل(?:ه|ها)|افتح\s*ل(?:ه|ها)|"
+    r"(?:^|\s)(?:له|لها|عليه|عليها|عنده|عندها|لهذا|لهذه|هذا المريض|هذه المريضة|المريض ده|المريض هذا|نفس المريض)(?=\s|$|[.,!؟?])|"
+    r"\b(?:for\s+him|for\s+her|for\s+them|him|her|this\s+patient|that\s+patient|same\s+patient)\b)",
+    re.IGNORECASE,
+)
+
 
 class AIService:
     def __init__(self, db: AsyncSession, user: models.User, *, system_bind: Any = None):
@@ -1156,6 +1163,16 @@ class AIService:
                     ),
                 }
             )
+            if getattr(draft, "clinic_timezone", None) is not None:
+                payload["clinic_timezone"] = draft.clinic_timezone
+            if getattr(draft, "scheduled_at_local", None) is not None:
+                payload["scheduled_at_local"] = draft.scheduled_at_local
+            if getattr(draft, "duration_minutes", None) is not None:
+                payload["duration_minutes"] = draft.duration_minutes
+            if getattr(draft, "doctor_id", None) is not None:
+                payload["doctor_id"] = draft.doctor_id
+            if getattr(draft, "doctor_name", None) is not None:
+                payload["doctor_name"] = draft.doctor_name
         return payload
 
     @staticmethod
@@ -1319,7 +1336,10 @@ class AIService:
         auth_denial = await self._recheck_replay_authorization(
             tools=check_tools,
             patient_id=conv.patient_id if conv.kind == "patient" else resolved_patient_id,
-            has_patient_scope=bool(has_patient_scope or referenced_pids),
+            has_patient_scope=bool(
+                has_patient_scope
+                or (referenced_pids and outcome_type != "clarification")
+            ),
         )
         if auth_denial is not None:
             raise HTTPException(
@@ -1417,6 +1437,7 @@ class AIService:
                     draft_care_session_id = cs_refs[0]
 
             from backend.services.assistant_actions_service import (
+                BLOCKING_APPOINTMENT_WARNINGS,
                 validate_action_target_and_authority,
             )
 
@@ -1446,11 +1467,15 @@ class AIService:
                 for w in (write_draft_spec.get("intake_warnings") or [])
                 if isinstance(w, str) and w
             ]
-            has_blocking_warning = any(w in BLOCKING_INTAKE_WARNINGS for w in intake_warnings)
             combined_warnings: List[str] = []
             for w in intake_warnings + list(validated_ctx.warnings):
                 if w not in combined_warnings:
                     combined_warnings.append(w)
+            has_blocking_intake = any(w in BLOCKING_INTAKE_WARNINGS for w in intake_warnings)
+            has_blocking_booking = any(
+                w in BLOCKING_APPOINTMENT_WARNINGS for w in validated_ctx.warnings
+            )
+            has_blocking_warning = has_blocking_intake or has_blocking_booking
 
             defn_draft = tool_registry.get_definition(draft_tool)
             requires_patient = (
@@ -1460,7 +1485,7 @@ class AIService:
                 and "patient_name" in defn_draft.input_schema.model_fields
                 and defn_draft.input_schema.model_fields["patient_name"].is_required()
             )
-            if has_blocking_warning:
+            if has_blocking_intake:
                 missing_cnt = max(missing_cnt, 1)
             is_ready_draft = (
                 missing_cnt == 0
@@ -1557,6 +1582,11 @@ class AIService:
                     missing_fields=validated_ctx.missing_fields,
                     warnings=combined_warnings,
                     duplicate_candidates=validated_ctx.duplicate_candidates,
+                    clinic_timezone=validated_ctx.clinic_timezone,
+                    scheduled_at_local=validated_ctx.scheduled_at_local,
+                    duration_minutes=validated_ctx.duration_minutes,
+                    doctor_id=validated_ctx.doctor_id,
+                    doctor_name=validated_ctx.doctor_name,
                 )
             )
             first_draft = draft_previews[0]
@@ -2140,6 +2170,37 @@ class AIService:
                     message=err_msg,
                 )
 
+            if resolution.status == "ambiguous" and validated_client_refs:
+                ref_pids = [
+                    int(r["id"])
+                    for r in validated_client_refs
+                    if isinstance(r, dict) and r.get("kind") == "patient"
+                ]
+                if len(ref_pids) == 1:
+                    cand_ids = {
+                        int(c["id"])
+                        for c in (resolution.candidates or [])
+                        if isinstance(c, dict) and c.get("id") is not None
+                    }
+                    if ref_pids[0] in cand_ids:
+                        vis_ref = get_visibility_service(self.db, self.user, owner_tenant_id)
+                        if await vis_ref.can_view_patient(ref_pids[0]):
+                            selected_ref_patient = (
+                                await self.db.execute(
+                                    select(models.Patient).where(
+                                        models.Patient.id == ref_pids[0],
+                                        models.Patient.tenant_id == owner_tenant_id,
+                                        models.Patient.is_deleted.is_(False),
+                                    )
+                                )
+                            ).scalars().first()
+                            if selected_ref_patient is not None:
+                                resolution = PatientResolution(
+                                    status="resolved",
+                                    patient_id=selected_ref_patient.id,
+                                    patient_name=selected_ref_patient.name,
+                                )
+
             if resolution.status in {"ambiguous", "unresolved_explicit"}:
                 clar_msg = resolution.clarification_message or "يرجى تحديد المريض المطلوب بدقة."
                 clar_obj = {"needed": True, "candidates": resolution.candidates or []}
@@ -2271,6 +2332,106 @@ class AIService:
                             status="resolved",
                             patient_id=ref_patient.id,
                             patient_name=ref_patient.name,
+                        )
+            elif (
+                resolved_patient_id is None
+                and conv_id
+                and _PATIENT_PRONOUN_OR_ANTECEDENT_RE.search(text_input or "")
+            ):
+                receipt_rows = (
+                    await self.db.execute(
+                        select(AssistantExecution.target_entity_id)
+                        .where(
+                            AssistantExecution.tenant_id == owner_tenant_id,
+                            AssistantExecution.owner_user_id == owner_user_id,
+                            AssistantExecution.conversation_id == conv_id,
+                            AssistantExecution.tool_name == "create_patient",
+                            AssistantExecution.state == "succeeded",
+                            AssistantExecution.target_entity_type == "patient",
+                            AssistantExecution.target_entity_id.is_not(None),
+                        )
+                        .order_by(AssistantExecution.created_at.desc())
+                    )
+                ).scalars().all()
+                distinct_receipt_pids: List[int] = []
+                for raw_eid in receipt_rows:
+                    try:
+                        eid_int = int(raw_eid)
+                    except (TypeError, ValueError):
+                        continue
+                    if eid_int > 0 and eid_int not in distinct_receipt_pids:
+                        distinct_receipt_pids.append(eid_int)
+                if distinct_receipt_pids:
+                    vis_receipt = get_visibility_service(self.db, self.user, owner_tenant_id)
+                    visible_receipt_patients: List[models.Patient] = []
+                    for r_pid in distinct_receipt_pids:
+                        if await vis_receipt.can_view_patient(r_pid):
+                            r_patient = (
+                                await self.db.execute(
+                                    select(models.Patient).where(
+                                        models.Patient.id == r_pid,
+                                        models.Patient.tenant_id == owner_tenant_id,
+                                        models.Patient.is_deleted.is_(False),
+                                    )
+                                )
+                            ).scalars().first()
+                            if r_patient is not None:
+                                visible_receipt_patients.append(r_patient)
+                    if len(distinct_receipt_pids) == 1 and len(visible_receipt_patients) == 1:
+                        r_patient = visible_receipt_patients[0]
+                        resolved_patient_id = r_patient.id
+                        resolved_patient_name = r_patient.name
+                        has_patient_scope = True
+                        resolution = PatientResolution(
+                            status="resolved",
+                            patient_id=r_patient.id,
+                            patient_name=r_patient.name,
+                        )
+                    else:
+                        clar_msg = (
+                            "يرجى تحديد المريض المطلوب بدقة."
+                            if len(visible_receipt_patients) != 1
+                            else "تعذر تأكيد صلاحية الوصول إلى المريض المسجل مسبقاً؛ يرجى تحديد المريض المطلوب بدقة."
+                        )
+                        cands = [
+                            {"id": p.id, "name": p.name, "phone": p.phone}
+                            for p in visible_receipt_patients
+                        ]
+                        clar_obj = {"needed": True, "candidates": cands}
+                        await self._settle_reservation(
+                            reservation.reservation_id,
+                            evidence=QuotaSettlementEvidence(
+                                outcome=QuotaSettlementOutcome.PRE_DISPATCH_DENIED,
+                                source="context_resolution",
+                                error_code="patient_resolution_ambiguous",
+                                dispatched=False,
+                                proven_not_executed=True,
+                            ),
+                            error_reason="patient_antecedent_clarification",
+                        )
+                        diag_metrics["status"] = "SUCCESS"
+                        return await self._persist_durable_turn(
+                            conversation=conversation,
+                            resolved_patient_id=None,
+                            text_input=text_input,
+                            outcome_type="clarification",
+                            message_text=clar_msg,
+                            tool_name="response",
+                            params={},
+                            tool_result=None,
+                            risk_level="SAFE",
+                            safe_error=None,
+                            suggestions=None,
+                            validated_client_refs=validated_client_refs,
+                            request_id=request_id,
+                            client_request_id=client_request_id,
+                            run_client_req_id=run_client_req_id,
+                            req_fingerprint=req_fingerprint,
+                            operation=operation,
+                            has_patient_scope=False,
+                            dispatched=False,
+                            clarification=clar_obj,
+                            extra_safe_data={"clarification_needed": True, "candidates": cands},
                         )
 
             # Release DB transaction before external provider network I/O
@@ -2631,6 +2792,167 @@ class AIService:
 
             # Write tools: NEVER execute; create an encrypted AssistantActionDraft (saved=False, approved=False)
             if self._is_write_tool(tool_name):
+                if (
+                    tool_name in ("create_appointment", "smart_book_appointment")
+                    and resolved_patient_id is None
+                    and not str(params.get("patient_name") or "").strip()
+                    and conv_id
+                ):
+                    await _bind_postgres_rls_context(
+                        self.db, tenant_id=owner_tenant_id, user_id=owner_user_id
+                    )
+                    receipt_rows = (
+                        await self.db.execute(
+                            select(AssistantExecution.target_entity_id)
+                            .where(
+                                AssistantExecution.tenant_id == owner_tenant_id,
+                                AssistantExecution.owner_user_id == owner_user_id,
+                                AssistantExecution.conversation_id == conv_id,
+                                AssistantExecution.tool_name == "create_patient",
+                                AssistantExecution.state == "succeeded",
+                                AssistantExecution.target_entity_type == "patient",
+                                AssistantExecution.target_entity_id.is_not(None),
+                            )
+                            .order_by(AssistantExecution.created_at.desc())
+                        )
+                    ).scalars().all()
+                    distinct_receipt_pids = []
+                    for raw_eid in receipt_rows:
+                        try:
+                            eid_int = int(raw_eid)
+                        except (TypeError, ValueError):
+                            continue
+                        if eid_int > 0 and eid_int not in distinct_receipt_pids:
+                            distinct_receipt_pids.append(eid_int)
+                    if distinct_receipt_pids:
+                        vis_receipt = get_visibility_service(self.db, self.user, owner_tenant_id)
+                        visible_receipt_patients = []
+                        for r_pid in distinct_receipt_pids:
+                            if await vis_receipt.can_view_patient(r_pid):
+                                r_patient = (
+                                    await self.db.execute(
+                                        select(models.Patient).where(
+                                            models.Patient.id == r_pid,
+                                            models.Patient.tenant_id == owner_tenant_id,
+                                            models.Patient.is_deleted.is_(False),
+                                        )
+                                    )
+                                ).scalars().first()
+                                if r_patient is not None:
+                                    visible_receipt_patients.append(r_patient)
+                        if len(distinct_receipt_pids) == 1 and len(visible_receipt_patients) == 1:
+                            r_patient = visible_receipt_patients[0]
+                            resolved_patient_id = r_patient.id
+                            resolved_patient_name = r_patient.name
+                            has_patient_scope = True
+                        else:
+                            clar_msg = "يرجى تحديد المريض المطلوب بدقة."
+                            cands = [
+                                {"id": p.id, "name": p.name, "phone": p.phone}
+                                for p in visible_receipt_patients
+                            ]
+                            clar_obj = {"needed": True, "candidates": cands}
+                            await self._settle_reservation(
+                                reservation.reservation_id,
+                                evidence=settlement_evidence,
+                                reconciliation_notes=self._chat_receipt(
+                                    {"success": True, "tool": "response", "message": clar_msg},
+                                    patient_id=None,
+                                    has_patient_scope=False,
+                                ),
+                            )
+                            diag_metrics["status"] = "SUCCESS"
+                            return await self._persist_durable_turn(
+                                conversation=conversation,
+                                resolved_patient_id=None,
+                                text_input=text_input,
+                                outcome_type="clarification",
+                                message_text=clar_msg,
+                                tool_name="response",
+                                params={},
+                                tool_result=None,
+                                risk_level="SAFE",
+                                safe_error=None,
+                                suggestions=None,
+                                validated_client_refs=validated_client_refs,
+                                request_id=request_id,
+                                client_request_id=client_request_id,
+                                run_client_req_id=run_client_req_id,
+                                req_fingerprint=req_fingerprint,
+                                operation=operation,
+                                has_patient_scope=False,
+                                dispatched=True,
+                                clarification=clar_obj,
+                                extra_safe_data={"clarification_needed": True, "candidates": cands},
+                            )
+
+                if (
+                    tool_name in ("create_appointment", "smart_book_appointment")
+                    and resolved_patient_id is None
+                    and isinstance(params.get("patient_name"), str)
+                    and params["patient_name"].strip()
+                ):
+                    await _bind_postgres_rls_context(
+                        self.db, tenant_id=owner_tenant_id, user_id=owner_user_id
+                    )
+                    vis_ambig = get_visibility_service(self.db, self.user, owner_tenant_id)
+                    vis_q = await vis_ambig.get_visible_patient_query()
+                    norm_target = normalize_patient_name_for_search(params["patient_name"].strip())
+                    pat_target = escaped_like_pattern(norm_target)
+                    cand_rows = (
+                        await self.db.execute(
+                            vis_q.where(
+                                or_(
+                                    models.Patient.name_search_normalized.ilike(pat_target, escape="\\"),
+                                    (
+                                        models.Patient.name_search_normalized.is_(None)
+                                        & models.Patient.name.ilike(f"%{params['patient_name'].strip()}%")
+                                    ),
+                                )
+                            ).limit(5)
+                        )
+                    ).scalars().all()
+                    if len(cand_rows) > 1:
+                        clar_msg = "تم العثور على أكثر من مريض بنفس الاسم؛ يرجى اختيار المريض المطلوب بدقة."
+                        cands = [
+                            {"id": p.id, "name": p.name, "phone": p.phone}
+                            for p in cand_rows
+                        ]
+                        clar_obj = {"needed": True, "candidates": cands}
+                        await self._settle_reservation(
+                            reservation.reservation_id,
+                            evidence=settlement_evidence,
+                            reconciliation_notes=self._chat_receipt(
+                                {"success": True, "tool": "response", "message": clar_msg},
+                                patient_id=None,
+                                has_patient_scope=False,
+                            ),
+                        )
+                        diag_metrics["status"] = "SUCCESS"
+                        return await self._persist_durable_turn(
+                            conversation=conversation,
+                            resolved_patient_id=None,
+                            text_input=text_input,
+                            outcome_type="clarification",
+                            message_text=clar_msg,
+                            tool_name="response",
+                            params={},
+                            tool_result=None,
+                            risk_level="SAFE",
+                            safe_error=None,
+                            suggestions=None,
+                            validated_client_refs=validated_client_refs,
+                            request_id=request_id,
+                            client_request_id=client_request_id,
+                            run_client_req_id=run_client_req_id,
+                            req_fingerprint=req_fingerprint,
+                            operation=operation,
+                            has_patient_scope=False,
+                            dispatched=True,
+                            clarification=clar_obj,
+                            extra_safe_data={"clarification_needed": True, "candidates": cands},
+                        )
+
                 draft_msg = AISanitizer.mask_sensitive_data(
                     AISanitizer.sanitize_html(
                         ai_result.get("message")
@@ -3254,17 +3576,27 @@ class AIService:
                 diag_metrics["error_type"] = "idempotency_conflict"
                 return AIQueryResponse(**final_response_data)
 
-            # Revalidate session state against canonical visibility (never client last_patient_name)
+            # Revalidate session state against canonical visibility & active status (never client last_patient_name)
             if (
                 self.user.tenant_id
-                and getattr(self.user, "role", None) == "doctor"
                 and hasattr(self.db, "execute")
                 and not isinstance(self.db, Mock)
             ):
                 vis_service = get_visibility_service(self.db, self.user, self.user.tenant_id)
                 session = state_manager.get_session(self.user.tenant_id, self.user.id)
                 if session.active_patient_id:
-                    if not await vis_service.can_view_patient(session.active_patient_id):
+                    active_pat_exists = (
+                        await self.db.execute(
+                            select(models.Patient.id).where(
+                                models.Patient.id == session.active_patient_id,
+                                models.Patient.tenant_id == self.user.tenant_id,
+                                models.Patient.is_deleted.is_(False),
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if active_pat_exists is None or not await vis_service.can_view_patient(
+                        session.active_patient_id
+                    ):
                         state_manager.update_session(
                             self.user.tenant_id,
                             self.user.id,
@@ -3274,7 +3606,7 @@ class AIService:
                                 "pending_confirmation": None,
                             },
                         )
-                elif session.active_patient_name:
+                elif session.active_patient_name and getattr(self.user, "role", None) == "doctor":
                     if not await self._has_visible_patient_matching_name(
                         vis_service, session.active_patient_name
                     ):
@@ -3686,18 +4018,6 @@ class AIService:
                                     resolved_patient_id = validated_pid
                                     has_patient_scope = True
 
-                            state_manager.update_session(
-                                self.user.tenant_id,
-                                self.user.id,
-                                {
-                                    "pending_confirmation": {
-                                        "tool": tool_name,
-                                        "params": params,
-                                        "parent_reservation_id": reservation.reservation_id if reservation else None,
-                                        "patient_id": resolved_patient_id,
-                                    }
-                                },
-                            )
                             preview_msg = ai_result.get("message") or f"⚠️ هذا الإجراء ({tool_name}) يتطلب مراجعتك وتأكيدك الصريح. لم يتم حفظ أي تعديل."
                             preview_data = self._build_action_preview_dict(tool_name=tool_name, params=params)
                             final_response_data = dict(
@@ -3777,6 +4097,18 @@ class AIService:
                                         },
                                     )
                                 return turn_result_to_ai_query_response(turn)
+                            state_manager.update_session(
+                                self.user.tenant_id,
+                                self.user.id,
+                                {
+                                    "pending_confirmation": {
+                                        "tool": tool_name,
+                                        "params": params,
+                                        "parent_reservation_id": reservation.reservation_id if reservation else None,
+                                        "patient_id": resolved_patient_id,
+                                    }
+                                },
+                            )
                             return AIQueryResponse(**final_response_data)
 
                         can_query_db = hasattr(self.db, "execute") and not isinstance(self.db, Mock)

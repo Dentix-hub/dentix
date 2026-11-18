@@ -396,6 +396,11 @@ def build_draft_preview(
     missing_fields: Optional[List[str]] = None,
     warnings: Optional[List[str]] = None,
     duplicate_candidates: Optional[List[Dict[str, Any]]] = None,
+    clinic_timezone: Optional[str] = None,
+    scheduled_at_local: Optional[str] = None,
+    duration_minutes: Optional[int] = None,
+    doctor_id: Optional[int] = None,
+    doctor_name: Optional[str] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted AssistantActionDraft and return a non-approved preview."""
     from backend.services.assistant_actions_service import build_action_draft_preview
@@ -408,6 +413,11 @@ def build_draft_preview(
         missing_fields=missing_fields,
         warnings=warnings,
         duplicate_candidates=duplicate_candidates,
+        clinic_timezone=clinic_timezone,
+        scheduled_at_local=scheduled_at_local,
+        duration_minutes=duration_minutes,
+        doctor_id=doctor_id,
+        doctor_name=doctor_name,
     )
 
 
@@ -646,6 +656,13 @@ async def validate_authoritative_tool_scope(
                     "error": "invalid_tool_arguments",
                     "message": "تحتوي معاملات الأداة على حقول غير مصرح بها.",
                 }, None
+        if tool_name in ("create_appointment", "smart_book_appointment"):
+            for int_field in ("duration", "doctor_id", "price_list_id"):
+                if int_field in params and isinstance(params[int_field], bool):
+                    return {
+                        "error": "invalid_tool_arguments",
+                        "message": "قيم معاملات الأداة غير متوافقة مع التعريف المعتمد.",
+                    }, None
         schema_params = {k: v for k, v in params.items() if k in schema_fields}
         try:
             defn.input_schema.model_validate(schema_params)
@@ -671,7 +688,13 @@ def _sanitize_draft_params_for_storage(
     cleaned = dict(params or {})
     if bound_patient_id is not None and "patient_id" in cleaned:
         cleaned["patient_id"] = int(bound_patient_id)
-    if bound_patient_name and "patient_name" in cleaned and not str(cleaned.get("patient_name") or "").strip():
+    if bound_patient_name and (
+        ("patient_name" in cleaned and not str(cleaned.get("patient_name") or "").strip())
+        or (
+            tool_name in ("create_appointment", "smart_book_appointment")
+            and not str(cleaned.get("patient_name") or "").strip()
+        )
+    ):
         cleaned["patient_name"] = bound_patient_name
     defn = tool_registry.get_definition(tool_name)
     missing_count = 0
@@ -1224,6 +1247,7 @@ class AssistantApplicationService:
                     require_complete=False,
                     check_care_session_open=False,
                     check_availability=False,
+                    allow_reviewed_provenance=True,
                 )
                 exec_row = (
                     await self.db.execute(
@@ -1262,6 +1286,11 @@ class AssistantApplicationService:
                         missing_fields=[] if is_done else validated_d.missing_fields,
                         warnings=merged_warnings,
                         duplicate_candidates=[] if is_done else validated_d.duplicate_candidates,
+                        clinic_timezone=validated_d.clinic_timezone,
+                        scheduled_at_local=validated_d.scheduled_at_local,
+                        duration_minutes=validated_d.duration_minutes,
+                        doctor_id=validated_d.doctor_id,
+                        doctor_name=validated_d.doctor_name,
                     )
                 )
 
@@ -1299,6 +1328,16 @@ class AssistantApplicationService:
                 "saved": bool(first_draft.saved),
                 "approved": bool(first_draft.approved),
             }
+            if first_draft.clinic_timezone is not None:
+                draft_meta["clinic_timezone"] = first_draft.clinic_timezone
+            if first_draft.scheduled_at_local is not None:
+                draft_meta["scheduled_at_local"] = first_draft.scheduled_at_local
+            if first_draft.duration_minutes is not None:
+                draft_meta["duration_minutes"] = first_draft.duration_minutes
+            if first_draft.doctor_id is not None:
+                draft_meta["doctor_id"] = first_draft.doctor_id
+            if first_draft.doctor_name is not None:
+                draft_meta["doctor_name"] = first_draft.doctor_name
             rehydrated_data = {**(rehydrated_data or {}), **draft_meta}
             if not first_draft.confirmation_challenge:
                 rehydrated_data.pop("confirmation_challenge", None)
@@ -1577,7 +1616,41 @@ class AssistantApplicationService:
             else:
                 target_drafts = [active_drafts[0]]
 
-            draft_previews = [build_draft_preview(d) for d in target_drafts]
+            from backend.services.assistant_actions_service import (
+                validate_action_target_and_authority,
+            )
+
+            draft_previews = []
+            for d_item in target_drafts:
+                d_params = read_assistant_draft_parameters(d_item)
+                validated_d = await validate_action_target_and_authority(
+                    self.db,
+                    current_user=self.user,
+                    tenant_id=self.effective_tenant_id,
+                    conv=conv,
+                    tool_name=d_item.tool_name,
+                    params=d_params,
+                    patient_id=d_item.patient_id,
+                    care_session_id=d_item.care_session_id,
+                    require_complete=False,
+                    check_care_session_open=False,
+                    check_availability=False,
+                    allow_reviewed_provenance=True,
+                )
+                draft_previews.append(
+                    build_draft_preview(
+                        d_item,
+                        patient_name=validated_d.patient.name if validated_d.patient is not None else None,
+                        missing_fields=validated_d.missing_fields,
+                        warnings=validated_d.warnings,
+                        duplicate_candidates=validated_d.duplicate_candidates,
+                        clinic_timezone=validated_d.clinic_timezone,
+                        scheduled_at_local=validated_d.scheduled_at_local,
+                        duration_minutes=validated_d.duration_minutes,
+                        doctor_id=validated_d.doctor_id,
+                        doctor_name=validated_d.doctor_name,
+                    )
+                )
             first_preview = draft_previews[0]
             draft_patient_id = first_preview.patient_id
             for d_row in target_drafts:
@@ -2338,6 +2411,16 @@ def turn_result_to_ai_query_response(
             data.pop("confirmation_challenge", None)
         data["saved"] = bool(first_draft.saved)
         data["approved"] = bool(first_draft.approved)
+        if first_draft.clinic_timezone is not None:
+            data["clinic_timezone"] = first_draft.clinic_timezone
+        if first_draft.scheduled_at_local is not None:
+            data["scheduled_at_local"] = first_draft.scheduled_at_local
+        if first_draft.duration_minutes is not None:
+            data["duration_minutes"] = first_draft.duration_minutes
+        if first_draft.doctor_id is not None:
+            data["doctor_id"] = first_draft.doctor_id
+        if first_draft.doctor_name is not None:
+            data["doctor_name"] = first_draft.doctor_name
         data["action_drafts"] = [d.model_dump(mode="json") for d in turn.action_drafts]
     if turn.source_refs:
         data["source_refs"] = [{"kind": r.kind, "id": r.id} for r in turn.source_refs]

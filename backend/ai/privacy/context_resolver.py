@@ -277,6 +277,7 @@ class ContextResolver:
                         patient_id=patient.id,
                         patient_name=patient.name,
                     )
+            return PatientResolution(status="none")
 
         fallback_name = last_patient_name or active_patient_name
         if not fallback_name:

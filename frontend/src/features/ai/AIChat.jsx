@@ -37,7 +37,8 @@ import { formatAIResponse } from '@/utils/aiResponseFormatter';
 import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
 
-const NUMERIC_PARAM_FIELDS = new Set(['amount', 'age', 'cost', 'paid_amount', 'duration']);
+const NUMERIC_PARAM_FIELDS = new Set(['amount', 'age', 'cost', 'paid_amount', 'duration', 'doctor_id', 'price_list_id']);
+const SERVER_OWNED_DRAFT_PARAM_FIELDS = new Set(['patient_id', 'clinic_timezone']);
 
 function unwrapApiData(response) {
     if (!response) return null;
@@ -83,6 +84,11 @@ function extractDraftFromResponse(responseData) {
         patient_id: rawDraft.patient_id ?? payload.patient_id ?? null,
         patient_name: rawDraft.patient_name ?? payload.patient_name ?? rawDraft.parameters?.patient_name ?? null,
         care_session_id: rawDraft.care_session_id ?? payload.care_session_id ?? null,
+        clinic_timezone: rawDraft.clinic_timezone ?? payload.clinic_timezone ?? null,
+        scheduled_at_local: rawDraft.scheduled_at_local ?? payload.scheduled_at_local ?? null,
+        duration_minutes: rawDraft.duration_minutes ?? payload.duration_minutes ?? null,
+        doctor_id: rawDraft.doctor_id ?? payload.doctor_id ?? null,
+        doctor_name: rawDraft.doctor_name ?? payload.doctor_name ?? null,
         parameters: rawDraft.parameters ?? payload.parameters ?? {},
         payload_digest: rawDraft.payload_digest ?? null,
         missing_fields_count: Number(rawDraft.missing_fields_count ?? 0),
@@ -129,13 +135,18 @@ function getEditableDraftFields(parameters, missingFields = []) {
     const editable = {};
     if (parameters && typeof parameters === 'object') {
         for (const [key, value] of Object.entries(parameters)) {
-            if (key === 'patient_id') continue;
+            if (SERVER_OWNED_DRAFT_PARAM_FIELDS.has(key)) continue;
             editable[key] = value == null ? '' : String(value);
         }
     }
     if (Array.isArray(missingFields)) {
         for (const fieldName of missingFields) {
-            if (typeof fieldName === 'string' && fieldName && fieldName !== 'patient_id' && !(fieldName in editable)) {
+            if (
+                typeof fieldName === 'string'
+                && fieldName
+                && !SERVER_OWNED_DRAFT_PARAM_FIELDS.has(fieldName)
+                && !(fieldName in editable)
+            ) {
                 editable[fieldName] = '';
             }
         }
@@ -148,6 +159,9 @@ function parseEditedDraftParameters(editedValues, originalParameters) {
     for (const [key, rawVal] of Object.entries(editedValues)) {
         const trimmed = typeof rawVal === 'string' ? rawVal.trim() : rawVal;
         if (NUMERIC_PARAM_FIELDS.has(key) || typeof originalParameters?.[key] === 'number') {
+            if (trimmed === '' && originalParameters?.[key] == null) {
+                continue;
+            }
             if (trimmed !== '' && !Number.isNaN(Number(trimmed))) {
                 nextParams[key] = Number(trimmed);
                 continue;
@@ -834,6 +848,35 @@ export default function AIChat() {
                                     <div className="text-slate-700 dark:text-slate-300">
                                         <span className="font-medium">{t('ai_chat.action_draft.target_session', { defaultValue: 'Care session' })}:</span>{' '}
                                         <span>#{activeDraft.care_session_id}</span>
+                                    </div>
+                                )}
+                                {activeDraft.scheduled_at_local && (
+                                    <div data-testid="action-draft-schedule" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.scheduled_at', { defaultValue: 'الموعد / Schedule' })}:</span>{' '}
+                                        <span>{activeDraft.scheduled_at_local}</span>
+                                        {activeDraft.clinic_timezone ? ` (${activeDraft.clinic_timezone})` : ''}
+                                        {activeDraft.duration_minutes != null ? ` · ${activeDraft.duration_minutes}m` : ''}
+                                    </div>
+                                )}
+                                {!activeDraft.scheduled_at_local && activeDraft.clinic_timezone && (
+                                    <div data-testid="action-draft-timezone" className="text-slate-600 dark:text-slate-400">
+                                        <span className="font-medium">{t('ai_chat.action_draft.timezone', { defaultValue: 'المنطقة الزمنية / Timezone' })}:</span>{' '}
+                                        <span>{activeDraft.clinic_timezone}</span>
+                                    </div>
+                                )}
+                                {(activeDraft.doctor_name || activeDraft.doctor_id != null) && (
+                                    <div data-testid="action-draft-doctor" className="text-slate-700 dark:text-slate-300">
+                                        <span className="font-medium">{t('ai_chat.action_draft.doctor', { defaultValue: 'الطبيب / Doctor' })}:</span>{' '}
+                                        <span>{activeDraft.doctor_name || `#${activeDraft.doctor_id}`}</span>
+                                    </div>
+                                )}
+                                {Array.isArray(activeDraft.warnings) && activeDraft.warnings.length > 0 && (
+                                    <div
+                                        data-testid="action-draft-warnings"
+                                        className="text-amber-700 dark:text-amber-300 font-medium"
+                                    >
+                                        <span>{t('ai_chat.action_draft.warnings', { defaultValue: 'تنبيهات / Warnings' })}:</span>{' '}
+                                        <span>{activeDraft.warnings.join(', ')}</span>
                                     </div>
                                 )}
                                 {activeDraft.expires_at && (

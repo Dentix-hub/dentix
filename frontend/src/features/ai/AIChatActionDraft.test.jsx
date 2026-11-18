@@ -584,4 +584,258 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
         expect(serializedCtx).not.toContain('01574447706');
         expect(serializedCtx).not.toContain(regSummary);
     });
+
+    it('renders appointment timezone, schedule, duration, doctor, and slot conflict warning accurately', async () => {
+        sendAIQuery.mockResolvedValueOnce({
+            data: {
+                success: true,
+                tool: 'response',
+                message: 'يرجى مراجعة وتأكيد حجز الموعد.',
+                data: {
+                    action_id: 'act-t024-appt',
+                    draft_id: 'draft-t024-appt',
+                    pending_tool: 'smart_book_appointment',
+                    draft_state: 'ready',
+                    draft_version: 1,
+                    patient_id: 401,
+                    patient_name: 'Nadia Clinic',
+                    clinic_timezone: 'Africa/Cairo',
+                    scheduled_at_local: '2026-12-01T14:30',
+                    duration_minutes: 45,
+                    doctor_id: 12,
+                    doctor_name: 'Dr. Karim',
+                    confirmation_eligible: true,
+                    confirmation_challenge: 'chal-t024',
+                    parameters: { patient_name: 'Nadia Clinic', date: '2026-12-01', time: '14:30', duration: 45, doctor_id: 12 },
+                    expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+                    warnings: [],
+                    saved: false,
+                    approved: false,
+                    action_drafts: [{
+                        action_id: 'act-t024-appt',
+                        draft_id: 'draft-t024-appt',
+                        tool_name: 'smart_book_appointment',
+                        version: 1,
+                        state: 'ready',
+                        patient_id: 401,
+                        patient_name: 'Nadia Clinic',
+                        clinic_timezone: 'Africa/Cairo',
+                        scheduled_at_local: '2026-12-01T14:30',
+                        duration_minutes: 45,
+                        doctor_id: 12,
+                        doctor_name: 'Dr. Karim',
+                        parameters: { patient_name: 'Nadia Clinic', date: '2026-12-01', time: '14:30', duration: 45, doctor_id: 12 },
+                        payload_digest: 'dig-t024',
+                        missing_fields_count: 0,
+                        missing_fields: [],
+                        warnings: [],
+                        duplicate_candidates: [],
+                        expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+                        confirmation_eligible: true,
+                        confirmation_challenge: 'chal-t024',
+                        saved: false,
+                        approved: false,
+                        executed: false,
+                    }],
+                },
+            },
+        });
+
+        render(<AIChat />);
+        fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
+        const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
+        fireEvent.change(input, { target: { value: 'احجز موعد لـ Nadia Clinic يوم 2026-12-01 الساعة 14:30' } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+
+        await screen.findByTestId('action-draft-preview');
+        expect(screen.getByTestId('action-draft-schedule')).toHaveTextContent('2026-12-01T14:30 (Africa/Cairo) · 45m');
+        expect(screen.getByTestId('action-draft-doctor')).toHaveTextContent('Dr. Karim');
+
+        // Confirm rejection on 409 slot_conflict keeps saved=false and reports actionable error
+        confirmActionDraft.mockRejectedValueOnce({
+            response: {
+                status: 409,
+                data: {
+                    detail: 'تعذر حجز الموعد لوجود تعارض مع موعد آخر في نفس التوقيت.',
+                    data: {
+                        action_id: 'act-t024-appt',
+                        draft_id: 'draft-t024-appt',
+                        tool_name: 'smart_book_appointment',
+                        version: 1,
+                        state: 'failed',
+                        execution_status: 'failed',
+                        outcome_code: 'slot_conflict',
+                        safe_error_code: 'slot_conflict',
+                        saved: false,
+                        executed: false,
+                    },
+                },
+            },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /Confirm pending action/ }));
+        await waitFor(() => expect(screen.getByText(/تعارض مع موعد آخر/)).toBeInTheDocument());
+    });
+
+    it('edits collecting booking draft without sending server-owned clinic_timezone and confirms v2', async () => {
+        const futureExpiry = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+        sendAIQuery.mockResolvedValueOnce({
+            data: {
+                success: true,
+                tool: 'response',
+                message: 'يرجى تحديد الطبيب والوقت لإكمال مسودة الحجز.',
+                data: {
+                    action_id: 'act-t024-collect',
+                    draft_id: 'draft-t024-collect-v1',
+                    pending_tool: 'create_appointment',
+                    draft_state: 'collecting',
+                    draft_version: 1,
+                    patient_id: 401,
+                    patient_name: 'Nadia Clinic',
+                    clinic_timezone: 'Africa/Cairo',
+                    scheduled_at_local: null,
+                    duration_minutes: 40,
+                    doctor_id: null,
+                    doctor_name: null,
+                    confirmation_eligible: false,
+                    confirmation_challenge: null,
+                    missing_fields: ['doctor_id'],
+                    warnings: ['ambiguous_time'],
+                    parameters: {
+                        patient_name: 'Nadia Clinic',
+                        date: '2026-12-29',
+                        time: '14:30',
+                        duration: 40,
+                        clinic_timezone: 'Africa/Cairo',
+                    },
+                    expires_at: futureExpiry,
+                    saved: false,
+                    approved: false,
+                    action_drafts: [{
+                        action_id: 'act-t024-collect',
+                        draft_id: 'draft-t024-collect-v1',
+                        tool_name: 'create_appointment',
+                        version: 1,
+                        state: 'collecting',
+                        patient_id: 401,
+                        patient_name: 'Nadia Clinic',
+                        clinic_timezone: 'Africa/Cairo',
+                        scheduled_at_local: null,
+                        duration_minutes: 40,
+                        doctor_id: null,
+                        doctor_name: null,
+                        parameters: {
+                            patient_name: 'Nadia Clinic',
+                            date: '2026-12-29',
+                            time: '14:30',
+                            duration: 40,
+                            clinic_timezone: 'Africa/Cairo',
+                        },
+                        payload_digest: 'dig-t024-collect-v1',
+                        missing_fields_count: 1,
+                        missing_fields: ['doctor_id'],
+                        warnings: ['ambiguous_time'],
+                        duplicate_candidates: [],
+                        expires_at: futureExpiry,
+                        confirmation_eligible: false,
+                        confirmation_challenge: null,
+                        saved: false,
+                        approved: false,
+                        executed: false,
+                    }],
+                },
+            },
+        });
+
+        render(<AIChat />);
+        fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
+        const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
+        fireEvent.change(input, { target: { value: 'احجز موعد لـ Nadia Clinic يوم 2026-12-29' } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+
+        await screen.findByTestId('action-draft-preview');
+        expect(screen.getByTestId('action-draft-timezone')).toHaveTextContent('Africa/Cairo');
+        expect(screen.getByRole('button', { name: /Confirm pending action/ })).toBeDisabled();
+
+        fireEvent.click(screen.getByRole('button', { name: /Edit action draft/ }));
+        expect(screen.queryByLabelText('clinic_timezone')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('patient_id')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('time'), { target: { value: '16:00' } });
+        fireEvent.change(screen.getByLabelText('doctor_id'), { target: { value: '101' } });
+
+        patchActionDraft.mockResolvedValueOnce({
+            data: {
+                action_id: 'act-t024-collect',
+                draft_id: 'draft-t024-collect-v2',
+                tool_name: 'create_appointment',
+                version: 2,
+                state: 'ready',
+                patient_id: 401,
+                patient_name: 'Nadia Clinic',
+                clinic_timezone: 'Africa/Cairo',
+                scheduled_at_local: '2026-12-29T16:00',
+                duration_minutes: 40,
+                doctor_id: 101,
+                doctor_name: 'Dr. First',
+                parameters: {
+                    patient_name: 'Nadia Clinic',
+                    date: '2026-12-29',
+                    time: '16:00',
+                    duration: 40,
+                    doctor_id: 101,
+                    clinic_timezone: 'Africa/Cairo',
+                },
+                missing_fields_count: 0,
+                missing_fields: [],
+                warnings: [],
+                expires_at: futureExpiry,
+                confirmation_eligible: true,
+                confirmation_challenge: 'chal-t024-v2',
+                saved: false,
+                approved: false,
+                executed: false,
+            },
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: /Save edit/ }));
+        await waitFor(() => expect(patchActionDraft).toHaveBeenCalledTimes(1));
+        const [patchActionId, patchBody] = patchActionDraft.mock.calls[0];
+        expect(patchActionId).toBe('act-t024-collect');
+        expect(patchBody).toEqual({
+            version: 1,
+            parameters: {
+                patient_name: 'Nadia Clinic',
+                date: '2026-12-29',
+                time: '16:00',
+                duration: 40,
+                doctor_id: 101,
+            },
+        });
+        expect(patchBody.parameters).not.toHaveProperty('clinic_timezone');
+
+        await waitFor(() => expect(screen.getByTestId('action-draft-schedule')).toHaveTextContent('2026-12-29T16:00 (Africa/Cairo) · 40m'));
+        expect(screen.getByTestId('action-draft-doctor')).toHaveTextContent('Dr. First');
+        expect(screen.getByTestId('action-draft-preview')).toHaveTextContent('v2');
+
+        confirmActionDraft.mockResolvedValueOnce({
+            data: {
+                action_id: 'act-t024-collect',
+                draft_id: 'draft-t024-collect-v2',
+                tool_name: 'create_appointment',
+                version: 2,
+                state: 'succeeded',
+                saved: true,
+                executed: true,
+                execution_status: 'succeeded',
+                target_entity_type: 'appointment',
+                target_entity_id: '8801',
+                message: 'تم تنفيذ وحفظ الإجراء (create_appointment) بنجاح.',
+            },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /Confirm pending action/ }));
+        await waitFor(() => expect(confirmActionDraft).toHaveBeenCalledWith('act-t024-collect', {
+            version: 2,
+            challenge: 'chal-t024-v2',
+            idempotency_key: expect.any(String),
+        }));
+    });
 });

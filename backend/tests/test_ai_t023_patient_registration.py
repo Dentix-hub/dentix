@@ -489,7 +489,7 @@ async def test_t023_phone_extraction_before_sanitization_and_zero_provider_dispa
     pg_t023_env, monkeypatch
 ):
     """Verify phone formats (ASCII, Arabic-Indic, separators, +20/0020) are extracted locally with 0 LLM calls."""
-    assert PRODUCTION_ACTION_WRITER_REGISTRY.list_registered_tools() == ("create_patient",)
+    assert "create_patient" in PRODUCTION_ACTION_WRITER_REGISTRY.list_registered_tools()
     assert SUPPLIER_COMPOSABILITY_INVENTORY["create_patient"].supports_commit_false is True
     assert SUPPLIER_COMPOSABILITY_INVENTORY["create_patient"].has_internal_commit is False
 

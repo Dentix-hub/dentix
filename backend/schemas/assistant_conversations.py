@@ -165,6 +165,11 @@ class AssistantActionDraftPreview(BaseModel):
     patient_id: Optional[int] = None
     patient_name: Optional[str] = None
     care_session_id: Optional[int] = None
+    clinic_timezone: Optional[str] = None
+    scheduled_at_local: Optional[str] = None
+    duration_minutes: Optional[int] = None
+    doctor_id: Optional[int] = None
+    doctor_name: Optional[str] = None
     parameters: Dict[str, Any] = Field(default_factory=dict)
     payload_digest: str
     missing_fields_count: int = 0

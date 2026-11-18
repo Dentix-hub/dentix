@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -76,6 +76,12 @@ from backend.utils.patient_search_normalization import (
     normalize_patient_name_for_search,
     patient_phone_search_hash,
 )
+from backend.crud.appointment import NON_CONFLICTING_STATUSES
+from backend.utils.tenant_time import (
+    appointments_overlap,
+    parse_clinic_appointment_datetime,
+    resolve_canonical_timezone_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +92,21 @@ _ACTIVE_CARE_SESSION_STATUSES = frozenset({"in_progress", "active", "paused"})
 _FINISHED_DRAFT_STATES = frozenset({"succeeded", "failed", "uncertain"})
 _FORBIDDEN_PARAM_KEYS = frozenset(
     {"confirmed", "approved", "saved", "tenant_id", "user_id", "role", "roles", "source_refs"}
+)
+APPOINTMENT_BOOKING_TOOLS: tuple[str, ...] = ("create_appointment", "smart_book_appointment")
+BLOCKING_TIME_WARNING_CODES: frozenset[str] = frozenset(
+    {
+        "invalid_date",
+        "invalid_time",
+        "ambiguous_time",
+        "ambiguous_dst_time",
+        "nonexistent_local_time",
+        "conflicting_date_and_time",
+        "invalid_duration",
+    }
+)
+BLOCKING_APPOINTMENT_WARNINGS: frozenset[str] = BLOCKING_TIME_WARNING_CODES | frozenset(
+    {"slot_conflict", "obsolete_clinic_timezone"}
 )
 
 
@@ -394,6 +415,16 @@ async def find_authorized_patient_duplicate_candidates(
     return candidates, warnings
 
 
+def _resolve_doctor_display_name(doctor_row: Optional[models.User]) -> Optional[str]:
+    if doctor_row is None:
+        return None
+    for attr in ("full_name", "username", "email"):
+        val = getattr(doctor_row, attr, None)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
 def build_action_draft_preview(
     draft: AssistantActionDraft,
     *,
@@ -404,6 +435,11 @@ def build_action_draft_preview(
     missing_fields: Optional[List[str]] = None,
     warnings: Optional[List[str]] = None,
     duplicate_candidates: Optional[List[Dict[str, Any]]] = None,
+    clinic_timezone: Optional[str] = None,
+    scheduled_at_local: Optional[str] = None,
+    duration_minutes: Optional[int] = None,
+    doctor_id: Optional[int] = None,
+    doctor_name: Optional[str] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted draft and project a truthful preview without sliding expiry."""
     active_cipher = cipher or _require_cipher()
@@ -427,6 +463,9 @@ def build_action_draft_preview(
     if effective_state == "ready" and (deadline_utc is None or deadline_utc <= check_now):
         effective_state = "expired"
 
+    has_blocking_warning = any(
+        w in BLOCKING_APPOINTMENT_WARNINGS for w in (warnings or [])
+    )
     confirmation_eligible = (
         effective_state == "ready"
         and _is_tool_confirmable(draft.tool_name)
@@ -434,6 +473,7 @@ def build_action_draft_preview(
         and int(draft.missing_fields_count or 0) == 0
         and deadline_utc is not None
         and deadline_utc > check_now
+        and not has_blocking_warning
     )
     challenge: Optional[str] = None
     if confirmation_eligible:
@@ -460,6 +500,15 @@ def build_action_draft_preview(
         else _compute_missing_fields_for_tool(draft.tool_name, params)
     )
 
+    resolved_duration = duration_minutes
+    if (
+        resolved_duration is None
+        and draft.tool_name in APPOINTMENT_BOOKING_TOOLS
+        and isinstance(params.get("duration"), int)
+        and not isinstance(params.get("duration"), bool)
+    ):
+        resolved_duration = int(params["duration"])
+
     return AssistantActionDraftPreview(
         draft_id=draft.id,
         action_id=draft.action_id,
@@ -472,6 +521,11 @@ def build_action_draft_preview(
         patient_id=draft.patient_id,
         patient_name=display_patient_name,
         care_session_id=draft.care_session_id,
+        clinic_timezone=clinic_timezone,
+        scheduled_at_local=scheduled_at_local,
+        duration_minutes=resolved_duration,
+        doctor_id=doctor_id,
+        doctor_name=doctor_name,
         parameters=params,
         payload_digest=draft.payload_digest,
         missing_fields_count=int(draft.missing_fields_count or 0),
@@ -521,6 +575,285 @@ class ValidatedActionContext:
     missing_fields: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     duplicate_candidates: List[Dict[str, Any]] = field(default_factory=list)
+    clinic_timezone: Optional[str] = None
+    scheduled_at_local: Optional[str] = None
+    duration_minutes: Optional[int] = None
+    doctor_id: Optional[int] = None
+    doctor_name: Optional[str] = None
+
+
+async def _validate_appointment_booking_target(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: int,
+    schema_fields: set[str],
+    cleaned_params: Dict[str, Any],
+    resolved_patient: Optional[models.Patient],
+    require_complete: bool,
+    allow_reviewed_provenance: bool,
+    verify_live_booking_provenance: bool,
+    allow_price_list_selection: bool,
+    warnings: List[str],
+) -> tuple[Optional[str], Optional[str], Optional[int], Optional[int], Optional[str]]:
+    """Validate and bind booking parameters, doctor/timezone provenance, and slot conflict preview."""
+    allowed_keys = schema_fields | {"patient_id"}
+    if allow_reviewed_provenance:
+        allowed_keys = allowed_keys | {"clinic_timezone"}
+    unknown_keys = sorted(set(cleaned_params.keys()) - allowed_keys)
+    if unknown_keys:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported appointment parameter(s): {', '.join(unknown_keys)}.",
+        )
+
+    raw_duration = cleaned_params.get("duration")
+    if raw_duration is None:
+        resolved_duration = 30
+    else:
+        if isinstance(raw_duration, (bool, float)):
+            raise HTTPException(
+                status_code=422,
+                detail="Appointment duration must be an integer between 1 and 480 minutes.",
+            )
+        try:
+            resolved_duration = int(str(raw_duration).strip()) if isinstance(raw_duration, str) else int(raw_duration)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Appointment duration must be an integer between 1 and 480 minutes.",
+            ) from exc
+        if resolved_duration < 1 or resolved_duration > 480:
+            raise HTTPException(
+                status_code=422,
+                detail="Appointment duration must be between 1 and 480 minutes.",
+            )
+    cleaned_params["duration"] = resolved_duration
+
+    actor_role = str(getattr(current_user, "role", "") or "").strip().lower()
+    resolved_doctor_id: Optional[int] = None
+    resolved_doctor_name: Optional[str] = None
+    if cleaned_params.get("doctor_id") is not None:
+        raw_doc_id = cleaned_params["doctor_id"]
+        if isinstance(raw_doc_id, bool):
+            raise HTTPException(status_code=422, detail="Invalid doctor_id.")
+        try:
+            doc_id = int(raw_doc_id)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid doctor_id.") from exc
+        if doc_id <= 0:
+            raise HTTPException(status_code=422, detail="Invalid doctor_id.")
+        if actor_role == "doctor" and doc_id != int(current_user.id):
+            raise HTTPException(
+                status_code=403,
+                detail="Doctors can only schedule appointments for themselves.",
+            )
+        doc_row = (
+            await db.execute(
+                select(models.User).where(
+                    models.User.id == doc_id,
+                    models.User.tenant_id == int(tenant_id),
+                    models.User.is_active == True,  # noqa: E712
+                    models.User.is_deleted == False,  # noqa: E712
+                )
+            )
+        ).scalars().first()
+        if (
+            doc_row is None
+            or str(doc_row.role or "").strip().lower() not in DOCTOR_ELIGIBLE_ROLES
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid or unauthorized doctor_id for tenant.",
+            )
+        cleaned_params["doctor_id"] = doc_id
+        resolved_doctor_id = doc_id
+        resolved_doctor_name = _resolve_doctor_display_name(doc_row)
+    elif actor_role == "doctor" and not allow_reviewed_provenance:
+        doc_id = int(current_user.id)
+        cleaned_params["doctor_id"] = doc_id
+        resolved_doctor_id = doc_id
+        resolved_doctor_name = _resolve_doctor_display_name(current_user)
+
+    if resolved_doctor_id is None and require_complete:
+        raise HTTPException(
+            status_code=422,
+            detail="Authoritative doctor_id is required before confirming this appointment.",
+        )
+
+    if cleaned_params.get("price_list_id") is not None:
+        if not allow_reviewed_provenance and not allow_price_list_selection:
+            raise HTTPException(
+                status_code=422,
+                detail="Model output cannot select price_list_id for appointment booking.",
+            )
+        raw_pl_id = cleaned_params["price_list_id"]
+        if isinstance(raw_pl_id, bool):
+            raise HTTPException(status_code=422, detail="Invalid price_list_id.")
+        try:
+            pl_id = int(raw_pl_id)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid price_list_id.") from exc
+        if pl_id <= 0:
+            raise HTTPException(status_code=422, detail="Invalid price_list_id.")
+        pl_row = (
+            await db.execute(
+                select(models.PriceList).where(
+                    models.PriceList.id == pl_id,
+                    models.PriceList.tenant_id == int(tenant_id),
+                    models.PriceList.is_active == True,  # noqa: E712
+                )
+            )
+        ).scalars().first()
+        if pl_row is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid or inactive price_list_id for tenant.",
+            )
+        cleaned_params["price_list_id"] = pl_id
+
+    tenant_tz_raw = (
+        await db.execute(
+            select(models.Tenant.timezone).where(models.Tenant.id == int(tenant_id))
+        )
+    ).scalar_one_or_none()
+    live_clinic_timezone = resolve_canonical_timezone_name(tenant_tz_raw)
+
+    if allow_reviewed_provenance:
+        reviewed_tz_raw = cleaned_params.get("clinic_timezone")
+        if not isinstance(reviewed_tz_raw, str) or not reviewed_tz_raw.strip():
+            if require_complete and verify_live_booking_provenance:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Appointment draft lacks bound clinic timezone provenance; please create a new draft.",
+                )
+            if "obsolete_clinic_timezone" not in warnings:
+                warnings.append("obsolete_clinic_timezone")
+            clinic_timezone = live_clinic_timezone
+        else:
+            clinic_timezone = resolve_canonical_timezone_name(reviewed_tz_raw)
+            if clinic_timezone != live_clinic_timezone:
+                if require_complete and verify_live_booking_provenance:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Clinic timezone changed since this appointment draft was reviewed; please create a new draft.",
+                    )
+                if "obsolete_clinic_timezone" not in warnings:
+                    warnings.append("obsolete_clinic_timezone")
+    else:
+        clinic_timezone = live_clinic_timezone
+        cleaned_params["clinic_timezone"] = clinic_timezone
+
+    raw_date_val = cleaned_params.get("date")
+    raw_time_val = cleaned_params.get("time")
+    if raw_date_val is not None and not isinstance(raw_date_val, str):
+        raise HTTPException(status_code=422, detail="Appointment date must be a string.")
+    if raw_time_val is not None and not isinstance(raw_time_val, str):
+        raise HTTPException(status_code=422, detail="Appointment time must be a string.")
+
+    parsed_dt = parse_clinic_appointment_datetime(
+        raw_date_val,
+        raw_time_val,
+        clinic_timezone,
+    )
+    for w in parsed_dt.warnings:
+        if w not in warnings:
+            warnings.append(w)
+
+    if any(w in BLOCKING_TIME_WARNING_CODES for w in parsed_dt.warnings):
+        if require_complete:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Appointment date/time requires clarification ({', '.join(parsed_dt.warnings)}).",
+            )
+        if parsed_dt.canonical_date and "invalid_date" not in parsed_dt.warnings and "conflicting_date_and_time" not in parsed_dt.warnings:
+            cleaned_params["date"] = parsed_dt.canonical_date
+        return (
+            clinic_timezone,
+            parsed_dt.scheduled_at_local,
+            resolved_duration,
+            resolved_doctor_id,
+            resolved_doctor_name,
+        )
+
+    if parsed_dt.canonical_date is not None:
+        if (
+            allow_reviewed_provenance
+            and require_complete
+            and verify_live_booking_provenance
+            and raw_date_val != parsed_dt.canonical_date
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Appointment draft lacks canonicalized date provenance; please create a new draft.",
+            )
+        cleaned_params["date"] = parsed_dt.canonical_date
+    if parsed_dt.canonical_time is not None:
+        if (
+            allow_reviewed_provenance
+            and require_complete
+            and verify_live_booking_provenance
+            and raw_time_val != parsed_dt.canonical_time
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Appointment draft lacks canonicalized time provenance; please create a new draft.",
+            )
+        cleaned_params["time"] = parsed_dt.canonical_time
+
+    if (
+        not require_complete
+        and parsed_dt.local_naive_dt is not None
+        and resolved_patient is not None
+        and resolved_doctor_id is not None
+    ):
+        window_start = parsed_dt.local_naive_dt - timedelta(days=1)
+        window_end = parsed_dt.local_naive_dt + timedelta(minutes=resolved_duration)
+        conflict_stmt = (
+            select(models.Appointment)
+            .outerjoin(models.Patient, models.Appointment.patient_id == models.Patient.id)
+            .where(
+                or_(
+                    models.Appointment.tenant_id == int(tenant_id),
+                    and_(
+                        models.Appointment.tenant_id.is_(None),
+                        models.Patient.tenant_id == int(tenant_id),
+                    ),
+                ),
+                or_(
+                    models.Patient.id.is_(None),
+                    models.Patient.is_deleted == False,  # noqa: E712
+                ),
+                models.Appointment.is_deleted == False,  # noqa: E712
+                models.Appointment.doctor_id == resolved_doctor_id,
+                models.Appointment.date_time >= window_start,
+                models.Appointment.date_time < window_end,
+                func.coalesce(func.lower(models.Appointment.status), "").notin_(
+                    NON_CONFLICTING_STATUSES
+                ),
+            )
+        )
+        candidates = (await db.execute(conflict_stmt)).scalars().all()
+        if any(
+            getattr(cand, "date_time", None) is not None
+            and appointments_overlap(
+                parsed_dt.local_naive_dt,
+                resolved_duration,
+                cand.date_time,
+                getattr(cand, "duration_minutes", None),
+            )
+            for cand in candidates
+        ):
+            if "slot_conflict" not in warnings:
+                warnings.append("slot_conflict")
+
+    return (
+        clinic_timezone,
+        parsed_dt.scheduled_at_local,
+        resolved_duration,
+        resolved_doctor_id,
+        resolved_doctor_name,
+    )
 
 
 async def validate_action_target_and_authority(
@@ -537,6 +870,9 @@ async def validate_action_target_and_authority(
     auto_fill_patient_name: bool = False,
     check_care_session_open: bool = True,
     check_availability: bool = True,
+    allow_reviewed_provenance: bool = False,
+    verify_live_booking_provenance: bool = False,
+    allow_price_list_selection: bool = False,
 ) -> ValidatedActionContext:
     """Revalidate ToolCatalog, RBAC, commercial capability, rollout, patient, and care-session scope.
 
@@ -604,6 +940,8 @@ async def validate_action_target_and_authority(
 
     schema_fields = set(defn.input_schema.model_fields.keys()) if defn.input_schema else set()
     allowed_keys = schema_fields | {"patient_id"}
+    if allow_reviewed_provenance and tool_name in APPOINTMENT_BOOKING_TOOLS:
+        allowed_keys = allowed_keys | {"clinic_timezone"}
     for key in cleaned_params.keys():
         if key in _FORBIDDEN_PARAM_KEYS or key not in allowed_keys:
             raise HTTPException(
@@ -903,6 +1241,32 @@ async def validate_action_target_and_authority(
                     detail=f"Target care session is '{resolved_session.status}' and cannot be modified directly.",
                 )
 
+    clinic_timezone: Optional[str] = None
+    scheduled_at_local: Optional[str] = None
+    duration_minutes: Optional[int] = None
+    resolved_doctor_id: Optional[int] = None
+    resolved_doctor_name: Optional[str] = None
+    if tool_name in APPOINTMENT_BOOKING_TOOLS:
+        (
+            clinic_timezone,
+            scheduled_at_local,
+            duration_minutes,
+            resolved_doctor_id,
+            resolved_doctor_name,
+        ) = await _validate_appointment_booking_target(
+            db,
+            current_user=current_user,
+            tenant_id=tenant_id,
+            schema_fields=schema_fields,
+            cleaned_params=cleaned_params,
+            resolved_patient=resolved_patient,
+            require_complete=require_complete,
+            allow_reviewed_provenance=allow_reviewed_provenance,
+            verify_live_booking_provenance=verify_live_booking_provenance,
+            allow_price_list_selection=allow_price_list_selection,
+            warnings=warnings,
+        )
+
     # Validate against canonical Pydantic input_schema
     missing_fields: List[str] = []
     if defn.input_schema is not None:
@@ -930,6 +1294,12 @@ async def validate_action_target_and_authority(
                 fname not in cleaned_params or cleaned_params[fname] in (None, "")
             ):
                 missing_fields.append(fname)
+        if (
+            tool_name in APPOINTMENT_BOOKING_TOOLS
+            and resolved_doctor_id is None
+            and "doctor_id" not in missing_fields
+        ):
+            missing_fields.append("doctor_id")
         if require_complete and missing_fields:
             raise HTTPException(
                 status_code=422,
@@ -948,6 +1318,11 @@ async def validate_action_target_and_authority(
         missing_fields=missing_fields,
         warnings=warnings,
         duplicate_candidates=duplicate_candidates,
+        clinic_timezone=clinic_timezone,
+        scheduled_at_local=scheduled_at_local,
+        duration_minutes=duration_minutes,
+        doctor_id=resolved_doctor_id,
+        doctor_name=resolved_doctor_name,
     )
 
 
@@ -1122,6 +1497,7 @@ class AssistantActionsService:
             require_complete=False,
             check_care_session_open=is_unexpired_mutable,
             check_availability=False,
+            allow_reviewed_provenance=True,
         )
         exec_row = (
             await self.db.execute(
@@ -1159,6 +1535,11 @@ class AssistantActionsService:
             missing_fields=[] if is_done else validated.missing_fields,
             warnings=[] if is_done else validated.warnings,
             duplicate_candidates=[] if is_done else validated.duplicate_candidates,
+            clinic_timezone=validated.clinic_timezone,
+            scheduled_at_local=validated.scheduled_at_local,
+            duration_minutes=validated.duration_minutes,
+            doctor_id=validated.doctor_id,
+            doctor_name=validated.doctor_name,
         )
 
     async def patch_action_draft(
@@ -1240,9 +1621,20 @@ class AssistantActionsService:
             care_session_id=latest.care_session_id,
             require_complete=False,
             check_care_session_open=False,
+            allow_reviewed_provenance=True,
         )
 
+        if latest.tool_name in APPOINTMENT_BOOKING_TOOLS and isinstance(
+            payload.parameters, dict
+        ) and "clinic_timezone" in payload.parameters:
+            raise HTTPException(
+                status_code=422,
+                detail="clinic_timezone is server-managed and cannot be modified directly.",
+            )
+
         merged_params = dict(current_params)
+        if latest.tool_name in APPOINTMENT_BOOKING_TOOLS:
+            merged_params.pop("clinic_timezone", None)
         if payload.parameters is not None:
             if not isinstance(payload.parameters, dict):
                 raise HTTPException(status_code=422, detail="parameters must be a JSON object.")
@@ -1291,6 +1683,7 @@ class AssistantActionsService:
             care_session_id=target_care_session_id,
             require_complete=False,
             auto_fill_patient_name=patient_changed,
+            allow_price_list_selection=True,
         )
 
         # Ensure patient-requiring tools with unresolved patient_id remain 'collecting'
@@ -1302,8 +1695,13 @@ class AssistantActionsService:
             and "patient_name" in defn.input_schema.model_fields
             and defn.input_schema.model_fields["patient_name"].is_required()
         )
-        can_be_ready = validated.missing_fields_count == 0 and (
-            not requires_patient or validated.patient_id is not None
+        has_blocking_warning = any(
+            w in BLOCKING_APPOINTMENT_WARNINGS for w in validated.warnings
+        )
+        can_be_ready = (
+            validated.missing_fields_count == 0
+            and (not requires_patient or validated.patient_id is not None)
+            and not has_blocking_warning
         )
         new_state = "ready" if can_be_ready else "collecting"
         new_expires_at = (
@@ -1354,6 +1752,11 @@ class AssistantActionsService:
             missing_fields=validated.missing_fields,
             warnings=validated.warnings,
             duplicate_candidates=validated.duplicate_candidates,
+            clinic_timezone=validated.clinic_timezone,
+            scheduled_at_local=validated.scheduled_at_local,
+            duration_minutes=validated.duration_minutes,
+            doctor_id=validated.doctor_id,
+            doctor_name=validated.doctor_name,
         )
 
     async def _validate_locked_draft_for_confirmation(
@@ -1448,6 +1851,8 @@ class AssistantActionsService:
             patient_id=latest.patient_id,
             care_session_id=latest.care_session_id,
             require_complete=True,
+            allow_reviewed_provenance=True,
+            verify_live_booking_provenance=True,
         )
         return conv, latest, validated, active_cipher, matched_specific_draft
 
@@ -1654,6 +2059,7 @@ class AssistantActionsService:
                 patient_id=target_row.patient_id,
                 care_session_id=target_row.care_session_id,
                 require_complete=True,
+                allow_reviewed_provenance=True,
             )
             return ActionConfirmResult(
                 action_id=action_id,
@@ -1878,6 +2284,7 @@ class AssistantActionsService:
             require_complete=False,
             check_care_session_open=False,
             check_availability=False,
+            allow_reviewed_provenance=True,
         )
 
         cancel_fp = self._cancel_fingerprint(

@@ -596,8 +596,12 @@ async def test_t022_contract_inventory_production_deferred_and_non_composable_re
     pg_t022_env, monkeypatch
 ):
     """Verify supplier inventory, frozen prod registry (create_patient only in T023), and rejection of non-composable writers."""
-    # 1. Production registry is frozen with only T023 create_patient registered; unimplemented tools remain execution_deferred
-    assert PRODUCTION_ACTION_WRITER_REGISTRY.list_registered_tools() == ("create_patient",)
+    # 1. Production registry is frozen with T023/T024 reviewed tools; unimplemented tools remain execution_deferred
+    assert set(PRODUCTION_ACTION_WRITER_REGISTRY.list_registered_tools()) == {
+        "create_patient",
+        "create_appointment",
+        "smart_book_appointment",
+    }
     with pytest.raises(WriterContractError):
         PRODUCTION_ACTION_WRITER_REGISTRY.register_writer(
             tool_name="create_appointment",
@@ -697,25 +701,48 @@ async def test_t022_contract_inventory_production_deferred_and_non_composable_re
     try:
         doc1 = await _load_user(factory, 101, 1)
         mock_create = AsyncMock(
-            return_value=_completion(
-                json.dumps(
-                    {
-                        "tool": "create_appointment",
-                        "parameters": {
-                            "patient_name": "Ahmed Visible Patient",
-                            "date": "2026-12-10",
-                            "time": "11:00",
-                        },
-                    }
-                )
-            )
+            side_effect=[
+                _completion(
+                    json.dumps(
+                        {
+                            "tool": "record_medical_note",
+                            "parameters": {
+                                "patient_name": "Ahmed Visible Patient",
+                                "note_type": "general",
+                                "content": "Deferred note check",
+                            },
+                        }
+                    )
+                ),
+                _completion(
+                    json.dumps(
+                        {
+                            "tool": "create_appointment",
+                            "parameters": {
+                                "patient_name": "Ahmed Visible Patient",
+                                "date": "2026-12-10",
+                                "time": "11:00",
+                            },
+                        }
+                    )
+                ),
+            ]
         )
         agent = AIAgent()
         agent.client = make_async_test_double(mock_create)
         monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
 
         async with _http_client_for_user(factory, doc1) as prod_client:
-            draft = await _issue_appointment_draft(prod_client)
+            conv = await prod_client.post(
+                "/api/v1/ai/conversations", json={"kind": "patient", "patient_id": 1001}
+            )
+            assert conv.status_code == 201
+            turn_res = await prod_client.post(
+                f"/api/v1/ai/conversations/{conv.json()['data']['id']}/send",
+                json={"text": "سجل دفعة 250 لـ Ahmed Visible Patient", "client_request_id": "t022-deferred-pay"},
+            )
+            assert turn_res.status_code == 200
+            draft = turn_res.json()["data"]["action_drafts"][0]
             aid = draft["action_id"]
             chal = draft["confirmation_challenge"]
 

@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy.orm import joinedload
 from sqlalchemy.orm.exc import StaleDataError
-from sqlalchemy import select, func, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend import models, schemas
 from backend.core.exceptions import TenantException
@@ -14,6 +14,10 @@ from backend.services.event_service import event_service
 from backend.utils.audit_logger import log_admin_action
 
 NON_CONFLICTING_STATUSES = {"cancelled", "canceled", "no show", "no_show"}
+
+
+class AppointmentConflictError(ValueError):
+    """Raised when a clinic appointment overlaps another active slot."""
 
 
 def _normalize_dt(dt: Optional[datetime]) -> Optional[datetime]:
@@ -64,10 +68,22 @@ async def check_appointment_conflict(
 
     await _acquire_appointment_lock(db, tenant_id, doctor_id)
 
-    # Candidate query within a safe 24-hour window
+    # Candidate query within a safe 24-hour window, scoped explicitly by tenant_id
     stmt = (
         select(models.Appointment)
+        .outerjoin(models.Patient, models.Appointment.patient_id == models.Patient.id)
         .where(
+            or_(
+                models.Appointment.tenant_id == tenant_id,
+                and_(
+                    models.Appointment.tenant_id.is_(None),
+                    models.Patient.tenant_id == tenant_id,
+                ),
+            ),
+            or_(
+                models.Patient.id.is_(None),
+                models.Patient.is_deleted == False,  # noqa: E712
+            ),
             models.Appointment.is_deleted == False,  # noqa: E712
             models.Appointment.date_time >= normalized_start - timedelta(days=1),
             models.Appointment.date_time < normalized_end,
@@ -158,6 +174,9 @@ async def create_appointment(
     db: AsyncSession,
     appointment: schemas.AppointmentCreate,
     tenant_id: int,
+    *,
+    commit: bool = True,
+    check_unassigned_conflict: bool = False,
 ):
     # REGRESSION (2026-06-18): Fail-fast if tenant_id is missing.
     # Previously this dropped tenant_id=None into the INSERT, which caused
@@ -170,8 +189,18 @@ async def create_appointment(
             "Authenticated user must belong to a tenant (super_admin excluded)."
         )
 
-    # Double Booking Prevention
-    if appointment.doctor_id:
+    if not commit:
+        stmt_patient = select(models.Patient).where(
+            models.Patient.id == appointment.patient_id,
+            models.Patient.tenant_id == tenant_id,
+            models.Patient.is_deleted == False,  # noqa: E712
+        )
+        patient = (await db.execute(stmt_patient)).scalars().first()
+        if patient is None:
+            raise ValueError("Patient not found in tenant")
+
+    # Double Booking Prevention (rechecked under transaction-level PG advisory lock)
+    if appointment.doctor_id or check_unassigned_conflict:
         try:
             await check_appointment_conflict(
                 db=db,
@@ -181,12 +210,31 @@ async def create_appointment(
                 duration_minutes=getattr(appointment, "duration_minutes", 30),
             )
         except HTTPException:
-            raise ValueError("Doctor is already booked at this time.")
+            raise AppointmentConflictError("Doctor is already booked at this time.")
 
     data = appointment.model_dump()
     data["tenant_id"] = tenant_id
     db_appointment = models.Appointment(**data)
     db.add(db_appointment)
+
+    if not commit:
+        await db.flush()
+        event_service.emit_event(
+            db,
+            event_type="appointment.created",
+            aggregate_type="appointment",
+            aggregate_id=str(db_appointment.id),
+            payload={
+                "appointment_id": db_appointment.id,
+                "patient_id": db_appointment.patient_id,
+                "doctor_id": db_appointment.doctor_id,
+                "duration_minutes": db_appointment.duration_minutes,
+                "time": db_appointment.date_time.isoformat() if db_appointment.date_time else None,
+            },
+            tenant_id=tenant_id,
+        )
+        return db_appointment
+
     await db.commit()
     # REGRESSION (2026-06-19): Eager-load patient relationship after commit.
     # The Pydantic response schema declares Appointment.patient and

@@ -98,19 +98,28 @@ class FindAvailableSlotsInput(BaseModel):
 
 
 class SmartBookAppointmentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_name: str = Field(..., description="اسم المريض")
     date: str = Field(..., description="التاريخ المفضل")
     time: str = Field(..., description="الوقت المفضل")
     reason: Optional[str] = Field(None, description="سبب الزيارة")
-    duration: int = Field(30, description="المدة بالدقائق")
+    duration: int = Field(30, ge=1, le=480, description="المدة بالدقائق")
+    notes: Optional[str] = Field(None, description="ملاحظات اختيارية")
+    doctor_id: Optional[int] = Field(None, ge=1, description="معرّف الطبيب اختياري")
+    price_list_id: Optional[int] = Field(None, ge=1, description="معرّف الإجراء من قائمة الأسعار اختياري")
 
 
 class CreateAppointmentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_name: str = Field(..., description="اسم المريض")
     date: str = Field(..., description="YYYY-MM-DD")
     time: str = Field(..., description="HH:MM")
-    duration: int = Field(30, description="المدة بالدقائق")
+    duration: int = Field(30, ge=1, le=480, description="المدة بالدقائق")
     notes: Optional[str] = Field(None, description="ملاحظات")
+    doctor_id: Optional[int] = Field(None, ge=1, description="معرّف الطبيب اختياري")
+    price_list_id: Optional[int] = Field(None, ge=1, description="معرّف الإجراء من قائمة الأسعار اختياري")
 
 
 # ============================================================

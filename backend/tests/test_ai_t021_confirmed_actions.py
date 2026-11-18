@@ -26,6 +26,7 @@ from unittest.mock import AsyncMock
 import psycopg2
 import pytest
 from cryptography.fernet import Fernet
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -900,6 +901,7 @@ async def test_t021_expiry_revocation_cross_actor_cross_tenant_csrf_and_crypto_f
                                 "patient_name": "Clinic Two Patient",
                                 "date": "2026-12-02",
                                 "time": "12:00",
+                                "doctor_id": 201,
                             },
                         }
                     )
@@ -1098,11 +1100,11 @@ async def test_t021_executing_and_finished_cancel_distinction_and_concurrency_tw
                 _completion(
                     json.dumps(
                         {
-                            "tool": "create_appointment",
+                            "tool": "record_medical_note",
                             "parameters": {
                                 "patient_name": "Clinic Two Patient",
-                                "date": "2026-12-03",
-                                "time": "09:30",
+                                "note_type": "general",
+                                "content": "Follow-up clinical note",
                             },
                         }
                     )
@@ -1156,7 +1158,10 @@ async def test_t021_executing_and_finished_cancel_distinction_and_concurrency_tw
         assert res_c1.version == 2 and res_c1.parameters["time"] == "10:15"
         assert res_c2.confirmed is True and res_c2.saved is False and res_c2.executed is False
 
-        # Concurrent PATCH vs stale-v2 confirm on the SAME action in Clinic 1: v2 challenge cannot win if PATCH commits first
+        # Hold the real PATCH lock until the stale confirm reaches the same lock.
+        patch_locked = asyncio.Event()
+        confirm_waiting = asyncio.Event()
+
         async def _patch_v2_to_v3():
             async with factory() as s_a:
                 await s_a.execute(
@@ -1166,6 +1171,15 @@ async def test_t021_executing_and_finished_cancel_distinction_and_concurrency_tw
                 from backend.services.assistant_actions_service import AssistantActionsService
 
                 svc_a = AssistantActionsService(s_a, doc1, tenant_id=1)
+                lock_drafts = svc_a._lock_conversation_and_drafts
+
+                async def lock_for_patch(**kwargs):
+                    locked = await lock_drafts(**kwargs)
+                    patch_locked.set()
+                    await asyncio.wait_for(confirm_waiting.wait(), timeout=5)
+                    return locked
+
+                monkeypatch.setattr(svc_a, "_lock_conversation_and_drafts", lock_for_patch)
                 return await svc_a.patch_action_draft(
                     d1["action_id"], ActionDraftPatchRequest(version=2, parameters={"time": "11:45"})
                 )
@@ -1179,6 +1193,14 @@ async def test_t021_executing_and_finished_cancel_distinction_and_concurrency_tw
                 from backend.services.assistant_actions_service import AssistantActionsService
 
                 svc_b = AssistantActionsService(s_b, doc1, tenant_id=1)
+                lock_drafts = svc_b._lock_conversation_and_drafts
+
+                async def lock_for_confirm(**kwargs):
+                    await asyncio.wait_for(patch_locked.wait(), timeout=5)
+                    confirm_waiting.set()
+                    return await lock_drafts(**kwargs)
+
+                monkeypatch.setattr(svc_b, "_lock_conversation_and_drafts", lock_for_confirm)
                 return await svc_b.confirm_action_draft(
                     d1["action_id"],
                     ActionDraftConfirmRequest(
@@ -1187,11 +1209,10 @@ async def test_t021_executing_and_finished_cancel_distinction_and_concurrency_tw
                 )
 
         race_results = await asyncio.gather(_patch_v2_to_v3(), _confirm_v2(), return_exceptions=True)
-        # Either patch succeeded (v3) and v2 confirm raised 409, OR v2 confirm succeeded first and patch succeeded (v3)
         assert not isinstance(race_results[0], Exception)
         assert race_results[0].version == 3
-        if isinstance(race_results[1], Exception):
-            assert race_results[1].status_code == 409
+        assert isinstance(race_results[1], HTTPException)
+        assert race_results[1].status_code == 409
 
         # Test executing and succeeded states on cancel: must return 409 and preserve actual state!
         sync_engine = create_engine(pg_t021_env["admin_url"], future=True)
@@ -1644,11 +1665,11 @@ async def test_t021_historic_t020_retention_cap_enforced_across_get_replay_patch
                     _completion(
                         json.dumps(
                             {
-                                "tool": "create_appointment",
+                                "tool": "record_medical_note",
                                 "parameters": {
                                     "patient_name": "Ahmed Visible Patient",
-                                    "date": "2026-12-08",
-                                    "time": "10:00",
+                                    "note_type": "general",
+                                    "content": "Historic note 1",
                                 },
                             }
                         )
@@ -1656,11 +1677,11 @@ async def test_t021_historic_t020_retention_cap_enforced_across_get_replay_patch
                     _completion(
                         json.dumps(
                             {
-                                "tool": "create_appointment",
+                                "tool": "record_medical_note",
                                 "parameters": {
                                     "patient_name": "Ahmed Visible Patient",
-                                    "date": "2026-12-09",
-                                    "time": "14:00",
+                                    "note_type": "general",
+                                    "content": "Historic note 2",
                                 },
                             }
                         )

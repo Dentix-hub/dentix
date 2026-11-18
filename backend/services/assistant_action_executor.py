@@ -28,13 +28,14 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from types import MappingProxyType
-from typing import Any, Awaitable, Callable, Dict, Literal, Mapping, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optional
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import event, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.orm import selectinload
 
 from backend import models
 from backend.ai.executor import ToolExecutor
@@ -194,21 +195,21 @@ SUPPLIER_COMPOSABILITY_INVENTORY: Mapping[str, SupplierComposabilityEntry] = Map
         ),
         "create_appointment": SupplierComposabilityEntry(
             tool_name="create_appointment",
-            supplier="backend/services/appointment_service.py:AppointmentService.create_appointment",
-            supports_commit_false=False,
-            has_internal_commit=True,
+            supplier="backend/crud/appointment.py:create_appointment",
+            supports_commit_false=True,
+            has_internal_commit=False,
             has_external_io=False,
             target_card="T024",
-            notes="Service commits at L85 and legacy AppointmentHandler commits at L425; T024 unifies with commit=False.",
+            notes="Supports commit=False via crud.appointment.create_appointment(..., commit=False); wired in T024 with deferred post-commit cache/precompute hooks.",
         ),
         "smart_book_appointment": SupplierComposabilityEntry(
             tool_name="smart_book_appointment",
-            supplier="backend/services/appointment_service.py:AppointmentService / AppointmentHandler",
-            supports_commit_false=False,
-            has_internal_commit=True,
+            supplier="backend/crud/appointment.py:create_appointment",
+            supports_commit_false=True,
+            has_internal_commit=False,
             has_external_io=False,
             target_card="T024",
-            notes="Legacy AppointmentHandler.smart_book_appointment commits at L289; T024 unifies canonically.",
+            notes="Unified with create_appointment via crud.appointment.create_appointment(..., commit=False) in T024; legacy handler direct write disabled.",
         ),
         "record_medical_note": SupplierComposabilityEntry(
             tool_name="record_medical_note",
@@ -324,6 +325,7 @@ class ActionExecutionContext:
     patient_id: Optional[int]
     care_session_id: Optional[int]
     params: Mapping[str, Any]
+    post_commit_hooks: Optional[List[Callable[[], Any]]] = None
 
 
 class ActionWriteOutcome(BaseModel):
@@ -592,12 +594,418 @@ async def _execute_create_patient_writer(ctx: ActionExecutionContext) -> ActionW
     )
 
 
+async def _verify_live_booking_authority_under_slot_lock(
+    ctx: ActionExecutionContext,
+    *,
+    doctor_id: int,
+    price_list_id: Optional[int],
+    reviewed_timezone: str,
+) -> None:
+    """Re-read and share-lock live booking authority after acquiring `appt_lock`.
+
+    Lock order after `appt_lock:{tenant_id}:{doctor_id}`:
+    1. `tenants` (FOR SHARE) -> active clinic + unchanged reviewed `clinic_timezone`
+    2. `users` ordered by `id ASC` (FOR SHARE) -> active actor RBAC/commercial/rollout + eligible doctor
+    3. `patients` (FOR SHARE) -> active patient + canonical scoped visibility before Appointment insert
+    4. `price_lists` (FOR SHARE, when selected) -> active same-tenant price list
+    """
+    from backend.services.assistant_actions_service import _patient_names_compatible
+    from backend.services.patient_service import DOCTOR_ELIGIBLE_ROLES
+    from backend.utils.tenant_time import resolve_canonical_timezone_name
+
+    live_tenant = (
+        await ctx.db.execute(
+            select(models.Tenant)
+            .options(
+                selectinload(models.Tenant.subscription_plan),
+                selectinload(models.Tenant.future_plan),
+            )
+            .where(models.Tenant.id == int(ctx.tenant_id))
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if (
+        live_tenant is None
+        or getattr(live_tenant, "is_deleted", False)
+        or not getattr(live_tenant, "is_active", True)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Clinic is no longer active for appointment booking.",
+        )
+    locked_clinic_timezone = resolve_canonical_timezone_name(live_tenant.timezone)
+    if reviewed_timezone != locked_clinic_timezone:
+        raise HTTPException(
+            status_code=409,
+            detail="Clinic timezone changed since this appointment draft was reviewed; please create a new draft.",
+        )
+
+    user_ids_to_lock = sorted({int(ctx.user_id), doctor_id})
+    locked_users = {
+        int(u.id): u
+        for u in (
+            await ctx.db.execute(
+                select(models.User)
+                .where(
+                    models.User.tenant_id == int(ctx.tenant_id),
+                    models.User.id.in_(user_ids_to_lock),
+                )
+                .order_by(models.User.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().all()
+    }
+    live_actor = locked_users.get(int(ctx.user_id))
+    if (
+        live_actor is None
+        or not getattr(live_actor, "is_active", False)
+        or getattr(live_actor, "is_deleted", False)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Actor is no longer authorized in this clinic.",
+        )
+
+    live_executor = ToolExecutor(ctx.db, live_actor)
+    chat_perm_err = live_executor._permission_error("response")
+    if chat_perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=chat_perm_err.get("message", "ليس لديك صلاحية استخدام المساعد الذكي."),
+        )
+    perm_err = live_executor._permission_error(ctx.tool_name)
+    if perm_err:
+        raise HTTPException(
+            status_code=403,
+            detail=perm_err.get("message", "ليس لديك صلاحية لتنفيذ هذا الإجراء."),
+        )
+    cap_err = await live_executor._commercial_capability_error(ctx.tool_name)
+    if cap_err:
+        raise HTTPException(
+            status_code=403,
+            detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
+        )
+    rollout_err = await live_executor._rollout_error(ctx.tool_name)
+    if rollout_err:
+        raise HTTPException(
+            status_code=403,
+            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
+        )
+
+    live_actor_role = str(getattr(live_actor, "role", "") or "").strip().lower()
+    if live_actor_role == "doctor" and doctor_id != int(live_actor.id):
+        raise HTTPException(
+            status_code=403,
+            detail="Doctors can only schedule appointments for themselves.",
+        )
+
+    target_doctor = locked_users.get(doctor_id)
+    if (
+        target_doctor is None
+        or not getattr(target_doctor, "is_active", False)
+        or getattr(target_doctor, "is_deleted", False)
+        or str(getattr(target_doctor, "role", "") or "").strip().lower()
+        not in DOCTOR_ELIGIBLE_ROLES
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid or unauthorized doctor_id for tenant.",
+        )
+
+    live_patient = (
+        await ctx.db.execute(
+            select(models.Patient)
+            .where(
+                models.Patient.id == int(ctx.patient_id),
+                models.Patient.tenant_id == int(ctx.tenant_id),
+            )
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if live_patient is None or getattr(live_patient, "is_deleted", False):
+        raise HTTPException(
+            status_code=404,
+            detail="Target patient no longer exists in this clinic.",
+        )
+
+    # Check visibility BEFORE inserting the candidate Appointment so appointments_only/mixed
+    # visibility cannot bootstrap from the uncommitted row.
+    vis = get_visibility_service(ctx.db, live_actor, int(ctx.tenant_id))
+    if not await vis.can_view_patient(int(ctx.patient_id)):
+        raise HTTPException(
+            status_code=403,
+            detail="Patient access is no longer available for this action.",
+        )
+
+    raw_pname = ctx.params.get("patient_name")
+    if isinstance(raw_pname, str) and raw_pname.strip():
+        if not _patient_names_compatible(raw_pname, live_patient.name or ""):
+            raise HTTPException(
+                status_code=409,
+                detail="Parameter patient_name mismatches the bound authoritative patient.",
+            )
+
+    if price_list_id is not None:
+        live_pl = (
+            await ctx.db.execute(
+                select(models.PriceList)
+                .where(
+                    models.PriceList.id == price_list_id,
+                    models.PriceList.tenant_id == int(ctx.tenant_id),
+                )
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().first()
+        if live_pl is None or not getattr(live_pl, "is_active", False):
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid or inactive price_list_id for tenant.",
+            )
+
+
+async def _execute_book_appointment_writer(
+    ctx: ActionExecutionContext,
+) -> ActionWriteOutcome:
+    """T024 reviewed writer for `create_appointment` & `smart_book_appointment` in caller's root PG tx."""
+    from backend import schemas
+    from backend.crud import appointment as appointment_crud
+    from backend.crud.billing import schedule_dashboard_precompute
+    from backend.services.cache_service import invalidate_dashboard_cache
+    from backend.utils.tenant_time import (
+        parse_clinic_appointment_datetime,
+        resolve_canonical_timezone_name,
+    )
+
+    if ctx.patient_id is None or ctx.patient is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Authoritative patient_id is required to confirm appointment booking.",
+        )
+
+    params = ctx.params
+    raw_param_pid = params.get("patient_id")
+    if raw_param_pid is not None:
+        if isinstance(raw_param_pid, bool):
+            raise HTTPException(status_code=422, detail="Invalid patient_id parameter.")
+        try:
+            param_pid = int(raw_param_pid)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid patient_id parameter.") from exc
+        if param_pid != int(ctx.patient_id):
+            raise HTTPException(
+                status_code=409,
+                detail="Parameter patient_id mismatches bound patient.",
+            )
+
+    raw_duration = params.get("duration")
+    if raw_duration is None:
+        duration_minutes = 30
+    else:
+        if isinstance(raw_duration, (bool, float)):
+            raise HTTPException(
+                status_code=422,
+                detail="Appointment duration must be an integer between 1 and 480 minutes.",
+            )
+        try:
+            duration_minutes = int(raw_duration)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Appointment duration must be an integer between 1 and 480 minutes.",
+            ) from exc
+        if duration_minutes < 1 or duration_minutes > 480:
+            raise HTTPException(
+                status_code=422,
+                detail="Appointment duration must be between 1 and 480 minutes.",
+            )
+
+    actor_role = str(getattr(ctx.user, "role", "") or "").strip().lower()
+    raw_doctor_id = params.get("doctor_id")
+    if raw_doctor_id is None or isinstance(raw_doctor_id, bool):
+        raise HTTPException(
+            status_code=422,
+            detail="Authoritative doctor_id is required before confirming this appointment.",
+        )
+    try:
+        doctor_id = int(raw_doctor_id)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid doctor_id.") from exc
+    if doctor_id <= 0:
+        raise HTTPException(status_code=422, detail="Invalid doctor_id.")
+    if actor_role == "doctor" and doctor_id != int(ctx.user_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Doctors can only schedule appointments for themselves.",
+        )
+
+    price_list_id = params.get("price_list_id")
+    if price_list_id is not None:
+        if isinstance(price_list_id, bool):
+            raise HTTPException(status_code=422, detail="Invalid price_list_id.")
+        try:
+            price_list_id = int(price_list_id)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid price_list_id.") from exc
+        if price_list_id <= 0:
+            raise HTTPException(status_code=422, detail="Invalid price_list_id.")
+
+    reviewed_tz_raw = params.get("clinic_timezone")
+    if not isinstance(reviewed_tz_raw, str) or not reviewed_tz_raw.strip():
+        raise HTTPException(
+            status_code=409,
+            detail="Appointment draft lacks bound clinic timezone provenance; please create a new draft.",
+        )
+    reviewed_timezone = resolve_canonical_timezone_name(reviewed_tz_raw)
+
+    tenant_tz_raw = (
+        await ctx.db.execute(
+            select(models.Tenant.timezone).where(models.Tenant.id == int(ctx.tenant_id))
+        )
+    ).scalar_one_or_none()
+    live_clinic_timezone = resolve_canonical_timezone_name(tenant_tz_raw)
+    if reviewed_timezone != live_clinic_timezone:
+        raise HTTPException(
+            status_code=409,
+            detail="Clinic timezone changed since this appointment draft was reviewed; please create a new draft.",
+        )
+
+    raw_date = params.get("date") if isinstance(params.get("date"), str) else None
+    raw_time = params.get("time") if isinstance(params.get("time"), str) else None
+    parsed_dt = parse_clinic_appointment_datetime(
+        raw_date,
+        raw_time,
+        reviewed_timezone,
+    )
+    if parsed_dt.warnings or parsed_dt.local_naive_dt is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Appointment date/time requires clarification before booking.",
+        )
+    if (
+        (parsed_dt.canonical_date is not None and raw_date != parsed_dt.canonical_date)
+        or (parsed_dt.canonical_time is not None and raw_time != parsed_dt.canonical_time)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Appointment draft lacks canonicalized date/time provenance; please create a new draft.",
+        )
+
+    reason_str = (
+        params["reason"].strip()
+        if isinstance(params.get("reason"), str) and params["reason"].strip()
+        else None
+    )
+    notes_str = (
+        params["notes"].strip()
+        if isinstance(params.get("notes"), str) and params["notes"].strip()
+        else None
+    )
+    final_notes: Optional[str] = None
+    if reason_str and notes_str:
+        final_notes = notes_str if reason_str == notes_str else f"{reason_str} | {notes_str}"
+    elif notes_str:
+        final_notes = notes_str
+    elif reason_str:
+        final_notes = reason_str
+
+    try:
+        appt_create = schemas.AppointmentCreate(
+            patient_id=int(ctx.patient_id),
+            doctor_id=doctor_id,
+            price_list_id=price_list_id,
+            date_time=parsed_dt.local_naive_dt,
+            duration_minutes=duration_minutes,
+            status="Scheduled",
+            notes=final_notes,
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Appointment booking parameters failed validation.",
+        ) from exc
+
+    # Enter the canonical manual slot advisory lock first, then share-lock and re-verify
+    # all dynamic booking targets (tenant timezone/status, actor permissions, doctor eligibility,
+    # patient visibility, and price list) before slot conflict checking and appointment insert.
+    await appointment_crud._acquire_appointment_lock(
+        ctx.db, int(ctx.tenant_id), doctor_id
+    )
+    await _verify_live_booking_authority_under_slot_lock(
+        ctx,
+        doctor_id=doctor_id,
+        price_list_id=price_list_id,
+        reviewed_timezone=reviewed_timezone,
+    )
+
+    try:
+        created_appt = await appointment_crud.create_appointment(
+            ctx.db,
+            appt_create,
+            ctx.tenant_id,
+            commit=False,
+            check_unassigned_conflict=False,
+        )
+    except appointment_crud.AppointmentConflictError:
+        return ActionWriteOutcome(
+            state="failed",
+            outcome_code="slot_conflict",
+            safe_error_code="slot_conflict",
+        )
+    except ValueError as exc:
+        err_msg = str(exc)
+        if "Patient not found" in err_msg:
+            raise HTTPException(
+                status_code=404,
+                detail="Target patient no longer exists in this clinic.",
+            ) from exc
+        raise HTTPException(
+            status_code=422,
+            detail="Appointment booking parameters failed domain validation.",
+        ) from exc
+
+    if ctx.post_commit_hooks is not None:
+        tid = int(ctx.tenant_id)
+        ctx.post_commit_hooks.append(lambda tid=tid: invalidate_dashboard_cache(tid))
+        ctx.post_commit_hooks.append(lambda tid=tid: schedule_dashboard_precompute(tid))
+
+    return ActionWriteOutcome(
+        state="succeeded",
+        target_entity_type="appointment",
+        target_entity_id=str(int(created_appt.id)),
+        outcome_code="appointment_created",
+    )
+
+
 def _build_production_action_writer_registry() -> ActionWriterRegistry:
     reg = ActionWriterRegistry(frozen=False)
     reg.register_writer(
         tool_name="create_patient",
         writer_version="t023-v1",
         handler=_execute_create_patient_writer,
+        tx_mode="caller_session",
+        supports_commit_false=True,
+        no_internal_commit=True,
+        no_external_io=True,
+        reviewed=True,
+    )
+    reg.register_writer(
+        tool_name="create_appointment",
+        writer_version="t024-v1",
+        handler=_execute_book_appointment_writer,
+        tx_mode="caller_session",
+        supports_commit_false=True,
+        no_internal_commit=True,
+        no_external_io=True,
+        reviewed=True,
+    )
+    reg.register_writer(
+        tool_name="smart_book_appointment",
+        writer_version="t024-v1",
+        handler=_execute_book_appointment_writer,
         tx_mode="caller_session",
         supports_commit_false=True,
         no_internal_commit=True,
@@ -628,12 +1036,19 @@ def _as_utc(value: Optional[datetime]) -> Optional[datetime]:
     return value.astimezone(timezone.utc)
 
 
-def _message_for_execution_state(state: str, tool_name: str) -> str:
+def _message_for_execution_state(
+    state: str,
+    tool_name: str,
+    *,
+    safe_error_code: Optional[str] = None,
+) -> str:
     if state == "succeeded":
         return f"تم تنفيذ وحفظ الإجراء ({tool_name}) بنجاح."
     if state == "executing":
         return f"الإجراء ({tool_name}) قيد التنفيذ حالياً؛ يرجى التحقق لاحقاً دون إعادة إرسال."
     if state == "failed":
+        if safe_error_code == "slot_conflict":
+            return "تعذر حجز الموعد لوجود تعارض مع موعد آخر في نفس التوقيت؛ لم يتم حفظ الحجز أو تغييره تلقائياً."
         return f"تعذر إتمام تنفيذ الإجراء ({tool_name}) ولم يتم حفظ التعديل."
     return f"نتيجة حفظ الإجراء ({tool_name}) غير محسومة بعد انقطاع التأكيد؛ لن يُعاد التنفيذ تلقائياً."
 
@@ -724,7 +1139,9 @@ class ActionExecutor:
             outcome_code=_normalize_outcome_code(exec_row.outcome_code, default=None),
             safe_error_code=safe_err,
             completed_at=_as_utc(exec_row.completed_at),
-            message=_message_for_execution_state(state, exec_row.tool_name),
+            message=_message_for_execution_state(
+                state, exec_row.tool_name, safe_error_code=safe_err
+            ),
         )
 
     async def _revalidate_receipt_access(
@@ -759,6 +1176,7 @@ class ActionExecutor:
                 require_complete=True,
                 check_care_session_open=False,
                 check_availability=False,
+                allow_reviewed_provenance=True,
             )
         else:
             # Receipt exists even if conversation/draft was later purged: still enforce live RBAC,
@@ -1375,6 +1793,7 @@ class ActionExecutor:
                 care_session_id=target_row.care_session_id,
                 require_complete=True,
                 check_care_session_open=False,
+                allow_reviewed_provenance=True,
             )
             return ActionConfirmResult(
                 action_id=action_id,
@@ -1489,6 +1908,7 @@ class ActionExecutor:
             raise
 
         # 7. Execute reviewed writer on the same transaction session (with commit/rollback guard)
+        post_commit_hooks: List[Callable[[], Any]] = []
         exec_ctx = ActionExecutionContext(
             db=self.db,
             user=self.user,
@@ -1507,6 +1927,7 @@ class ActionExecutor:
             patient_id=validated.patient_id,
             care_session_id=validated.care_session_id,
             params=MappingProxyType(dict(validated.params)),
+            post_commit_hooks=post_commit_hooks,
         )
         try:
             outcome = await self._invoke_guarded_writer(writer, exec_ctx)
@@ -1525,6 +1946,8 @@ class ActionExecutor:
         if completed_now < claim_now:
             completed_now = claim_now
 
+        created_patient_id: Optional[int] = None
+        created_patient_name: Optional[str] = None
         if outcome.state == "failed":
             exec_row.state = "failed"
             exec_row.target_entity_type = None
@@ -1563,6 +1986,20 @@ class ActionExecutor:
                     exec_row.patient_id = int(exec_row.target_entity_id)
                 except (TypeError, ValueError):
                     pass
+            if exec_row.target_entity_type == "patient" and exec_row.target_entity_id:
+                try:
+                    created_patient_id = int(exec_row.target_entity_id)
+                    created_patient_name = (
+                        await self.db.execute(
+                            select(models.Patient.name).where(
+                                models.Patient.id == created_patient_id,
+                                models.Patient.tenant_id == self.tenant_id,
+                                models.Patient.is_deleted.is_(False),
+                            )
+                        )
+                    ).scalar_one_or_none()
+                except (TypeError, ValueError):
+                    created_patient_id = None
             validated_draft.state = "succeeded"
             run_dispatch_state = "succeeded"
             run_exec_status = "succeeded"
@@ -1691,6 +2128,48 @@ class ActionExecutor:
                 policy_version=policy_ver,
                 fallback_request_id=request_id,
             )
+
+        if outcome.state == "succeeded" and post_commit_hooks:
+            for hook in post_commit_hooks:
+                try:
+                    hook_res = hook()
+                    if inspect.isawaitable(hook_res):
+                        await hook_res
+                except Exception as hook_exc:
+                    logger.warning(
+                        "Post-commit hook failed after verified commit for action_id=%s (%s)",
+                        draft_snapshot["action_id"],
+                        type(hook_exc).__name__,
+                    )
+
+        if outcome.state == "succeeded":
+            try:
+                from backend.ai.agent.state_manager import state_manager
+
+                if exec_row.target_entity_type == "patient" and created_patient_id is not None:
+                    state_manager.update_session(
+                        self.tenant_id,
+                        self.user_id,
+                        {
+                            "active_patient_id": created_patient_id,
+                            "active_patient_name": created_patient_name,
+                            "pending_confirmation": None,
+                        },
+                    )
+                else:
+                    sess = state_manager.get_session(self.tenant_id, self.user_id)
+                    pending = sess.pending_confirmation
+                    if isinstance(pending, dict) and pending.get("action_id") in (
+                        None,
+                        validated_draft.action_id,
+                    ):
+                        state_manager.update_session(
+                            self.tenant_id,
+                            self.user_id,
+                            {"pending_confirmation": None},
+                        )
+            except Exception:
+                pass
 
         return self._build_result_from_execution(
             exec_row,
