@@ -2,6 +2,8 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- T021 accepted (2026-11-18): DONE locally on 95f3f75b in A05. Bound encrypted action drafts, fixed confirmation TTL, scoped edit/cancel/replay and AIChat preview. Confirmation remains execution_deferred. Codex 339 PG14 and 36 frontend tests PASS, Ruff/ESLint/diff PASS. Review: docs/product/ai-assistant/tasks/results/T021_REVIEW_95f3f75b.md. T022 eligible.
+
 - T020 accepted (2026-11-18): DONE locally on 5b1b07e8. Encrypted conversation send and result replay, live ownership and visibility checks, post-I/O deletion guard, safe diagnostics, and zero-inference local actions. Codex 332 PG14 tests PASS, Ruff/diff PASS. Review: docs/product/ai-assistant/tasks/results/T020_REVIEW_5b1b07e8.md. A04 accepted locally; T021 eligible.
 
 - Assistant plan approved (2026-11-11): owner confirmed shared understanding and selected Flash implementation / Codex review. D01–D28 unchanged, including ZERO incremental spending. Added 50 bounded cards (41 core, 9 future expansions), dependency/status ledger, decision coverage, evidence/review protocol and a T001-only start prompt; parent slices retain coherent PR boundaries.
