@@ -19,6 +19,7 @@ from ..provider_gateway import (
     ProviderOutcome,
     ProviderRequest,
     ProviderResult,
+    _extract_usage,
     get_provider_gateway,
 )
 from .circuit_breaker import ai_circuit_breaker
@@ -47,6 +48,7 @@ class AIAgent:
         user_id: int | None = None,
         ai_reservation_id: Optional[str] = None,
         client_request_id: Optional[str] = None,
+        conversation_id: Optional[str] = None,
         app_bind: Any = None,
         system_bind: Any = None,
         known_pii: Optional[List[str]] = None,
@@ -73,6 +75,7 @@ class AIAgent:
             user_id=user_id,
             ai_reservation_id=ai_reservation_id,
             client_request_id=client_request_id,
+            conversation_id=conversation_id,
             app_bind=app_bind,
             system_bind=system_bind,
             known_pii=known_pii,
@@ -124,12 +127,15 @@ class AIAgent:
         authoritative_patient: Optional[Any] = None,
         ai_reservation_id: Optional[str] = None,
         client_request_id: Optional[str] = None,
+        conversation_id: Optional[str] = None,
         app_bind: Any = None,
         system_bind: Any = None,
     ) -> Dict[str, Any]:
         """
         Process natural language input and return structured command.
         """
+        # Reset per-call provider telemetry so singleton never leaks prior request state
+        self.last_provider_result = None
         # Session State: only fall back to session.active_patient_name when the caller
         # did not already supply an authoritative ContextResolver binding.
         from .state_manager import state_manager
@@ -146,15 +152,12 @@ class AIAgent:
 
             detector = get_intent_detector()
             detected = detector.detect(user_input)
-            logger.info(f"Intent detection result: {detected}")
+            logger.info("Intent detection completed: skip_llm=%s", bool(detected and detected.skip_llm))
 
             if detected and detected.skip_llm:
-                logger.info(
-                    f"Bypassing LLM - handling detected intent: {detected.intent}"
-                )
                 return {**self._handle_detected_intent(detected, user_input), "_provider_dispatched": False}
         except Exception as e:
-            logger.error(f"Intent detection failed: {e}", exc_info=True)
+            logger.error("Intent detection failed (%s)", type(e).__name__)
 
         # 0.5 Rate Limiting check
         if not rate_limiter.check_limit(tenant_id):
@@ -184,7 +187,7 @@ class AIAgent:
                     safe_query_for_rag, tenant_id=tenant_id, n_results=2
                 )
             except Exception as e:
-                logger.error(f"RAG Search failed: {e}")
+                logger.error("RAG Search failed (%s)", type(e).__name__)
         else:
             logger.warning("RAG Search skipped: No tenant_id provided.")
 
@@ -235,6 +238,7 @@ class AIAgent:
                     ("user_id", user_id),
                     ("ai_reservation_id", ai_reservation_id),
                     ("client_request_id", client_request_id),
+                    ("conversation_id", conversation_id),
                     ("app_bind", app_bind),
                     ("system_bind", system_bind),
                 ):
@@ -249,6 +253,28 @@ class AIAgent:
             )
             ai_circuit_breaker.record_success()
 
+            provider_res = self.last_provider_result
+            if provider_res is not None:
+                usage_obj = provider_res.usage
+                resolved_model = provider_res.model or model_name
+                attempt_count = provider_res.attempt_count
+                retry_count = provider_res.retry_count
+                dispatched_val = bool(provider_res.dispatched)
+            else:
+                usage_obj = _extract_usage(response)
+                resolved_model = model_name if not self.mock_mode else None
+                attempt_count = 1 if not self.mock_mode else 0
+                retry_count = 0
+                dispatched_val = not self.mock_mode
+
+            usage_meta: Dict[str, Any] = {
+                "prompt_tokens": usage_obj.prompt_tokens if usage_obj is not None else None,
+                "completion_tokens": usage_obj.completion_tokens if usage_obj is not None else None,
+                "total_tokens": usage_obj.total_tokens if usage_obj is not None else None,
+                "attempt_count": attempt_count,
+                "retry_count": retry_count,
+            }
+
             content = response.choices[0].message.content
 
             # --- PII RESTORATION (request-, user-, and tenant-scoped only) ---
@@ -257,7 +283,7 @@ class AIAgent:
             )
 
             result = self._parse_response(content_restored)
-            # Strip server-reserved scribe/draft keys so freeform LLM JSON cannot spoof write or draft state
+            # Strip server-reserved scribe/draft/trust keys so freeform LLM JSON cannot spoof write, draft, or source state
             for reserved_key in (
                 "_scribe_blocked",
                 "_original_tool",
@@ -267,14 +293,32 @@ class AIAgent:
                 "_provider_confirmed_failure",
                 "_output_invalid",
                 "provider_outcome",
+                "source_refs",
+                "approved",
+                "saved",
+                "status",
+                "action",
+                "draft_id",
+                "action_id",
+                "confirmed",
+                "required_confirmation",
+                "pending_tool",
+                "_model_used",
+                "_usage",
+                "_provider_attempts",
+                "_provider_retries",
             ):
                 result.pop(reserved_key, None)
-            result["_provider_dispatched"] = not self.mock_mode
+            result["_provider_dispatched"] = dispatched_val
             result["provider_outcome"] = (
                 ProviderOutcome.SUCCEEDED.value
-                if not self.mock_mode
+                if dispatched_val
                 else ProviderOutcome.NOT_DISPATCHED.value
             )
+            result["_model_used"] = resolved_model if dispatched_val else None
+            result["usage"] = usage_meta
+            result["_provider_attempts"] = attempt_count
+            result["_provider_retries"] = retry_count
 
             # Validate conversational/generic output shape before accepting result
             parsed_tool = result.get("tool")
@@ -285,17 +329,21 @@ class AIAgent:
                         "tool": "response",
                         "message": "تعذر التحقق من صحة رد المساعد الذكي.",
                         "error": "invalid_provider_output",
-                        "_provider_dispatched": not self.mock_mode,
+                        "_provider_dispatched": dispatched_val,
                         "_output_invalid": True,
                         "provider_outcome": result["provider_outcome"],
+                        "_model_used": result["_model_used"],
+                        "usage": usage_meta,
                     }
 
             # 6. SECURITY: Scribe Mode Enforcement (Block Catalog Write Operations Only)
             if scribe_mode and "tool" in result and result["tool"] != "response":
                 blocked_result = self._enforce_scribe_mode(result)
                 if blocked_result:
-                    blocked_result.setdefault("_provider_dispatched", not self.mock_mode)
+                    blocked_result.setdefault("_provider_dispatched", dispatched_val)
                     blocked_result.setdefault("provider_outcome", result["provider_outcome"])
+                    blocked_result.setdefault("_model_used", result["_model_used"])
+                    blocked_result.setdefault("usage", usage_meta)
                     return blocked_result
 
             # 7. SECURITY: Validate Parameters against authoritative ToolCatalog
@@ -309,12 +357,14 @@ class AIAgent:
                         "tool": "response",
                         "message": f"عذراً، البيانات غير مكتملة أو غير صحيحة لتنفيذ الأمر.\nالدليل: {str(ve)}",
                         "error": "validation_error",
-                        "_provider_dispatched": not self.mock_mode,
+                        "_provider_dispatched": dispatched_val,
                         "_output_invalid": True,
                         "provider_outcome": result["provider_outcome"],
+                        "_model_used": result["_model_used"],
+                        "usage": usage_meta,
                     }
 
-            result["_model_used"] = model_name
+            result["_model_used"] = resolved_model if dispatched_val else None
 
             # --- SESSION STATE UPDATE ---
             if "parameters" in result and "patient_name" in result["parameters"]:
@@ -358,11 +408,19 @@ class AIAgent:
             )
             return {
                 "tool": "response",
-                "message": exc.result.error_message or str(exc),
+                "message": exc.result.error_message or "تعذر إرسال الطلب إلى مزود الذكاء الاصطناعي.",
                 "error": exc.result.error_code or "provider_denied",
                 "provider_outcome": exc.result.outcome.value,
                 "_proven_not_executed": bool(exc.result.proven_not_executed),
                 "_provider_dispatched": False,
+                "_model_used": None,
+                "usage": {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "attempt_count": exc.result.attempt_count,
+                    "retry_count": exc.result.retry_count,
+                },
             }
         except ProviderDispatchError as exc:
             logger.error(
@@ -376,8 +434,10 @@ class AIAgent:
             else:
                 from backend.ai.utils.error_explainer import error_explainer
 
-                msg = error_explainer.explain(exc.result.error_message or str(exc))
+                msg = error_explainer.explain(exc.result.error_code or "provider_dispatch_error")
             is_confirmed_failure = exc.result.outcome == ProviderOutcome.CONFIRMED_FAILURE
+            p_usage = exc.result.usage
+            dispatched_flag = bool(exc.result.dispatched)
             return {
                 "tool": "response",
                 "message": msg,
@@ -387,22 +447,39 @@ class AIAgent:
                 "is_soft_error": True,
                 "_provider_failed": True,
                 "_provider_confirmed_failure": is_confirmed_failure,
-                "_provider_dispatched": True,
+                "_provider_dispatched": dispatched_flag,
+                "_model_used": (exc.result.model or model_name) if dispatched_flag else None,
+                "usage": {
+                    "prompt_tokens": (
+                        p_usage.prompt_tokens
+                        if p_usage is not None
+                        else (0 if not dispatched_flag else None)
+                    ),
+                    "completion_tokens": (
+                        p_usage.completion_tokens
+                        if p_usage is not None
+                        else (0 if not dispatched_flag else None)
+                    ),
+                    "total_tokens": (
+                        p_usage.total_tokens
+                        if p_usage is not None
+                        else (0 if not dispatched_flag else None)
+                    ),
+                    "attempt_count": exc.result.attempt_count,
+                    "retry_count": exc.result.retry_count,
+                },
             }
         except Exception as e:
-            root_cause = getattr(e, "__cause__", None)
-            cause_str = f" | Cause: {str(root_cause)}" if root_cause else ""
-            logger.error(f"AI Failed: {e}{cause_str}", exc_info=True)
+            logger.error("AI Failed (%s)", type(e).__name__)
 
             if getattr(e, "status_code", None) == 429:
                 msg = "الخادم مشغول حالياً، يرجى المحاولة لاحقاً."
             else:
-                # Use Smart Explainer
                 from backend.ai.utils.error_explainer import error_explainer
 
-                msg = error_explainer.explain(f"{str(e)}{cause_str}")
+                msg = error_explainer.explain("provider_transport_unknown")
 
-            # Graceful Error Object
+            # Graceful Error Object (never exposes uncontrolled exception strings)
             return {
                 "tool": "response",
                 "message": msg,
@@ -412,6 +489,14 @@ class AIAgent:
                 "_provider_failed": True,
                 "_provider_confirmed_failure": False,
                 "_provider_dispatched": True,
+                "_model_used": model_name,
+                "usage": {
+                    "prompt_tokens": None,
+                    "completion_tokens": None,
+                    "total_tokens": None,
+                    "attempt_count": 1,
+                    "retry_count": 0,
+                },
             }
 
     def _enforce_scribe_mode(self, result: Dict[str, Any]) -> Optional[Dict[str, Any]]:

@@ -11,6 +11,7 @@ Enforces:
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -384,8 +385,16 @@ async def get_conversation(
     if conv is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
+    tombstone_stmt = select(AssistantDeletionRecord.id).where(
+        AssistantDeletionRecord.tenant_id == effective_tenant_id,
+        AssistantDeletionRecord.owner_user_id == user_id,
+        AssistantDeletionRecord.conversation_id == conv.id,
+    )
+    if (await db.execute(tombstone_stmt)).first() is not None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    visibility = get_visibility_service(db, current_user, effective_tenant_id)
     if conv.kind == "patient":
-        visibility = get_visibility_service(db, current_user, effective_tenant_id)
         if conv.patient_id is None or not await visibility.can_view_patient(conv.patient_id):
             raise HTTPException(
                 status_code=403,
@@ -401,7 +410,44 @@ async def get_conversation(
         .order_by(AssistantMessage.created_at.asc(), AssistantMessage.id.asc())
     )
     messages = list((await db.execute(msg_stmt)).scalars().all())
-    decrypted_messages = [_decrypt_message(m) for m in messages]
+
+    # Fail closed if any stored reference or payload patient scope was deleted or revoked
+    collected_refs: List[AssistantSourceRef] = []
+    seen_ref_keys: set[tuple[str, int]] = set()
+    decrypted_messages: List[AssistantMessageRead] = []
+    for m in messages:
+        for ref in _extract_public_source_refs(m.source_refs) or []:
+            key = (ref.kind, ref.id)
+            if key not in seen_ref_keys:
+                seen_ref_keys.add(key)
+                collected_refs.append(ref)
+
+        decrypted_item = _decrypt_message(m)
+        if m.author == "tool":
+            raw_content = decrypted_item.content.lstrip()
+            if raw_content.startswith("{"):
+                try:
+                    parsed_payload = json.loads(raw_content)
+                except (ValueError, TypeError):
+                    parsed_payload = None
+                if isinstance(parsed_payload, dict) and parsed_payload.get("__dentix_turn_payload_v1") is True:
+                    for pid in parsed_payload.get("referenced_patient_ids") or []:
+                        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+                            if not await visibility.can_view_patient(pid):
+                                raise HTTPException(
+                                    status_code=403,
+                                    detail="Patient access is no longer available for this conversation.",
+                                )
+                    continue
+        decrypted_messages.append(decrypted_item)
+
+    if collected_refs:
+        await _validate_and_canonicalize_source_refs(
+            db,
+            current_user=current_user,
+            tenant_id=effective_tenant_id,
+            source_refs=collected_refs,
+        )
 
     summary = _to_summary(conv)
     return AssistantConversationDetail(

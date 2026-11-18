@@ -133,11 +133,13 @@ class AdminHandler(BaseHandler):
             [f"• {t['name']}: {t['count']} مرة" for t in data["top_tools"]]
         )
 
+        avg_latency = data.get("avg_latency")
+        latency_str = f"{avg_latency:.0f}ms" if avg_latency is not None else "غير متاح"
         message = (
             f"📊 **إحصائيات المساعد ({period})**\n\n"
             f"🔢 العدد الكلي: {data['total']}\n"
             f"✅ ناجحة: {data['success']}\n"
-            f"⚡ متوسط السرعة: {data['avg_latency']:.0f}ms\n\n"
+            f"⚡ متوسط السرعة: {latency_str}\n\n"
             f"**أكثر الأدوات استخداماً:**\n{tool_text}"
         )
 

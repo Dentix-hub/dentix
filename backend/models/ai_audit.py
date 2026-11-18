@@ -62,22 +62,22 @@ class AILog(Base):
     tool_params = Column(Text)  # JSON of extracted parameters
     tool_result = Column(Text)  # JSON of execution result
 
-    # Performance & Cost
+    # Performance & Cost (nullable: None distinguishes unavailable/unknown from 0)
     execution_time_ms = Column(Integer)  # Total latency
-    tokens_in = Column(Integer, default=0)
-    tokens_out = Column(Integer, default=0)
-    cost = Column(Numeric(18, 6), default=0.0)  # Estimated cost
-    confidence = Column(Float, default=1.0)  # 0.0 to 1.0
+    tokens_in = Column(Integer, nullable=True)
+    tokens_out = Column(Integer, nullable=True)
+    cost = Column(Numeric(18, 6), nullable=True)  # Recorded cost if known
+    confidence = Column(Float, nullable=True)  # 0.0 to 1.0 when genuinely measured
 
     # Status & Error Handling
     status = Column(
         String(20), index=True
-    )  # SUCCESS, FAILURE, BLOCKED, NEEDS_CONFIRMATION
-    error_type = Column(String(50), nullable=True)  # VALIDATION, LLM_ERROR, TOOL_ERROR
-    error_details = Column(Text, nullable=True)  # Stack trace or specific message
+    )  # SUCCESS, FAILURE, BLOCKED, UNCERTAIN, NEEDS_CONFIRMATION
+    error_type = Column(String(50), nullable=True)  # Closed safe error code
+    error_details = Column(Text, nullable=True)  # Legacy historical column (never populated for new logs)
 
     # Governance
-    policy_check = Column(Boolean, default=True)
+    policy_check = Column(Boolean, nullable=True)
     scribe_mode = Column(Boolean, default=False)  # Was Medical Scribe Mode active?
 
     # Legacy compat columns stored for backward-compat queries (AIUsageLog fields)

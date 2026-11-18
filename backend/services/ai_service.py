@@ -1,29 +1,40 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, or_, select
-from datetime import datetime
+from sqlalchemy.exc import IntegrityError
+from datetime import datetime, timedelta, timezone
 import inspect
 import json
 import logging
+import os
 import re
+import time
 import uuid
+from fastapi import HTTPException
 from types import SimpleNamespace
 from unittest.mock import Mock
 from typing import Optional, List, Dict, Any
 
 from backend import models
 from backend.schemas.ai import AIQueryResponse
+from backend.schemas.assistant_conversations import (
+    AssistantActionDraftPreview,
+    AssistantSourceRef,
+    AssistantTurnResult,
+    ConversationSendRequest,
+)
 from backend.ai.agent.core import get_agent
 from backend.ai.config import get_fast_model
 from backend.ai.provider_gateway import (
     ProviderDispatchError,
     ProviderGatewayDeniedError,
     ProviderOutcome,
+    _extract_usage,
 )
 from backend.ai.executor import ToolExecutor
 from backend.ai.tools.security import get_tool_risk
 from backend.ai.validation_layer import AIValidationLayer
 from backend.ai.security.sanitizer import AISanitizer
-from backend.ai.errors import AIException
+from backend.ai.errors import AIException, AIValidationError
 from backend.ai.policy.execution_policy import policy_engine
 from backend.ai.agent.state_manager import state_manager
 from backend.ai.tools.definitions import APPROVED_CATALOG_TOOL_NAMES
@@ -45,12 +56,72 @@ from backend.services.ai_quota_service import (
     ScopeMismatchError,
 )
 from backend.models.ai_accounting import ReservationStatus
+from backend.models.assistant import (
+    CONVERSATION_RETENTION_DAYS,
+    AssistantActionDraft,
+    AssistantConversation,
+    AssistantDeletionRecord,
+    AssistantRequestRun,
+    default_conversation_expires_at,
+    default_diagnostic_expires_at,
+)
+from backend.services.assistant_conversations_service import (
+    _bind_postgres_rls_context,
+    _extract_public_source_refs,
+    _validate_and_canonicalize_source_refs,
+)
+from backend.services.assistant_storage import (
+    read_assistant_draft_parameters,
+    store_assistant_action_draft,
+    store_assistant_message,
+)
+from backend.services.assistant_application_service import (
+    AssistantApplicationService,
+    TURN_PAYLOAD_MARKER,
+    _derive_freshness_and_missing,
+    _derive_trusted_source_refs,
+    _display_client_request_id,
+    _sanitize_draft_params_for_storage,
+    _turn_result_to_safe_receipt_refs,
+    build_draft_preview,
+    compute_turn_fingerprint,
+    extract_referenced_patient_ids,
+    is_encryption_key_present,
+    normalize_run_client_request_id,
+    require_assistant_cipher,
+    sanitize_suggestions,
+    turn_result_to_ai_query_response,
+    validate_authoritative_tool_scope,
+)
 from backend.utils.patient_search_normalization import (
     escaped_like_pattern,
     normalize_patient_name_for_search,
 )
 
 logger = logging.getLogger(__name__)
+
+_POLICY_DENIAL_ERROR_CODES = frozenset(
+    {
+        "ai_egress_denied",
+        "permission_denied",
+        "patient_visibility_denied",
+        "security_risk",
+        "untrusted_role_rejected",
+        "context_sanitization_depth_exceeded",
+        "plan_restricted",
+        "limit_exceeded",
+        "quota_exceeded",
+        "commercial_denied",
+        "subscription_expired",
+        "subscription_cancelled",
+        "tenant_suspended",
+        "emergency_restriction_active",
+        "rollout_restricted",
+        "read_only_mode",
+        "patient_scope_mismatch",
+        "provider_denied",
+    }
+)
 
 
 class AIService:
@@ -398,9 +469,15 @@ class AIService:
                 return AIQueryResponse(
                     success=True,
                     tool="response",
-                    message=f"⚠️ هذا الإجراء ({tool}) يتطلب تأكيدك. هل أنت متأكد من التنفيذ؟",
+                    message=f"⚠️ هذا الإجراء ({tool}) يتطلب تأكيدك من بطاقة المعاينة المعتمدة.",
                     risk_level="CONFIRMATION_REQUIRED",
-                    data={**data, "required_confirmation": True, "pending_tool": tool},
+                    data={
+                        **data,
+                        "required_confirmation": True,
+                        "pending_tool": tool,
+                        "saved": False,
+                        "approved": False,
+                    },
                 )
             return AIQueryResponse(
                 success=False,
@@ -440,6 +517,72 @@ class AIService:
             data=data,
         )
 
+    async def _log_safe_diagnostic(
+        self,
+        *,
+        trace_id: str,
+        intent: Optional[str],
+        tool: Optional[str],
+        model_used: Optional[str],
+        execution_time_ms: int,
+        tokens_in: Optional[int],
+        tokens_out: Optional[int],
+        status: str,
+        error_type: Optional[str],
+        policy_check: bool,
+        scribe_mode: bool,
+    ) -> None:
+        """Persist bounded, content-free diagnostic metadata to AILog without fabricating metrics."""
+        if not self.user or not hasattr(self.db, "add") or isinstance(self.db, Mock):
+            return
+        try:
+            if getattr(self.user, "tenant_id", None) is not None and hasattr(self.db, "execute"):
+                await _bind_postgres_rls_context(
+                    self.db,
+                    tenant_id=int(self.user.tenant_id),
+                    user_id=int(getattr(self.user, "id", 0) or 0),
+                )
+            safe_tool = AIQuotaService._safe_tool(tool) if tool else None
+            if safe_tool is None and tool in {"direct_analysis", "scribe"}:
+                safe_tool = tool
+            safe_err = (
+                AIQuotaService._safe_code(error_type, default="request_failed")
+                if error_type
+                else None
+            )
+            log_entry = models.AILog(
+                trace_id=(trace_id or str(uuid.uuid4()))[:50],
+                tenant_id=getattr(self.user, "tenant_id", None),
+                user_id=getattr(self.user, "id", None),
+                username=getattr(self.user, "username", None),
+                intent=(intent or "chat")[:100],
+                tool=safe_tool[:100] if safe_tool else None,
+                model=model_used[:50] if model_used else None,
+                input_text=None,
+                output_text=None,
+                tool_params=None,
+                tool_result=None,
+                execution_time_ms=max(0, int(execution_time_ms)),
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cost=None,
+                confidence=None,
+                status=status[:20],
+                error_type=safe_err[:50] if safe_err else None,
+                error_details=None,
+                policy_check=policy_check,
+                scribe_mode=bool(scribe_mode),
+            )
+            self.db.add(log_entry)
+            await self.db.commit()
+        except Exception as e:
+            try:
+                if hasattr(self.db, "rollback"):
+                    await self.db.rollback()
+            except Exception:
+                pass
+            logger.error("Failed to log AI usage (%s)", type(e).__name__)
+
     async def analyze_direct(
         self,
         prompt: str,
@@ -447,97 +590,1321 @@ class AIService:
         idempotency_key: Optional[str] = None,
     ) -> AIQueryResponse:
         """Direct simplified analysis skipping the full agent loop."""
-        await self._ensure_tenant_and_plan()
-        denial = await async_evaluate_commercial_ai_access(self.tenant, db=self.db)
-        if denial:
-            err_code, err_msg = denial
-            return AIQueryResponse(success=False, error=err_code, message=err_msg)
-        # A server-supplied reservation never bypasses current policy.
-        if reservation_id is None:
-            try:
-                res = await self._reserve_quota(
-                    operation="analyze_direct",
-                    payload={"prompt": prompt},
-                    idempotency_key=idempotency_key,
-                )
-                if getattr(res, "is_replay", False) and res.status == ReservationStatus.RELEASED.value:
+        t0 = time.monotonic()
+        trace_id = str(uuid.uuid4())
+        diag_status = "FAILURE"
+        diag_error: Optional[str] = None
+        diag_model: Optional[str] = None
+        diag_tokens_in: Optional[int] = 0
+        diag_tokens_out: Optional[int] = 0
+        diag_policy_check = True
+        direct_analysis_succeeded = False
+
+        try:
+            await self._ensure_tenant_and_plan()
+            denial = await async_evaluate_commercial_ai_access(self.tenant, db=self.db)
+            if denial:
+                err_code, err_msg = denial
+                diag_error = err_code
+                diag_policy_check = False
+                return AIQueryResponse(success=False, error=err_code, message=err_msg)
+            # A server-supplied reservation never bypasses current policy.
+            if reservation_id is None:
+                try:
+                    res = await self._reserve_quota(
+                        operation="analyze_direct",
+                        payload={"prompt": prompt},
+                        idempotency_key=idempotency_key,
+                    )
+                    if getattr(res, "is_replay", False) and res.status == ReservationStatus.RELEASED.value:
+                        diag_error = res.error_reason or "request_failed"
+                        return AIQueryResponse(
+                            success=False,
+                            error=res.error_reason or "request_failed",
+                            message="تعذر إكمال التحليل السابق ولم يتم خصم وحدة من رصيد العيادة.",
+                        )
+                    if getattr(res, "is_replay", False) and res.status != ReservationStatus.CONSUMED.value:
+                        diag_status = "UNCERTAIN" if res.status == ReservationStatus.UNCERTAIN.value else "FAILURE"
+                        diag_error = "request_pending"
+                        return AIQueryResponse(success=False, error="request_pending", message="الطلب السابق قيد المعالجة أو نتيجته غير مؤكدة.")
+                    if getattr(res, "is_replay", False) or getattr(res, "status", None) == ReservationStatus.CONSUMED.value:
+                        cached_msg = AIQuotaService.cached_analysis(res)
+                        diag_status = "SUCCESS" if cached_msg is not None else "FAILURE"
+                        diag_error = None if cached_msg is not None else "result_unavailable"
+                        return AIQueryResponse(
+                            success=cached_msg is not None,
+                            message=cached_msg or "النتيجة السابقة غير متاحة؛ لن يتكرر التنفيذ.",
+                            tool="response",
+                            risk_level="SAFE",
+                        )
+                    reservation_id = res.reservation_id
+                except AIQuotaExhaustedError:
+                    diag_error = "limit_exceeded"
+                    diag_policy_check = False
                     return AIQueryResponse(
                         success=False,
-                        error=res.error_reason or "request_failed",
+                        error="limit_exceeded",
+                        message="عفواً، استهلكت الحد اليومي للاستخدام الذكي.",
+                    )
+                except (IdempotencyConflictError, ScopeMismatchError):
+                    diag_error = "idempotency_conflict"
+                    return AIQueryResponse(
+                        success=False,
+                        error="idempotency_conflict",
+                        message="تعارض في مفتاح عدم التكرار للطلب.",
+                    )
+            else:
+                # Caller supplied reservation_id: check if already CONSUMED on a replay
+                res_obj = await self._get_reservation(reservation_id)
+                if not isinstance(self.db, Mock) and (res_obj is None or res_obj.operation not in {"analyze_clinic", "analyze_direct"}):
+                    diag_error = "reservation_scope_mismatch"
+                    return AIQueryResponse(success=False, error="reservation_scope_mismatch", message="حجز غير صالح لهذا الطلب.")
+                if res_obj and res_obj.status == ReservationStatus.RELEASED.value:
+                    diag_error = res_obj.error_reason or "request_failed"
+                    return AIQueryResponse(
+                        success=False,
+                        error=res_obj.error_reason or "request_failed",
                         message="تعذر إكمال التحليل السابق ولم يتم خصم وحدة من رصيد العيادة.",
                     )
-                if getattr(res, "is_replay", False) and res.status != ReservationStatus.CONSUMED.value:
-                    return AIQueryResponse(success=False, error="request_pending", message="الطلب السابق قيد المعالجة أو نتيجته غير مؤكدة.")
-                if getattr(res, "is_replay", False) or getattr(res, "status", None) == ReservationStatus.CONSUMED.value:
+                if res_obj and res_obj.status == ReservationStatus.UNCERTAIN.value:
+                    diag_status = "UNCERTAIN"
+                    diag_error = "request_pending"
+                    return AIQueryResponse(success=False, error="request_pending", message="لا يمكن إعادة تنفيذ هذا الحجز.")
+                if res_obj and (res_obj.status == ReservationStatus.CONSUMED.value or getattr(res_obj, "is_replay", False)):
+                    cached_msg = AIQuotaService.cached_analysis(res_obj)
+                    diag_status = "SUCCESS" if cached_msg is not None else "FAILURE"
+                    diag_error = None if cached_msg is not None else "result_unavailable"
                     return AIQueryResponse(
-                        success=AIQuotaService.cached_analysis(res) is not None,
-                        message=AIQuotaService.cached_analysis(res) or "النتيجة السابقة غير متاحة؛ لن يتكرر التنفيذ.",
+                        success=cached_msg is not None,
+                        message=cached_msg or "النتيجة السابقة غير متاحة؛ لن يتكرر التنفيذ.",
                         tool="response",
                         risk_level="SAFE",
                     )
-                reservation_id = res.reservation_id
-            except AIQuotaExhaustedError:
+
+            if hasattr(self.agent, "mock_mode") and self.agent.mock_mode:
+                await self._settle_reservation(
+                    reservation_id,
+                    evidence=QuotaSettlementEvidence(
+                        outcome=QuotaSettlementOutcome.PRE_DISPATCH_DENIED,
+                        source="mock_mode",
+                        dispatched=False,
+                        proven_not_executed=True,
+                    ),
+                )
+                diag_status = "SUCCESS"
                 return AIQueryResponse(
-                    success=False,
-                    error="limit_exceeded",
+                    success=True,
+                    message="⚠️ **وضع المحاكاة (Demo Mode)**\n\nتحليل سريع (Mock):\n1. الإيرادات ممتازة.\n2. التكاليف تحت السيطرة.\n3. يرجى تفعيل مفتاح API للحصول على تحليل حقيقي.",
+                    tool="response",
+                )
+
+            target_model = get_fast_model()
+            try:
+                messages = [
+                    {
+                        "role": "system",
+                        "content": "You are a senior financial advisor for a dental clinic in Egypt. Provide concise, actionable insights in Arabic. Format as a clean Markdown list. Keep it under 200 words.",
+                    },
+                    {
+                        "role": "user",
+                        "content": f"{prompt}\n\nIMPORTANT: Respond in Arabic language only.",
+                    },
+                ]
+                # Release database connection back to the pool before slow external model call
+                if hasattr(self.db, "commit"):
+                    try:
+                        await self.db.commit()
+                    except Exception:
+                        if hasattr(self.db, "rollback"):
+                            await self.db.rollback()
+
+                call_kwargs: Dict[str, Any] = {"tenant_id": self.user.tenant_id}
+                try:
+                    sig = inspect.signature(self.agent._call_llm_safe)
+                    for opt_k, opt_v in (
+                        ("scope", "direct_analysis"),
+                        ("user_id", getattr(self.user, "id", None)),
+                        ("ai_reservation_id", reservation_id),
+                        ("client_request_id", idempotency_key),
+                        ("app_bind", self.db),
+                        ("system_bind", getattr(self, "system_bind", None)),
+                    ):
+                        if opt_k in sig.parameters and opt_v is not None:
+                            call_kwargs[opt_k] = opt_v
+                except (TypeError, ValueError):
+                    pass
+                response = await self.agent._call_llm_safe(
+                    target_model,
+                    messages,
+                    **call_kwargs,
+                )
+                p_res = getattr(self.agent, "last_provider_result", None)
+                if p_res is not None:
+                    diag_model = (p_res.model or target_model) if p_res.dispatched else None
+                    if not p_res.dispatched:
+                        diag_tokens_in = 0
+                        diag_tokens_out = 0
+                    elif p_res.usage is not None:
+                        diag_tokens_in = p_res.usage.prompt_tokens
+                        diag_tokens_out = p_res.usage.completion_tokens
+                    else:
+                        diag_tokens_in = None
+                        diag_tokens_out = None
+                else:
+                    diag_model = target_model
+                    extracted_usage = _extract_usage(response)
+                    if extracted_usage is not None:
+                        diag_tokens_in = extracted_usage.prompt_tokens
+                        diag_tokens_out = extracted_usage.completion_tokens
+                    else:
+                        diag_tokens_in = None
+                        diag_tokens_out = None
+
+                content = response.choices[0].message.content
+                if not isinstance(content, str) or not content.strip():
+                    diag_error = "empty_content"
+                    await self._settle_reservation(
+                        reservation_id,
+                        evidence=QuotaSettlementEvidence(
+                            outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                            source="direct_output_validation",
+                            provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                            error_code="empty_content",
+                            dispatched=True,
+                        ),
+                        error_reason="empty_content",
+                    )
+                    return AIQueryResponse(
+                        success=False,
+                        error="empty_content",
+                        message="تعذر التحقق من نتيجة التحليل.",
+                    )
+                direct_analysis_succeeded = True
+                await self._settle_reservation(
+                    reservation_id,
+                    evidence=QuotaSettlementEvidence(
+                        outcome=QuotaSettlementOutcome.ANALYSIS_SUCCEEDED,
+                        source="direct_analysis",
+                        provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                        dispatched=True,
+                    ),
+                    reconciliation_notes=json.dumps(
+                        {"kind": "analysis_result_v1", "message": AISanitizer.mask_sensitive_data(content)},
+                        ensure_ascii=False,
+                    ),
+                )
+                diag_status = "SUCCESS"
+                return AIQueryResponse(
+                    success=True, message=content, tool="response", risk_level="SAFE"
+                )
+            except (AIEgressDenied, ProviderGatewayDeniedError) as exc:
+                err_code = (
+                    exc.result.error_code
+                    if isinstance(exc, ProviderGatewayDeniedError) and exc.result.error_code
+                    else "ai_egress_denied"
+                )
+                err_msg = (
+                    exc.result.error_message
+                    if isinstance(exc, ProviderGatewayDeniedError) and exc.result.error_message
+                    else "تم رفض الطلب وفق سياسة حماية البيانات."
+                )
+                diag_error = err_code
+                diag_policy_check = err_code != "ai_egress_denied"
+                diag_tokens_in = 0
+                diag_tokens_out = 0
+                diag_model = None
+                await self._settle_reservation(
+                    reservation_id,
+                    evidence=QuotaSettlementEvidence(
+                        outcome=QuotaSettlementOutcome.PRE_DISPATCH_DENIED,
+                        source="provider_gateway"
+                        if isinstance(exc, ProviderGatewayDeniedError)
+                        else "egress_policy",
+                        provider_outcome=ProviderOutcome.NOT_DISPATCHED.value,
+                        error_code=err_code,
+                        dispatched=False,
+                        proven_not_executed=True,
+                    ),
+                    error_reason=err_code,
+                )
+                return AIQueryResponse(
+                    success=False, error=err_code, message=err_msg
+                )
+            except ProviderDispatchError as exc:
+                dispatched_flag = bool(exc.result.dispatched)
+                diag_error = exc.result.error_code or "analysis_failed"
+                diag_status = (
+                    "UNCERTAIN"
+                    if exc.result.outcome == ProviderOutcome.MAYBE_DISPATCHED
+                    else "FAILURE"
+                )
+                diag_model = (exc.result.model or target_model) if dispatched_flag else None
+                if not dispatched_flag:
+                    diag_tokens_in = 0
+                    diag_tokens_out = 0
+                elif exc.result.usage is not None:
+                    diag_tokens_in = exc.result.usage.prompt_tokens
+                    diag_tokens_out = exc.result.usage.completion_tokens
+                else:
+                    diag_tokens_in = None
+                    diag_tokens_out = None
+                evidence = AIQuotaService.evidence_from_provider_outcome(
+                    exc.result.outcome,
+                    error_code=exc.result.error_code,
+                    status_code=exc.result.status_code,
+                    dispatched=exc.result.dispatched,
+                    proven_not_executed=exc.result.proven_not_executed,
+                    source="provider_gateway_direct",
+                )
+                await self._settle_reservation(
+                    reservation_id,
+                    evidence=evidence,
+                    error_reason=exc.result.error_code or "analysis_failed",
+                )
+                if exc.result.outcome == ProviderOutcome.CONFIRMED_FAILURE:
+                    return AIQueryResponse(
+                        success=False,
+                        error=exc.result.error_code or "analysis_failed",
+                        message=exc.result.error_message or "تعذر إكمال التحليل.",
+                    )
+                return AIQueryResponse(
+                    success=False, error="analysis_failed", message="تعذر إكمال التحليل. يرجى المحاولة لاحقاً."
+                )
+            except Exception as e:
+                logger.error("Direct Analysis Failed (%s)", type(e).__name__)
+                diag_model = target_model
+                diag_tokens_in = None
+                diag_tokens_out = None
+                if direct_analysis_succeeded:
+                    diag_error = "analysis_settlement_failed"
+                    await self._settle_reservation(
+                        reservation_id,
+                        evidence=QuotaSettlementEvidence(
+                            outcome=QuotaSettlementOutcome.ANALYSIS_SUCCEEDED,
+                            source="direct_post_analysis_error",
+                            provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                            error_code="analysis_settlement_failed",
+                            dispatched=True,
+                        ),
+                        error_reason="analysis_settlement_failed",
+                    )
+                else:
+                    diag_status = "UNCERTAIN"
+                    diag_error = "analysis_failed"
+                    await self._settle_reservation(
+                        reservation_id,
+                        evidence=QuotaSettlementEvidence(
+                            outcome=QuotaSettlementOutcome.DISPATCH_UNCERTAIN,
+                            source="direct_exception",
+                            provider_outcome=ProviderOutcome.MAYBE_DISPATCHED.value,
+                            error_code="analysis_failed",
+                            dispatched=True,
+                        ),
+                        error_reason="analysis_failed",
+                    )
+                return AIQueryResponse(
+                    success=False, error="analysis_failed", message="تعذر إكمال التحليل. يرجى المحاولة لاحقاً."
+                )
+        finally:
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            await self._log_safe_diagnostic(
+                trace_id=trace_id,
+                intent="direct_analysis",
+                tool="direct_analysis",
+                model_used=diag_model,
+                execution_time_ms=elapsed_ms,
+                tokens_in=diag_tokens_in,
+                tokens_out=diag_tokens_out,
+                status=diag_status,
+                error_type=diag_error,
+                policy_check=diag_policy_check,
+                scribe_mode=False,
+            )
+
+    @staticmethod
+    def _is_write_tool(tool_name: Optional[str]) -> bool:
+        if not tool_name:
+            return False
+        defn = tool_registry.get_definition(tool_name)
+        if defn is not None and (getattr(defn, "is_write", False) or getattr(defn, "requires_confirmation", False)):
+            return True
+        return policy_engine.check_requires_confirmation(tool_name)
+
+    @staticmethod
+    def _sanitize_client_context(context: Optional[List[Dict]]) -> Optional[List[Dict]]:
+        """Keep only bounded user/assistant text turns and drop client tool_calls/role/approval claims."""
+        if not isinstance(context, list):
+            return None
+        cleaned: List[Dict[str, Any]] = []
+        for item in context[-12:]:
+            if not isinstance(item, dict):
+                continue
+            role = item.get("role")
+            if role not in {"user", "assistant"}:
+                continue
+            content = item.get("content")
+            if isinstance(content, str) and content.strip():
+                cleaned.append({"role": role, "content": content[:1500]})
+        return cleaned or None
+
+    @staticmethod
+    def _build_action_preview_dict(
+        *,
+        tool_name: str,
+        params: Dict[str, Any],
+        draft: Any = None,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "required_confirmation": True,
+            "pending_tool": tool_name,
+            "action": "draft_created",
+            "status": "unsaved_draft",
+            "saved": False,
+            "approved": False,
+        }
+        if draft is not None:
+            draft_id = getattr(draft, "draft_id", None) or getattr(draft, "id", None)
+            payload.update(
+                {
+                    "draft_id": draft_id,
+                    "action_id": draft.action_id,
+                    "draft_version": draft.version,
+                    "draft_state": draft.state,
+                    "expires_at": draft.expires_at.isoformat(),
+                    "parameters": params,
+                }
+            )
+        return payload
+
+    @staticmethod
+    def _extract_diag_metrics(
+        ai_result: Dict[str, Any],
+        *,
+        dispatched_flag: Any,
+        failed_flag: bool,
+        confirmed_failure_flag: bool,
+        output_invalid_flag: bool,
+        provider_outcome_val: Optional[str],
+        response_data: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Derive truthful bounded diagnostic fields distinguishing 0, None, and UNCERTAIN."""
+        if dispatched_flag is False:
+            dispatched = False
+        elif dispatched_flag is True:
+            dispatched = True
+        else:
+            dispatched = bool(
+                ai_result.get("_model_used")
+                or ai_result.get("_usage_present")
+                or failed_flag
+                or confirmed_failure_flag
+                or output_invalid_flag
+            )
+
+        if not dispatched:
+            tokens_in: Optional[int] = 0
+            tokens_out: Optional[int] = 0
+            model_used: Optional[str] = None
+        else:
+            usage = ai_result.get("usage") if isinstance(ai_result.get("usage"), dict) else None
+            if usage is not None and (
+                ai_result.get("_usage_present") is True
+                or "prompt_tokens" in usage
+                or "completion_tokens" in usage
+            ):
+                raw_in = usage.get("prompt_tokens")
+                raw_out = usage.get("completion_tokens")
+                tokens_in = int(raw_in) if isinstance(raw_in, (int, float)) else None
+                tokens_out = int(raw_out) if isinstance(raw_out, (int, float)) else None
+            else:
+                tokens_in = None
+                tokens_out = None
+            raw_model = ai_result.get("_model_used")
+            model_used = str(raw_model)[:50] if raw_model and str(raw_model) != "unknown" else None
+
+        if provider_outcome_val == ProviderOutcome.MAYBE_DISPATCHED.value or (
+            failed_flag and not confirmed_failure_flag and not output_invalid_flag
+        ):
+            status = "UNCERTAIN"
+        elif response_data.get("success"):
+            status = "SUCCESS"
+        else:
+            status = "FAILURE"
+
+        err_type = response_data.get("error") if not response_data.get("success") else None
+        return {
+            "model_used": model_used,
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+            "status": status,
+            "error_type": err_type,
+        }
+
+    async def _persist_durable_turn(
+        self,
+        *,
+        conversation: Optional[AssistantConversation],
+        resolved_patient_id: Optional[int],
+        text_input: str,
+        outcome_type: str,
+        message_text: str,
+        tool_name: Optional[str],
+        params: Dict[str, Any],
+        tool_result: Any,
+        risk_level: Optional[str],
+        safe_error: Optional[str],
+        suggestions: Optional[List[str]],
+        validated_client_refs: Optional[List[Dict[str, Any]]],
+        request_id: str,
+        client_request_id: Optional[str] = None,
+        run_client_req_id: str,
+        req_fingerprint: str,
+        operation: str,
+        has_patient_scope: bool,
+        dispatched: bool,
+        clarification: Optional[Dict[str, Any]] = None,
+        write_draft_spec: Optional[Dict[str, Any]] = None,
+        extra_safe_data: Optional[Dict[str, Any]] = None,
+    ) -> AssistantTurnResult:
+        """Persist encrypted messages, optional action drafts, and AssistantRequestRun atomically."""
+        require_assistant_cipher()
+        tenant_id = int(self.user.tenant_id)
+        user_id = int(self.user.id)
+        await _bind_postgres_rls_context(self.db, tenant_id=tenant_id, user_id=user_id)
+
+        now = datetime.now(timezone.utc)
+        conv: Optional[AssistantConversation] = None
+        if conversation is not None:
+            conv_stmt = (
+                select(AssistantConversation)
+                .where(
+                    AssistantConversation.id == conversation.id,
+                    AssistantConversation.tenant_id == tenant_id,
+                    AssistantConversation.owner_user_id == user_id,
+                    AssistantConversation.deleted_at.is_(None),
+                    AssistantConversation.expires_at > now,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            conv = (await self.db.execute(conv_stmt)).scalars().first()
+            tombstone = (
+                await self.db.execute(
+                    select(AssistantDeletionRecord.id).where(
+                        AssistantDeletionRecord.tenant_id == tenant_id,
+                        AssistantDeletionRecord.owner_user_id == user_id,
+                        AssistantDeletionRecord.conversation_id == conversation.id,
+                    )
+                )
+            ).first()
+            if conv is None or tombstone is not None:
+                raise HTTPException(status_code=404, detail="Conversation not found")
+        else:
+            conv = AssistantConversation(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                owner_user_id=user_id,
+                kind="patient" if resolved_patient_id is not None else "general",
+                patient_id=resolved_patient_id,
+                version=1,
+                expires_at=default_conversation_expires_at(),
+            )
+            self.db.add(conv)
+            await self.db.flush()
+
+        trusted_refs = _derive_trusted_source_refs(
+            tool_name,
+            tool_result,
+            bound_patient_id=conv.patient_id if conv.kind == "patient" else resolved_patient_id,
+            validated_client_refs=validated_client_refs,
+        )
+        trusted_ref_dicts = (
+            [{"kind": r.kind, "id": r.id} for r in trusted_refs]
+            if trusted_refs
+            else None
+        )
+        referenced_pids = extract_referenced_patient_ids(
+            bound_patient_id=conv.patient_id if conv.kind == "patient" else None,
+            resolved_patient_id=resolved_patient_id,
+            trusted_refs=trusted_refs,
+            tool_result=tool_result,
+            clarification=clarification,
+        )
+
+        # Post-I/O live authorization & visibility revalidation under the conversation lock BEFORE any writes
+        check_tools = [t for t in (tool_name, write_draft_spec.get("tool_name") if write_draft_spec else None) if t]
+        auth_denial = await self._recheck_replay_authorization(
+            tools=check_tools,
+            patient_id=conv.patient_id if conv.kind == "patient" else resolved_patient_id,
+            has_patient_scope=bool(has_patient_scope or referenced_pids),
+        )
+        if auth_denial is not None:
+            raise HTTPException(
+                status_code=403,
+                detail=auth_denial.message or "ليس لديك صلاحية للوصول إلى هذا المريض.",
+            )
+
+        vis = get_visibility_service(self.db, self.user, tenant_id)
+        if conv.kind == "patient":
+            if conv.patient_id is None or not await vis.can_view_patient(conv.patient_id):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Patient access is no longer available for this conversation.",
+                )
+            p_exists = (
+                await self.db.execute(
+                    select(models.Patient.id).where(
+                        models.Patient.id == conv.patient_id,
+                        models.Patient.tenant_id == tenant_id,
+                        models.Patient.is_deleted.is_(False),
+                    )
+                )
+            ).scalar_one_or_none()
+            if p_exists is None:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Patient access is no longer available for this conversation.",
+                )
+
+        for pid in referenced_pids:
+            if not await vis.can_view_patient(pid):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Patient access is no longer available for this conversation.",
+                )
+
+        if trusted_refs:
+            await _validate_and_canonicalize_source_refs(
+                self.db,
+                current_user=self.user,
+                tenant_id=tenant_id,
+                source_refs=trusted_refs,
+            )
+
+        clean_suggestions = sanitize_suggestions(suggestions)
+        freshness, missing_data = _derive_freshness_and_missing(tool_name, params, tool_result)
+
+        safe_data: Optional[Dict[str, Any]] = dict(extra_safe_data) if extra_safe_data else None
+        if write_draft_spec is None and isinstance(tool_result, dict) and outcome_type == "answer":
+            # Keep sanitized tool output data for UI / read consumers (stored encrypted, never in AIReservation)
+            safe_data = {k: v for k, v in tool_result.items() if not str(k).startswith("_")}
+
+        user_msg = store_assistant_message(
+            self.db,
+            conversation_id=conv.id,
+            tenant_id=tenant_id,
+            author="user",
+            content=text_input,
+            source_refs=validated_client_refs or None,
+        )
+        assistant_msg = store_assistant_message(
+            self.db,
+            conversation_id=conv.id,
+            tenant_id=tenant_id,
+            author="assistant",
+            content=message_text or "تمت معالجة الطلب.",
+            source_refs=trusted_ref_dicts,
+        )
+        await self.db.flush()
+
+        draft_previews: List[AssistantActionDraftPreview] = []
+        if write_draft_spec is not None:
+            draft_tool = write_draft_spec["tool_name"]
+            cleaned_params, missing_cnt = _sanitize_draft_params_for_storage(
+                draft_tool,
+                write_draft_spec.get("params") or {},
+                bound_patient_id=write_draft_spec.get("patient_id"),
+                bound_patient_name=write_draft_spec.get("patient_name"),
+            )
+            action_id = str(uuid.uuid4())
+            draft_row = store_assistant_action_draft(
+                self.db,
+                tenant_id=tenant_id,
+                owner_user_id=user_id,
+                conversation_id=conv.id,
+                action_id=action_id,
+                step_index=0,
+                tool_name=draft_tool,
+                tool_version="1",
+                parameters=cleaned_params,
+                patient_id=write_draft_spec.get("patient_id"),
+                missing_fields_count=missing_cnt,
+                expires_at=datetime.now(timezone.utc) + timedelta(days=CONVERSATION_RETENTION_DAYS),
+                state="collecting" if missing_cnt > 0 else "ready",
+            )
+            await self.db.flush()
+            draft_previews.append(build_draft_preview(draft_row))
+            first_draft = draft_previews[0]
+            draft_meta = self._build_action_preview_dict(
+                tool_name=first_draft.tool_name,
+                params=first_draft.parameters,
+                draft=first_draft,
+            )
+            safe_data = {**(safe_data or {}), **draft_meta}
+
+        has_extra_payload = bool(
+            clean_suggestions
+            or clarification
+            or freshness
+            or missing_data
+            or safe_data
+            or draft_previews
+        )
+        payload_msg_id: Optional[str] = None
+        if has_extra_payload:
+            product_payload = {
+                TURN_PAYLOAD_MARKER: True,
+                "message": message_text or "تمت معالجة الطلب.",
+                "suggestions": clean_suggestions,
+                "clarification": clarification,
+                "freshness": freshness,
+                "missing_data": missing_data,
+                "data": safe_data,
+                "source_refs": trusted_ref_dicts,
+                "referenced_patient_ids": referenced_pids,
+            }
+            payload_msg = store_assistant_message(
+                self.db,
+                conversation_id=conv.id,
+                tenant_id=tenant_id,
+                author="tool",
+                content=json.dumps(product_payload, ensure_ascii=False, default=str),
+                source_refs=trusted_ref_dicts,
+            )
+            await self.db.flush()
+            payload_msg_id = payload_msg.id
+
+        conv.version = int(conv.version or 1) + 1
+        conv.last_message_at = datetime.now(timezone.utc)
+        conv.expires_at = default_conversation_expires_at()
+
+        turn_result = AssistantTurnResult(
+            request_id=request_id,
+            client_request_id=client_request_id or _display_client_request_id(run_client_req_id),
+            conversation_id=conv.id,
+            conversation_version=conv.version,
+            request_status="committed",
+            outcome_type=outcome_type,  # type: ignore[arg-type]
+            replayed=False,
+            success=(outcome_type != "error" and safe_error is None),
+            message=message_text,
+            tool=tool_name,
+            risk_level=risk_level,
+            error=safe_error,
+            user_message_id=user_msg.id,
+            assistant_message_id=assistant_msg.id,
+            clarification=clarification,
+            action_drafts=draft_previews,
+            source_refs=trusted_refs,
+            freshness=freshness,
+            missing_data=missing_data,
+            data=safe_data,
+            suggestions=clean_suggestions,
+        )
+
+        receipt_refs = _turn_result_to_safe_receipt_refs(
+            turn_result,
+            request_fingerprint=req_fingerprint,
+            operation=operation,
+            request_status="committed",
+            patient_id=conv.patient_id if conv.kind == "patient" else resolved_patient_id,
+            tenant_id=tenant_id,
+            has_patient_scope=bool(
+                has_patient_scope
+                or (conv.kind == "patient" and conv.patient_id is not None)
+                or resolved_patient_id is not None
+                or referenced_pids
+            ),
+            payload_message_id=payload_msg_id,
+            referenced_patient_ids=referenced_pids,
+        )
+
+        existing_run = (
+            await self.db.execute(
+                select(AssistantRequestRun)
+                .where(
+                    AssistantRequestRun.tenant_id == tenant_id,
+                    AssistantRequestRun.owner_user_id == user_id,
+                    AssistantRequestRun.client_request_id == run_client_req_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().first()
+        if existing_run is not None:
+            existing_refs = (
+                existing_run.execution_receipt_refs
+                if isinstance(existing_run.execution_receipt_refs, dict)
+                else {}
+            )
+            if (
+                (existing_run.conversation_id is not None and existing_run.conversation_id != conv.id)
+                or (existing_refs.get("operation") is not None and existing_refs.get("operation") != operation)
+                or (existing_refs.get("request_fingerprint") is not None and existing_refs.get("request_fingerprint") != req_fingerprint)
+            ):
+                await self.db.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail="Conflicting replay for client_request_id.",
+                )
+            if existing_refs.get("request_status") == "committed":
+                existing_run_id = existing_run.id
+                await self.db.rollback()
+                await _bind_postgres_rls_context(self.db, tenant_id=tenant_id, user_id=user_id)
+                reloaded_run = (
+                    await self.db.execute(
+                        select(AssistantRequestRun)
+                        .where(
+                            AssistantRequestRun.id == existing_run_id,
+                            AssistantRequestRun.tenant_id == tenant_id,
+                            AssistantRequestRun.owner_user_id == user_id,
+                        )
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalars().first()
+                if reloaded_run is not None:
+                    app_svc = AssistantApplicationService(
+                        self.db,
+                        self.user,
+                        tenant_id=tenant_id,
+                        system_bind=getattr(self, "system_bind", None),
+                    )
+                    return await app_svc._reconstruct_turn_from_run(
+                        reloaded_run, conv=None, raw_client_request_id=client_request_id
+                    )
+            merged_refs = dict(existing_refs)
+            merged_refs.update(receipt_refs)
+            existing_run.conversation_id = conv.id
+            existing_run.dispatch_state = "succeeded"
+            existing_run.safe_error_code = safe_error
+            existing_run.execution_receipt_refs = merged_refs
+            turn_result.request_id = existing_run.id
+        else:
+            run_row = AssistantRequestRun(
+                id=request_id,
+                tenant_id=tenant_id,
+                owner_user_id=user_id,
+                conversation_id=conv.id,
+                client_request_id=run_client_req_id,
+                provider_profile_id="local",
+                limit_group="local",
+                model_name="local",
+                dispatch_state="succeeded",
+                safe_error_code=safe_error,
+                execution_receipt_refs=receipt_refs,
+                diagnostic_expires_at=default_diagnostic_expires_at(),
+            )
+            self.db.add(run_row)
+
+        try:
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
+            await _bind_postgres_rls_context(self.db, tenant_id=tenant_id, user_id=user_id)
+            winner = (
+                await self.db.execute(
+                    select(AssistantRequestRun)
+                    .where(
+                        AssistantRequestRun.tenant_id == tenant_id,
+                        AssistantRequestRun.owner_user_id == user_id,
+                        AssistantRequestRun.client_request_id == run_client_req_id,
+                    )
+                    .execution_options(populate_existing=True)
+                )
+            ).scalars().first()
+            if winner is not None:
+                w_refs = (
+                    winner.execution_receipt_refs
+                    if isinstance(winner.execution_receipt_refs, dict)
+                    else {}
+                )
+                if (
+                    (winner.conversation_id is not None and winner.conversation_id != conv.id)
+                    or (w_refs.get("operation") is not None and w_refs.get("operation") != operation)
+                    or (w_refs.get("request_fingerprint") is not None and w_refs.get("request_fingerprint") != req_fingerprint)
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Conflicting replay for client_request_id.",
+                    )
+                app_svc = AssistantApplicationService(
+                    self.db,
+                    self.user,
+                    tenant_id=tenant_id,
+                    system_bind=getattr(self, "system_bind", None),
+                )
+                return await app_svc._reconstruct_turn_from_run(
+                    winner, conv=None, raw_client_request_id=client_request_id
+                )
+            raise
+        return turn_result
+
+    async def _record_noncommitted_request_run(
+        self,
+        *,
+        request_id: str,
+        conversation_id: Optional[str],
+        eff_patient_id: Optional[int],
+        tenant_id: int,
+        user_id: int,
+        run_client_req_id: str,
+        req_fingerprint: str,
+        operation: str,
+        request_status: str,
+        safe_error_code: Optional[str],
+        dispatched: bool,
+        tool_name: Optional[str],
+        has_patient_scope: bool,
+    ) -> str:
+        """Record/update content-free operational AssistantRequestRun for non-committed states."""
+        if not hasattr(self.db, "execute") or isinstance(self.db, Mock) or not tenant_id:
+            return request_id
+        try:
+            await _bind_postgres_rls_context(self.db, tenant_id=tenant_id, user_id=user_id)
+            existing_run = (
+                await self.db.execute(
+                    select(AssistantRequestRun)
+                    .where(
+                        AssistantRequestRun.tenant_id == tenant_id,
+                        AssistantRequestRun.owner_user_id == user_id,
+                        AssistantRequestRun.client_request_id == run_client_req_id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).scalars().first()
+            if existing_run is not None:
+                existing_refs = (
+                    existing_run.execution_receipt_refs
+                    if isinstance(existing_run.execution_receipt_refs, dict)
+                    else {}
+                )
+                if existing_refs.get("request_status") == "committed":
+                    return existing_run.id
+
+            refs = dict(existing_run.execution_receipt_refs or {}) if existing_run else {}
+            refs.update(
+                {
+                    "version": 1,
+                    "operation": operation,
+                    "request_fingerprint": req_fingerprint,
+                    "request_status": request_status,
+                    "outcome_type": "error",
+                    "tool": AIQuotaService._safe_tool(tool_name) if tool_name else None,
+                    "safe_error_code": safe_error_code,
+                    "has_patient_scope": bool(has_patient_scope or eff_patient_id is not None),
+                }
+            )
+            if eff_patient_id is not None:
+                refs["patient_scope_digest"] = AIQuotaService.patient_scope_digest(tenant_id, eff_patient_id)
+
+            if existing_run is not None:
+                if conversation_id is not None:
+                    existing_run.conversation_id = conversation_id
+                existing_run.safe_error_code = safe_error_code
+                existing_run.execution_receipt_refs = refs
+                await self.db.commit()
+                return existing_run.id
+
+            dispatch_state = (
+                "uncertain"
+                if request_status == "uncertain"
+                else ("capacity_blocked" if request_status == "capacity_blocked" else "failed")
+            )
+            run_row = AssistantRequestRun(
+                id=request_id,
+                tenant_id=tenant_id,
+                owner_user_id=user_id,
+                conversation_id=conversation_id,
+                client_request_id=run_client_req_id,
+                provider_profile_id="local",
+                limit_group="local",
+                model_name="local",
+                dispatch_state=dispatch_state,
+                safe_error_code=safe_error_code,
+                execution_receipt_refs=refs,
+                diagnostic_expires_at=default_diagnostic_expires_at(),
+            )
+            self.db.add(run_row)
+            try:
+                await self.db.commit()
+            except IntegrityError:
+                await self.db.rollback()
+                winner = (
+                    await self.db.execute(
+                        select(AssistantRequestRun).where(
+                            AssistantRequestRun.tenant_id == tenant_id,
+                            AssistantRequestRun.owner_user_id == user_id,
+                            AssistantRequestRun.client_request_id == run_client_req_id,
+                        )
+                    )
+                ).scalars().first()
+                if winner is not None:
+                    return winner.id
+                raise
+            return request_id
+        except Exception as exc:
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
+            logger.warning("Failed to record operational AssistantRequestRun (%s)", type(exc).__name__)
+            return request_id
+
+    async def _execute_wired_turn(
+        self,
+        *,
+        text_input: str,
+        conversation: Optional[AssistantConversation],
+        bound_patient: Optional[models.Patient],
+        server_history: Optional[List[Dict[str, Any]]],
+        validated_client_refs: Optional[List[Dict[str, Any]]],
+        client_request_id: Optional[str],
+        run_client_req_id: str,
+        req_fingerprint: str,
+        operation: str,
+        scribe_mode: bool = False,
+        trace_id: Optional[str] = None,
+    ) -> AssistantTurnResult:
+        """Execute a complete T016-T020 conversation turn with encrypted durable persistence."""
+        require_assistant_cipher()
+        t0 = time.monotonic()
+        trace_id = trace_id or str(uuid.uuid4())
+        request_id = str(uuid.uuid4())
+        reservation = None
+        ai_result: Dict[str, Any] = {}
+        final_response_data: Dict[str, Any] = {}
+        diag_metrics: Dict[str, Any] = {
+            "model_used": None,
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "status": "FAILURE",
+            "error_type": None,
+        }
+        diag_policy_check = True
+        settlement_evidence: Optional[QuotaSettlementEvidence] = None
+        analysis_phase = "pre_dispatch"
+        resolved_patient_id: Optional[int] = bound_patient.id if bound_patient is not None else None
+        resolved_patient_name: Optional[str] = bound_patient.name if bound_patient is not None else None
+        has_patient_scope = resolved_patient_id is not None
+        tool_name: Optional[str] = None
+
+        owner_tenant_id = int(getattr(self.user, "tenant_id", 0) or 0)
+        owner_user_id = int(getattr(self.user, "id", 0) or 0)
+        conv_id: Optional[str] = conversation.id if conversation is not None else None
+        conv_version: Optional[int] = conversation.version if conversation is not None else None
+        conv_kind: Optional[str] = conversation.kind if conversation is not None else None
+        conv_patient_id: Optional[int] = conversation.patient_id if conversation is not None else None
+        bound_patient_id_val: Optional[int] = bound_patient.id if bound_patient is not None else None
+
+        quota_idem_key = f"{operation}:{run_client_req_id}" if client_request_id else None
+
+        def _error_turn(
+            *,
+            req_id: str,
+            request_status: str,
+            safe_error: str,
+            message: str,
+            replayed: bool = False,
+            tool: Optional[str] = None,
+        ) -> AssistantTurnResult:
+            return AssistantTurnResult(
+                request_id=req_id,
+                client_request_id=run_client_req_id,
+                conversation_id=conv_id,
+                conversation_version=conv_version,
+                request_status=request_status,  # type: ignore[arg-type]
+                outcome_type="error",
+                replayed=replayed,
+                success=False,
+                message=message,
+                tool=tool,
+                error=safe_error,
+            )
+
+        try:
+            await self._ensure_tenant_and_plan()
+            AIValidationLayer.validate_request(text_input)
+
+            # Guard against races with local zero-reservation runs committed concurrently
+            if client_request_id and hasattr(self.db, "execute") and not isinstance(self.db, Mock):
+                await _bind_postgres_rls_context(
+                    self.db, tenant_id=owner_tenant_id, user_id=owner_user_id
+                )
+                pre_existing_run = (
+                    await self.db.execute(
+                        select(AssistantRequestRun)
+                        .where(
+                            AssistantRequestRun.tenant_id == owner_tenant_id,
+                            AssistantRequestRun.owner_user_id == owner_user_id,
+                            AssistantRequestRun.client_request_id == run_client_req_id,
+                        )
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalars().first()
+                if pre_existing_run is not None:
+                    p_refs = (
+                        pre_existing_run.execution_receipt_refs
+                        if isinstance(pre_existing_run.execution_receipt_refs, dict)
+                        else {}
+                    )
+                    if (
+                        (conv_id is not None and pre_existing_run.conversation_id != conv_id)
+                        or (p_refs.get("operation") is not None and p_refs.get("operation") != operation)
+                        or (p_refs.get("request_fingerprint") is not None and p_refs.get("request_fingerprint") != req_fingerprint)
+                    ):
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Conflicting replay for client_request_id.",
+                        )
+                    app_svc = AssistantApplicationService(
+                        self.db,
+                        self.user,
+                        tenant_id=owner_tenant_id,
+                        system_bind=getattr(self, "system_bind", None),
+                    )
+                    return await app_svc._reconstruct_turn_from_run(
+                        pre_existing_run,
+                        conv=None,
+                        raw_client_request_id=client_request_id,
+                    )
+
+            quota_error = await self._check_commercial_access()
+            if quota_error:
+                diag_policy_check = False
+                final_response_data = {"success": False, "error": quota_error.error, "message": quota_error.message}
+                diag_metrics["error_type"] = quota_error.error
+                return _error_turn(
+                    req_id=request_id,
+                    request_status="denied",
+                    safe_error=quota_error.error or "plan_restricted",
+                    message=quota_error.message or "الخدمة غير متاحة حالياً.",
+                )
+
+            # Reserve quota atomically (also guards concurrent duplicate client_request_id)
+            try:
+                reservation = await self._reserve_quota(
+                    operation=operation,
+                    payload={"fingerprint": req_fingerprint},
+                    idempotency_key=quota_idem_key,
+                )
+                if getattr(reservation, "is_replay", False):
+                    await _bind_postgres_rls_context(
+                        self.db,
+                        tenant_id=int(self.user.tenant_id),
+                        user_id=int(self.user.id),
+                    )
+                    app_svc = AssistantApplicationService(
+                        self.db,
+                        self.user,
+                        tenant_id=int(self.user.tenant_id),
+                        system_bind=getattr(self, "system_bind", None),
+                    )
+                    existing_run = (
+                        await self.db.execute(
+                            select(AssistantRequestRun).where(
+                                AssistantRequestRun.tenant_id == int(self.user.tenant_id),
+                                AssistantRequestRun.owner_user_id == int(self.user.id),
+                                AssistantRequestRun.client_request_id == run_client_req_id,
+                            )
+                        )
+                    ).scalars().first()
+                    if existing_run is not None:
+                        refs = (
+                            existing_run.execution_receipt_refs
+                            if isinstance(existing_run.execution_receipt_refs, dict)
+                            else {}
+                        )
+                        stored_op = refs.get("operation")
+                        stored_fp = refs.get("request_fingerprint")
+                        if (stored_op is not None and stored_op != operation) or (
+                            stored_fp is not None and stored_fp != req_fingerprint
+                        ):
+                            raise HTTPException(
+                                status_code=409,
+                                detail="Conflicting replay for client_request_id.",
+                            )
+                        return await app_svc._reconstruct_turn_from_run(
+                            existing_run,
+                            conv=None,
+                            raw_client_request_id=client_request_id,
+                        )
+                    if conv_id:
+                        await app_svc._load_active_conversation(
+                            conv_id, for_update=False, require_patient_visibility=True
+                        )
+                    req_status = (
+                        "uncertain"
+                        if reservation.status == ReservationStatus.UNCERTAIN.value
+                        else ("pending" if reservation.status == ReservationStatus.RESERVED.value else "failed")
+                    )
+                    return _error_turn(
+                        req_id=request_id,
+                        request_status=req_status,
+                        safe_error="request_pending" if req_status in {"pending", "uncertain"} else "request_failed",
+                        message="الطلب السابق قيد المعالجة أو نتيجته غير مؤكدة؛ لن يُعاد إرساله تلقائياً.",
+                        replayed=True,
+                    )
+            except AIQuotaExhaustedError:
+                final_response_data = {
+                    "success": False,
+                    "error": "limit_exceeded",
+                    "message": "عفواً، استهلكت الحد اليومي للاستخدام الذكي.",
+                }
+                diag_metrics["error_type"] = "limit_exceeded"
+                return _error_turn(
+                    req_id=request_id,
+                    request_status="failed",
+                    safe_error="limit_exceeded",
                     message="عفواً، استهلكت الحد اليومي للاستخدام الذكي.",
                 )
             except (IdempotencyConflictError, ScopeMismatchError) as exc:
-                return AIQueryResponse(
-                    success=False,
-                    error="idempotency_conflict",
-                    message=str(exc),
-                )
-        else:
-            # Caller supplied reservation_id: check if already CONSUMED on a replay
-            res_obj = await self._get_reservation(reservation_id)
-            if not isinstance(self.db, Mock) and (res_obj is None or res_obj.operation not in {"analyze_clinic", "analyze_direct"}):
-                return AIQueryResponse(success=False, error="reservation_scope_mismatch", message="حجز غير صالح لهذا الطلب.")
-            if res_obj and res_obj.status == ReservationStatus.RELEASED.value:
-                return AIQueryResponse(
-                    success=False,
-                    error=res_obj.error_reason or "request_failed",
-                    message="تعذر إكمال التحليل السابق ولم يتم خصم وحدة من رصيد العيادة.",
-                )
-            if res_obj and res_obj.status == ReservationStatus.UNCERTAIN.value:
-                return AIQueryResponse(success=False, error="request_pending", message="لا يمكن إعادة تنفيذ هذا الحجز.")
-            if res_obj and (res_obj.status == ReservationStatus.CONSUMED.value or getattr(res_obj, "is_replay", False)):
-                return AIQueryResponse(
-                    success=AIQuotaService.cached_analysis(res_obj) is not None,
-                    message=AIQuotaService.cached_analysis(res_obj) or "النتيجة السابقة غير متاحة؛ لن يتكرر التنفيذ.",
-                    tool="response",
-                    risk_level="SAFE",
-                )
+                raise HTTPException(status_code=409, detail="Conflicting replay for client_request_id.") from exc
 
-        if hasattr(self.agent, "mock_mode") and self.agent.mock_mode:
-            await self._settle_reservation(
-                reservation_id,
-                evidence=QuotaSettlementEvidence(
-                    outcome=QuotaSettlementOutcome.PRE_DISPATCH_DENIED,
-                    source="mock_mode",
-                    dispatched=False,
-                    proven_not_executed=True,
-                ),
-            )
-            return AIQueryResponse(
-                success=True,
-                message="⚠️ **وضع المحاكاة (Demo Mode)**\n\nتحليل سريع (Mock):\n1. الإيرادات ممتازة.\n2. التكاليف تحت السيطرة.\n3. يرجى تفعيل مفتاح API للحصول على تحليل حقيقي.",
-                tool="response",
+            # Authoritative local patient identity resolution (ignores any client last_patient_name)
+            from backend.ai.privacy.context_resolver import ContextResolver, PatientResolution
+
+            resolver = ContextResolver(self.db, self.user, self.user.tenant_id)
+            resolution = await resolver.resolve_patient(
+                text=text_input,
+                active_patient_id=resolved_patient_id,
+                active_patient_name=resolved_patient_name,
+                last_patient_name=None,
             )
 
-        direct_analysis_succeeded = False
-        try:
-            messages = [
-                {
-                    "role": "system",
-                    "content": "You are a senior financial advisor for a dental clinic in Egypt. Provide concise, actionable insights in Arabic. Format as a clean Markdown list. Keep it under 200 words.",
-                },
-                {
-                    "role": "user",
-                    "content": f"{prompt}\n\nIMPORTANT: Respond in Arabic language only.",
-                },
-            ]
-            # Release database connection back to the pool before slow external model call
+            # A patient-bound conversation can never be redirected to a different patient
+            if (
+                conv_kind == "patient"
+                and bound_patient_id_val is not None
+                and resolution.status == "resolved"
+                and resolution.patient_id is not None
+                and resolution.patient_id != bound_patient_id_val
+            ):
+                diag_policy_check = False
+                err_msg = "هذه المحادثة مرتبطة بمريض محدد ولا يمكن تبديل نطاق المريض."
+                final_response_data = {"success": False, "error": "patient_scope_mismatch", "message": err_msg}
+                diag_metrics["error_type"] = "patient_scope_mismatch"
+                await self._settle_reservation(
+                    reservation.reservation_id,
+                    evidence=QuotaSettlementEvidence(
+                        outcome=QuotaSettlementOutcome.PRE_DISPATCH_DENIED,
+                        source="patient_scope_mismatch",
+                        error_code="patient_scope_mismatch",
+                        dispatched=False,
+                        proven_not_executed=True,
+                    ),
+                    error_reason="patient_scope_mismatch",
+                )
+                return _error_turn(
+                    req_id=request_id,
+                    request_status="denied",
+                    safe_error="patient_scope_mismatch",
+                    message=err_msg,
+                )
+
+            if resolution.status in {"ambiguous", "unresolved_explicit"}:
+                clar_msg = resolution.clarification_message or "يرجى تحديد المريض المطلوب بدقة."
+                clar_obj = {"needed": True, "candidates": resolution.candidates or []}
+                await self._settle_reservation(
+                    reservation.reservation_id,
+                    evidence=QuotaSettlementEvidence(
+                        outcome=QuotaSettlementOutcome.PRE_DISPATCH_DENIED,
+                        source="context_resolution",
+                        error_code=f"patient_resolution_{resolution.status}",
+                        dispatched=False,
+                        proven_not_executed=True,
+                    ),
+                    error_reason=f"patient_resolution_{resolution.status}",
+                )
+                final_response_data = {"success": True, "tool": "response", "message": clar_msg}
+                diag_metrics["status"] = "SUCCESS"
+                try:
+                    return await self._persist_durable_turn(
+                        conversation=conversation,
+                        resolved_patient_id=resolved_patient_id,
+                        text_input=text_input,
+                        outcome_type="clarification",
+                        message_text=AISanitizer.mask_sensitive_data(AISanitizer.sanitize_html(clar_msg)),
+                        tool_name="response",
+                        params={},
+                        tool_result=None,
+                        risk_level="SAFE",
+                        safe_error=None,
+                        suggestions=None,
+                        validated_client_refs=validated_client_refs,
+                        request_id=request_id,
+                        client_request_id=client_request_id,
+                        run_client_req_id=run_client_req_id,
+                        req_fingerprint=req_fingerprint,
+                        operation=operation,
+                        has_patient_scope=has_patient_scope,
+                        dispatched=False,
+                        clarification=clar_obj,
+                        extra_safe_data={"clarification_needed": True, "candidates": resolution.candidates or []},
+                    )
+                except HTTPException as http_exc:
+                    if hasattr(self.db, "rollback"):
+                        await self.db.rollback()
+                    err_code = (
+                        "patient_visibility_denied" if http_exc.status_code == 403 else "conversation_deleted"
+                    )
+                    await self._record_noncommitted_request_run(
+                        request_id=request_id,
+                        conversation_id=conv_id,
+                        eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                        tenant_id=owner_tenant_id,
+                        user_id=owner_user_id,
+                        run_client_req_id=run_client_req_id,
+                        req_fingerprint=req_fingerprint,
+                        operation=operation,
+                        request_status="denied" if http_exc.status_code == 403 else "failed",
+                        safe_error_code=err_code,
+                        dispatched=False,
+                        tool_name="response",
+                        has_patient_scope=has_patient_scope,
+                    )
+                    diag_metrics["status"] = "FAILURE"
+                    diag_metrics["error_type"] = err_code
+                    if http_exc.status_code == 403:
+                        diag_policy_check = False
+                    raise
+
+            if resolution.status in {"denied", "not_found"}:
+                diag_policy_check = False
+                err_code = "patient_visibility_denied" if resolution.status == "denied" else "patient_not_found"
+                err_msg = resolution.clarification_message or "تعذر الوصول إلى المريض المطلوب."
+                final_response_data = {"success": False, "error": err_code, "message": err_msg}
+                diag_metrics["error_type"] = err_code
+                await self._settle_reservation(
+                    reservation.reservation_id,
+                    evidence=QuotaSettlementEvidence(
+                        outcome=QuotaSettlementOutcome.PRE_DISPATCH_DENIED,
+                        source="context_resolution",
+                        error_code=err_code,
+                        dispatched=False,
+                        proven_not_executed=True,
+                    ),
+                    error_reason=f"patient_resolution_{resolution.status}",
+                )
+                return _error_turn(
+                    req_id=request_id,
+                    request_status="denied",
+                    safe_error=err_code,
+                    message=err_msg,
+                )
+
+            if resolution.status == "resolved" and resolution.patient_id:
+                resolved_patient_id = resolution.patient_id
+                resolved_patient_name = resolution.patient_name
+                has_patient_scope = True
+            elif bound_patient is not None:
+                resolution = PatientResolution(
+                    status="resolved",
+                    patient_id=bound_patient.id,
+                    patient_name=bound_patient.name,
+                )
+
+            # Release DB transaction before external provider network I/O
             if hasattr(self.db, "commit"):
                 try:
                     await self.db.commit()
@@ -545,140 +1912,756 @@ class AIService:
                     if hasattr(self.db, "rollback"):
                         await self.db.rollback()
 
-            call_kwargs: Dict[str, Any] = {"tenant_id": self.user.tenant_id}
+            process_kwargs: Dict[str, Any] = {
+                "user_input": text_input,
+                "history": server_history,
+                "last_entity": resolved_patient_name,
+                "tenant_id": self.user.tenant_id,
+                "user_id": self.user.id,
+                "scribe_mode": scribe_mode,
+                "authoritative_patient": resolution,
+            }
             try:
-                sig = inspect.signature(self.agent._call_llm_safe)
+                proc_sig = inspect.signature(self.agent.process)
                 for opt_k, opt_v in (
-                    ("scope", "direct_analysis"),
-                    ("user_id", getattr(self.user, "id", None)),
-                    ("ai_reservation_id", reservation_id),
-                    ("client_request_id", idempotency_key),
+                    ("ai_reservation_id", getattr(reservation, "reservation_id", None)),
+                    ("client_request_id", run_client_req_id),
+                    ("conversation_id", conversation.id if conversation is not None else None),
                     ("app_bind", self.db),
                     ("system_bind", getattr(self, "system_bind", None)),
                 ):
-                    if opt_k in sig.parameters and opt_v is not None:
-                        call_kwargs[opt_k] = opt_v
+                    if opt_k in proc_sig.parameters and opt_v is not None:
+                        process_kwargs[opt_k] = opt_v
             except (TypeError, ValueError):
                 pass
-            response = await self.agent._call_llm_safe(
-                get_fast_model(),
-                messages,
-                **call_kwargs,
+
+            analysis_phase = "provider_call"
+            ai_result = await self.agent.process(**process_kwargs)
+            analysis_phase = "post_analysis"
+
+            dispatched_flag = ai_result.get("_provider_dispatched")
+            failed_flag = ai_result.get("_provider_failed") is True
+            confirmed_failure_flag = ai_result.get("_provider_confirmed_failure") is True
+            output_invalid_flag = ai_result.get("_output_invalid") is True
+            provider_outcome_val = ai_result.get("provider_outcome")
+            proven_not_exec_flag = ai_result.get("_proven_not_executed") is True
+            status_code_val = ai_result.get("status_code")
+
+            # Compute honest diagnostics before stripping internal keys
+            temp_resp_for_diag = {
+                "success": "error" not in ai_result,
+                "error": ai_result.get("error"),
+            }
+            diag_metrics = self._extract_diag_metrics(
+                ai_result,
+                dispatched_flag=dispatched_flag,
+                failed_flag=failed_flag,
+                confirmed_failure_flag=confirmed_failure_flag,
+                output_invalid_flag=output_invalid_flag,
+                provider_outcome_val=provider_outcome_val,
+                response_data=temp_resp_for_diag,
             )
-            content = response.choices[0].message.content
-            if not isinstance(content, str) or not content.strip():
-                await self._settle_reservation(
-                    reservation_id,
-                    evidence=QuotaSettlementEvidence(
-                        outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
-                        source="direct_output_validation",
-                        provider_outcome=ProviderOutcome.SUCCEEDED.value,
-                        error_code="empty_content",
-                        dispatched=True,
-                    ),
-                    error_reason="empty_content",
-                )
-                return AIQueryResponse(
-                    success=False,
-                    error="empty_content",
-                    message="تعذر التحقق من نتيجة التحليل.",
-                )
-            direct_analysis_succeeded = True
-            await self._settle_reservation(
-                reservation_id,
-                evidence=QuotaSettlementEvidence(
-                    outcome=QuotaSettlementOutcome.ANALYSIS_SUCCEEDED,
-                    source="direct_analysis",
-                    provider_outcome=ProviderOutcome.SUCCEEDED.value,
-                    dispatched=True,
-                ),
-                reconciliation_notes=json.dumps(
-                    {"kind": "analysis_result_v1", "message": AISanitizer.mask_sensitive_data(content)},
-                    ensure_ascii=False,
-                ),
-            )
-            return AIQueryResponse(
-                success=True, message=content, tool="response", risk_level="SAFE"
-            )
-        except (AIEgressDenied, ProviderGatewayDeniedError) as exc:
-            err_code = (
-                exc.result.error_code
-                if isinstance(exc, ProviderGatewayDeniedError) and exc.result.error_code
-                else "ai_egress_denied"
-            )
-            err_msg = (
-                exc.result.error_message
-                if isinstance(exc, ProviderGatewayDeniedError) and exc.result.error_message
-                else str(exc)
-            )
-            await self._settle_reservation(
-                reservation_id,
-                evidence=QuotaSettlementEvidence(
+
+            for internal_key in (
+                "_provider_dispatched",
+                "_provider_failed",
+                "_provider_confirmed_failure",
+                "_output_invalid",
+                "_proven_not_executed",
+                "_model_used",
+                "_usage_present",
+                "_provider_attempts",
+                "_provider_retries",
+                "provider_outcome",
+                "status_code",
+            ):
+                ai_result.pop(internal_key, None)
+
+            if dispatched_flag is False:
+                settlement_evidence = QuotaSettlementEvidence(
                     outcome=QuotaSettlementOutcome.PRE_DISPATCH_DENIED,
-                    source="provider_gateway"
-                    if isinstance(exc, ProviderGatewayDeniedError)
-                    else "egress_policy",
-                    provider_outcome=ProviderOutcome.NOT_DISPATCHED.value,
-                    error_code=err_code,
+                    source="agent_pre_dispatch",
+                    provider_outcome=provider_outcome_val or ProviderOutcome.NOT_DISPATCHED.value,
+                    error_code=ai_result.get("error"),
                     dispatched=False,
-                    proven_not_executed=True,
-                ),
-                error_reason=err_code,
-            )
-            return AIQueryResponse(
-                success=False, error=err_code, message=err_msg
-            )
-        except ProviderDispatchError as exc:
-            evidence = AIQuotaService.evidence_from_provider_outcome(
-                exc.result.outcome,
-                error_code=exc.result.error_code,
-                status_code=exc.result.status_code,
-                dispatched=exc.result.dispatched,
-                proven_not_executed=exc.result.proven_not_executed,
-                source="provider_gateway_direct",
-            )
-            await self._settle_reservation(
-                reservation_id,
-                evidence=evidence,
-                error_reason=exc.result.error_code or "analysis_failed",
-            )
-            if exc.result.outcome == ProviderOutcome.CONFIRMED_FAILURE:
-                return AIQueryResponse(
-                    success=False,
-                    error=exc.result.error_code or "analysis_failed",
-                    message=exc.result.error_message or "تعذر إكمال التحليل.",
+                    proven_not_executed=proven_not_exec_flag or True,
                 )
-            return AIQueryResponse(
-                success=False, error="analysis_failed", message="تعذر إكمال التحليل. يرجى المحاولة لاحقاً."
-            )
-        except Exception as e:
-            logger.error("Direct Analysis Failed (%s)", type(e).__name__)
-            if direct_analysis_succeeded:
-                await self._settle_reservation(
-                    reservation_id,
-                    evidence=QuotaSettlementEvidence(
-                        outcome=QuotaSettlementOutcome.ANALYSIS_SUCCEEDED,
-                        source="direct_post_analysis_error",
-                        provider_outcome=ProviderOutcome.SUCCEEDED.value,
-                        error_code="analysis_settlement_failed",
-                        dispatched=True,
+            elif confirmed_failure_flag or output_invalid_flag:
+                settlement_evidence = QuotaSettlementEvidence(
+                    outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                    source="output_validation" if output_invalid_flag else "provider_gateway",
+                    provider_outcome=provider_outcome_val
+                    or (
+                        ProviderOutcome.SUCCEEDED.value
+                        if output_invalid_flag
+                        else ProviderOutcome.CONFIRMED_FAILURE.value
                     ),
-                    error_reason="analysis_settlement_failed",
+                    error_code=ai_result.get("error"),
+                    status_code=status_code_val,
+                    dispatched=True,
+                )
+            elif failed_flag:
+                settlement_evidence = QuotaSettlementEvidence(
+                    outcome=QuotaSettlementOutcome.DISPATCH_UNCERTAIN,
+                    source="provider_gateway",
+                    provider_outcome=provider_outcome_val or ProviderOutcome.MAYBE_DISPATCHED.value,
+                    error_code=ai_result.get("error"),
+                    status_code=status_code_val,
+                    dispatched=True,
                 )
             else:
-                await self._settle_reservation(
-                    reservation_id,
-                    evidence=QuotaSettlementEvidence(
-                        outcome=QuotaSettlementOutcome.DISPATCH_UNCERTAIN,
-                        source="direct_exception",
-                        provider_outcome=ProviderOutcome.MAYBE_DISPATCHED.value,
-                        error_code="analysis_failed",
-                        dispatched=True,
-                    ),
-                    error_reason="analysis_failed",
+                settlement_evidence = QuotaSettlementEvidence(
+                    outcome=QuotaSettlementOutcome.ANALYSIS_SUCCEEDED,
+                    source="agent_process",
+                    provider_outcome=provider_outcome_val or ProviderOutcome.SUCCEEDED.value,
+                    dispatched=True,
                 )
-            return AIQueryResponse(
-                success=False, error="analysis_failed", message="تعذر إكمال التحليل. يرجى المحاولة لاحقاً."
+
+            if "error" in ai_result:
+                tool_name = ai_result.get("tool")
+                safe_err = AIQuotaService._safe_code(ai_result.get("error"), default="request_failed")
+                err_msg = ai_result.get("message", "حدث خطأ في النظام الذكي.")
+                if safe_err in _POLICY_DENIAL_ERROR_CODES:
+                    diag_policy_check = False
+                final_response_data = {"success": False, "error": safe_err, "message": err_msg}
+                diag_metrics["error_type"] = safe_err
+                await self._settle_reservation(
+                    reservation.reservation_id,
+                    evidence=settlement_evidence,
+                    reconciliation_notes=self._chat_receipt(
+                        final_response_data,
+                        patient_id=resolved_patient_id,
+                        has_patient_scope=has_patient_scope,
+                    ),
+                )
+                req_status = (
+                    "capacity_blocked"
+                    if safe_err == "provider_capacity_unavailable"
+                    else (
+                        "uncertain"
+                        if settlement_evidence.outcome == QuotaSettlementOutcome.DISPATCH_UNCERTAIN
+                        else ("denied" if safe_err in _POLICY_DENIAL_ERROR_CODES else "failed")
+                    )
+                )
+                rec_id = await self._record_noncommitted_request_run(
+                    request_id=request_id,
+                    conversation_id=conv_id,
+                    eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                    tenant_id=owner_tenant_id,
+                    user_id=owner_user_id,
+                    run_client_req_id=run_client_req_id,
+                    req_fingerprint=req_fingerprint,
+                    operation=operation,
+                    request_status=req_status,
+                    safe_error_code=safe_err,
+                    dispatched=bool(settlement_evidence.dispatched),
+                    tool_name=tool_name,
+                    has_patient_scope=has_patient_scope,
+                )
+                return _error_turn(
+                    req_id=rec_id,
+                    request_status=req_status,
+                    safe_error=safe_err,
+                    message=err_msg,
+                    tool=tool_name,
+                )
+
+            tool_name = ai_result.get("tool") or "response"
+            suggestions = ai_result.get("suggestions") if isinstance(ai_result.get("suggestions"), list) else None
+
+            if tool_name in {"greeting", "response"}:
+                raw_msg = str(ai_result.get("message") or "")
+                clean_msg = AISanitizer.mask_sensitive_data(AISanitizer.sanitize_html(raw_msg))
+                extra_safe = None
+                if tool_name == "response" and ai_result.get("_scribe_blocked") is True:
+                    extra_safe = {
+                        "action": "draft_created",
+                        "status": "unsaved_draft",
+                        "saved": False,
+                        "approved": False,
+                        "scribe_blocked": True,
+                        "original_tool": ai_result.get("_original_tool"),
+                        "draft_note": ai_result.get("_draft_note"),
+                    }
+                final_response_data = {
+                    "success": True,
+                    "message": clean_msg,
+                    "tool": tool_name,
+                    "risk_level": "SAFE",
+                    **({"data": extra_safe} if extra_safe else {}),
+                }
+                diag_metrics["status"] = "SUCCESS"
+                await self._settle_reservation(
+                    reservation.reservation_id,
+                    evidence=settlement_evidence,
+                    reconciliation_notes=self._chat_receipt(
+                        final_response_data,
+                        patient_id=resolved_patient_id,
+                        has_patient_scope=has_patient_scope,
+                    ),
+                    raise_on_error=True,
+                )
+                try:
+                    return await self._persist_durable_turn(
+                        conversation=conversation,
+                        resolved_patient_id=resolved_patient_id,
+                        text_input=text_input,
+                        outcome_type="answer",
+                        message_text=clean_msg,
+                        tool_name=tool_name,
+                        params={},
+                        tool_result=None,
+                        risk_level="SAFE",
+                        safe_error=None,
+                        suggestions=suggestions,
+                        validated_client_refs=validated_client_refs,
+                        request_id=request_id,
+                        client_request_id=client_request_id,
+                        run_client_req_id=run_client_req_id,
+                        req_fingerprint=req_fingerprint,
+                        operation=operation,
+                        has_patient_scope=has_patient_scope,
+                        dispatched=True,
+                        extra_safe_data=extra_safe,
+                    )
+                except HTTPException as http_exc:
+                    if hasattr(self.db, "rollback"):
+                        await self.db.rollback()
+                    err_code = (
+                        "patient_visibility_denied" if http_exc.status_code == 403 else "conversation_deleted"
+                    )
+                    await self._record_noncommitted_request_run(
+                        request_id=request_id,
+                        conversation_id=conv_id,
+                        eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                        tenant_id=owner_tenant_id,
+                        user_id=owner_user_id,
+                        run_client_req_id=run_client_req_id,
+                        req_fingerprint=req_fingerprint,
+                        operation=operation,
+                        request_status="denied" if http_exc.status_code == 403 else "failed",
+                        safe_error_code=err_code,
+                        dispatched=True,
+                        tool_name=tool_name,
+                        has_patient_scope=has_patient_scope,
+                    )
+                    diag_metrics["status"] = "FAILURE"
+                    diag_metrics["error_type"] = err_code
+                    if http_exc.status_code == 403:
+                        diag_policy_check = False
+                    raise
+                except Exception as persist_exc:
+                    if hasattr(self.db, "rollback"):
+                        await self.db.rollback()
+                    logger.error("Failed to persist conversation turn (%s)", type(persist_exc).__name__)
+                    rec_id = await self._record_noncommitted_request_run(
+                        request_id=request_id,
+                        conversation_id=conv_id,
+                        eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                        tenant_id=owner_tenant_id,
+                        user_id=owner_user_id,
+                        run_client_req_id=run_client_req_id,
+                        req_fingerprint=req_fingerprint,
+                        operation=operation,
+                        request_status="failed",
+                        safe_error_code="persistence_failed",
+                        dispatched=True,
+                        tool_name=tool_name,
+                        has_patient_scope=has_patient_scope,
+                    )
+                    diag_metrics["status"] = "FAILURE"
+                    diag_metrics["error_type"] = "persistence_failed"
+                    return _error_turn(
+                        req_id=rec_id,
+                        request_status="failed",
+                        safe_error="persistence_failed",
+                        message="اكتمل التحليل لكن تعذر حفظ النتيجة؛ لن يُعاد إرسال الطلب تلقائياً.",
+                        tool=tool_name,
+                    )
+
+            # Tool call path: validate canonical definition, arguments, RBAC, capability, rollout & patient scope
+            params = ai_result.get("parameters")
+            if params is None:
+                params = {}
+            scope_err, validated_pid = await validate_authoritative_tool_scope(
+                self.db,
+                current_user=self.user,
+                tenant_id=int(self.user.tenant_id),
+                executor=self.executor,
+                tool_name=tool_name,
+                params=params,
+                bound_patient_id=bound_patient_id_val if conv_kind == "patient" else None,
+            )
+            if scope_err is not None:
+                err_code = AIQuotaService._safe_code(scope_err.get("error"), default="tool_validation_failed")
+                err_msg = scope_err.get("message", "تعذر التحقق من صلاحية أو معاملات الأداة المطلوبة.")
+                if err_code in _POLICY_DENIAL_ERROR_CODES:
+                    diag_policy_check = False
+                final_response_data = {
+                    "success": False,
+                    "error": err_code,
+                    "message": err_msg,
+                    "tool": tool_name,
+                }
+                diag_metrics["status"] = "FAILURE"
+                diag_metrics["error_type"] = err_code
+                invalid_model_output = err_code in {"unknown_tool", "invalid_tool_arguments"}
+                settle_ev = (
+                    QuotaSettlementEvidence(
+                        outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                        source="output_validation",
+                        provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                        error_code=err_code,
+                        dispatched=True,
+                    )
+                    if invalid_model_output
+                    else settlement_evidence
+                )
+                await self._settle_reservation(
+                    reservation.reservation_id,
+                    evidence=settle_ev,
+                    reconciliation_notes=self._chat_receipt(
+                        final_response_data,
+                        patient_id=resolved_patient_id,
+                        has_patient_scope=has_patient_scope,
+                    ),
+                )
+                req_status = "denied" if err_code in _POLICY_DENIAL_ERROR_CODES else "failed"
+                rec_id = await self._record_noncommitted_request_run(
+                    request_id=request_id,
+                    conversation_id=conv_id,
+                    eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                    tenant_id=owner_tenant_id,
+                    user_id=owner_user_id,
+                    run_client_req_id=run_client_req_id,
+                    req_fingerprint=req_fingerprint,
+                    operation=operation,
+                    request_status=req_status,
+                    safe_error_code=err_code,
+                    dispatched=True,
+                    tool_name=tool_name,
+                    has_patient_scope=has_patient_scope,
+                )
+                return _error_turn(
+                    req_id=rec_id,
+                    request_status=req_status,
+                    safe_error=err_code,
+                    message=err_msg,
+                    tool=tool_name,
+                )
+
+            if validated_pid is not None:
+                resolved_patient_id = validated_pid
+                has_patient_scope = True
+
+            # Write tools: NEVER execute; create an encrypted AssistantActionDraft (saved=False, approved=False)
+            if self._is_write_tool(tool_name):
+                draft_msg = AISanitizer.mask_sensitive_data(
+                    AISanitizer.sanitize_html(
+                        ai_result.get("message")
+                        or f"⚠️ تم إعداد مسودة إجراء ({tool_name}) وتحتاج إلى مراجعتك وتأكيدك قبل الحفظ."
+                    )
+                )
+                preview_stub = self._build_action_preview_dict(tool_name=tool_name, params=params)
+                final_response_data = {
+                    "success": True,
+                    "tool": "response",
+                    "message": draft_msg,
+                    "data": preview_stub,
+                    "risk_level": "CONFIRMATION_REQUIRED",
+                }
+                diag_metrics["status"] = "SUCCESS"
+                await self._settle_reservation(
+                    reservation.reservation_id,
+                    evidence=settlement_evidence,
+                    reconciliation_notes=self._chat_receipt(
+                        final_response_data,
+                        patient_id=resolved_patient_id,
+                        action_state="pending_confirmation",
+                        has_patient_scope=has_patient_scope,
+                    ),
+                    raise_on_error=True,
+                )
+                try:
+                    return await self._persist_durable_turn(
+                        conversation=conversation,
+                        resolved_patient_id=resolved_patient_id,
+                        text_input=text_input,
+                        outcome_type="action_draft",
+                        message_text=draft_msg,
+                        tool_name="response",
+                        params=params,
+                        tool_result=None,
+                        risk_level="CONFIRMATION_REQUIRED",
+                        safe_error=None,
+                        suggestions=suggestions,
+                        validated_client_refs=validated_client_refs,
+                        request_id=request_id,
+                        client_request_id=client_request_id,
+                        run_client_req_id=run_client_req_id,
+                        req_fingerprint=req_fingerprint,
+                        operation=operation,
+                        has_patient_scope=has_patient_scope,
+                        dispatched=True,
+                        write_draft_spec={
+                            "tool_name": tool_name,
+                            "params": params,
+                            "patient_id": resolved_patient_id,
+                            "patient_name": resolved_patient_name,
+                        },
+                    )
+                except HTTPException as http_exc:
+                    if hasattr(self.db, "rollback"):
+                        await self.db.rollback()
+                    err_code = (
+                        "patient_visibility_denied" if http_exc.status_code == 403 else "conversation_deleted"
+                    )
+                    await self._record_noncommitted_request_run(
+                        request_id=request_id,
+                        conversation_id=conv_id,
+                        eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                        tenant_id=owner_tenant_id,
+                        user_id=owner_user_id,
+                        run_client_req_id=run_client_req_id,
+                        req_fingerprint=req_fingerprint,
+                        operation=operation,
+                        request_status="denied" if http_exc.status_code == 403 else "failed",
+                        safe_error_code=err_code,
+                        dispatched=True,
+                        tool_name=tool_name,
+                        has_patient_scope=has_patient_scope,
+                    )
+                    diag_metrics["status"] = "FAILURE"
+                    diag_metrics["error_type"] = err_code
+                    if http_exc.status_code == 403:
+                        diag_policy_check = False
+                    raise
+                except Exception as persist_exc:
+                    if hasattr(self.db, "rollback"):
+                        await self.db.rollback()
+                    logger.error("Failed to persist action draft turn (%s)", type(persist_exc).__name__)
+                    rec_id = await self._record_noncommitted_request_run(
+                        request_id=request_id,
+                        conversation_id=conv_id,
+                        eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                        tenant_id=owner_tenant_id,
+                        user_id=owner_user_id,
+                        run_client_req_id=run_client_req_id,
+                        req_fingerprint=req_fingerprint,
+                        operation=operation,
+                        request_status="failed",
+                        safe_error_code="persistence_failed",
+                        dispatched=True,
+                        tool_name=tool_name,
+                        has_patient_scope=has_patient_scope,
+                    )
+                    diag_metrics["status"] = "FAILURE"
+                    diag_metrics["error_type"] = "persistence_failed"
+                    return _error_turn(
+                        req_id=rec_id,
+                        request_status="failed",
+                        safe_error="persistence_failed",
+                        message="اكتمل التحليل لكن تعذر حفظ المسودة؛ لن يُعاد إرسال الطلب تلقائياً.",
+                        tool=tool_name,
+                    )
+
+            # Read-only validated tool: commit analysis consumption BEFORE executing read lookup
+            analysis_phase = "post_analysis_settlement"
+            await self._settle_reservation(
+                reservation.reservation_id,
+                evidence=settlement_evidence,
+                reconciliation_notes=AIQuotaService.build_chat_receipt(
+                    "pending",
+                    tool=tool_name,
+                    action_state="executing",
+                    patient_id=resolved_patient_id,
+                    tenant_id=getattr(self.user, "tenant_id", None),
+                    has_patient_scope=has_patient_scope,
+                ),
+                raise_on_error=True,
+            )
+            analysis_phase = "post_analysis_execution"
+            tool_result = await self.executor.execute(
+                tool_name,
+                params,
+                parent_reservation_id=reservation.reservation_id,
+            )
+            if resolved_patient_id is None and isinstance(tool_result, dict):
+                p_obj = tool_result.get("patient")
+                if isinstance(p_obj, dict) and isinstance(p_obj.get("id"), int):
+                    resolved_patient_id = p_obj["id"]
+                    has_patient_scope = True
+
+            if not tool_result.get("success"):
+                err_code = AIQuotaService._safe_code(tool_result.get("error_code"), default="execution_error")
+                if err_code in _POLICY_DENIAL_ERROR_CODES:
+                    diag_policy_check = False
+                err_msg = tool_result.get("message", "فشل تنفيذ الاستعلام")
+                final_response_data = {
+                    "success": False,
+                    "error": err_code,
+                    "message": err_msg,
+                    "tool": tool_name,
+                }
+                diag_metrics["status"] = "FAILURE"
+                diag_metrics["error_type"] = err_code
+                await self._settle_reservation(
+                    reservation.reservation_id,
+                    evidence=settlement_evidence,
+                    reconciliation_notes=self._chat_receipt(
+                        final_response_data,
+                        patient_id=resolved_patient_id,
+                        action_state="executed_failed",
+                        has_patient_scope=has_patient_scope,
+                    ),
+                )
+                req_status = "denied" if err_code in _POLICY_DENIAL_ERROR_CODES else "failed"
+                rec_id = await self._record_noncommitted_request_run(
+                    request_id=request_id,
+                    conversation_id=conv_id,
+                    eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                    tenant_id=owner_tenant_id,
+                    user_id=owner_user_id,
+                    run_client_req_id=run_client_req_id,
+                    req_fingerprint=req_fingerprint,
+                    operation=operation,
+                    request_status=req_status,
+                    safe_error_code=err_code,
+                    dispatched=True,
+                    tool_name=tool_name,
+                    has_patient_scope=has_patient_scope,
+                )
+                return _error_turn(
+                    req_id=rec_id,
+                    request_status=req_status,
+                    safe_error=err_code,
+                    message=err_msg,
+                    tool=tool_name,
+                )
+
+            answer_msg = AISanitizer.mask_sensitive_data(
+                AISanitizer.sanitize_html(
+                    str(tool_result.get("message") or ai_result.get("message") or "تم استرجاع البيانات.")
+                )
+            )
+            risk_level = get_tool_risk(tool_name)
+            final_response_data = {
+                "success": True,
+                "message": answer_msg,
+                "tool": tool_name,
+                "risk_level": risk_level,
+            }
+            diag_metrics["status"] = "SUCCESS"
+            await self._settle_reservation(
+                reservation.reservation_id,
+                evidence=settlement_evidence,
+                reconciliation_notes=self._chat_receipt(
+                    final_response_data,
+                    patient_id=resolved_patient_id,
+                    action_state="executed_succeeded",
+                    has_patient_scope=has_patient_scope,
+                ),
+            )
+            try:
+                return await self._persist_durable_turn(
+                    conversation=conversation,
+                    resolved_patient_id=resolved_patient_id,
+                    text_input=text_input,
+                    outcome_type="answer",
+                    message_text=answer_msg,
+                    tool_name=tool_name,
+                    params=params,
+                    tool_result=tool_result,
+                    risk_level=risk_level,
+                    safe_error=None,
+                    suggestions=tool_result.get("suggestions") or suggestions,
+                    validated_client_refs=validated_client_refs,
+                    request_id=request_id,
+                    client_request_id=client_request_id,
+                    run_client_req_id=run_client_req_id,
+                    req_fingerprint=req_fingerprint,
+                    operation=operation,
+                    has_patient_scope=has_patient_scope,
+                    dispatched=True,
+                )
+            except HTTPException as http_exc:
+                if hasattr(self.db, "rollback"):
+                    await self.db.rollback()
+                err_code = (
+                    "patient_visibility_denied" if http_exc.status_code == 403 else "conversation_deleted"
+                )
+                await self._record_noncommitted_request_run(
+                    request_id=request_id,
+                    conversation_id=conv_id,
+                    eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                    tenant_id=owner_tenant_id,
+                    user_id=owner_user_id,
+                    run_client_req_id=run_client_req_id,
+                    req_fingerprint=req_fingerprint,
+                    operation=operation,
+                    request_status="denied" if http_exc.status_code == 403 else "failed",
+                    safe_error_code=err_code,
+                    dispatched=True,
+                    tool_name=tool_name,
+                    has_patient_scope=has_patient_scope,
+                )
+                diag_metrics["status"] = "FAILURE"
+                diag_metrics["error_type"] = err_code
+                if http_exc.status_code == 403:
+                    diag_policy_check = False
+                raise
+            except Exception as persist_exc:
+                if hasattr(self.db, "rollback"):
+                    await self.db.rollback()
+                logger.error("Failed to persist read tool turn (%s)", type(persist_exc).__name__)
+                rec_id = await self._record_noncommitted_request_run(
+                    request_id=request_id,
+                    conversation_id=conv_id,
+                    eff_patient_id=conv_patient_id if conv_kind == "patient" else resolved_patient_id,
+                    tenant_id=owner_tenant_id,
+                    user_id=owner_user_id,
+                    run_client_req_id=run_client_req_id,
+                    req_fingerprint=req_fingerprint,
+                    operation=operation,
+                    request_status="failed",
+                    safe_error_code="persistence_failed",
+                    dispatched=True,
+                    tool_name=tool_name,
+                    has_patient_scope=has_patient_scope,
+                )
+                diag_metrics["status"] = "FAILURE"
+                diag_metrics["error_type"] = "persistence_failed"
+                return _error_turn(
+                    req_id=rec_id,
+                    request_status="failed",
+                    safe_error="persistence_failed",
+                    message="اكتمل الاستعلام لكن تعذر حفظ النتيجة؛ لن يُعاد إرسال الطلب تلقائياً.",
+                    tool=tool_name,
+                )
+
+        except HTTPException as http_exc:
+            if not diag_metrics.get("error_type"):
+                diag_metrics["status"] = "FAILURE"
+                diag_metrics["error_type"] = (
+                    "patient_visibility_denied"
+                    if http_exc.status_code == 403
+                    else ("conversation_not_found" if http_exc.status_code == 404 else "http_error")
+                )
+            if http_exc.status_code == 403:
+                diag_policy_check = False
+            raise
+        except AIException as e:
+            safe_err = (
+                e.code
+                if isinstance(e.code, str) and re.fullmatch(r"[a-z0-9_]{1,50}", e.code)
+                else AIQuotaService._safe_code(e.code, default="ai_exception")
+            )
+            logger.warning("AI Service Exception (%s)", safe_err)
+            final_response_data = {"success": False, "error": safe_err, "message": e.message}
+            diag_metrics["error_type"] = safe_err
+            if reservation:
+                if settlement_evidence is not None and settlement_evidence.outcome == QuotaSettlementOutcome.ANALYSIS_SUCCEEDED:
+                    await self._settle_reservation(
+                        reservation.reservation_id,
+                        evidence=settlement_evidence,
+                        error_reason=safe_err,
+                    )
+                elif settlement_evidence is not None:
+                    await self._settle_reservation(
+                        reservation.reservation_id,
+                        evidence=settlement_evidence,
+                        error_reason=safe_err,
+                    )
+                elif analysis_phase == "pre_dispatch":
+                    await self._settle_reservation(
+                        reservation.reservation_id,
+                        evidence=QuotaSettlementEvidence(
+                            outcome=QuotaSettlementOutcome.PRE_DISPATCH_DENIED,
+                            source="pre_dispatch_ai_exception",
+                            error_code=safe_err,
+                            dispatched=False,
+                            proven_not_executed=True,
+                        ),
+                        error_reason=safe_err,
+                    )
+                else:
+                    diag_metrics["status"] = "UNCERTAIN"
+                    await self._settle_reservation(
+                        reservation.reservation_id,
+                        evidence=QuotaSettlementEvidence(
+                            outcome=QuotaSettlementOutcome.DISPATCH_UNCERTAIN,
+                            source="ai_exception",
+                            error_code=safe_err,
+                        ),
+                        error_reason=safe_err,
+                    )
+            return _error_turn(
+                req_id=request_id,
+                request_status="uncertain" if diag_metrics["status"] == "UNCERTAIN" else "failed",
+                safe_error=safe_err,
+                message=e.message,
+                tool=tool_name,
+            )
+        except Exception as e:
+            logger.error("AI Service Critical Error (%s)", type(e).__name__)
+            safe_err = "internal_server_error"
+            final_response_data = {
+                "success": False,
+                "error": safe_err,
+                "message": "تعذر إكمال الطلب الذكي بسبب خطأ داخلي. يرجى المحاولة لاحقاً.",
+            }
+            diag_metrics["error_type"] = safe_err
+            if reservation:
+                if settlement_evidence is not None and settlement_evidence.outcome == QuotaSettlementOutcome.ANALYSIS_SUCCEEDED:
+                    await self._settle_reservation(
+                        reservation.reservation_id,
+                        evidence=settlement_evidence,
+                        error_reason=safe_err,
+                    )
+                elif analysis_phase == "pre_dispatch":
+                    await self._settle_reservation(
+                        reservation.reservation_id,
+                        evidence=QuotaSettlementEvidence(
+                            outcome=QuotaSettlementOutcome.PRE_DISPATCH_DENIED,
+                            source="pre_dispatch_exception",
+                            error_code=safe_err,
+                            dispatched=False,
+                            proven_not_executed=True,
+                        ),
+                        error_reason=safe_err,
+                    )
+                else:
+                    diag_metrics["status"] = "UNCERTAIN"
+                    await self._settle_reservation(
+                        reservation.reservation_id,
+                        evidence=QuotaSettlementEvidence(
+                            outcome=QuotaSettlementOutcome.DISPATCH_UNCERTAIN,
+                            source="unexpected_exception",
+                            error_code=safe_err,
+                        ),
+                        error_reason=safe_err,
+                    )
+            return _error_turn(
+                req_id=request_id,
+                request_status="uncertain" if diag_metrics["status"] == "UNCERTAIN" else "failed",
+                safe_error=safe_err,
+                message="تعذر إكمال الطلب الذكي بسبب خطأ داخلي. يرجى المحاولة لاحقاً.",
+                tool=tool_name,
+            )
+        finally:
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            await self._log_safe_diagnostic(
+                trace_id=trace_id,
+                intent=tool_name or "chat",
+                tool=tool_name,
+                model_used=diag_metrics["model_used"],
+                execution_time_ms=elapsed_ms,
+                tokens_in=diag_metrics["tokens_in"],
+                tokens_out=diag_metrics["tokens_out"],
+                status=diag_metrics["status"],
+                error_type=diag_metrics["error_type"],
+                policy_check=diag_policy_check,
+                scribe_mode=scribe_mode,
             )
 
     async def process_query(
@@ -689,12 +2672,66 @@ class AIService:
         trace_id: Optional[str] = None,
         scribe_mode: bool = False,
         idempotency_key: Optional[str] = None,
+        conversation_id: Optional[str] = None,
+        source_refs: Optional[List[Any]] = None,
+        confirmed: Optional[bool] = None,
     ) -> AIQueryResponse:
         """Process user query through AI pipeline with structured error handling."""
         start_time = datetime.now()
         trace_id = trace_id or str(uuid.uuid4())
+
+        # Client confirmed=true and last_patient_name can NEVER authorize context or confirm writes.
+        _ = confirmed
+        _ = last_patient_name
+
+        # 1. Explicit conversation_id: route strictly through AssistantApplicationService
+        if conversation_id:
+            require_assistant_cipher()
+            parsed_refs: Optional[List[AssistantSourceRef]] = None
+            if source_refs:
+                parsed_refs = []
+                for item in source_refs:
+                    if isinstance(item, AssistantSourceRef):
+                        parsed_refs.append(item)
+                    elif isinstance(item, dict) and "kind" in item and "id" in item:
+                        parsed_refs.append(
+                            AssistantSourceRef(kind=item["kind"], id=item["id"])
+                        )
+            app_svc = AssistantApplicationService(
+                self.db,
+                self.user,
+                tenant_id=getattr(self.user, "tenant_id", None),
+                system_bind=getattr(self, "system_bind", None),
+            )
+            turn = await app_svc.send_conversation_message(
+                conversation_id,
+                ConversationSendRequest(
+                    text=text,
+                    source_refs=parsed_refs,
+                    client_request_id=idempotency_key,
+                    scribe_mode=scribe_mode,
+                ),
+                trace_id=trace_id,
+            )
+            elapsed = (datetime.now() - start_time).total_seconds()
+            return turn_result_to_ai_query_response(turn, latency=elapsed)
+
+        # If ENCRYPTION_KEY is configured on a non-testing env (or explicitly set), fail closed on invalid key
+        if is_encryption_key_present() or os.getenv("ENVIRONMENT", "testing") != "testing":
+            require_assistant_cipher()
+
+        sanitized_context = self._sanitize_client_context(context)
+
         ai_result = {}
         final_response_data = {}
+        diag_metrics: Dict[str, Any] = {
+            "model_used": None,
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "status": "FAILURE",
+            "error_type": None,
+        }
+        diag_policy_check = True
         tool_name = None
         reservation = None
         settlement_evidence: Optional[QuotaSettlementEvidence] = None
@@ -707,51 +2744,125 @@ class AIService:
             await self._ensure_tenant_and_plan()
             AIValidationLayer.validate_request(text)
 
-            # 1. Zero-provider confirmation path (consumes 0 additional units)
+            # 1. Zero-provider textual confirmation/cancellation path (NEVER runs domain writers)
             detect_sig = inspect.signature(self._detect_confirmation)
             if "idempotency_key" in detect_sig.parameters:
                 confirmation_response = await self._detect_confirmation(
-                    text, context, idempotency_key=idempotency_key
+                    text, sanitized_context, idempotency_key=idempotency_key
                 )
             else:
-                confirmation_response = await self._detect_confirmation(text, context)
+                confirmation_response = await self._detect_confirmation(text, sanitized_context)
             if confirmation_response:
+                final_response_data = confirmation_response.model_dump()
+                diag_metrics["status"] = "SUCCESS" if confirmation_response.success else "FAILURE"
+                diag_metrics["error_type"] = confirmation_response.error if not confirmation_response.success else None
                 return confirmation_response
 
             # 2. Zero-provider skip-LLM intent path on raw text BEFORE scrubbing
-            # so local registration extraction retains phone/name/age locally.
             intent_response = self._detect_intent(text)
             if intent_response:
+                final_response_data = intent_response.model_dump()
+                diag_metrics["status"] = "SUCCESS" if intent_response.success else "FAILURE"
                 return intent_response
 
             # 3. Provider admission: check commercial availability & lifecycle state
             quota_error = await self._check_subscription_quota()
             if quota_error:
+                diag_policy_check = False
+                final_response_data = quota_error.model_dump()
+                diag_metrics["error_type"] = quota_error.error
                 return quota_error
 
-            # 4. PR-07 atomic quota reservation (fingerprint raw request before per-call scrubbing)
+            # 4. PR-07 atomic quota reservation (bind payload without trusting client last_patient_name)
             try:
                 reservation = await self._reserve_quota(
                     operation="ai_chat",
-                    payload={"text": text, "context": context},
+                    payload={"text": text, "context": sanitized_context},
                     idempotency_key=idempotency_key,
                 )
                 if getattr(reservation, "is_replay", False):
-                    return await self._replay_chat_response(reservation)
+                    can_query_db = hasattr(self.db, "execute") and not isinstance(self.db, Mock)
+                    if can_query_db and idempotency_key and is_encryption_key_present() and getattr(self.user, "tenant_id", None):
+                        await _bind_postgres_rls_context(
+                            self.db,
+                            tenant_id=int(self.user.tenant_id),
+                            user_id=int(self.user.id),
+                        )
+                        req_run_id = normalize_run_client_request_id(
+                            idempotency_key, operation="ai_chat"
+                        )
+                        existing_run = (
+                            await self.db.execute(
+                                select(AssistantRequestRun).where(
+                                    AssistantRequestRun.tenant_id == int(self.user.tenant_id),
+                                    AssistantRequestRun.owner_user_id == int(self.user.id),
+                                    AssistantRequestRun.client_request_id == req_run_id,
+                                )
+                            )
+                        ).scalars().first()
+                        if existing_run is not None:
+                            refs = (
+                                existing_run.execution_receipt_refs
+                                if isinstance(existing_run.execution_receipt_refs, dict)
+                                else {}
+                            )
+                            stored_op = refs.get("operation")
+                            stored_fp = refs.get("request_fingerprint")
+                            expected_fp = compute_turn_fingerprint(
+                                tenant_id=int(self.user.tenant_id),
+                                user_id=int(self.user.id),
+                                conversation_id=None,
+                                operation="ai_chat",
+                                text_value=text,
+                                scribe_mode=scribe_mode,
+                                source_refs=None,
+                            )
+                            if (stored_op is not None and stored_op != "ai_chat") or (
+                                stored_fp is not None and stored_fp != expected_fp
+                            ):
+                                raise HTTPException(
+                                    status_code=409,
+                                    detail="Conflicting replay for idempotency_key.",
+                                )
+                            app_svc = AssistantApplicationService(
+                                self.db,
+                                self.user,
+                                tenant_id=int(self.user.tenant_id),
+                                system_bind=getattr(self, "system_bind", None),
+                            )
+                            turn = await app_svc._reconstruct_turn_from_run(
+                                existing_run,
+                                conv=None,
+                                raw_client_request_id=idempotency_key,
+                            )
+                            resp = turn_result_to_ai_query_response(turn)
+                            final_response_data = resp.model_dump()
+                            diag_metrics["status"] = "SUCCESS" if resp.success else "FAILURE"
+                            diag_metrics["error_type"] = resp.error if not resp.success else None
+                            return resp
+                    replay_resp = await self._replay_chat_response(reservation)
+                    final_response_data = replay_resp.model_dump()
+                    diag_metrics["status"] = "SUCCESS" if replay_resp.success else "FAILURE"
+                    diag_metrics["error_type"] = replay_resp.error if not replay_resp.success else None
+                    return replay_resp
             except AIQuotaExhaustedError:
-                return AIQueryResponse(
-                    success=False,
-                    error="limit_exceeded",
-                    message="عفواً، استهلكت الحد اليومي للاستخدام الذكي.",
-                )
+                final_response_data = {
+                    "success": False,
+                    "error": "limit_exceeded",
+                    "message": "عفواً، استهلكت الحد اليومي للاستخدام الذكي.",
+                }
+                diag_metrics["error_type"] = "limit_exceeded"
+                return AIQueryResponse(**final_response_data)
             except (IdempotencyConflictError, ScopeMismatchError) as exc:
-                return AIQueryResponse(
-                    success=False,
-                    error="idempotency_conflict",
-                    message=str(exc),
-                )
+                final_response_data = {
+                    "success": False,
+                    "error": "idempotency_conflict",
+                    "message": str(exc),
+                }
+                diag_metrics["error_type"] = "idempotency_conflict"
+                return AIQueryResponse(**final_response_data)
 
-            # Revalidate session state and last_patient_name against canonical visibility
+            # Revalidate session state against canonical visibility (never client last_patient_name)
             if (
                 self.user.tenant_id
                 and getattr(self.user, "role", None) == "doctor"
@@ -785,14 +2896,9 @@ class AIService:
                             },
                         )
 
-                if last_patient_name:
-                    if not await self._has_visible_patient_matching_name(
-                        vis_service, last_patient_name
-                    ):
-                        last_patient_name = None
-
             # Local identity resolution (ID / single visible match / ambiguity clarification)
             authoritative_resolution = None
+            resolved_server_patient_name: Optional[str] = None
             if (
                 self.user.tenant_id
                 and hasattr(self.db, "execute")
@@ -806,7 +2912,7 @@ class AIService:
                     text=text,
                     active_patient_id=session.active_patient_id,
                     active_patient_name=session.active_patient_name,
-                    last_patient_name=last_patient_name,
+                    last_patient_name=None,
                 )
                 authoritative_resolution = resolution
                 if resolution.status in {"ambiguous", "unresolved_explicit"}:
@@ -822,14 +2928,17 @@ class AIService:
                             ),
                             error_reason=f"patient_resolution_{resolution.status}",
                         )
-                    return AIQueryResponse(
-                        success=True,
-                        tool="response",
-                        message=resolution.clarification_message,
-                        data={"clarification_needed": True, "candidates": resolution.candidates},
-                        risk_level="SAFE",
-                    )
+                    final_response_data = {
+                        "success": True,
+                        "tool": "response",
+                        "message": resolution.clarification_message,
+                        "data": {"clarification_needed": True, "candidates": resolution.candidates},
+                        "risk_level": "SAFE",
+                    }
+                    diag_metrics["status"] = "SUCCESS"
+                    return AIQueryResponse(**final_response_data)
                 if resolution.status in {"denied", "not_found"}:
+                    diag_policy_check = False
                     err_code = (
                         "patient_visibility_denied"
                         if resolution.status == "denied"
@@ -839,12 +2948,12 @@ class AIService:
                         resolution.clarification_message
                         or "تعذر الوصول إلى المريض المطلوب."
                     )
+                    denied_payload = {
+                        "success": False,
+                        "error": err_code,
+                        "message": err_msg,
+                    }
                     if reservation:
-                        denied_payload = {
-                            "success": False,
-                            "error": err_code,
-                            "message": err_msg,
-                        }
                         await self._settle_reservation(
                             reservation.reservation_id,
                             evidence=QuotaSettlementEvidence(
@@ -857,13 +2966,11 @@ class AIService:
                             error_reason=f"patient_resolution_{resolution.status}",
                             reconciliation_notes=self._chat_receipt(denied_payload),
                         )
-                    return AIQueryResponse(**denied_payload if reservation else {
-                        "success": False,
-                        "error": err_code,
-                        "message": err_msg,
-                    })
+                    final_response_data = denied_payload
+                    diag_metrics["error_type"] = err_code
+                    return AIQueryResponse(**denied_payload)
                 if resolution.status == "resolved" and resolution.patient_id:
-                    last_patient_name = resolution.patient_name
+                    resolved_server_patient_name = resolution.patient_name
                     state_manager.update_session(
                         self.user.tenant_id,
                         self.user.id,
@@ -883,8 +2990,8 @@ class AIService:
 
             process_kwargs: Dict[str, Any] = {
                 "user_input": text,
-                "history": context,
-                "last_entity": last_patient_name,
+                "history": sanitized_context,
+                "last_entity": resolved_server_patient_name,
                 "tenant_id": self.user.tenant_id,
                 "user_id": self.user.id,
                 "scribe_mode": scribe_mode,
@@ -921,12 +3028,26 @@ class AIService:
             proven_not_exec_flag = ai_result.get("_proven_not_executed") is True
             status_code_val = ai_result.get("status_code")
 
+            diag_metrics = self._extract_diag_metrics(
+                ai_result,
+                dispatched_flag=dispatched_flag,
+                failed_flag=failed_flag,
+                confirmed_failure_flag=confirmed_failure_flag,
+                output_invalid_flag=output_invalid_flag,
+                provider_outcome_val=provider_outcome_val,
+                response_data={"success": "error" not in ai_result, "error": ai_result.get("error")},
+            )
+
             for internal_key in (
                 "_provider_dispatched",
                 "_provider_failed",
                 "_provider_confirmed_failure",
                 "_output_invalid",
                 "_proven_not_executed",
+                "_model_used",
+                "_usage_present",
+                "_provider_attempts",
+                "_provider_retries",
                 "provider_outcome",
                 "status_code",
             ):
@@ -1008,6 +3129,7 @@ class AIService:
                                 "action": "draft_created",
                                 "status": "unsaved_draft",
                                 "saved": False,
+                                "approved": False,
                                 "scribe_blocked": True,
                                 "original_tool": ai_result.get("_original_tool"),
                                 "draft_note": ai_result.get("_draft_note"),
@@ -1021,7 +3143,47 @@ class AIService:
                                     patient_id=resolved_patient_id,
                                     has_patient_scope=has_patient_scope,
                                 ),
+                                raise_on_error=True,
                             )
+                        can_query_db = hasattr(self.db, "execute") and not isinstance(self.db, Mock)
+                        if can_query_db and is_encryption_key_present() and getattr(self.user, "tenant_id", None):
+                            req_run_id = normalize_run_client_request_id(
+                                idempotency_key, operation="ai_chat"
+                            )
+                            req_fp = compute_turn_fingerprint(
+                                tenant_id=int(self.user.tenant_id),
+                                user_id=int(self.user.id),
+                                conversation_id=None,
+                                operation="ai_chat",
+                                text_value=text,
+                                scribe_mode=scribe_mode,
+                                source_refs=None,
+                            )
+                            turn = await self._persist_durable_turn(
+                                conversation=None,
+                                resolved_patient_id=resolved_patient_id,
+                                text_input=text,
+                                outcome_type="answer",
+                                message_text=AISanitizer.mask_sensitive_data(
+                                    AISanitizer.sanitize_html(str(final_response_data.get("message") or ""))
+                                ),
+                                tool_name=tool_name,
+                                params={},
+                                tool_result=None,
+                                risk_level="SAFE",
+                                safe_error=None,
+                                suggestions=ai_result.get("suggestions"),
+                                validated_client_refs=None,
+                                request_id=str(uuid.uuid4()),
+                                client_request_id=idempotency_key,
+                                run_client_req_id=req_run_id,
+                                req_fingerprint=req_fp,
+                                operation="ai_chat",
+                                has_patient_scope=has_patient_scope,
+                                dispatched=True,
+                                extra_safe_data=final_response_data.get("data"),
+                            )
+                            return turn_result_to_ai_query_response(turn)
                     else:
                         params = ai_result.get("parameters", {})
                         if resolved_patient_id is None and isinstance(params.get("patient_id"), int):
@@ -1059,8 +3221,9 @@ class AIService:
                                 )
                             return AIQueryResponse(**final_response_data)
 
-                        if policy_engine.check_requires_confirmation(tool_name):
+                        if self._is_write_tool(tool_name):
                             if not self.tenant:
+                                diag_policy_check = False
                                 if reservation:
                                     await self._settle_reservation(
                                         reservation.reservation_id,
@@ -1073,11 +3236,64 @@ class AIService:
                                         ),
                                         error_reason="tenant_required",
                                     )
-                                return AIQueryResponse(
-                                    success=False,
-                                    error="tenant_required",
-                                    message="عفواً، لا يمكن تنفيذ هذا الإجراء بدون عيادة مرتبطة.",
+                                final_response_data = {
+                                    "success": False,
+                                    "error": "tenant_required",
+                                    "message": "عفواً، لا يمكن تنفيذ هذا الإجراء بدون عيادة مرتبطة.",
+                                }
+                                diag_metrics["status"] = "FAILURE"
+                                diag_metrics["error_type"] = "tenant_required"
+                                return AIQueryResponse(**final_response_data)
+
+                            can_query_db = hasattr(self.db, "execute") and not isinstance(self.db, Mock)
+                            if can_query_db and getattr(self.user, "tenant_id", None):
+                                scope_err, validated_pid = await validate_authoritative_tool_scope(
+                                    self.db,
+                                    current_user=self.user,
+                                    tenant_id=int(self.user.tenant_id),
+                                    executor=self.executor,
+                                    tool_name=tool_name,
+                                    params=params,
+                                    bound_patient_id=None,
                                 )
+                                if scope_err is not None:
+                                    err_code = AIQuotaService._safe_code(scope_err.get("error"), default="tool_validation_failed")
+                                    if err_code in _POLICY_DENIAL_ERROR_CODES:
+                                        diag_policy_check = False
+                                    final_response_data = {
+                                        "success": False,
+                                        "error": err_code,
+                                        "message": scope_err.get("message", "تعذر التحقق من صلاحية أو معاملات الأداة المطلوبة."),
+                                        "tool": tool_name,
+                                    }
+                                    diag_metrics["status"] = "FAILURE"
+                                    diag_metrics["error_type"] = err_code
+                                    if reservation:
+                                        settle_ev = (
+                                            QuotaSettlementEvidence(
+                                                outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                                                source="output_validation",
+                                                provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                                error_code=err_code,
+                                                dispatched=True,
+                                            )
+                                            if err_code in {"unknown_tool", "invalid_tool_arguments"}
+                                            else settlement_evidence
+                                        )
+                                        await self._settle_reservation(
+                                            reservation.reservation_id,
+                                            evidence=settle_ev,
+                                            reconciliation_notes=self._chat_receipt(
+                                                final_response_data,
+                                                patient_id=resolved_patient_id,
+                                                has_patient_scope=has_patient_scope,
+                                            ),
+                                        )
+                                    return AIQueryResponse(**final_response_data)
+                                if validated_pid is not None:
+                                    resolved_patient_id = validated_pid
+                                    has_patient_scope = True
+
                             state_manager.update_session(
                                 self.user.tenant_id,
                                 self.user.id,
@@ -1090,15 +3306,16 @@ class AIService:
                                     }
                                 },
                             )
+                            preview_msg = ai_result.get("message") or f"⚠️ هذا الإجراء ({tool_name}) يتطلب مراجعتك وتأكيدك الصريح. لم يتم حفظ أي تعديل."
+                            preview_data = self._build_action_preview_dict(tool_name=tool_name, params=params)
                             final_response_data = dict(
-                                success=True, tool="response",
-                                message=f"⚠️ هذا الإجراء ({tool_name}) يتطلب تأكيدك. هل أنت متأكد من التنفيذ؟",
-                                data={
-                                    "required_confirmation": True,
-                                    "pending_tool": tool_name,
-                                },
+                                success=True,
+                                tool="response",
+                                message=preview_msg,
+                                data=preview_data,
                                 risk_level="CONFIRMATION_REQUIRED",
                             )
+                            diag_metrics["status"] = "SUCCESS"
                             if reservation:
                                 await self._settle_reservation(
                                     reservation.reservation_id,
@@ -1109,10 +3326,104 @@ class AIService:
                                         action_state="pending_confirmation",
                                         has_patient_scope=has_patient_scope,
                                     ),
+                                    raise_on_error=True,
                                 )
+                            if can_query_db and is_encryption_key_present() and getattr(self.user, "tenant_id", None):
+                                req_run_id = normalize_run_client_request_id(
+                                    idempotency_key, operation="ai_chat"
+                                )
+                                req_fp = compute_turn_fingerprint(
+                                    tenant_id=int(self.user.tenant_id),
+                                    user_id=int(self.user.id),
+                                    conversation_id=None,
+                                    operation="ai_chat",
+                                    text_value=text,
+                                    scribe_mode=scribe_mode,
+                                    source_refs=None,
+                                )
+                                turn = await self._persist_durable_turn(
+                                    conversation=None,
+                                    resolved_patient_id=resolved_patient_id,
+                                    text_input=text,
+                                    outcome_type="action_draft",
+                                    message_text=AISanitizer.mask_sensitive_data(AISanitizer.sanitize_html(preview_msg)),
+                                    tool_name="response",
+                                    params=params,
+                                    tool_result=None,
+                                    risk_level="CONFIRMATION_REQUIRED",
+                                    safe_error=None,
+                                    suggestions=ai_result.get("suggestions"),
+                                    validated_client_refs=None,
+                                    request_id=str(uuid.uuid4()),
+                                    client_request_id=idempotency_key,
+                                    run_client_req_id=req_run_id,
+                                    req_fingerprint=req_fp,
+                                    operation="ai_chat",
+                                    has_patient_scope=has_patient_scope,
+                                    dispatched=True,
+                                    write_draft_spec={
+                                        "tool_name": tool_name,
+                                        "params": params,
+                                        "patient_id": resolved_patient_id,
+                                        "patient_name": resolved_server_patient_name,
+                                    },
+                                )
+                                return turn_result_to_ai_query_response(turn)
                             return AIQueryResponse(**final_response_data)
 
-                        # Commit valid analysis consumption BEFORE downstream domain execution and
+                        can_query_db = hasattr(self.db, "execute") and not isinstance(self.db, Mock)
+                        defn_read = tool_registry.get_definition(tool_name)
+                        if isinstance(params, dict) and defn_read is not None and defn_read.input_schema is not None:
+                            forbidden_keys = {
+                                "confirmed",
+                                "approved",
+                                "saved",
+                                "tenant_id",
+                                "user_id",
+                                "role",
+                                "roles",
+                                "source_refs",
+                            }
+                            schema_fields = set(defn_read.input_schema.model_fields.keys())
+                            allowed_keys = schema_fields | {"patient_id"}
+                            bad_arg = any(k in forbidden_keys or k not in allowed_keys for k in params.keys())
+                            if not bad_arg:
+                                from pydantic import ValidationError as _PydValidationError
+                                try:
+                                    defn_read.input_schema.model_validate(
+                                        {k: v for k, v in params.items() if k in schema_fields}
+                                    )
+                                except _PydValidationError as _p_exc:
+                                    bad_arg = any(err.get("type") != "missing" for err in _p_exc.errors())
+                            if bad_arg:
+                                final_response_data = {
+                                    "success": False,
+                                    "error": "invalid_tool_arguments",
+                                    "message": "تحتوي معاملات الأداة على حقول أو قيم غير صالحة.",
+                                    "tool": tool_name,
+                                }
+                                diag_metrics["status"] = "FAILURE"
+                                diag_metrics["error_type"] = "invalid_tool_arguments"
+                                if reservation:
+                                    invalid_arg_ev = QuotaSettlementEvidence(
+                                        outcome=QuotaSettlementOutcome.CONFIRMED_FAILURE_NO_RESULT,
+                                        source="output_validation",
+                                        provider_outcome=ProviderOutcome.SUCCEEDED.value,
+                                        error_code="invalid_tool_arguments",
+                                        dispatched=True,
+                                    )
+                                    await self._settle_reservation(
+                                        reservation.reservation_id,
+                                        evidence=invalid_arg_ev,
+                                        reconciliation_notes=self._chat_receipt(
+                                            final_response_data,
+                                            patient_id=resolved_patient_id,
+                                            has_patient_scope=has_patient_scope,
+                                        ),
+                                    )
+                                return AIQueryResponse(**final_response_data)
+
+                        # Commit valid analysis consumption BEFORE downstream domain read lookup and
                         # require durable commit acknowledgement; abort execution on accounting failure.
                         analysis_phase = "post_analysis_settlement"
                         if reservation:
@@ -1151,18 +3462,22 @@ class AIService:
                                 "data": tool_result,
                             }
                             action_state = "executed_failed"
+                            diag_metrics["status"] = "FAILURE"
+                            diag_metrics["error_type"] = final_response_data["error"]
                         else:
-                            ai_result.update(tool_result)
+                            clean_ai_result = {k: v for k, v in ai_result.items() if not str(k).startswith("_")}
+                            clean_ai_result.update(tool_result)
                             risk_level = get_tool_risk(tool_name)
                             final_response_data = {
                                 "success": True,
-                                "message": ai_result.get("message"),
-                                "data": ai_result,
+                                "message": clean_ai_result.get("message"),
+                                "data": clean_ai_result,
                                 "tool": tool_name,
                                 "risk_level": risk_level,
-                                "suggestions": ai_result.get("suggestions"),
+                                "suggestions": clean_ai_result.get("suggestions"),
                             }
                             action_state = "executed_succeeded"
+                            diag_metrics["status"] = "SUCCESS"
                         if reservation:
                             await self._settle_reservation(
                                 reservation.reservation_id,
@@ -1174,6 +3489,48 @@ class AIService:
                                     has_patient_scope=has_patient_scope,
                                 ),
                             )
+                        if (
+                            tool_result.get("success")
+                            and can_query_db
+                            and is_encryption_key_present()
+                            and getattr(self.user, "tenant_id", None)
+                        ):
+                            req_run_id = normalize_run_client_request_id(
+                                idempotency_key, operation="ai_chat"
+                            )
+                            req_fp = compute_turn_fingerprint(
+                                tenant_id=int(self.user.tenant_id),
+                                user_id=int(self.user.id),
+                                conversation_id=None,
+                                operation="ai_chat",
+                                text_value=text,
+                                scribe_mode=scribe_mode,
+                                source_refs=None,
+                            )
+                            turn = await self._persist_durable_turn(
+                                conversation=None,
+                                resolved_patient_id=resolved_patient_id,
+                                text_input=text,
+                                outcome_type="answer",
+                                message_text=AISanitizer.mask_sensitive_data(
+                                    AISanitizer.sanitize_html(str(final_response_data.get("message") or ""))
+                                ),
+                                tool_name=tool_name,
+                                params=params,
+                                tool_result=tool_result,
+                                risk_level=final_response_data.get("risk_level"),
+                                safe_error=None,
+                                suggestions=final_response_data.get("suggestions"),
+                                validated_client_refs=None,
+                                request_id=str(uuid.uuid4()),
+                                client_request_id=idempotency_key,
+                                run_client_req_id=req_run_id,
+                                req_fingerprint=req_fp,
+                                operation="ai_chat",
+                                has_patient_scope=has_patient_scope,
+                                dispatched=True,
+                            )
+                            return turn_result_to_ai_query_response(turn)
                 else:
                     final_response_data = {
                         "success": True,
@@ -1191,15 +3548,30 @@ class AIService:
                             ),
                         )
 
+        except HTTPException as http_exc:
+            diag_metrics["status"] = "FAILURE"
+            diag_metrics["error_type"] = (
+                "patient_visibility_denied"
+                if http_exc.status_code == 403
+                else ("conversation_not_found" if http_exc.status_code == 404 else "http_error")
+            )
+            if http_exc.status_code == 403:
+                diag_policy_check = False
+            raise
         except AIException as e:
-            safe_err = AIQuotaService._safe_code(e.code, default="ai_exception")
+            safe_err = (
+                e.code
+                if isinstance(e.code, str) and re.fullmatch(r"[a-z0-9_]{1,50}", e.code)
+                else AIQuotaService._safe_code(e.code, default="ai_exception")
+            )
             logger.warning("AI Service Exception (%s)", safe_err)
             final_response_data = {
                 "success": False,
-                "error": e.code,
+                "error": safe_err,
                 "message": e.message,
-                "data": e.debug_info,
             }
+            diag_metrics["status"] = "FAILURE"
+            diag_metrics["error_type"] = safe_err
             if reservation:
                 if settlement_evidence is not None and settlement_evidence.outcome == QuotaSettlementOutcome.ANALYSIS_SUCCEEDED:
                     pre_exec_commit_failed = analysis_phase == "post_analysis_settlement" and not committed_pre_execution
@@ -1237,6 +3609,7 @@ class AIService:
                         error_reason=safe_err,
                     )
                 else:
+                    diag_metrics["status"] = "UNCERTAIN"
                     await self._settle_reservation(
                         reservation.reservation_id,
                         evidence=QuotaSettlementEvidence(
@@ -1247,7 +3620,7 @@ class AIService:
                         error_reason=safe_err,
                     )
         except Exception as e:
-            logger.error("AI Service Critical Error (%s)", type(e).__name__, exc_info=True)
+            logger.error("AI Service Critical Error (%s)", type(e).__name__)
             is_post_analysis = (
                 settlement_evidence is not None
                 and settlement_evidence.outcome == QuotaSettlementOutcome.ANALYSIS_SUCCEEDED
@@ -1270,6 +3643,8 @@ class AIService:
                 "error": safe_err,
                 "message": err_msg,
             }
+            diag_metrics["status"] = "FAILURE" if is_post_analysis or analysis_phase == "pre_dispatch" else "UNCERTAIN"
+            diag_metrics["error_type"] = safe_err
             if reservation:
                 if is_post_analysis:
                     await self._settle_reservation(
@@ -1323,14 +3698,21 @@ class AIService:
                 final_response_data["message"] = AISanitizer.mask_sensitive_data(
                     final_response_data["message"]
                 )
-            await self._log_usage(
-                query=text,
-                response_data=final_response_data,
-                ai_result=ai_result,
-                duration=duration,
+            if final_response_data.get("error") and diag_metrics.get("error_type") is None:
+                diag_metrics["error_type"] = final_response_data.get("error")
+            if final_response_data.get("error") in _POLICY_DENIAL_ERROR_CODES:
+                diag_policy_check = False
+            await self._log_safe_diagnostic(
                 trace_id=trace_id,
-                context=context,
-                last_entity=last_patient_name,
+                intent=tool_name or "chat",
+                tool=final_response_data.get("tool") or tool_name,
+                model_used=diag_metrics["model_used"],
+                execution_time_ms=int(duration),
+                tokens_in=diag_metrics["tokens_in"],
+                tokens_out=diag_metrics["tokens_out"],
+                status=diag_metrics["status"],
+                error_type=diag_metrics["error_type"],
+                policy_check=diag_policy_check,
                 scribe_mode=scribe_mode,
             )
 
@@ -1386,19 +3768,29 @@ class AIService:
         idempotency_key: Optional[str] = None,
     ) -> Optional[AIQueryResponse]:
         """Detect user confirmation or cancellation for pending actions (0 clinic units)."""
-        CONFIRMATION_WORDS = [
+        CONFIRMATION_WORDS = {
             "اه", "نعم", "تمام", "اوكي", "ok", "yes", "ايوه", "ايوا", "احفظ", "سجل", "confirm",
-        ]
-        REJECTION_WORDS = ["لا", "no", "cancel", "الغاء", "إلغاء", "رجوع"]
+        }
+        REJECTION_WORDS = {"لا", "no", "cancel", "الغاء", "إلغاء", "رجوع"}
+        FILLER_WORDS = {
+            "من", "فضلك", "لو", "سمحت", "برجاء", "تأكيد", "تاكيد", "الطلب", "المسودة",
+            "الاجراء", "الإجراء", "please", "it", "this", "that", "the", "action", "draft",
+        }
         user_text_lower = text.strip().lower()
-        user_tokens = set(re.findall(r"\w+", user_text_lower))
-        is_yes = any(word in user_tokens for word in CONFIRMATION_WORDS)
-        is_no = any(word in user_tokens for word in REJECTION_WORDS)
+        token_list = re.findall(r"\w+", user_text_lower)
+        user_tokens = set(token_list)
+        is_short_phrase = bool(token_list) and len(token_list) <= 4 and not any(ch.isdigit() for ch in user_text_lower)
+        is_yes = is_short_phrase and any(word in user_tokens for word in CONFIRMATION_WORDS) and user_tokens.issubset(CONFIRMATION_WORDS | FILLER_WORDS)
+        is_no = is_short_phrase and any(word in user_tokens for word in REJECTION_WORDS) and user_tokens.issubset(REJECTION_WORDS | FILLER_WORDS)
 
         if not self.user or not getattr(self.user, "tenant_id", None):
             return None
 
         can_query_db = hasattr(self.db, "execute") and not isinstance(self.db, Mock)
+        if can_query_db and getattr(self.user, "id", None) and getattr(self.user, "tenant_id", None):
+            await _bind_postgres_rls_context(
+                self.db, tenant_id=int(self.user.tenant_id), user_id=int(self.user.id)
+            )
         session = state_manager.get_session(self.user.tenant_id, self.user.id)
 
         if not session.pending_confirmation and idempotency_key and can_query_db:
@@ -1453,10 +3845,6 @@ class AIService:
                             message=str(exc),
                         )
 
-                state_manager.update_session(
-                    self.user.tenant_id, self.user.id, {"pending_confirmation": None}
-                )
-
                 if getattr(self.user, "role", None) == "doctor":
                     vis_service = get_visibility_service(self.db, self.user, self.user.tenant_id)
                     if tool_name == "create_patient":
@@ -1502,7 +3890,11 @@ class AIService:
                             state_manager.update_session(
                                 self.user.tenant_id,
                                 self.user.id,
-                                {"active_patient_id": None, "active_patient_name": None},
+                                {
+                                    "active_patient_id": None,
+                                    "active_patient_name": None,
+                                    "pending_confirmation": None,
+                                },
                             )
                             denied_resp = {
                                 "success": False,
@@ -1539,126 +3931,55 @@ class AIService:
                                 )
                             return AIQueryResponse(**denied_resp)
 
-                try:
-                    exec_kwargs = {"confirmed": True}
-                    if parent_reservation_id:
-                        exec_kwargs["parent_reservation_id"] = parent_reservation_id
-                    tool_result = await self.executor.execute(
-                        tool_name, params, **exec_kwargs
-                    )
-                    message = tool_result.get("message", "تم التنفيذ.")
-                    if not tool_result.get("success"):
-                        err_code = tool_result.get("error_code", "execution_failed")
-                        fail_resp = {
-                            "success": False,
-                            "error": err_code,
-                            "message": message,
-                            "tool": tool_name,
-                            "data": tool_result,
-                        }
-                        if parent_reservation_id and can_query_db:
-                            try:
-                                await AIQuotaService.async_record_chat_action_state(
-                                    self.db,
-                                    parent_reservation_id,
-                                    tenant_id=self.user.tenant_id,
-                                    user_id=self.user.id,
-                                    action_state="executed_failed",
-                                    tool=tool_name,
-                                    message=message,
-                                    error_code=err_code,
-                                )
-                            except Exception:
-                                pass
-                        if child_reservation is not None:
-                            await self._settle_reservation(
-                                child_reservation.reservation_id,
-                                evidence=QuotaSettlementEvidence(
-                                    outcome=QuotaSettlementOutcome.ANALYSIS_SUCCEEDED,
-                                    source="confirm_execution_failed",
-                                    dispatched=False,
-                                ),
-                                reconciliation_notes=self._chat_receipt(
-                                    fail_resp,
-                                    patient_id=pending_patient_id,
-                                    action_state="executed_failed",
-                                ),
-                            )
-                        return AIQueryResponse(**fail_resp)
-
-                    if can_query_db and hasattr(self.db, "commit"):
-                        await self.db.commit()
-
-                    ok_resp = {
-                        "success": True,
-                        "tool": tool_name,
-                        "message": message,
-                        "data": tool_result,
-                        "risk_level": "SAFE",
-                    }
-                    if parent_reservation_id and can_query_db:
-                        try:
-                            await AIQuotaService.async_record_chat_action_state(
-                                self.db,
-                                parent_reservation_id,
-                                tenant_id=self.user.tenant_id,
-                                user_id=self.user.id,
-                                action_state="executed_succeeded",
-                                tool=tool_name,
-                                message=message,
-                            )
-                        except Exception:
-                            pass
-                    if child_reservation is not None:
-                        await self._settle_reservation(
-                            child_reservation.reservation_id,
-                            evidence=QuotaSettlementEvidence(
-                                outcome=QuotaSettlementOutcome.ANALYSIS_SUCCEEDED,
-                                source="confirm_execution_succeeded",
-                                dispatched=False,
-                            ),
-                            reconciliation_notes=self._chat_receipt(
-                                ok_resp,
-                                patient_id=pending_patient_id,
-                                action_state="executed_succeeded",
-                            ),
-                        )
-                    return AIQueryResponse(**ok_resp)
-                except Exception as e:
-                    err_resp = {
+                defn = tool_registry.get_definition(tool_name)
+                if defn is not None and getattr(defn, "availability_status", "available") == "unavailable_external_integration":
+                    unavail_resp = {
                         "success": False,
-                        "error": "execution_error",
-                        "message": str(e),
+                        "error": "unavailable_external_integration",
+                        "message": "خدمة التواصل الخارجي غير مفعّلة حالياً في العيادة؛ لم يتم إرسال أي رسالة.",
+                        "data": {"status": "unavailable", "sent": False},
                     }
-                    if parent_reservation_id and can_query_db:
-                        try:
-                            await AIQuotaService.async_record_chat_action_state(
-                                self.db,
-                                parent_reservation_id,
-                                tenant_id=self.user.tenant_id,
-                                user_id=self.user.id,
-                                action_state="executed_failed",
-                                tool=tool_name,
-                                message=str(e),
-                                error_code="execution_error",
-                            )
-                        except Exception:
-                            pass
                     if child_reservation is not None:
                         await self._settle_reservation(
                             child_reservation.reservation_id,
                             evidence=QuotaSettlementEvidence(
                                 outcome=QuotaSettlementOutcome.ANALYSIS_SUCCEEDED,
-                                source="confirm_execution_exception",
+                                source="text_confirmation_unavailable_tool",
                                 dispatched=False,
                             ),
                             reconciliation_notes=self._chat_receipt(
-                                err_resp,
+                                unavail_resp,
                                 patient_id=pending_patient_id,
                                 action_state="executed_failed",
                             ),
                         )
-                    return AIQueryResponse(**err_resp)
+                    return AIQueryResponse(**unavail_resp)
+
+                preview_resp = {
+                    "success": True,
+                    "tool": "response",
+                    "message": (
+                        f"⚠️ هذا الإجراء ({tool_name}) يتطلب تأكيداً صريحاً عبر بطاقة المعاينة؛ "
+                        "التأكيد النصي لا ينفذ تعديلات تلقائياً ولم يتم حفظ أي بيانات."
+                    ),
+                    "data": self._build_action_preview_dict(tool_name=tool_name, params=params),
+                    "risk_level": "CONFIRMATION_REQUIRED",
+                }
+                if child_reservation is not None:
+                    await self._settle_reservation(
+                        child_reservation.reservation_id,
+                        evidence=QuotaSettlementEvidence(
+                            outcome=QuotaSettlementOutcome.ANALYSIS_SUCCEEDED,
+                            source="text_confirmation_preview_only",
+                            dispatched=False,
+                        ),
+                        reconciliation_notes=self._chat_receipt(
+                            preview_resp,
+                            patient_id=pending_patient_id,
+                            action_state="pending_confirmation",
+                        ),
+                    )
+                return AIQueryResponse(**preview_resp)
             elif is_no and not is_yes:
                 pending = session.pending_confirmation
                 parent_reservation_id = pending.get("parent_reservation_id")
@@ -1786,34 +4107,33 @@ class AIService:
         last_entity,
         scribe_mode=False,
     ):
-        """Log AI usage to DB (unified AILog table)."""
-        try:
-            tokens_in = ai_result.get("usage", {}).get("prompt_tokens", 0)
-            tokens_out = ai_result.get("usage", {}).get("completion_tokens", 0)
-            model_used = ai_result.get("_model_used", "unknown")
-            error_type = response_data.get("error") if not response_data.get("success") else None
-            log_entry = models.AILog(
-                trace_id=trace_id,
-                tenant_id=self.user.tenant_id,
-                user_id=self.user.id,
-                username=self.user.username,
-                intent=ai_result.get("tool") or "chat",
-                tool=response_data.get("tool"),
-                model=model_used,
-                input_text=query,
-                output_text=response_data.get("message"),
-                tool_params=json.dumps(ai_result.get("parameters", {}), default=str),
-                tool_result=json.dumps(response_data.get("data", {}), default=str),
-                execution_time_ms=int(duration),
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                confidence=1.0,
-                status="SUCCESS" if response_data.get("success") else "FAILURE",
-                error_type=str(error_type) if error_type else None,
-                policy_check=True,
-                scribe_mode=scribe_mode,
-            )
-            self.db.add(log_entry)
-            await self.db.commit()
-        except Exception as e:
-            logger.error("Failed to log AI usage: %s", e)
+        """Delegate legacy telemetry hook strictly to content-free diagnostic persistence."""
+        _ = (query, context, last_entity)
+        resp_dict = response_data if isinstance(response_data, dict) else {}
+        ai_dict = ai_result if isinstance(ai_result, dict) else {}
+        usage = ai_dict.get("usage") if isinstance(ai_dict.get("usage"), dict) else None
+        raw_model = ai_dict.get("_model_used")
+        dispatched = bool(raw_model or usage or ai_dict.get("_provider_dispatched"))
+        if not dispatched:
+            tokens_in: Optional[int] = 0
+            tokens_out: Optional[int] = 0
+            model_used: Optional[str] = None
+        else:
+            tokens_in = usage.get("prompt_tokens") if usage and isinstance(usage.get("prompt_tokens"), int) else None
+            tokens_out = usage.get("completion_tokens") if usage and isinstance(usage.get("completion_tokens"), int) else None
+            model_used = str(raw_model) if raw_model and str(raw_model) != "unknown" else None
+        status = "SUCCESS" if resp_dict.get("success") else "FAILURE"
+        error_type = resp_dict.get("error") if not resp_dict.get("success") else None
+        await self._log_safe_diagnostic(
+            trace_id=trace_id or str(uuid.uuid4()),
+            intent=ai_dict.get("tool") or "chat",
+            tool=resp_dict.get("tool"),
+            model_used=model_used,
+            execution_time_ms=int(duration or 0),
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            status=status,
+            error_type=error_type,
+            policy_check=error_type not in _POLICY_DENIAL_ERROR_CODES,
+            scribe_mode=bool(scribe_mode),
+        )

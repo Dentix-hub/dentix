@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import database, models
@@ -16,11 +16,14 @@ from backend.schemas.assistant_conversations import (
     AssistantConversationDetail,
     AssistantConversationSummary,
     AssistantMessageAppendResult,
+    AssistantTurnResult,
     ConversationAppendMessageRequest,
     ConversationCreateRequest,
     ConversationKind,
+    ConversationSendRequest,
 )
 from backend.services import assistant_conversations_service
+from backend.services.assistant_application_service import AssistantApplicationService
 
 router = APIRouter(prefix="/ai/conversations", tags=["AI Assistant Conversations"])
 
@@ -112,6 +115,33 @@ async def append_assistant_message(
         payload=payload,
     )
     return success_response(data=result, message="Message stored")
+
+
+@router.post(
+    "/{conversation_id}/send",
+    response_model=StandardResponse[AssistantTurnResult],
+)
+async def send_assistant_conversation_message(
+    conversation_id: str,
+    payload: ConversationSendRequest,
+    request: Request,
+    db: AsyncSession = Depends(database.get_async_db),
+    current_user: models.User = Depends(require_permission(Permission.AI_CHAT)),
+    tenant_id: Optional[int] = Depends(get_current_tenant_id),
+):
+    """Send a user turn through T015-T020 server-stored history, sanitization, and gateway chain."""
+    if not payload.client_request_id:
+        header_key = request.headers.get("X-Idempotency-Key")
+        if header_key:
+            payload = payload.model_copy(update={"client_request_id": header_key})
+    trace_id = getattr(request.state, "trace_id", None)
+    app_service = AssistantApplicationService(db, current_user, tenant_id=tenant_id)
+    result = await app_service.send_conversation_message(
+        conversation_id,
+        payload,
+        trace_id=trace_id,
+    )
+    return success_response(data=result, message="Conversation turn processed")
 
 
 @router.delete(

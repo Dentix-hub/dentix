@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ConversationKind = Literal["general", "patient"]
 MessageAuthor = Literal["user", "assistant"]
+TurnOutcomeType = Literal["answer", "clarification", "action_draft", "error"]
+RequestLifecycleStatus = Literal[
+    "committed",
+    "pending",
+    "uncertain",
+    "failed",
+    "capacity_blocked",
+    "denied",
+]
 SourceRefKind = Literal[
     "patient",
     "appointment",
@@ -114,3 +123,74 @@ class AssistantConversationDeleteResult(BaseModel):
     has_executing_drafts: bool = False
     executing_drafts_count: int = 0
     tombstone_recorded: bool = True
+
+
+class ConversationSendRequest(BaseModel):
+    """Bounded user turn input for the wired conversation send flow (T020).
+
+    Rejects untrusted client history, roles, tool_calls, last_patient_name, and confirmed flags.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, max_length=4000)
+    source_refs: Optional[List[AssistantSourceRef]] = Field(default=None, max_length=20)
+    client_request_id: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_.:-]+$",
+    )
+    scribe_mode: bool = False
+    voice_mode: bool = False
+
+    @model_validator(mode="after")
+    def _validate_non_blank_text(self) -> "ConversationSendRequest":
+        if not self.text.strip():
+            raise ValueError("Message text must not be blank.")
+        return self
+
+
+class AssistantActionDraftPreview(BaseModel):
+    """Truthful encrypted-backed action draft preview (never pre-approved or saved)."""
+
+    draft_id: str
+    action_id: str
+    tool_name: str
+    tool_version: str = "1"
+    state: str
+    version: int
+    patient_id: Optional[int] = None
+    care_session_id: Optional[int] = None
+    parameters: Dict[str, Any] = Field(default_factory=dict)
+    payload_digest: str
+    missing_fields_count: int = 0
+    expires_at: datetime
+    saved: bool = False
+    approved: bool = False
+
+
+class AssistantTurnResult(BaseModel):
+    """Typed, durable outcome for conversation send and SPEC §8 request retrieval."""
+
+    request_id: str
+    client_request_id: Optional[str] = None
+    conversation_id: Optional[str] = None
+    conversation_version: Optional[int] = None
+    request_status: RequestLifecycleStatus
+    outcome_type: TurnOutcomeType
+    replayed: bool = False
+    success: bool
+    message: str
+    tool: Optional[str] = None
+    risk_level: Optional[str] = None
+    error: Optional[str] = None
+    user_message_id: Optional[str] = None
+    assistant_message_id: Optional[str] = None
+    clarification: Optional[Dict[str, Any]] = None
+    action_drafts: List[AssistantActionDraftPreview] = Field(default_factory=list)
+    source_refs: Optional[List[AssistantSourceRef]] = None
+    freshness: Optional[Dict[str, Any]] = None
+    missing_data: Optional[List[str]] = None
+    data: Optional[Dict[str, Any]] = None
+    suggestions: Optional[List[str]] = None

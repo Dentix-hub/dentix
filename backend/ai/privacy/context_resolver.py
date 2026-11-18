@@ -762,10 +762,18 @@ class ContextResolver:
                 debug_info={"pattern": matched},
             )
 
+        bound_pid = (
+            patient_resolution.patient_id
+            if patient_resolution
+            and patient_resolution.status == "resolved"
+            and patient_resolution.patient_id is not None
+            else None
+        )
         scrubber = RequestScrubber(
             tenant_id=tenant_id,
             user_id=user_id,
             request_id=request_id,
+            bound_patient_id=bound_pid,
         )
 
         names_to_mask: List[str] = list(extra_names or [])

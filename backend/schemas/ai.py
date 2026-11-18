@@ -1,6 +1,8 @@
 from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
 
+from backend.schemas.assistant_conversations import AssistantSourceRef
+
 
 class Message(BaseModel):
     role: str
@@ -15,6 +17,9 @@ class AIQueryRequest(BaseModel):
     voice_mode: bool = False
     scribe_mode: bool = False  # If True, prioritize clinical documentation
     idempotency_key: Optional[str] = None
+    conversation_id: Optional[str] = None
+    source_refs: Optional[List[AssistantSourceRef]] = None
+    confirmed: Optional[bool] = None  # Never trusted to authorize execution
 
 
 class AIQueryResponse(BaseModel):

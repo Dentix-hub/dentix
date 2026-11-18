@@ -24,6 +24,56 @@ def normalize_digits(text: str) -> str:
     return text.translate(_ARABIC_INDIC_TRANS)
 
 
+_CLINICAL_PRE_CTX = re.compile(
+    r"(?:^|(?<![A-Za-z0-9_\u0621-\u065F\u0670-\u06D3]))(?:"
+    r"tooth|teeth|fdi|site|location|surface|canal|root|pocket|depth|probing|width|length|height|size|"
+    r"weight|temp|temperature|bp|pulse|score|grade|stage|age|aged|yr|yrs|dose|"
+    r"amount|price|cost|fee|balance|total|qty|count|mg|ml|mm|cm|kg|%|#|"
+    r"(?:و|ب|ف|ل|لل)?(?:ال)?(?:سن|أسنان|اسنان|ضرس|موقع|مكان|سطح|قناة|جذر|جيب|عمق|"
+    r"مقاس|قراءة|قياس|نسبة|درجة|عمر|عمره|عمرها|وزن|حرارة|نبض|مبلغ|تكلفة|سعر|رصيد|اجمالي|إجمالي|عدد|جرعة)"
+    r")\s*[:=#-]?\s*$",
+    re.IGNORECASE,
+)
+_CLINICAL_POST_CTX = re.compile(
+    r"^\s*(?:[%°]|(?:"
+    r"years?|yrs?|yr|yo|y/o|months?|mos?|mo|weeks?|wks?|wk|days?|hours?|hrs?|hr|minutes?|mins?|min|seconds?|secs?|sec|"
+    r"mm|cm|km|m|mg|ug|mcg|kg|g|ml|dl|l|iu|cc|hz|db|kv|ma|bpm|mmhg|"
+    r"egp|usd|sar|eur|gbp|aed|percent|degrees?|"
+    r"teeth|tooth|canals|roots|visits|sessions|times|units|tablets|capsules|drops|doses|"
+    r"سنة|سنوات|عام|عاما|عاماً|أعوام|اعوام|شهر|شهور|أشهر|اشهر|أسبوع|اسبوع|أسابيع|اسابيع|"
+    r"يوم|أيام|ايام|ساعة|ساعات|دقيقة|دقائق|مم|سم|متر|مجم|جم|كجم|مل|لتر|مللي|ملليمتر|مليلتر|"
+    r"بالمائة|بالمية|درجة|نبضة|جنيه|جنيها|جنيهاً|ريال|دولار|يورو|درهم|"
+    r"جلسة|جلسات|زيارة|زيارات|مرة|مرات|حبة|أقراص|قرص|كبسولة|نقط|جرعة|أسنان|اسنان|ضروس|قنوات"
+    r")(?![A-Za-z0-9_\u0621-\u065F\u0670-\u06D3]))",
+    re.IGNORECASE,
+)
+
+
+def is_protected_clinical_number(
+    norm_text: str,
+    val_start: int,
+    val_end: int,
+    *,
+    check_units: bool = True,
+) -> bool:
+    """Return True if a numeric span is part of a decimal token, date/code, or clinical measurement/age."""
+    if val_start > 0 and norm_text[val_start - 1] in {"/", "-", "["}:
+        return True
+    if val_end < len(norm_text) and norm_text[val_end] in {"/", "-", "]"}:
+        return True
+    # Preserve decimal and digit-grouped tokens (e.g. 46.5, 46٫5, ٤٦.٥, 1,001)
+    if val_start >= 2 and norm_text[val_start - 1] in {".", ",", "٫"} and norm_text[val_start - 2].isdigit():
+        return True
+    if val_end + 1 < len(norm_text) and norm_text[val_end] in {".", ",", "٫"} and norm_text[val_end + 1].isdigit():
+        return True
+    if check_units:
+        before = norm_text[max(0, val_start - 40) : val_start]
+        after = norm_text[val_end : min(len(norm_text), val_end + 40)]
+        if _CLINICAL_PRE_CTX.search(before) or _CLINICAL_POST_CTX.search(after):
+            return True
+    return False
+
+
 def _contains_structured_json_element(value: object) -> bool:
     """Return True if decoded JSON holds an object or payload-bearing array."""
     if isinstance(value, dict):
@@ -82,11 +132,11 @@ class RequestScrubber:
         re.IGNORECASE,
     )
     PATIENT_ID_REF_EN = re.compile(
-        r"\b(patient_id|patient\s+id|patient\s*#)\s*[:=#]?\s*(\d+)\b",
+        r"\b(patient_id|patient\s+(?:id|no\.?|number)|patient\s*#|patient)\s*([:=#-]?)\s*(\d+)\b",
         re.IGNORECASE,
     )
     PATIENT_ID_REF_AR = re.compile(
-        r"((?:المريض|مريض|ملف)\s*(?:رقم|كود|#)|(?:رقم\s+المريض|كود\s+المريض|رقم\s+الملف))\s*[:=#]?\s*(\d+)"
+        r"((?:ل?المريض(?:ة)?|مريض(?:ة)?|لمريض(?:ة)?|ملف)\s*(?:رقم|كود|#)?|(?:رقم|كود)\s+(?:ل?المريض(?:ة)?|الملف))\s*([:=#-]?)\s*(\d+)"
     )
     NAMED_PERSON_EN = re.compile(
         r"\b(?:patient_name|patient\s+name|full_name|name)\s*[:=-]\s*(?!\[)([A-Za-z\u0621-\u065F\u0670-\u06D3]+(?:\s+[A-Za-z\u0621-\u065F\u0670-\u06D3]+){0,3})",
@@ -113,10 +163,12 @@ class RequestScrubber:
         tenant_id: Optional[int] = None,
         user_id: Optional[int] = None,
         request_id: Optional[str] = None,
+        bound_patient_id: Optional[int] = None,
     ):
         self.tenant_id = tenant_id
         self.user_id = user_id
         self.request_id = request_id or uuid.uuid4().hex
+        self.bound_patient_id = bound_patient_id
         self._aliases: Dict[str, str] = {}
         self._reverse: Dict[str, str] = {}
         self._counters: Dict[str, int] = {}
@@ -202,6 +254,8 @@ class RequestScrubber:
 
         # 2b. Explicit patient ID references (English & Arabic, including Arabic-Indic digits)
         safe_text = self._scrub_patient_id_refs(safe_text)
+        if self.bound_patient_id is not None:
+            safe_text = self._scrub_bound_patient_id(safe_text, self.bound_patient_id)
 
         # 3. Emails & Addresses & MRN
         safe_text = self.EMAIL_PATTERN.sub(
@@ -227,14 +281,29 @@ class RequestScrubber:
 
         return safe_text
 
+    _EXPLICIT_ID_PREFIX_EN = re.compile(
+        r"(?:patient_id|patient\s+(?:id|no\.?|number)|patient\s*#)", re.IGNORECASE
+    )
+    _EXPLICIT_ID_PREFIX_AR = re.compile(r"(?:رقم|كود|#)")
+
     def _scrub_patient_id_refs(self, text: str) -> str:
-        """Scrub explicit patient_id / Arabic patient number references without touching tooth numbers."""
+        """Scrub patient_id / Arabic patient number references while preserving clinical quantities."""
         norm = normalize_digits(text)
         spans: list[tuple[int, int, str, str]] = []
-        for pattern in (self.PATIENT_ID_REF_EN, self.PATIENT_ID_REF_AR):
+        for pattern, explicit_re in (
+            (self.PATIENT_ID_REF_EN, self._EXPLICIT_ID_PREFIX_EN),
+            (self.PATIENT_ID_REF_AR, self._EXPLICIT_ID_PREFIX_AR),
+        ):
             for match in pattern.finditer(norm):
                 s, e = match.span()
-                val_s, val_e = match.span(2)
+                val_s, val_e = match.span(3)
+                label_part = match.group(1) or ""
+                sep_part = match.group(2) or ""
+                is_explicit = bool(explicit_re.search(label_part)) or sep_part in {":", "=", "#"}
+                if is_protected_clinical_number(
+                    norm, val_s, val_e, check_units=not is_explicit
+                ):
+                    continue
                 if not any(not (e <= os_ or s >= oe) for os_, oe, _, _ in spans):
                     spans.append((s, e, text[s:val_s], text[val_s:val_e]))
         if not spans:
@@ -245,6 +314,30 @@ class RequestScrubber:
         for s, e, prefix_txt, raw_id in spans:
             parts.append(text[cursor:s])
             parts.append(f"{prefix_txt}{self._register_alias('PATIENT_ID', raw_id)}")
+            cursor = e
+        parts.append(text[cursor:])
+        return "".join(parts)
+
+    def _scrub_bound_patient_id(self, text: str, bound_patient_id: int) -> str:
+        """Mask standalone bound patient ID when used as identity while keeping clinical numbers."""
+        pid_str = str(int(bound_patient_id))
+        if not pid_str or not text:
+            return text
+        norm = normalize_digits(text)
+        pattern = re.compile(rf"(?<!\d){re.escape(pid_str)}(?!\d)")
+        spans: list[tuple[int, int]] = []
+        for match in pattern.finditer(norm):
+            s, e = match.span()
+            if is_protected_clinical_number(norm, s, e, check_units=True):
+                continue
+            spans.append((s, e))
+        if not spans:
+            return text
+        parts: list[str] = []
+        cursor = 0
+        for s, e in spans:
+            parts.append(text[cursor:s])
+            parts.append(self._register_alias("PATIENT_ID", text[s:e]))
             cursor = e
         parts.append(text[cursor:])
         return "".join(parts)

@@ -9,6 +9,11 @@ import re
 from copy import deepcopy
 from typing import Any
 
+from backend.ai.privacy.scrubber import (
+    RequestScrubber,
+    is_protected_clinical_number,
+    normalize_digits,
+)
 from backend.core.config import get_external_ai_phi_mode
 
 logger = logging.getLogger(__name__)
@@ -28,20 +33,10 @@ _REDACTIONS = (
     (re.compile(r"(?<!\d)\d{14}(?!\d)"), "[NATIONAL_ID]"),
     (
         re.compile(
-            r"\b(?:"
-            r"MRN[\s:#-]*(?:(?:no\.?|number|id)\s*[:=#-]?\s*)?"
-            r"|(?:record|file|patient)(?:\s+(?:no\.?|number|id)|[\s:#-]*#|\s*[:#-])"
-            r")\s*(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{2,}\b",
+            r"((?:record|file)\s*(?:no\.?|number|id|#)\s*[:=#-]?|MRN[\s:#-]*(?:(?:no\.?|number|id)\s*[:=#-]?\s*)?)\s*(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{2,}\b",
             re.I,
         ),
         "[RECORD_ID]",
-    ),
-    (re.compile(r"\b(?:patient_id|patient\s+id|patient\s*#)\s*[:=#]?\s*\d+\b", re.I), "patient_id: [PATIENT_ID]"),
-    (
-        re.compile(
-            r"(?:(?:المريض|مريض|ملف)\s*(?:رقم|كود|#)|(?:رقم\s+المريض|كود\s+المريض|رقم\s+الملف))\s*[:=#]?\s*\d+"
-        ),
-        "patient_id: [PATIENT_ID]",
     ),
     (re.compile(r'("(?:patient_name|full_name)"\s*:\s*")([^"]+)(")', re.I), r'\1[PERSON]\3'),
     (re.compile(r'("patient_id"\s*:\s*)(\d+)', re.I), r'\1"[PATIENT_ID]"'),
@@ -210,9 +205,40 @@ def _redact_patient_json_containers(
     return "".join(parts) if changed else text
 
 
-def _deidentify(text: str, known_pii: list[str] | None = None) -> str:
-    from backend.ai.privacy.scrubber import normalize_digits
+def _redact_patient_id_refs(text: str) -> str:
+    """Redact patient_id references without corrupting decimals or clinical age/measurement units."""
+    norm = normalize_digits(text)
+    spans: list[tuple[int, int, str]] = []
+    for pattern, explicit_re in (
+        (RequestScrubber.PATIENT_ID_REF_EN, RequestScrubber._EXPLICIT_ID_PREFIX_EN),
+        (RequestScrubber.PATIENT_ID_REF_AR, RequestScrubber._EXPLICIT_ID_PREFIX_AR),
+    ):
+        for match in pattern.finditer(norm):
+            s, e = match.span()
+            val_s, val_e = match.span(3)
+            label_part = match.group(1) or ""
+            sep_part = match.group(2) or ""
+            is_explicit = bool(explicit_re.search(label_part)) or sep_part in {":", "=", "#"}
+            if is_protected_clinical_number(
+                norm, val_s, val_e, check_units=not is_explicit
+            ):
+                continue
+            if not any(not (e <= os_ or s >= oe) for os_, oe, _ in spans):
+                spans.append((s, e, text[s:val_s]))
+    if not spans:
+        return text
+    spans.sort(key=lambda item: item[0])
+    parts: list[str] = []
+    cursor = 0
+    for s, e, prefix_txt in spans:
+        parts.append(text[cursor:s])
+        parts.append(f"{prefix_txt}[PATIENT_ID]")
+        cursor = e
+    parts.append(text[cursor:])
+    return "".join(parts)
 
+
+def _deidentify(text: str, known_pii: list[str] | None = None) -> str:
     sanitized = _redact_patient_json_containers(text)
     if known_pii:
         for secret in sorted(
@@ -222,13 +248,16 @@ def _deidentify(text: str, known_pii: list[str] | None = None) -> str:
         ):
             if secret in sanitized:
                 sanitized = sanitized.replace(secret, "[REDACTED]")
+    sanitized = _redact_patient_id_refs(sanitized)
     for pattern, replacement in _REDACTIONS:
         sanitized = pattern.sub(replacement, sanitized)
     digit_normalized = normalize_digits(sanitized)
     if digit_normalized != sanitized:
+        redacted_norm = digit_normalized
         for pattern, replacement in _REDACTIONS:
-            digit_normalized = pattern.sub(replacement, digit_normalized)
-        sanitized = digit_normalized
+            redacted_norm = pattern.sub(replacement, redacted_norm)
+        if redacted_norm != digit_normalized:
+            sanitized = redacted_norm
     if any(pattern.search(sanitized) for pattern in _RESIDUAL_HIGH_RISK):
         raise AIEgressDenied("AI de-identification confidence gate rejected the payload")
     return sanitized

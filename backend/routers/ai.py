@@ -3,18 +3,23 @@ AI Router - Smart Dent Clinic
 Handles AI query endpoint via AIService.
 """
 
+from typing import Optional
+
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 import logging
 
-from backend.core.response import success_response
+from backend.core.response import StandardResponse, success_response
 from backend import models
 from backend.database import get_async_db
 from backend.services.ai_service import AIService
+from backend.services.assistant_application_service import AssistantApplicationService
 from backend.schemas.ai import AIQueryRequest, AIQueryResponse
+from backend.schemas.assistant_conversations import AssistantTurnResult
 from backend.ai.tools.registry import tool_registry
 from backend.core.limiter import limiter
 from backend.core.permissions import Permission, require_permission
+from backend.core.tenancy import get_current_tenant_id
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +48,23 @@ async def ai_query(
         trace_id=trace_id,
         scribe_mode=query_data.scribe_mode,
         idempotency_key=idempotency_key,
+        conversation_id=query_data.conversation_id,
+        source_refs=query_data.source_refs,
+        confirmed=query_data.confirmed,
     )
+
+
+@router.get("/requests/{request_id}", response_model=StandardResponse[AssistantTurnResult])
+async def get_ai_request_result(
+    request_id: str,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: models.User = Depends(require_permission(Permission.AI_CHAT)),
+    tenant_id: Optional[int] = Depends(get_current_tenant_id),
+):
+    """Retrieve a saved AI request result or status (SPEC §8) without re-running inference."""
+    app_service = AssistantApplicationService(db, current_user, tenant_id=tenant_id)
+    result = await app_service.get_request_result(request_id)
+    return success_response(data=result, message="Request result retrieved")
 
 
 @router.get("/tools")

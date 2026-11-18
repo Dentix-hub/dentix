@@ -379,18 +379,18 @@ async def test_parent_linkage_confirmation_turn_consumes_zero_additional_units(
     window1 = res_w1.scalar_one_or_none()
     assert (window1.reserved_count + window1.consumed_count) == 2
 
-    # 2. Turn 2: User says "نعم" to confirm the action!
-    # Exhaustion must NOT block the deterministic confirmation turn!
+    # 2. Turn 2: User says "نعم" -> T020 stricter contract:
+    # Exhaustion still does NOT block, 0 additional units consumed, and writer executor is NEVER invoked!
     with patch.object(service.executor, "execute", new_callable=AsyncMock) as mock_exec:
         mock_exec.return_value = {"success": True, "message": "تم تسجيل المريض بنجاح"}
 
         res_confirm = await service.process_query("نعم")
         assert res_confirm.success is True
-        assert res_confirm.tool == "create_patient"
-        mock_exec.assert_called_once()
-        # Verify parent_reservation_id was passed to executor
-        _, kwargs = mock_exec.call_args
-        assert kwargs.get("parent_reservation_id") == parent_res_id
+        assert res_confirm.tool == "response"
+        assert res_confirm.risk_level == "CONFIRMATION_REQUIRED"
+        assert (res_confirm.data or {}).get("saved") is False
+        assert (res_confirm.data or {}).get("approved") is False
+        mock_exec.assert_not_called()
 
     # Verify daily quota consumption count DID NOT increase past 2!
     await async_db_session.rollback()

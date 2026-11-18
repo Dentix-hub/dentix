@@ -272,26 +272,33 @@ async def test_t019_row1_and_row7_local_confirm_cancel_and_idempotent_replay(
     u = _usage(env)
     assert (u["reserved_count"], u["consumed_count"], u["uncertain_count"]) == (0, 1, 0)
 
-    # 3. Turn 2: confirm with idempotency_key -> 0 additional units, 1 domain appointment created
+    # 3. Turn 2: textual "نعم" with idempotency_key -> T020 stricter contract:
+    # 0 additional units, 0 provider calls, preview-only (saved=False, approved=False), 0 domain writes
     confirm1 = await svc.process_query("نعم", idempotency_key="t019-confirm-create")
     assert confirm1.success is True
-    assert confirm1.tool == "create_appointment"
+    assert confirm1.tool == "response"
+    assert confirm1.risk_level == "CONFIRMATION_REQUIRED"
+    assert (confirm1.data or {}).get("saved") is False
+    assert (confirm1.data or {}).get("approved") is False
     assert provider_calls == 1
     u = _usage(env)
     assert (u["reserved_count"], u["consumed_count"], u["uncertain_count"]) == (0, 1, 0)
 
     # 4. Replay of confirm AFTER pending_confirmation was cleared (and after simulated restart)
+    # Without ENCRYPTION_KEY / persisted draft, cleared in-memory pending state fails closed cleanly
     state_manager._sessions.clear()
     svc_restarted = AIService(env.db, env.admin)
     confirm_replay = await svc_restarted.process_query(
         "نعم", idempotency_key="t019-confirm-create"
     )
-    assert confirm_replay.success is True
+    assert confirm_replay.success is False
+    assert confirm_replay.error == "confirmation_state_unavailable"
+    assert (confirm_replay.data or {}).get("replayed") is True
     assert provider_calls == 1
     u = _usage(env)
     assert (u["reserved_count"], u["consumed_count"], u["uncertain_count"]) == (0, 1, 0)
 
-    # Verify exactly 1 appointment created for that patient (no duplicate domain write!)
+    # Verify 0 domain appointments created from free-text confirmation!
     with Session(env.database.engine) as db:
         cnt = db.scalar(
             select(func.count(models.Appointment.id))
@@ -301,17 +308,18 @@ async def test_t019_row1_and_row7_local_confirm_cancel_and_idempotent_replay(
                 models.Appointment.patient_id == env.patient_id,
             )
         )
-        assert cnt == 1
+        assert cnt == 0
 
-    # 5. Replay of Turn 1 AFTER execution reflects truthful action state without re-execution
+    # 5. Replay of Turn 1 AFTER restart (unencrypted legacy path without pending session)
+    # reflects truthful confirmation_state_unavailable without re-dispatch or re-execution
     turn1_after = await svc_restarted.process_query(
         "أضف المريض الجديد بالبيانات المطلوبة",
         idempotency_key="t019-turn1-create",
     )
-    assert turn1_after.success is True
+    assert turn1_after.success is False
+    assert turn1_after.error == "confirmation_state_unavailable"
     assert provider_calls == 1
     assert (turn1_after.data or {}).get("replayed") is True
-    assert (turn1_after.data or {}).get("action_state") == "executed_succeeded"
 
     # 6. Cancellation flow: Turn A proposes write -> 1 unit consumed (total 2); cancel -> 0 extra; replay cancel -> 0 extra
     turn_a = await svc_restarted.process_query(
@@ -496,34 +504,29 @@ async def test_t019_row4_save_failure_or_refusal_after_analysis_stays_consumed_o
     assert provider.await_count == 1
     assert _usage(env)["consumed_count"] == 1
 
-    # Case B: Analysis valid -> CONFIRMATION_REQUIRED -> confirmation save refused/fails
+    # Case B: Analysis valid -> CONFIRMATION_REQUIRED -> textual "نعم" never invokes writer executor
     r2 = await svc.process_query("احجز موعد بكره 10", idempotency_key="t019-row4-write")
     assert r2.success is True and r2.risk_level == "CONFIRMATION_REQUIRED"
     assert _usage(env)["consumed_count"] == 2
 
-    monkeypatch.setattr(
-        svc.executor,
-        "execute",
-        AsyncMock(
-            return_value={
-                "success": False,
-                "error_code": "slot_conflict",
-                "message": "الموعد محجوز بالفعل.",
-            }
-        ),
-    )
-    confirm_fail = await svc.process_query("نعم", idempotency_key="t019-row4-confirm-fail")
-    assert confirm_fail.success is False
-    assert confirm_fail.error == "slot_conflict"
+    exec_spy = AsyncMock()
+    monkeypatch.setattr(svc.executor, "execute", exec_spy)
+    confirm_preview = await svc.process_query("نعم", idempotency_key="t019-row4-confirm-fail")
+    assert confirm_preview.success is True
+    assert confirm_preview.risk_level == "CONFIRMATION_REQUIRED"
+    assert (confirm_preview.data or {}).get("saved") is False
+    assert (confirm_preview.data or {}).get("approved") is False
+    assert exec_spy.await_count == 0
     assert provider.await_count == 2
     assert _usage(env)["consumed_count"] == 2
 
-    # Replay Turn 2 shows truthful failure without claiming saved; replay Turn 1 shows executed_failed
+    # Replay Turn 1 stays truthful pending preview without re-running analysis or writer
     replay_t1 = await svc.process_query(
         "احجز موعد بكره 10", idempotency_key="t019-row4-write"
     )
-    assert replay_t1.success is False
-    assert (replay_t1.data or {}).get("action_state") == "executed_failed"
+    assert replay_t1.success is True
+    assert replay_t1.risk_level == "CONFIRMATION_REQUIRED"
+    assert provider.await_count == 2
     assert _usage(env)["consumed_count"] == 2
 
 

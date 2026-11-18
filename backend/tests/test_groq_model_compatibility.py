@@ -102,11 +102,10 @@ def test_scribe_uses_shared_complex_selection(monkeypatch, tmp_path, override, e
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("recorded_cost,expected", [(0, 0.0003), (2.5, 2.5)])
+@pytest.mark.parametrize("recorded_cost,expected", [(None, None), (0, 0.0), (2.5, 2.5)])
 async def test_model_change_preserves_existing_cost_estimate_and_recorded_cost(recorded_cost, expected):
-    # Existing fallback: four requests, each estimated at 500 input + 500 output
-    # tokens using legacy $0.05/$0.10 per million = 4 * 0.000075 = $0.0003.
-    # An existing recorded sum of $2.50 must take precedence unchanged.
+    # T020 supersedes synthetic per-request cost fallback on zero/missing recorded cost:
+    # unknown/null stays None, recorded 0 stays 0.0, and recorded $2.50 stays $2.50.
     results = [Mock(), Mock(), Mock(), Mock(), Mock(), Mock()]
     for item, value in zip(results[:3], [4, 4, recorded_cost]):
         item.scalar.return_value = value

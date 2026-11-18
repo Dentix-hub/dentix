@@ -593,21 +593,18 @@ class ToolExecutor:
                     result["success"] = True
             return result
         except AIException as e:
-            logger.warning("AI Logic Error (%s): %s", tool_name, e.message)
+            logger.warning("AI Logic Error (%s): code=%s", tool_name, e.code)
             return {
                 "success": False,
                 "error_code": e.code,
                 "message": e.message,
-                "debug_info": e.debug_info,
             }
         except Exception as e:
-            error_trace = traceback.format_exc()
-            logger.error("Tool Execution Critical Error (%s): %s", tool_name, e, exc_info=True)
+            logger.error("Tool Execution Critical Error (%s): %s", tool_name, type(e).__name__)
             return {
                 "success": False,
                 "error_code": "execution_failed",
                 "message": f"خطأ غير متوقع في تنفيذ {tool_name}.",
-                "debug_info": {"trace": error_trace, "error": str(e)},
             }
 
     async def _greeting(self, params: Dict) -> Dict:
