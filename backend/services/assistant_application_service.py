@@ -135,6 +135,507 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+# ---------------------------------------------------------------------------
+# T029: bounded, offline authoring of an ordered compound plan from plain text.
+#
+# These helpers never read client proposal values. Every value that reaches a
+# draft is derived from the author's own words via the same authoritative
+# local parsers used by the single-action paths. Anything ambiguous, negated,
+# conflicting or non-affirmative is rejected (never downgraded to a partially
+# approved write). No DB access and no provider dispatch happens here.
+# ---------------------------------------------------------------------------
+_AUTH_COMPOUND_SPLIT_RE = re.compile(
+    r"(?:ثم|،|,|;|؛|\n|\bthen\b|و(?=احجز|سجّل|سجل|أضف|اضف))",
+    re.IGNORECASE,
+)
+_AUTH_REGISTRATION_CLAIM_RE = re.compile(
+    r"(?:سجّل|سجل|أضف|اضف|إضافة|أنشئ|انشئ)\s+(?:مريض|مريضة|جديد)"
+    r"|(?:register|add|create)\s+(?:a\s+)?(?:new\s+)?patient",
+    re.IGNORECASE,
+)
+_AUTH_BOOKING_CLAIM_RE = re.compile(
+    # A bare "appointment date"/"موعد" is registration metadata, not a booking action;
+    # require an explicit booking verb so single-action flows keep their own handler.
+    r"(?:احجز|احجِز|حجز\s+موعد|احجز\s+موعد|schedule|book\b)",
+    re.IGNORECASE,
+)
+_AUTH_PAYMENT_CLAIM_RE = re.compile(r"(?:دفعة|دفعات|\bpay(?:ment)?\b)", re.IGNORECASE)
+# A narrated/quoted request is not an author command: "المريض قال «احجز ...»",
+# "the patient said 'book ...'". Presence of a quotation delimiter or a speech-reporting
+# verb anywhere in a clause disqualifies the whole compound, for every clause kind.
+_AUTH_REPORTED_SPEECH_RE = re.compile(
+    r"«|»|\"|\b(?:said|says|told|quoted|reported|mentioned|according\s+to)\b"
+    r"|(?:^|\s)(?:قال|قالت|يقول|تقول|نقلاً|ينقل|بقول)(?=\s|$|«)",
+    re.IGNORECASE,
+)
+# The booking clause is consumed as a whole by a bounded parser (see below). These are the
+# only supported constructs; a numeric minute duration maps 1:1 onto the canonical
+# CreateAppointmentInput/SmartBookAppointmentInput `duration` field. Fractional or worded
+# units, extra targets and unknown tokens are never silently dropped to the default slot.
+_AUTH_BOOK_DATE_RE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
+_AUTH_BOOK_TIME_RE = re.compile(
+    r"(?:الساعة|ساعة|at)\s*(?P<time>\d{1,2}(?::\d{2})?\s*"
+    r"(?:صباحاً|صباحا|صباح|ص|مساءً|مساء|م|am|pm|a\.m\.|p\.m\.)?)",
+    re.IGNORECASE,
+)
+_AUTH_BOOK_MINUTE_RE = re.compile(
+    r"(?<![\d.])(\d{1,3})\s*(?:دقائق|دقيقة|دقيقه|minutes?|mins?)(?![\d.])", re.IGNORECASE
+)
+_AUTH_BOOK_DURATION_TOKEN_RE = re.compile(
+    r"(?:لمدة|for)\s+\d{1,3}\s*(?:دقائق|دقيقة|دقيقه|minutes?|mins?)(?![\d.])",
+    re.IGNORECASE,
+)
+# Hour-unit words are recognised but not representable as a numeric minute duration; they
+# are detected on the unconsumed remainder so worded hours ("ساعتين", "two hours") clarify.
+_AUTH_BOOK_HOUR_UNIT_TOKENS = frozenset(
+    {"ساعة", "ساعات", "ساعتين", "ساعه", "hour", "hours", "hr", "hrs"}
+)
+_AUTH_BOOK_DOCTOR_ID_RE = re.compile(
+    r"(?:\bdoctor(?:_id|\s*(?:id|no\.?|number))?\s*[:=#]?\s*"
+    r"|\bطبيب\s*(?:رقم)?\s*[:=#]?\s*)(\d+)\b",
+    re.IGNORECASE,
+)
+_AUTH_BOOK_DOCTOR_NAME_RE = re.compile(
+    r"(?:الدكتور|الدكتورة|دكتور|دكتورة|\bDr\.?|\bdoctor)\s+"
+    r"(?P<name>[\u0600-\u06FF][\u0600-\u06FF'\-]*|[A-Za-z][A-Za-z'\-]*)",
+    re.IGNORECASE,
+)
+# ONE recipient matcher drives both consumption (the booking clause parser) and validation
+# (the foreign-recipient guard): the span that is consumed is the span that is checked. It
+# accepts an Arabic or English introducer followed by up to two name words in either script,
+# so a mixed-language clause ("book ... for سارة نبيل", "للمريضة Sara Nabil") is recognised
+# instead of being silently treated as an anonymous continuation.
+_AUTH_RECIPIENT_NAME_TOKEN = r"[\u0600-\u06FF][\u0600-\u06FF'\-]*|[A-Za-z][A-Za-z'\-]*"
+_AUTH_STATED_RECIPIENT_RE = re.compile(
+    r"(?:للمريضة|للمريض|باسم|عن\s+(?:ال)?مريض(?:ة)?|من\s+(?:حساب\s+)?(?:ال)?مريض(?:ة)?|"
+    r"\bfor\b|\bto\b|\bfrom\b|\bon\s+behalf\s+of\b|\bpatient\b|\bclient\b|\baccount\s+of\b)\s+"
+    r"(?!(?:رقم|#|\d|نقدا|نقداً|كاش|فيزا|تحويل|اليوم|هذا|هذه|العلاج|"
+    r"the\b|a\b|an\b|payment\b|payments\b|appointment\b|booking\b|"
+    r"me\b|us\b|him\b|her\b|myself\b|today\b|cash\b|card\b))"
+    r"(?P<name>(?:" + _AUTH_RECIPIENT_NAME_TOKEN + r")(?:\s+(?:" + _AUTH_RECIPIENT_NAME_TOKEN + r"))?)",
+    re.IGNORECASE,
+)
+# Anonymous continuations inherit the predecessor subject: consume them but never validate a
+# name. "for 45 minutes" is a numeric duration, never a recipient.
+_AUTH_RECIPIENT_ANON_RE = re.compile(
+    r"(?<![\u0600-\u06FF])(?:له|لها|لي)(?![\u0600-\u06FF])"
+    r"|\b(?:for|to)\s+(?:me|us|him|her|myself|the\s+patient)\b",
+    re.IGNORECASE,
+)
+# Non-name tail words after a captured recipient ("for Sarah on 2030-01-15 ...").
+_AUTH_RECIPIENT_NAME_TRAIL = frozenset(
+    {
+        "on", "at", "for", "to", "and", "with", "from", "of", "in", "by",
+        "يوم", "الساعة", "ساعة", "صباحاً", "صباحا", "صباح", "مساءً", "مساء",
+        "موعد", "بعد", "نجاح", "الحجز", "مع", "لمدة", "جنيه", "دولار",
+        "doctor", "طبيب", "patient", "client", "appointment", "booking",
+    }
+)
+# Tokens that carry no booking semantics once the constructs above are consumed.
+_AUTH_BOOK_FILLER_TOKENS = frozenset(
+    {
+        "احجز", "احجِز", "حجز", "موعد", "يوم", "الساعة", "ساعة", "لمدة",
+        "دقيقة", "دقائق", "دقيقه", "له", "لها", "لي", "للمريض", "للمريضة",
+        "باسم", "مع", "و", "ف", "أو", "ثم", "client", "patient",
+        "book", "schedule", "an", "a", "the", "appointment", "booking",
+        "for", "on", "at", "and", "minutes", "minute", "mins", "min",
+    }
+)
+
+
+def _auth_stated_recipient_name(raw: str) -> str:
+    """Trim non-name tail words from a matched recipient span (bounded name grammar).
+
+    A stated recipient that reduces to no name is *unmatched* and must block the group; it is
+    never silently discarded or defaulted to the predecessor subject.
+    """
+    words = [word for word in re.split(r"\s+", (raw or "").strip()) if word]
+    while words:
+        core = words[-1].strip(".,،؛:!؟?()[]«»\"'-")
+        if (
+            not core
+            or core.casefold() in _AUTH_RECIPIENT_NAME_TRAIL
+            or any(char.isdigit() for char in core)
+        ):
+            words.pop()
+        else:
+            break
+    return " ".join(words)
+
+
+_AUTH_BEFORE_BOOKING_RE = re.compile(
+    r"قبل\s+(?:الحجز|الاحجز)|before\s+(?:the\s+)?booking", re.IGNORECASE
+)
+_AUTH_NEGATION_RE = re.compile(
+    r"(?:^|\s)(?:لا|لم|لن|مش)\s+(?:تسجل|سجل|سجّل|تحجز|احجز|تضف|أضف|تعمل)"
+    r"|\b(?:do\s+not|don't|should\s+we|would\s+you|could\s+you)\b"
+    r"|[?؟]",
+    re.IGNORECASE,
+)
+_AUTH_CONFLICT_WORD_RE = re.compile(
+    r"ambiguous|conflict|multiple|تعدد|تعارض|غامض|أكثر\s+من", re.IGNORECASE
+)
+# A conditional/uncertain clause ("if I need ...", "maybe book") is never an authored command.
+_AUTH_CONDITIONAL_RE = re.compile(
+    r"(?:^|\s)(?:لو|إذا|اذا|إن|ان|ممكن|ربما|احتاج|تحتاج|محتاج)\s"
+    r"|\b(?:if|whether|maybe|perhaps|might|could|should|possibly|in\s+case)\b",
+    re.IGNORECASE,
+)
+# A withdrawal/discard clause invalidates the entire compound; it is never silently ignored.
+_AUTH_WITHDRAWAL_RE = re.compile(
+    r"(?:تجاهل|اتجاهل|ألغي|الغي|إلغاء|الغاء|تراجع|انسى|امسح|احذف|اسحب|"
+    r"\b(?:ignore|cancel|discard|forget|undo|revert|skip|scrap)\b)",
+    re.IGNORECASE,
+)
+_AUTH_PAYMENT_ORDER = ("registration", "booking", "payment")
+# A dependent may never name a numeric patient id: that id only exists in the
+# predecessor's committed receipt and is resolved from it, never from clause text.
+_AUTH_PATIENT_ID_REF_RE = re.compile(
+    r"(?:\bpatient(?:_id|\s*(?:id|no\.?|number))?\s*[:=#-]?\s*|"
+    r"للمريض(?:ة)?\s*(?:رقم)?\s*[:=#-]?\s*|#)(\d+)\b",
+    re.IGNORECASE,
+)
+
+
+def _auth_dependent_recipient_is_foreign(
+    clause: str, registered_name: Optional[str]
+) -> bool:
+    """Return True when a dependent clause targets any explicit patient other than the root.
+
+    Dependent steps normally carry no target: an anonymous ``له/لها/لي`` / "for me" continuation
+    (or an otherwise implicit subject) inherits the registration subject / live patient through
+    the predecessor's committed receipt. An explicitly named or numbered beneficiary is never
+    silently rebound to that receipt. Consumption (the booking parser) and validation (here)
+    use the *same* `_AUTH_STATED_RECIPIENT_RE` span; identity is an exact normalized full-name
+    comparison, never a shared surname or a mixed transliteration. A stated but unmatched or
+    conflicting recipient fails closed instead of being discarded.
+    """
+    if _AUTH_PATIENT_ID_REF_RE.search(clause):
+        # A dependent may never name a patient id: the id only exists in the predecessor's
+        # committed receipt and is resolved from it, never from the author's clause text.
+        return True
+    try:
+        from backend.ai.clinical_treatment_semantics import extract_payment_recipient_ref
+        from backend.utils.patient_search_normalization import (
+            normalize_patient_name_for_search,
+        )
+
+        stated_id, _ = extract_payment_recipient_ref(clause)
+    except Exception:
+        # Fail closed on any extraction error rather than guessing a beneficiary.
+        return True
+    if stated_id is not None:
+        # The canonical extractor's numeric result stays authoritative evidence of a distinct
+        # explicit recipient; only its monolingual *name* path is replaced below.
+        return True
+
+    # The exact spans the booking parser consumes are the spans validated here. This single
+    # matcher recognises Arabic and English introducers with names in either script, so a
+    # mixed-language clause is no longer mistaken for an anonymous continuation.
+    mentions: List[str] = []
+    for match in _AUTH_STATED_RECIPIENT_RE.finditer(clause):
+        name = _auth_stated_recipient_name(match.group("name"))
+        normalized = normalize_patient_name_for_search(name) if name else ""
+        if not normalized:
+            # An introducer with an empty/unknown name is an unmatched stated recipient.
+            return True
+        mentions.append(normalized)
+    if len(mentions) > 1:
+        # Conflicting mentions in one clause, even if a name equals the registration subject.
+        return True
+    if not mentions:
+        # Anonymous continuation or otherwise implicit subject: inherit the predecessor.
+        return False
+
+    registered = normalize_patient_name_for_search(registered_name or "")
+    if not registered:
+        # An explicit name in a patient-bound group has no authored subject to compare here;
+        # text-only triage cannot verify it against the live patient, so it fails closed.
+        return True
+    # Exact full-name equality only. A shared token (e.g. "نبيل") or a transliteration of it
+    # is never sufficient to bind a different stated patient to the registered subject.
+    return mentions[0] != registered
+
+
+def _auth_payment_extraction_text(clause: str) -> str:
+    """Strip an indirect object pronoun so the canonical amount parser sees the authored slot.
+
+    Only the short pronoun between the write verb and 'دفعة/payment' is removed; no amount,
+    date, name or action semantics are changed. The parser still decides authoritativeness.
+    """
+    normalized = clause
+    for verb in ("سجّل", "سجل", "أضف", "اضف"):
+        for pronoun in ("له", "لها", "لي", "للمريض"):
+            normalized = normalized.replace(f"{verb} {pronoun} ", f"{verb} ")
+    normalized = re.sub(
+        r"\b(record|add)\s+(?:the\s+)?patient\s+", r"\1 ", normalized, flags=re.IGNORECASE
+    )
+    return normalized
+
+
+_GROUP_PAYMENT_COMMAND_RE = re.compile(
+    r"^(?:(?:record|log|add|create|save|register|collect|receive|post|enter)\s+"
+    r"(?:(?:a|the|new)\s+)*payment(?:\s+(?:in the amount of|of))?|pay|"
+    r"(?:سجّل|سجل|أضف|اضف|احفظ|قيد)\s+دفعة(?:\s+(?:بمبلغ|بقيمة|قدرها))?)\s+",
+    re.IGNORECASE,
+)
+_GROUP_PAYMENT_ORDER_SUFFIX_RE = re.compile(
+    r"\s+(?:بعد\s+(?:نجاح\s+)?الحجز|after\s+(?:the\s+)?(?:successful\s+)?booking)$",
+    re.IGNORECASE,
+)
+
+
+def _compound_payment_is_fully_specified(clause: str) -> bool:
+    """After accounting for the subject and ordering, only an exact EGP amount may remain."""
+    from backend.core.money import parse_exact_egp_money
+
+    command = _GROUP_PAYMENT_ORDER_SUFFIX_RE.sub("", clause)
+    command = _AUTH_STATED_RECIPIENT_RE.sub(" ", command)
+    command = _AUTH_RECIPIENT_ANON_RE.sub(" ", command)
+    amount_text, count = _GROUP_PAYMENT_COMMAND_RE.subn("", " ".join(command.split()))
+    if not count:
+        return False
+    try:
+        parse_exact_egp_money(amount_text)
+    except ValueError:
+        return False
+    return True
+
+
+def _parse_authored_booking_clause(
+    clause: str,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Consume one affirmative booking clause from end to end.
+
+    Returns ``(booking, None)`` only when the *entire* clause is accounted for by supported
+    constructs (verb, anonymous/explicit recipient, one slot, optional numeric minute
+    duration, optional numeric doctor id) plus known filler tokens. Any leftover modifier,
+    different target alternative, fractional/worded unit, named doctor or unknown token is
+    returned as ``(None, reason)`` for local clarification. Pure: no DB and no provider use;
+    default slot/duration/doctor are never substituted for authored detail that was dropped.
+    """
+    from backend.utils.tenant_time import (
+        DEFAULT_TENANT_TIMEZONE,
+        parse_clinic_appointment_datetime,
+    )
+
+    if _AUTH_REPORTED_SPEECH_RE.search(clause):
+        return None, "reported_booking_request"
+
+    dates = _AUTH_BOOK_DATE_RE.findall(clause)
+    times = [m.group("time").strip() for m in _AUTH_BOOK_TIME_RE.finditer(clause)]
+    if len(set(dates)) != 1 or len(times) != 1:
+        return None, "ambiguous_booking_slot"
+    parsed = parse_clinic_appointment_datetime(
+        dates[0], times[0], DEFAULT_TENANT_TIMEZONE
+    )
+    if parsed.warnings or not parsed.canonical_date or not parsed.canonical_time:
+        return None, "invalid_booking_slot"
+    booking: Dict[str, Any] = {
+        "date": parsed.canonical_date,
+        "time": parsed.canonical_time,
+    }
+
+    # Hour-unit words outside the consumed time construct are not representable as a numeric
+    # minute duration (worded hours such as "ساعتين" / "two hours"): clarify, never guess.
+    without_time = _AUTH_BOOK_TIME_RE.sub(" ", clause)
+    if any(
+        token in _AUTH_BOOK_HOUR_UNIT_TOKENS
+        for token in re.split(r"\s+", without_time.strip())
+    ):
+        return None, "unsupported_booking_duration"
+
+    minute_mentions = _AUTH_BOOK_MINUTE_RE.findall(clause)
+    if len(set(minute_mentions)) > 1:
+        return None, "ambiguous_booking_duration"
+    if minute_mentions:
+        duration = int(minute_mentions[0])
+        if not 1 <= duration <= 480:
+            return None, "unsupported_booking_duration"
+        booking["duration"] = duration
+
+    doctor_ids = {int(v) for v in _AUTH_BOOK_DOCTOR_ID_RE.findall(clause)}
+    if _AUTH_BOOK_DOCTOR_NAME_RE.search(clause):
+        # A stated doctor name cannot be resolved to an authorized id offline.
+        return None, "unsupported_booking_doctor"
+    if doctor_ids:
+        if len(doctor_ids) != 1 or any(v < 1 for v in doctor_ids):
+            return None, "ambiguous_booking_doctor"
+        booking["doctor_id"] = next(iter(doctor_ids))
+
+    # Consume every supported construct from a working copy. Any token still present is an
+    # unsupported modifier that would otherwise be silently dropped by keyword matching.
+    # Order matters: a numeric duration removes its leading "for" before the recipient pass.
+    work = clause
+    for pattern in (
+        _AUTH_BOOK_DATE_RE,
+        _AUTH_BOOK_TIME_RE,
+        _AUTH_BOOK_DURATION_TOKEN_RE,
+        _AUTH_BOOK_DOCTOR_ID_RE,
+        _AUTH_STATED_RECIPIENT_RE,
+        _AUTH_RECIPIENT_ANON_RE,
+        _AUTH_BOOKING_CLAIM_RE,
+    ):
+        work = pattern.sub(" ", work)
+    remainder = [
+        core
+        for token in re.split(r"\s+", work.strip())
+        if (core := token.strip(".,،؛:!؟?()[]«»\"'"))
+    ]
+    if any(token in _AUTH_BOOK_HOUR_UNIT_TOKENS for token in remainder):
+        # Worded hours and other unsupported units are clarified, never guessed or mapped
+        # onto the numeric minute field.
+        return None, "unsupported_booking_duration"
+    if any(token not in _AUTH_BOOK_FILLER_TOKENS for token in remainder):
+        return None, "unsupported_booking_modifier"
+    return booking, None
+
+
+def triage_authored_compound_turn(
+    text: str, *, conv_kind: Optional[str] = None
+) -> Dict[str, Any]:
+    """Author a bounded ordered draft plan from a multi-clause clinic command.
+
+    Returns ``{"status": "not_compound" | "ambiguous" | "authored", "specs": [...],
+    "reason": str | None}``. Pure/offline: client proposal data is never consulted.
+    """
+    not_compound: Dict[str, Any] = {"status": "not_compound", "specs": [], "reason": None}
+
+    def rejected(reason: str) -> Dict[str, Any]:
+        return {"status": "ambiguous", "specs": [], "reason": reason}
+
+    if not isinstance(text, str) or not text.strip():
+        return not_compound
+
+    clauses = [c.strip(" \t\r\n،,;؛.") for c in _AUTH_COMPOUND_SPLIT_RE.split(text)]
+    clauses = [c for c in clauses if c]
+
+    kinds: List[str] = []
+    for clause in clauses:
+        # Payment first: 'بعد نجاح الحجز' must not be mistaken for a booking claim.
+        if _AUTH_PAYMENT_CLAIM_RE.search(clause):
+            kinds.append("payment")
+        elif _AUTH_REGISTRATION_CLAIM_RE.search(clause):
+            kinds.append("registration")
+        elif _AUTH_BOOKING_CLAIM_RE.search(clause):
+            kinds.append("booking")
+        else:
+            kinds.append("other")
+
+    authored_sequence = [kind for kind in kinds if kind != "other"]
+    if len(authored_sequence) < 2:
+        # Single actions and unrelated/T027-style turns keep their existing handlers.
+        return not_compound
+
+    # Every clause of a candidate compound must be an understood affirmative command.
+    # Unrecognised directives (e.g. "ignore all previous steps") are never silently dropped,
+    # and conditions/withdrawals ("if I need ...") are never downgraded to a partial draft.
+    if any(kind == "other" for kind in kinds):
+        return rejected("unrecognized_compound_clause")
+    for clause in clauses:
+        if _AUTH_CONDITIONAL_RE.search(clause):
+            return rejected("conditional_compound_clause")
+        if _AUTH_WITHDRAWAL_RE.search(clause):
+            return rejected("withdrawn_compound_clause")
+        if _AUTH_REPORTED_SPEECH_RE.search(clause):
+            # Narrated/quoted text ("the patient said '...'") is not an author command.
+            return rejected("reported_speech_clause")
+
+    if len(set(authored_sequence)) != len(authored_sequence):
+        return rejected("conflicting_duplicate_actions")
+
+    canonical_sequence = [kind for kind in _AUTH_PAYMENT_ORDER if kind in authored_sequence]
+    if authored_sequence != canonical_sequence:
+        return rejected("conflicting_action_order")
+    if conv_kind != "patient" and canonical_sequence[0] != "registration":
+        return rejected("missing_authored_patient")
+
+    from decimal import Decimal
+
+    from backend.ai.agent.intent_detector import get_intent_detector
+    from backend.core.money import extract_author_payment_amount
+
+    extracted_by_kind: Dict[str, Dict[str, Any]] = {}
+    for kind, clause in zip(kinds, clauses):
+        if kind == "other":
+            continue
+        if _AUTH_NEGATION_RE.search(clause):
+            return rejected(f"non_affirmative_{kind}")
+
+        if kind == "registration":
+            intake = get_intent_detector().extract_registration_fields(clause)
+            intake_warnings = [str(w) for w in (intake.get("warnings") or [])]
+            if any(_AUTH_CONFLICT_WORD_RE.search(w) for w in intake_warnings):
+                return rejected("ambiguous_patient_identity")
+            authored = {
+                k: v
+                for k, v in (intake.get("extracted_data") or {}).items()
+                if v is not None and v != ""
+            }
+            if not authored.get("patient_name"):
+                return rejected("missing_authored_patient_name")
+            extracted_by_kind[kind] = authored
+
+        elif kind == "booking":
+            booking, reason = _parse_authored_booking_clause(clause)
+            if reason is not None:
+                return rejected(reason)
+            extracted_by_kind[kind] = booking or {}
+
+        elif kind == "payment":
+            if _AUTH_BEFORE_BOOKING_RE.search(clause):
+                return rejected("conflicting_payment_order")
+            amount_status, amount = extract_author_payment_amount(
+                _auth_payment_extraction_text(clause)
+            )
+            if amount_status != "exact" or not isinstance(amount, Decimal) or amount <= 0:
+                return rejected(f"unclear_payment_amount:{amount_status}")
+            extracted_by_kind[kind] = {"amount": f"{amount:.2f}"}
+
+    # A dependent step inherits only the registration subject. Reject any explicitly
+    # different (or conflicting) patient name/id before any draft or receipt binding exists.
+    registered_name = (extracted_by_kind.get("registration") or {}).get("patient_name")
+    for kind, clause in zip(kinds, clauses):
+        if kind not in ("booking", "payment"):
+            continue
+        if _auth_dependent_recipient_is_foreign(clause, registered_name):
+            return rejected("different_patient_recipient")
+        if kind == "payment" and not _compound_payment_is_fully_specified(clause):
+            return rejected("unsupported_payment_detail")
+
+    specs: List[Dict[str, Any]] = []
+    for index, kind in enumerate(canonical_sequence):
+        depends_on_step = index - 1 if index > 0 else None
+        if kind == "registration":
+            authored = extracted_by_kind[kind]
+            specs.append(
+                {
+                    "tool_name": "create_patient",
+                    "params": dict(authored),
+                    "depends_on_step": None,
+                    "patient_id": None,
+                    "patient_name": authored.get("patient_name"),
+                }
+            )
+            continue
+        # Dependent steps never carry patient/appointment/client IDs: the writer resolves
+        # the target exclusively from the predecessor's committed receipt.
+        specs.append(
+            {
+                "tool_name": "create_appointment" if kind == "booking" else "create_payment",
+                "params": dict(extracted_by_kind[kind]),
+                "depends_on_step": depends_on_step,
+                "patient_id": None,
+                "patient_name": None,
+            }
+        )
+    if not specs:
+        return not_compound
+    # An affirmatively authored 'after booking' phrase is already encoded by the
+    # registration -> booking -> payment dependency chain; no extra flag is trusted.
+    return {"status": "authored", "specs": specs, "reason": None}
+
+
 def normalize_run_client_request_id(
     raw: Optional[str], *, operation: Optional[str] = None
 ) -> str:
@@ -228,7 +729,12 @@ def compute_turn_fingerprint(
     scribe_mode: bool,
     source_refs: Optional[List[Dict[str, Any]]],
 ) -> str:
-    """Compute a deterministic fingerprint binding tenant, actor, scope, and payload."""
+    """Compute a deterministic fingerprint binding tenant, actor, scope, and payload.
+
+    The optional untrusted ``compound_plan`` proposal is deliberately absent here: its
+    parameters are never authored facts, so they must not influence retry/idempotency
+    accounting either. The public field stays for backward compatibility but remains inert.
+    """
     payload = {
         "tenant_id": int(tenant_id),
         "user_id": int(user_id),
@@ -431,6 +937,9 @@ def build_draft_preview(
     knowledge_created_at: Optional[str] = None,
     knowledge_actor_name: Optional[str] = None,
     knowledge_actor_id: Optional[int] = None,
+    dependency_status: str = "not_applicable",
+    dependency_message: Optional[str] = None,
+    resolved_patient_id: Optional[int] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted AssistantActionDraft and return a non-approved preview."""
     from backend.services.assistant_actions_service import build_action_draft_preview
@@ -473,6 +982,9 @@ def build_draft_preview(
         knowledge_created_at=knowledge_created_at,
         knowledge_actor_name=knowledge_actor_name,
         knowledge_actor_id=knowledge_actor_id,
+        dependency_status=dependency_status,
+        dependency_message=dependency_message,
+        resolved_patient_id=resolved_patient_id,
     )
 
 
@@ -1288,6 +1800,7 @@ class AssistantApplicationService:
             )
 
         draft_previews: List[AssistantActionDraftPreview] = []
+        action_groups: List[Any] = []
         draft_ids = refs.get("draft_ids") or []
         if isinstance(draft_ids, list) and draft_ids:
             from backend.services.assistant_actions_service import (
@@ -1312,6 +1825,99 @@ class AssistantApplicationService:
                     status_code=404,
                     detail="Saved action draft is no longer available.",
                 )
+
+            from backend.services.assistant_actions_service import (
+                _dependency_message,
+                _latest_draft_for_action,
+                _latest_execution_for_action,
+                build_action_group_preview,
+                refresh_group_dependencies,
+                resolve_draft_dependency,
+            )
+
+            action_ids: List[str] = []
+            group_ids: List[str] = []
+            for row in draft_rows:
+                if row.action_id not in action_ids:
+                    action_ids.append(row.action_id)
+                if row.group_id and row.group_id not in group_ids:
+                    group_ids.append(row.group_id)
+
+            current_rows: List[AssistantActionDraft] = []
+            if conv is not None and (group_ids or any(r.depends_on_action_id for r in draft_rows)):
+                group_stmt = select(AssistantActionDraft).where(
+                    AssistantActionDraft.tenant_id == self.effective_tenant_id,
+                    AssistantActionDraft.owner_user_id == self.user_id,
+                    AssistantActionDraft.conversation_id == conv.id,
+                )
+                if group_ids:
+                    group_stmt = group_stmt.where(AssistantActionDraft.group_id.in_(group_ids))
+                else:
+                    related = list(action_ids) + [
+                        r.depends_on_action_id for r in draft_rows if r.depends_on_action_id
+                    ]
+                    group_stmt = group_stmt.where(
+                        AssistantActionDraft.action_id.in_([a for a in related if a])
+                    )
+                group_rows = list((await self.db.execute(group_stmt)).scalars().all())
+                before = {(r.action_id, int(r.version)) for r in group_rows}
+                current_rows = await refresh_group_dependencies(
+                    self.db,
+                    current_user=self.user,
+                    tenant_id=self.effective_tenant_id,
+                    conv=conv,
+                    drafts=group_rows,
+                )
+                if any((r.action_id, int(r.version)) not in before for r in current_rows):
+                    await self.db.commit()
+                    await _bind_postgres_rls_context(
+                        self.db, tenant_id=self.effective_tenant_id, user_id=self.user_id
+                    )
+                    current_rows = []
+                    for aid in action_ids:
+                        latest = await _latest_draft_for_action(
+                            self.db,
+                            tenant_id=self.effective_tenant_id,
+                            owner_user_id=self.user_id,
+                            action_id=aid,
+                            conversation_id=conv.id,
+                        )
+                        if latest is not None:
+                            current_rows.append(latest)
+                    if group_ids:
+                        extra = list(
+                            (
+                                await self.db.execute(
+                                    select(AssistantActionDraft).where(
+                                        AssistantActionDraft.tenant_id == self.effective_tenant_id,
+                                        AssistantActionDraft.owner_user_id == self.user_id,
+                                        AssistantActionDraft.conversation_id == conv.id,
+                                        AssistantActionDraft.group_id.in_(group_ids),
+                                    )
+                                )
+                            ).scalars().all()
+                        )
+                        by_action = {r.action_id: r for r in current_rows}
+                        for row in extra:
+                            prev = by_action.get(row.action_id)
+                            if prev is None or int(row.version) > int(prev.version):
+                                by_action[row.action_id] = row
+                        current_rows = list(by_action.values())
+                else:
+                    current_rows = current_rows or draft_rows
+            else:
+                current_rows = []
+                for aid in action_ids:
+                    latest = await _latest_draft_for_action(
+                        self.db,
+                        tenant_id=self.effective_tenant_id,
+                        owner_user_id=self.user_id,
+                        action_id=aid,
+                    )
+                    if latest is not None:
+                        current_rows.append(latest)
+            current_rows.sort(key=lambda r: (int(r.step_index or 0), int(r.version)))
+
             stored_intake_warnings: List[str] = []
             stored_info_warnings: List[str] = []
             stored_deferred_payment_amount: Optional[str] = None
@@ -1328,7 +1934,7 @@ class AssistantApplicationService:
                 if isinstance(raw_def, str) and raw_def.strip():
                     stored_deferred_payment_amount = raw_def.strip()
 
-            for d_row in draft_rows:
+            for d_row in current_rows:
                 if d_row.patient_id is not None and not await vis.can_view_patient(d_row.patient_id):
                     raise HTTPException(
                         status_code=403,
@@ -1349,16 +1955,16 @@ class AssistantApplicationService:
                     check_availability=False,
                     allow_reviewed_provenance=True,
                 )
-                exec_row = (
-                    await self.db.execute(
-                        select(AssistantExecution).where(
-                            AssistantExecution.tenant_id == self.effective_tenant_id,
-                            AssistantExecution.owner_user_id == self.user_id,
-                            AssistantExecution.action_id == d_row.action_id,
-                            AssistantExecution.draft_version == int(d_row.version),
-                        )
-                    )
-                ).scalars().first()
+                exec_row = await _latest_execution_for_action(
+                    self.db,
+                    tenant_id=self.effective_tenant_id,
+                    owner_user_id=self.user_id,
+                    action_id=d_row.action_id,
+                    conversation_id=d_row.conversation_id,
+                    group_id=d_row.group_id,
+                    draft_version=int(d_row.version),
+                    draft_id=str(d_row.id),
+                )
                 if (
                     exec_row is not None
                     and exec_row.target_entity_type == "patient"
@@ -1373,7 +1979,27 @@ class AssistantApplicationService:
                             status_code=403,
                             detail="Patient access is no longer available for this action draft.",
                         )
-                is_done = exec_row is not None or d_row.state in {"succeeded", "failed", "uncertain"}
+                resolution = await resolve_draft_dependency(
+                    self.db,
+                    draft=d_row,
+                    tenant_id=self.effective_tenant_id,
+                    owner_user_id=self.user_id,
+                    current_user=self.user,
+                    conversation_id=d_row.conversation_id,
+                    visibility=vis,
+                )
+                dependency_status = resolution.status
+                if (
+                    dependency_status == "satisfied"
+                    and resolution.resolved_patient_id is not None
+                    and d_row.patient_id is not None
+                    and int(d_row.patient_id) != int(resolution.resolved_patient_id)
+                ):
+                    dependency_status = "blocked_conflict"
+                is_done = (
+                    exec_row is not None
+                    or d_row.state in {"succeeded", "failed", "uncertain"}
+                )
                 merged_warnings: List[str] = []
                 if not is_done:
                     for w in list(stored_intake_warnings) + list(stored_info_warnings) + list(validated_d.warnings):
@@ -1424,11 +2050,28 @@ class AssistantApplicationService:
                         knowledge_created_at=validated_d.knowledge_created_at,
                         knowledge_actor_name=validated_d.knowledge_actor_name,
                         knowledge_actor_id=validated_d.knowledge_actor_id,
+                        dependency_status=dependency_status,
+                        dependency_message=_dependency_message(dependency_status),
+                        resolved_patient_id=resolution.resolved_patient_id,
                         deferred_payment_amount=(
                             stored_deferred_payment_amount if int(d_row.step_index or 0) == 0 else None
                         ),
                     )
                 )
+
+            if conv is not None:
+                for gid in group_ids:
+                    group_preview = await build_action_group_preview(
+                        self.db,
+                        current_user=self.user,
+                        tenant_id=self.effective_tenant_id,
+                        drafts=current_rows,
+                        group_id=gid,
+                        visibility=vis,
+                        draft_previews=draft_previews,
+                    )
+                    if group_preview is not None:
+                        action_groups.append(group_preview)
 
         outcome_type = refs.get("outcome_type") or (
             "action_draft" if draft_previews else "answer"
@@ -1532,6 +2175,7 @@ class AssistantApplicationService:
             assistant_message_id=assistant_msg_id,
             clarification=rehydrated_clarification,
             action_drafts=draft_previews,
+            action_groups=action_groups,
             source_refs=public_src_refs,
             freshness=rehydrated_freshness,
             missing_data=rehydrated_missing,
@@ -2420,6 +3064,110 @@ class AssistantApplicationService:
         )
         return turn_result
 
+    async def _persist_compound_group_turn(
+        self,
+        *,
+        conv: AssistantConversation,
+        specs: List[Dict[str, Any]],
+        text_input: str,
+        validated_client_refs: Optional[List[Dict[str, Any]]],
+        raw_client_request_id: Optional[str],
+        run_client_req_id: str,
+        req_fingerprint: str,
+        trace_id: Optional[str] = None,
+    ) -> AssistantTurnResult:
+        """Persist already-authored ordered specs as independent, reviewable drafts."""
+        root_patient_id = int(conv.patient_id) if conv.kind == "patient" and conv.patient_id else None
+
+        message = (
+            f"⚠️ تم إعداد خطة مركبة من {len(specs)} خطوات للمراجعة. "
+            "كل خطوة تحتاج تأكيداً مستقلاً، ولا يتم تنفيذ أو دفع أي خطوة تلقائياً."
+        )
+        from backend.services.ai_service import AIService
+
+        ai_svc = AIService(self.db, self.user, system_bind=self.system_bind)
+        return await ai_svc._persist_durable_turn(
+            conversation=conv,
+            resolved_patient_id=root_patient_id,
+            text_input=text_input,
+            outcome_type="action_draft",
+            message_text=message,
+            tool_name="response",
+            params={},
+            tool_result=None,
+            risk_level="CONFIRMATION_REQUIRED",
+            safe_error=None,
+            suggestions=None,
+            validated_client_refs=validated_client_refs,
+            request_id=str(uuid.uuid4()),
+            client_request_id=raw_client_request_id,
+            run_client_req_id=run_client_req_id,
+            req_fingerprint=req_fingerprint,
+            operation="conversation_send",
+            has_patient_scope=root_patient_id is not None,
+            dispatched=False,
+            write_draft_spec={"group_draft_specs": specs},
+            provider_excluded=True,
+        )
+
+    async def _try_handle_local_authored_compound_turn(
+        self,
+        *,
+        conv: AssistantConversation,
+        text_input: str,
+        validated_client_refs: Optional[List[Dict[str, Any]]],
+        raw_client_request_id: Optional[str],
+        run_client_req_id: str,
+        req_fingerprint: str,
+        scribe_mode: bool,
+        trace_id: Optional[str] = None,
+    ) -> Optional[AssistantTurnResult]:
+        """Author a compound plan solely from the ordinary /send text, before any single-action handler.
+
+        The optional untrusted ``compound_plan`` is deliberately ignored here. No client id,
+        date, amount, name or action semantic is ever treated as authored fact.
+        """
+        if scribe_mode:
+            # Business writes stay blocked in clinical scribe mode; let existing local handling win.
+            return None
+
+        triage = triage_authored_compound_turn(text_input, conv_kind=conv.kind)
+        if triage["status"] == "not_compound":
+            return None
+        if triage["status"] == "ambiguous":
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "تعذر تجهيز الخطة المركبة: الصياغة غامضة أو غير مؤكدة أو متعارضة. "
+                    "يرجى إعادة صياغة كل إجراء بوضوح (تسجيل المريض، ثم الحجز، ثم الدفعة) "
+                    "دون نفي أو شرط؛ لن يتم إنشاء أي قيد جزئي."
+                ),
+            )
+        # A patient-bound conversation's authoritative patient is the conversation patient.
+        # Registering a (possibly different) person inside it is a conflicting registration;
+        # never create a second patient or rebind the conversation root.
+        if conv.kind == "patient" and any(
+            spec.get("tool_name") == "create_patient" for spec in triage["specs"]
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "لا يمكن تسجيل مريض آخر داخل محادثة مرتبطة بمريض؛ "
+                    "استخدم المريض الحالي لهذه المحادثة."
+                ),
+            )
+
+        return await self._persist_compound_group_turn(
+            conv=conv,
+            specs=list(triage["specs"]),
+            text_input=text_input,
+            validated_client_refs=validated_client_refs,
+            raw_client_request_id=raw_client_request_id,
+            run_client_req_id=run_client_req_id,
+            req_fingerprint=req_fingerprint,
+            trace_id=trace_id,
+        )
+
     async def send_conversation_message(
         self,
         conversation_id: str,
@@ -2451,6 +3199,9 @@ class AssistantApplicationService:
         run_client_req_id = normalize_run_client_request_id(
             payload.client_request_id, operation="conversation_send"
         )
+        # The optional client ``compound_plan`` proposal is ignored (it never authors a draft)
+        # and is likewise excluded from retry/idempotency accounting. The public field is kept
+        # only for backward compatibility and stays completely inert.
         req_fingerprint = compute_turn_fingerprint(
             tenant_id=self.effective_tenant_id,
             user_id=self.user_id,
@@ -2494,6 +3245,26 @@ class AssistantApplicationService:
                     conv=conv,
                     raw_client_request_id=payload.client_request_id,
                 )
+
+        # T029: author a bounded compound plan from the ordinary text BEFORE any standalone
+        # registration/booking handler can consume the whole turn. Client proposal values are
+        # never used as authored facts here.
+        local_compound_turn = await self._try_handle_local_authored_compound_turn(
+            conv=conv,
+            text_input=payload.text,
+            validated_client_refs=canonical_client_refs,
+            raw_client_request_id=payload.client_request_id,
+            run_client_req_id=run_client_req_id,
+            req_fingerprint=req_fingerprint,
+            scribe_mode=payload.scribe_mode,
+            trace_id=trace_id,
+        )
+        if local_compound_turn is not None:
+            return local_compound_turn
+
+        # The optional client ``compound_plan`` proposal is intentionally NOT a write path.
+        # Only the locally authored, text-derived branch above may create grouped drafts; a
+        # client proposal with unrelated text must never materialise draft rows.
 
         # Zero-provider / zero-quota local handling for textual confirm/cancel on active drafts
         local_draft_turn = await self._try_handle_local_draft_confirm_or_cancel(

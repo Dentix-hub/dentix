@@ -2223,6 +2223,178 @@ class AIService:
             "error_type": err_type,
         }
 
+    async def _create_group_drafts(
+        self,
+        *,
+        conv: AssistantConversation,
+        tenant_id: int,
+        user_id: int,
+        specs: List[Dict[str, Any]],
+    ) -> tuple[List[AssistantActionDraftPreview], Dict[str, Any], List[Any]]:
+        """Materialize a bounded compound plan as ordered, independently reviewable drafts (T029)."""
+        from backend.services.assistant_actions_service import (
+            ALL_BLOCKING_ACTION_WARNINGS,
+            build_action_group_preview,
+            validate_action_target_and_authority,
+        )
+
+        if not specs or len(specs) > 5:
+            raise HTTPException(
+                status_code=422, detail="Compound action plan must contain 2 to 5 steps."
+            )
+        issued_at = datetime.now(timezone.utc)
+        shared_group_id = str(uuid.uuid4())
+        created: Dict[int, AssistantActionDraft] = {}
+        previews: List[AssistantActionDraftPreview] = []
+        rows: List[AssistantActionDraft] = []
+
+        for index, spec in enumerate(specs):
+            tool_name = str(spec.get("tool_name") or "").strip()
+            if not tool_name:
+                raise HTTPException(status_code=422, detail="Compound plan step tool is required.")
+            depends_on_step = spec.get("depends_on_step")
+            if depends_on_step is not None and (
+                not isinstance(depends_on_step, int)
+                or isinstance(depends_on_step, bool)
+                or depends_on_step < 0
+                or depends_on_step >= index
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Compound plan dependency must reference an earlier step.",
+                )
+
+            raw_params = dict(spec.get("params") or {})
+            # Untrusted proposals may never bind a patient/appointment/session target directly.
+            for forbidden_key in ("patient_id", "appointment_id", "care_session_id"):
+                raw_params.pop(forbidden_key, None)
+            if depends_on_step is not None:
+                # Identity is resolved exclusively from the predecessor's committed receipt.
+                raw_params.pop("patient_name", None)
+                bound_pid = None
+                bound_pname = None
+            else:
+                bound_pid = spec.get("patient_id")
+                bound_pname = spec.get("patient_name")
+                if bound_pid is not None:
+                    # The conversation/scope binding is authoritative, not the proposal text.
+                    raw_params.pop("patient_name", None)
+            cleaned_params, _ = _sanitize_draft_params_for_storage(
+                tool_name,
+                raw_params,
+                bound_patient_id=bound_pid,
+                bound_patient_name=bound_pname,
+            )
+            validated = await validate_action_target_and_authority(
+                self.db,
+                current_user=self.user,
+                tenant_id=tenant_id,
+                conv=conv,
+                tool_name=tool_name,
+                params=cleaned_params,
+                patient_id=bound_pid,
+                care_session_id=None,
+                require_complete=False,
+            )
+            warnings = list(validated.warnings)
+            has_blocking = any(w in ALL_BLOCKING_ACTION_WARNINGS for w in warnings)
+            requires_patient = (
+                tool_name != "create_patient"
+                and tool_registry.get_definition(tool_name) is not None
+                and tool_registry.get_definition(tool_name).input_schema is not None
+                and "patient_name"
+                in tool_registry.get_definition(tool_name).input_schema.model_fields
+                and tool_registry.get_definition(tool_name)
+                .input_schema.model_fields["patient_name"]
+                .is_required()
+            )
+            can_be_ready = (
+                validated.missing_fields_count == 0
+                and not has_blocking
+                and (not requires_patient or validated.patient_id is not None)
+            )
+            # Dependent steps stay collecting until their receipt-bound patient is materialized.
+            state = "ready" if (depends_on_step is None and can_be_ready) else "collecting"
+            expires_at = (
+                issued_at + timedelta(minutes=CONFIRMATION_TTL_MINUTES)
+                if state == "ready"
+                else default_conversation_expires_at()
+            )
+            predecessor = created.get(depends_on_step) if depends_on_step is not None else None
+            row = store_assistant_action_draft(
+                self.db,
+                tenant_id=tenant_id,
+                owner_user_id=user_id,
+                conversation_id=conv.id,
+                action_id=str(uuid.uuid4()),
+                group_id=shared_group_id,
+                step_index=index,
+                depends_on_draft_id=predecessor.id if predecessor is not None else None,
+                depends_on_action_id=predecessor.action_id if predecessor is not None else None,
+                tool_name=tool_name,
+                tool_version="1",
+                parameters=validated.params,
+                patient_id=validated.patient_id,
+                care_session_id=validated.care_session_id,
+                missing_fields_count=validated.missing_fields_count,
+                expires_at=expires_at,
+                created_at=issued_at,
+                state=state,
+                version=1,
+            )
+            await self.db.flush()
+            created[index] = row
+            rows.append(row)
+            dependency_status = "waiting" if depends_on_step is not None else "not_applicable"
+            previews.append(
+                build_draft_preview(
+                    row,
+                    now=issued_at,
+                    patient_name=(
+                        validated.patient.name
+                        if validated.patient is not None
+                        else spec.get("patient_name")
+                    ),
+                    missing_fields=validated.missing_fields,
+                    warnings=warnings,
+                    duplicate_candidates=validated.duplicate_candidates,
+                    clinic_timezone=validated.clinic_timezone,
+                    scheduled_at_local=validated.scheduled_at_local,
+                    duration_minutes=validated.duration_minutes,
+                    doctor_id=validated.doctor_id,
+                    doctor_name=validated.doctor_name,
+                    amount=validated.amount,
+                    currency=validated.currency,
+                    payment_notes=validated.payment_notes,
+                    current_patient_due=validated.current_patient_due,
+                    dependency_status=dependency_status,
+                    dependency_message=(
+                        "الخطوة السابقة لم تكتمل بعد؛ لا يمكن تأكيد الخطوة التابعة الآن."
+                        if depends_on_step is not None
+                        else None
+                    ),
+                )
+            )
+
+        group_preview = await build_action_group_preview(
+            self.db,
+            current_user=self.user,
+            tenant_id=tenant_id,
+            drafts=rows,
+            group_id=shared_group_id,
+            draft_previews=previews,
+        )
+        first_draft = previews[0]
+        safe_data = self._build_action_preview_dict(
+            tool_name=first_draft.tool_name,
+            params=first_draft.parameters,
+            draft=first_draft,
+        )
+        safe_data["group_id"] = shared_group_id
+        safe_data["group_status"] = group_preview.status if group_preview is not None else "collecting"
+        safe_data["group_step_count"] = len(rows)
+        return previews, safe_data, ([group_preview] if group_preview is not None else [])
+
     async def _persist_durable_turn(
         self,
         *,
@@ -2317,6 +2489,11 @@ class AIService:
 
         # Post-I/O live authorization & visibility revalidation under the conversation lock BEFORE any writes
         check_tools = [t for t in (tool_name, write_draft_spec.get("tool_name") if write_draft_spec else None) if t]
+        if write_draft_spec:
+            for group_step in write_draft_spec.get("group_draft_specs") or []:
+                step_tool = group_step.get("tool_name") if isinstance(group_step, dict) else None
+                if step_tool and step_tool not in check_tools:
+                    check_tools.append(step_tool)
         auth_denial = await self._recheck_replay_authorization(
             tools=check_tools,
             patient_id=conv.patient_id if conv.kind == "patient" else resolved_patient_id,
@@ -2401,7 +2578,17 @@ class AIService:
         await self.db.flush()
 
         draft_previews: List[AssistantActionDraftPreview] = []
-        if write_draft_spec is not None:
+        group_previews: List[Any] = []
+        group_specs = list((write_draft_spec or {}).get("group_draft_specs") or [])
+        if write_draft_spec is not None and group_specs:
+            draft_previews, group_safe_data, group_previews = await self._create_group_drafts(
+                conv=conv,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                specs=group_specs,
+            )
+            safe_data = {**(safe_data or {}), **group_safe_data}
+        elif write_draft_spec is not None:
             draft_tool = write_draft_spec["tool_name"]
             cleaned_params, missing_cnt = _sanitize_draft_params_for_storage(
                 draft_tool,
@@ -2773,6 +2960,7 @@ class AIService:
             assistant_message_id=assistant_msg.id,
             clarification=clarification,
             action_drafts=draft_previews,
+            action_groups=group_previews,
             source_refs=trusted_refs,
             freshness=freshness,
             missing_data=missing_data,

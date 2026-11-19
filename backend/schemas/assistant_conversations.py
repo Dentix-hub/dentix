@@ -26,6 +26,63 @@ SourceRefKind = Literal[
     "treatment_plan",
     "payment",
 ]
+DependencyStatus = Literal[
+    "not_applicable",
+    "waiting",
+    "satisfied",
+    "blocked_failed",
+    "blocked_cancelled",
+    "blocked_expired",
+    "blocked_uncertain",
+    "blocked_unknown",
+    "blocked_missing_binding",
+    "blocked_invisible",
+    "blocked_conflict",
+]
+ActionGroupStatus = Literal[
+    "collecting",
+    "ready",
+    "partial",
+    "complete",
+    "blocked",
+    "failed",
+]
+
+
+class CompoundPlanStep(BaseModel):
+    """One bounded, untrusted step proposal in a reviewed compound plan (T029).
+
+    Steps never carry confirmation, saved, or approval flags. A dependent step may only
+    reference an earlier step index; the server resolves any patient binding exclusively
+    from that predecessor's committed receipt.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    tool_name: str = Field(..., min_length=1, max_length=128)
+    parameters: Dict[str, Any] = Field(default_factory=dict)
+    depends_on_step: Optional[int] = Field(default=None, ge=0, le=4)
+
+
+class CompoundPlanProposal(BaseModel):
+    """Bounded ordered plan proposal that is always materialized as independent drafts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    steps: List[CompoundPlanStep] = Field(..., min_length=2, max_length=5)
+
+    @model_validator(mode="after")
+    def _validate_ordered_dependencies(self) -> "CompoundPlanProposal":
+        seen_root = 0
+        for index, step in enumerate(self.steps):
+            if step.depends_on_step is None:
+                seen_root += 1
+                continue
+            if step.depends_on_step >= index:
+                raise ValueError("A compound plan step may only depend on an earlier step.")
+        if seen_root != 1:
+            raise ValueError("A compound plan must contain exactly one root step.")
+        return self
 
 
 class AssistantSourceRef(BaseModel):
@@ -143,6 +200,7 @@ class ConversationSendRequest(BaseModel):
     )
     scribe_mode: bool = False
     voice_mode: bool = False
+    compound_plan: Optional[CompoundPlanProposal] = None
 
     @model_validator(mode="after")
     def _validate_non_blank_text(self) -> "ConversationSendRequest":
@@ -157,6 +215,13 @@ class AssistantActionDraftPreview(BaseModel):
     draft_id: str
     action_id: str
     conversation_id: Optional[str] = None
+    group_id: Optional[str] = None
+    step_index: int = 0
+    depends_on_draft_id: Optional[str] = None
+    depends_on_action_id: Optional[str] = None
+    dependency_status: DependencyStatus = "not_applicable"
+    dependency_message: Optional[str] = None
+    resolved_patient_id: Optional[int] = None
     tool_name: str
     tool_version: str = "1"
     policy_version: Optional[str] = None
@@ -213,6 +278,36 @@ class AssistantActionDraftPreview(BaseModel):
     execution_status: Optional[str] = None
 
 
+class AssistantActionGroupStep(BaseModel):
+    """Truthful per-step projection of one bounded compound action group."""
+
+    action_id: str
+    draft_id: str
+    step_index: int
+    tool_name: str
+    version: int
+    state: str
+    dependency_status: DependencyStatus = "not_applicable"
+    dependency_message: Optional[str] = None
+    confirmation_eligible: bool = False
+    execution_status: Optional[str] = None
+    target_entity_type: Optional[str] = None
+    target_entity_id: Optional[str] = None
+    outcome_code: Optional[str] = None
+    safe_error_code: Optional[str] = None
+    resolved_patient_id: Optional[int] = None
+    saved: bool = False
+    executed: bool = False
+
+
+class AssistantActionGroupPreview(BaseModel):
+    """Persisted group and per-step status reconstructed from drafts and committed receipts."""
+
+    group_id: str
+    status: ActionGroupStatus
+    steps: List[AssistantActionGroupStep] = Field(default_factory=list)
+
+
 class AssistantTurnResult(BaseModel):
     """Typed, durable outcome for conversation send and SPEC §8 request retrieval."""
 
@@ -232,6 +327,7 @@ class AssistantTurnResult(BaseModel):
     assistant_message_id: Optional[str] = None
     clarification: Optional[Dict[str, Any]] = None
     action_drafts: List[AssistantActionDraftPreview] = Field(default_factory=list)
+    action_groups: List[AssistantActionGroupPreview] = Field(default_factory=list)
     source_refs: Optional[List[AssistantSourceRef]] = None
     freshness: Optional[Dict[str, Any]] = None
     missing_data: Optional[List[str]] = None

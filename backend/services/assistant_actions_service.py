@@ -563,6 +563,9 @@ def build_action_draft_preview(
     knowledge_created_at: Optional[str] = None,
     knowledge_actor_name: Optional[str] = None,
     knowledge_actor_id: Optional[int] = None,
+    dependency_status: str = "not_applicable",
+    dependency_message: Optional[str] = None,
+    resolved_patient_id: Optional[int] = None,
 ) -> AssistantActionDraftPreview:
     """Decrypt a persisted draft and project a truthful preview without sliding expiry."""
     active_cipher = cipher or _require_cipher()
@@ -589,6 +592,7 @@ def build_action_draft_preview(
     has_blocking_warning = any(
         w in ALL_BLOCKING_ACTION_WARNINGS for w in (warnings or [])
     )
+    dependency_blocked = dependency_status not in ("not_applicable", "satisfied")
     confirmation_eligible = (
         effective_state == "ready"
         and _is_tool_confirmable(draft.tool_name)
@@ -597,6 +601,7 @@ def build_action_draft_preview(
         and deadline_utc is not None
         and deadline_utc > check_now
         and not has_blocking_warning
+        and not dependency_blocked
     )
     challenge: Optional[str] = None
     if confirmation_eligible:
@@ -778,6 +783,13 @@ def build_action_draft_preview(
         draft_id=draft.id,
         action_id=draft.action_id,
         conversation_id=draft.conversation_id,
+        group_id=draft.group_id,
+        step_index=int(draft.step_index or 0),
+        depends_on_draft_id=draft.depends_on_draft_id,
+        depends_on_action_id=draft.depends_on_action_id,
+        dependency_status=dependency_status,  # type: ignore[arg-type]
+        dependency_message=dependency_message,
+        resolved_patient_id=resolved_patient_id,
         tool_name=draft.tool_name,
         tool_version=draft.tool_version or "1",
         policy_version=compute_tool_policy_version(draft.tool_name),
@@ -833,6 +845,718 @@ def build_action_draft_preview(
         executed=is_succeeded,
         execution_status=exec_status,
     )
+
+
+@dataclass(frozen=True)
+class DependencyResolution:
+    """Closed dependency verdict for one dependent draft edge (T029)."""
+
+    status: str
+    predecessor_action_id: Optional[str] = None
+    predecessor_draft_id: Optional[str] = None
+    predecessor_version: Optional[int] = None
+    resolved_patient_id: Optional[int] = None
+    message: Optional[str] = None
+
+
+_DEPENDENCY_MESSAGES: Dict[str, str] = {
+    "not_applicable": "",
+    "waiting": "الخطوة السابقة لم تكتمل بعد؛ لا يمكن تأكيد الخطوة التابعة الآن.",
+    "satisfied": "تم استيفاء الخطوة السابقة بنجاح.",
+    "blocked_failed": "فشلت الخطوة السابقة؛ تبقى الخطوة التابعة موقوفة حتى تصحيحها.",
+    "blocked_cancelled": "أُلغيت الخطوة السابقة؛ تبقى الخطوة التابعة موقوفة.",
+    "blocked_expired": "انتهت صلاحية الخطوة السابقة؛ أعد إعدادها قبل تأكيد التابع.",
+    "blocked_uncertain": "نتيجة الخطوة السابقة غير مؤكدة؛ لن يُعاد تنفيذها أو تشغيل التابع تلقائياً.",
+    "blocked_unknown": "تعذر العثور على الخطوة السابقة المصرح بها؛ تبقى الخطوة التابعة موقوفة.",
+    "blocked_missing_binding": "لم توفر الخطوة السابقة مرجع مريض موثوقاً لتأكيد الخطوة التابعة.",
+    "blocked_invisible": "لم يعد المريض المرتبط بالخطوة السابقة متاحاً لك.",
+    "blocked_conflict": "تعارضت بيانات الخطوة التابعة مع نتيجة الخطوة السابقة الموثوقة.",
+}
+
+
+def _dependency_message(status: str) -> str:
+    return _DEPENDENCY_MESSAGES.get(status, _DEPENDENCY_MESSAGES["blocked_unknown"])
+
+
+def _requires_authoritative_patient(tool_name: str) -> bool:
+    defn = tool_registry.get_definition(tool_name)
+    return (
+        tool_name != "create_patient"
+        and defn is not None
+        and defn.input_schema is not None
+        and "patient_name" in defn.input_schema.model_fields
+        and defn.input_schema.model_fields["patient_name"].is_required()
+    )
+
+
+async def _latest_draft_for_action(
+    db: AsyncSession,
+    *,
+    tenant_id: int,
+    owner_user_id: int,
+    action_id: str,
+    conversation_id: Optional[str] = None,
+) -> Optional[AssistantActionDraft]:
+    stmt = select(AssistantActionDraft).where(
+        AssistantActionDraft.tenant_id == int(tenant_id),
+        AssistantActionDraft.owner_user_id == int(owner_user_id),
+        AssistantActionDraft.action_id == str(action_id),
+    )
+    if conversation_id is not None:
+        stmt = stmt.where(AssistantActionDraft.conversation_id == conversation_id)
+    stmt = stmt.order_by(AssistantActionDraft.version.desc()).limit(1)
+    return (await db.execute(stmt)).scalars().first()
+
+
+async def _latest_execution_for_action(
+    db: AsyncSession,
+    *,
+    tenant_id: int,
+    owner_user_id: int,
+    action_id: str,
+    conversation_id: Optional[str] = None,
+    group_id: Optional[str] = None,
+    draft_version: Optional[int] = None,
+    draft_id: Optional[str] = None,
+) -> Optional[AssistantExecution]:
+    """Return the newest receipt for an action, optionally scoped to one exact draft version.
+
+    Every call that uses a receipt as *evidence* (dependency resolution, group previews and
+    replay reconstruction) must pass the exact conversation/group/version/draft it is
+    evaluating. Otherwise a terminal receipt belonging to an earlier failed version of the
+    same action could be mistaken for evidence about the current version.
+    """
+    stmt = select(AssistantExecution).where(
+        AssistantExecution.tenant_id == int(tenant_id),
+        AssistantExecution.owner_user_id == int(owner_user_id),
+        AssistantExecution.action_id == str(action_id),
+    )
+    if conversation_id is not None:
+        stmt = stmt.where(AssistantExecution.conversation_id == str(conversation_id))
+    if group_id is not None:
+        stmt = stmt.where(AssistantExecution.group_id == str(group_id))
+    if draft_version is not None:
+        stmt = stmt.where(AssistantExecution.draft_version == int(draft_version))
+    if draft_id is not None:
+        stmt = stmt.where(AssistantExecution.draft_id == str(draft_id))
+    stmt = stmt.order_by(
+        AssistantExecution.draft_version.desc(), AssistantExecution.created_at.desc()
+    ).limit(1)
+    return (await db.execute(stmt)).scalars().first()
+
+
+def _receipt_patient_id(execution: AssistantExecution) -> Optional[int]:
+    """Resolve a patient binding only from a committed, bounded execution receipt."""
+    if execution.patient_id is not None:
+        try:
+            return int(execution.patient_id)
+        except (TypeError, ValueError):
+            return None
+    if execution.target_entity_type == "patient" and execution.target_entity_id:
+        try:
+            return int(execution.target_entity_id)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+# Booking fields an author may explicitly change to repair an effect-free slot conflict.
+# Indirect fields such as notes/reason never authorize a retry of a conflicting slot.
+_REPAIRABLE_BOOKING_FIELDS: frozenset[str] = frozenset(
+    {"date", "time", "duration", "doctor_id", "price_list_id"}
+)
+
+
+async def _find_effect_free_slot_conflict_receipt(
+    db: AsyncSession,
+    *,
+    tenant_id: int,
+    owner_user_id: int,
+    draft: AssistantActionDraft,
+    conversation_id: Optional[str] = None,
+) -> Optional[AssistantExecution]:
+    """Return the exact-version, terminal, effect-free slot_conflict receipt of a dependent booking.
+
+    This is the single, narrow gate for repairing a failed grouped appointment. It never
+    infers repairability from another version, another group/conversation, an unknown outcome
+    or a receipt that already committed a target entity. The failed draft/receipt is left
+    immutable; a repaired version is always newly reviewed and confirmed on its own.
+    """
+    if draft.group_id is None or draft.depends_on_action_id is None:
+        return None
+    if draft.tool_name not in APPOINTMENT_BOOKING_TOOLS or draft.state != "failed":
+        return None
+    execution = await _latest_execution_for_action(
+        db,
+        tenant_id=tenant_id,
+        owner_user_id=owner_user_id,
+        action_id=str(draft.action_id),
+        conversation_id=conversation_id or draft.conversation_id,
+        group_id=draft.group_id,
+        draft_version=int(draft.version),
+        draft_id=str(draft.id),
+    )
+    if execution is None or execution.state != "failed":
+        return None
+    if str(execution.outcome_code or "") != "slot_conflict":
+        return None
+    # A genuine slot conflict has no effect; never repair a receipt that committed a target.
+    if execution.target_entity_type is not None or execution.target_entity_id is not None:
+        return None
+    return execution
+
+
+async def resolve_draft_dependency(
+    db: AsyncSession,
+    *,
+    draft: AssistantActionDraft,
+    tenant_id: int,
+    owner_user_id: int,
+    current_user: Optional[models.User] = None,
+    conversation_id: Optional[str] = None,
+    visibility: Optional[Any] = None,
+) -> DependencyResolution:
+    """Resolve one dependency edge strictly from scoped predecessor rows and receipts."""
+    predecessor_action_id = draft.depends_on_action_id
+    if not predecessor_action_id:
+        if draft.depends_on_draft_id:
+            # A one-sided link (draft id without an action id) is a corrupt edge, not a
+            # standalone/independent draft. It must never be classified as not_applicable.
+            return DependencyResolution(
+                status="blocked_conflict",
+                predecessor_draft_id=str(draft.depends_on_draft_id),
+                message=_dependency_message("blocked_conflict"),
+            )
+        return DependencyResolution(status="not_applicable")
+
+    predecessor = await _latest_draft_for_action(
+        db,
+        tenant_id=tenant_id,
+        owner_user_id=owner_user_id,
+        action_id=str(predecessor_action_id),
+        conversation_id=conversation_id or draft.conversation_id,
+    )
+    if predecessor is None:
+        return DependencyResolution(
+            status="blocked_unknown",
+            predecessor_action_id=str(predecessor_action_id),
+            message=_dependency_message("blocked_unknown"),
+        )
+    if str(predecessor_action_id) == str(draft.action_id):
+        return DependencyResolution(
+            status="blocked_unknown",
+            predecessor_action_id=str(predecessor_action_id),
+            message=_dependency_message("blocked_unknown"),
+        )
+
+    # The prerequisite must be a stable, valid *earlier* step of the same group and conversation.
+    active_conversation_id = conversation_id or draft.conversation_id
+    if str(predecessor.conversation_id) != str(active_conversation_id):
+        return DependencyResolution(
+            status="blocked_unknown",
+            predecessor_action_id=str(predecessor_action_id),
+            message=_dependency_message("blocked_unknown"),
+        )
+    if draft.group_id is not None and str(predecessor.group_id) != str(draft.group_id):
+        return DependencyResolution(
+            status="blocked_unknown",
+            predecessor_action_id=str(predecessor_action_id),
+            message=_dependency_message("blocked_unknown"),
+        )
+    if int(predecessor.step_index or 0) >= int(draft.step_index or 0):
+        return DependencyResolution(
+            status="blocked_unknown",
+            predecessor_action_id=str(predecessor_action_id),
+            message=_dependency_message("blocked_unknown"),
+        )
+
+    # Validate the *original* dependency link as well as the latest predecessor version.
+    # A dependent must point at a real, earlier draft of the same predecessor action,
+    # tenant, owner, conversation, group and index. Both the scoped original (linked) draft
+    # and the latest predecessor row must agree on that step index, and both must precede the
+    # dependent. Links that are missing or inconsistent fail closed before any receipt can be
+    # used for approval (including after a legitimate correction, where the linked draft is an
+    # earlier version of the same action).
+    linked_draft_id = draft.depends_on_draft_id
+    if not linked_draft_id:
+        return DependencyResolution(
+            status="blocked_unknown",
+            predecessor_action_id=str(predecessor_action_id),
+            message=_dependency_message("blocked_unknown"),
+        )
+    linked = (
+        await db.execute(
+            select(AssistantActionDraft).where(
+                AssistantActionDraft.id == str(linked_draft_id),
+                AssistantActionDraft.tenant_id == int(tenant_id),
+                AssistantActionDraft.owner_user_id == int(owner_user_id),
+                AssistantActionDraft.conversation_id == active_conversation_id,
+            )
+        )
+    ).scalars().first()
+    if linked is None:
+        return DependencyResolution(
+            status="blocked_unknown",
+            predecessor_action_id=str(predecessor_action_id),
+            predecessor_draft_id=str(linked_draft_id),
+            message=_dependency_message("blocked_unknown"),
+        )
+    if (
+        str(linked.action_id) != str(predecessor_action_id)
+        or str(linked.conversation_id) != str(active_conversation_id)
+        or (
+            draft.group_id is not None
+            and str(linked.group_id) != str(draft.group_id)
+        )
+        # The original link and the latest predecessor must agree on the step index, and
+        # both must come before the dependent. A disagreement is a corrupt edge (failed
+        # closed as a conflict), never a reason to fall back to a standalone classification.
+        or int(linked.step_index or 0) != int(predecessor.step_index or 0)
+        or int(linked.step_index or 0) >= int(draft.step_index or 0)
+        or int(predecessor.step_index or 0) >= int(draft.step_index or 0)
+        or int(linked.version) > int(predecessor.version)
+    ):
+        return DependencyResolution(
+            status="blocked_conflict",
+            predecessor_action_id=str(predecessor_action_id),
+            predecessor_draft_id=str(linked_draft_id),
+            message=_dependency_message("blocked_conflict"),
+        )
+
+    # Bind only to the receipt of this exact predecessor draft version. A receipt from a
+    # different version (including a repaired/superseded one) is never dependency evidence.
+    execution = await _latest_execution_for_action(
+        db,
+        tenant_id=tenant_id,
+        owner_user_id=owner_user_id,
+        action_id=str(predecessor_action_id),
+        conversation_id=active_conversation_id,
+        group_id=predecessor.group_id,
+        draft_version=int(predecessor.version),
+        draft_id=str(predecessor.id),
+    )
+    requires_patient = _requires_authoritative_patient(draft.tool_name)
+
+    if execution is not None:
+        if execution.state == "succeeded":
+            resolved_pid = _receipt_patient_id(execution)
+            if requires_patient and resolved_pid is None:
+                return DependencyResolution(
+                    status="blocked_missing_binding",
+                    predecessor_action_id=str(predecessor_action_id),
+                    predecessor_draft_id=predecessor.id,
+                    predecessor_version=int(predecessor.version),
+                    message=_dependency_message("blocked_missing_binding"),
+                )
+            if resolved_pid is not None:
+                active_visibility = visibility
+                if active_visibility is None and current_user is not None:
+                    active_visibility = get_visibility_service(
+                        db, current_user, int(tenant_id)
+                    )
+                if active_visibility is not None and not await active_visibility.can_view_patient(
+                    resolved_pid
+                ):
+                    # Fail closed without disclosing the invisible patient id. The id must
+                    # never be projected into any dependent draft, preview or receipt field.
+                    return DependencyResolution(
+                        status="blocked_invisible",
+                        predecessor_action_id=str(predecessor_action_id),
+                        predecessor_draft_id=predecessor.id,
+                        predecessor_version=int(predecessor.version),
+                        message=_dependency_message("blocked_invisible"),
+                    )
+            return DependencyResolution(
+                status="satisfied",
+                predecessor_action_id=str(predecessor_action_id),
+                predecessor_draft_id=predecessor.id,
+                predecessor_version=int(predecessor.version),
+                resolved_patient_id=resolved_pid,
+                message=_dependency_message("satisfied"),
+            )
+        if execution.state == "failed":
+            return DependencyResolution(
+                status="blocked_failed",
+                predecessor_action_id=str(predecessor_action_id),
+                predecessor_draft_id=predecessor.id,
+                predecessor_version=int(predecessor.version),
+                message=_dependency_message("blocked_failed"),
+            )
+        if execution.state == "uncertain":
+            return DependencyResolution(
+                status="blocked_uncertain",
+                predecessor_action_id=str(predecessor_action_id),
+                predecessor_draft_id=predecessor.id,
+                predecessor_version=int(predecessor.version),
+                message=_dependency_message("blocked_uncertain"),
+            )
+        return DependencyResolution(
+            status="waiting",
+            predecessor_action_id=str(predecessor_action_id),
+            predecessor_draft_id=predecessor.id,
+            predecessor_version=int(predecessor.version),
+            message=_dependency_message("waiting"),
+        )
+
+    if predecessor.state == "cancelled":
+        status = "blocked_cancelled"
+    elif predecessor.state == "expired":
+        status = "blocked_expired"
+    elif predecessor.state == "succeeded":
+        # A succeeded draft without a readable receipt is not a trustworthy prerequisite.
+        status = "blocked_missing_binding" if requires_patient else "blocked_unknown"
+    else:
+        status = "waiting"
+    return DependencyResolution(
+        status=status,
+        predecessor_action_id=str(predecessor_action_id),
+        predecessor_draft_id=predecessor.id,
+        predecessor_version=int(predecessor.version),
+        message=_dependency_message(status),
+    )
+
+
+async def materialize_dependent_draft(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: int,
+    conv: AssistantConversation,
+    draft: AssistantActionDraft,
+    resolution: DependencyResolution,
+    cipher: Optional[AssistantContentEncryption] = None,
+) -> AssistantActionDraft:
+    """Issue a fresh dependent version with the receipt-bound patient, never executing it."""
+    if resolution.status != "satisfied" or resolution.resolved_patient_id is None:
+        return draft
+    if draft.state not in _MUTABLE_DRAFT_STATES or draft.invalidated_at is not None:
+        return draft
+    if draft.patient_id is not None:
+        return draft
+    if draft.group_id is None and draft.depends_on_action_id is None:
+        return draft
+
+    active_cipher = cipher or _require_cipher()
+    try:
+        params = read_assistant_draft_parameters(draft, cipher=active_cipher)
+    except (EncryptionError, DecryptionError):
+        return draft
+    params = dict(params)
+    params.pop("patient_id", None)
+    try:
+        validated = await validate_action_target_and_authority(
+            db,
+            current_user=current_user,
+            tenant_id=int(tenant_id),
+            conv=conv,
+            tool_name=draft.tool_name,
+            params=params,
+            patient_id=int(resolution.resolved_patient_id),
+            care_session_id=None,
+            require_complete=False,
+            auto_fill_patient_name=True,
+            check_care_session_open=False,
+            check_availability=True,
+            allow_reviewed_provenance=True,
+        )
+    except HTTPException:
+        # Fail closed: the existing collecting draft stays blocked until the user corrects it.
+        return draft
+
+    now = _utcnow()
+    requires_patient = _requires_authoritative_patient(draft.tool_name)
+    has_blocking_warning = any(
+        w in ALL_BLOCKING_ACTION_WARNINGS for w in validated.warnings
+    )
+    can_be_ready = (
+        validated.missing_fields_count == 0
+        and (not requires_patient or validated.patient_id is not None)
+        and not has_blocking_warning
+    )
+    new_state = "ready" if can_be_ready else "collecting"
+    new_expires_at = (
+        now + timedelta(minutes=CONFIRMATION_TTL_MINUTES)
+        if new_state == "ready"
+        else default_conversation_expires_at()
+    )
+
+    draft.state = "superseded"
+    draft.invalidated_at = now
+    await db.flush()
+
+    new_draft = store_assistant_action_draft(
+        db,  # type: ignore[arg-type]
+        tenant_id=int(tenant_id),
+        owner_user_id=int(draft.owner_user_id),
+        conversation_id=conv.id,
+        action_id=draft.action_id,
+        group_id=draft.group_id,
+        step_index=int(draft.step_index or 0),
+        depends_on_draft_id=draft.depends_on_draft_id,
+        depends_on_action_id=draft.depends_on_action_id,
+        tool_name=draft.tool_name,
+        tool_version=draft.tool_version or "1",
+        patient_id=validated.patient_id,
+        care_session_id=None,
+        parameters=validated.params,
+        state=new_state,
+        version=int(draft.version) + 1,
+        missing_fields_count=validated.missing_fields_count,
+        expires_at=new_expires_at,
+        created_at=now,
+        cipher=active_cipher,
+    )
+    conv.version = int(conv.version or 1) + 1
+    await db.flush()
+    return new_draft
+
+
+async def refresh_group_dependencies(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: int,
+    conv: AssistantConversation,
+    drafts: List[AssistantActionDraft],
+    cipher: Optional[AssistantContentEncryption] = None,
+) -> List[AssistantActionDraft]:
+    """Re-read scoped group edges and issue fresh dependent versions when prerequisites commit.
+
+    This never confirms, executes, pays, or rolls back any step. It only materializes a new
+    reviewable version of an already-existing dependent draft.
+    """
+    action_ids: List[str] = []
+    for d in drafts:
+        if d.action_id not in action_ids:
+            action_ids.append(d.action_id)
+    if not action_ids:
+        return []
+    if len(action_ids) > 5:
+        raise HTTPException(status_code=409, detail="Compound action group is out of bounds.")
+
+    # Serialize materialization per conversation so concurrent previews/replays cannot
+    # mint two versions of the same dependent draft.
+    await db.execute(
+        select(AssistantConversation.id)
+        .where(
+            AssistantConversation.id == conv.id,
+            AssistantConversation.tenant_id == int(tenant_id),
+            AssistantConversation.owner_user_id == int(current_user.id),
+        )
+        .with_for_update()
+    )
+
+    latest_rows: List[AssistantActionDraft] = []
+    for aid in action_ids:
+        latest = (
+            await db.execute(
+                select(AssistantActionDraft)
+                .where(
+                    AssistantActionDraft.tenant_id == int(tenant_id),
+                    AssistantActionDraft.owner_user_id == int(current_user.id),
+                    AssistantActionDraft.action_id == str(aid),
+                    AssistantActionDraft.conversation_id == conv.id,
+                )
+                .order_by(AssistantActionDraft.version.desc())
+                .limit(1)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().first()
+        if latest is not None:
+            latest_rows.append(latest)
+    latest_rows.sort(key=lambda r: (int(r.step_index or 0), int(r.version)))
+
+    vis = get_visibility_service(db, current_user, int(tenant_id))
+    active_cipher = cipher or _require_cipher()
+    refreshed: List[AssistantActionDraft] = []
+    for row in latest_rows:
+        if row.depends_on_action_id and row.state in _MUTABLE_DRAFT_STATES:
+            resolution = await resolve_draft_dependency(
+                db,
+                draft=row,
+                tenant_id=tenant_id,
+                owner_user_id=int(current_user.id),
+                current_user=current_user,
+                conversation_id=conv.id,
+                visibility=vis,
+            )
+            if resolution.status == "satisfied":
+                row = await materialize_dependent_draft(
+                    db,
+                    current_user=current_user,
+                    tenant_id=tenant_id,
+                    conv=conv,
+                    draft=row,
+                    resolution=resolution,
+                    cipher=active_cipher,
+                )
+        refreshed.append(row)
+    refreshed.sort(key=lambda r: (int(r.step_index or 0), int(r.version)))
+    return refreshed
+
+
+async def build_action_group_preview(
+    db: AsyncSession,
+    *,
+    current_user: models.User,
+    tenant_id: int,
+    drafts: List[AssistantActionDraft],
+    group_id: str,
+    visibility: Optional[Any] = None,
+    draft_previews: Optional[List[Any]] = None,
+) -> Optional[Any]:
+    """Project a persisted group and per-step state from current drafts and committed receipts.
+
+    Per-step eligibility and state come from the canonical latest-draft preview (or from the
+    same ``build_action_draft_preview`` policy when no previews are supplied) so the group
+    projection can never disagree with expiry, missing fields or the live confirmation
+    challenge. A waiting successor is a normal pending step, not a blocked prerequisite.
+    """
+    from backend.schemas.assistant_conversations import (
+        AssistantActionGroupPreview,
+        AssistantActionGroupStep,
+    )
+
+    group_rows = [d for d in drafts if d.group_id == group_id]
+    if not group_rows:
+        return None
+    group_rows.sort(key=lambda r: (int(r.step_index or 0), int(r.version)))
+    vis = visibility or get_visibility_service(db, current_user, int(tenant_id))
+    canonical_by_draft = {
+        str(getattr(p, "draft_id", "")): p for p in (draft_previews or [])
+    }
+    canonical_by_version = {
+        (str(getattr(p, "action_id", "")), int(getattr(p, "version", 0))): p
+        for p in (draft_previews or [])
+    }
+
+    steps: List[AssistantActionGroupStep] = []
+    any_succeeded = False
+    any_failed = False
+    any_blocked = False
+    any_ready = False
+    any_waiting = False
+    all_succeeded = True
+    for row in group_rows:
+        execution = await _latest_execution_for_action(
+            db,
+            tenant_id=tenant_id,
+            owner_user_id=int(current_user.id),
+            action_id=row.action_id,
+            conversation_id=row.conversation_id,
+            group_id=row.group_id,
+            draft_version=int(row.version),
+            draft_id=str(row.id),
+        )
+        resolution = await resolve_draft_dependency(
+            db,
+            draft=row,
+            tenant_id=tenant_id,
+            owner_user_id=int(current_user.id),
+            current_user=current_user,
+            conversation_id=row.conversation_id,
+            visibility=vis,
+        )
+        canonical = canonical_by_draft.get(str(row.id)) or canonical_by_version.get(
+            (str(row.action_id), int(row.version))
+        )
+        if canonical is not None:
+            effective_state = str(canonical.state)
+            dependency_status = str(canonical.dependency_status)
+            dependency_message = canonical.dependency_message
+            confirmation_eligible = bool(canonical.confirmation_eligible)
+        else:
+            canonical_preview = build_action_draft_preview(
+                row,
+                execution=execution,
+                dependency_status=resolution.status,
+                dependency_message=resolution.message,
+                resolved_patient_id=resolution.resolved_patient_id,
+            )
+            effective_state = canonical_preview.state
+            dependency_status = resolution.status
+            dependency_message = resolution.message
+            confirmation_eligible = bool(canonical_preview.confirmation_eligible)
+        succeeded = effective_state == "succeeded"
+        failed = effective_state in ("failed", "uncertain")
+        # Only genuine blocked prerequisite states block the group; "waiting" is a normal
+        # pending successor and must never turn a ready root into a blocked group.
+        blocked = str(dependency_status).startswith("blocked_")
+        if succeeded:
+            any_succeeded = True
+        else:
+            all_succeeded = False
+        if failed:
+            any_failed = True
+        if blocked:
+            any_blocked = True
+        if effective_state == "ready" and confirmation_eligible:
+            any_ready = True
+        if dependency_status in ("waiting", "not_applicable") and not succeeded and not failed:
+            any_waiting = True
+
+        # Guard every receipt-derived identifier under current patient visibility. A patient
+        # that became invisible cannot be disclosed through a dependent step projection.
+        visible_target_id = execution.target_entity_id if execution is not None else None
+        visible_pid = resolution.resolved_patient_id if dependency_status == "satisfied" else None
+        if execution is not None:
+            candidate_pids: List[int] = []
+            for raw in (
+                execution.patient_id,
+                execution.target_entity_id
+                if execution.target_entity_type == "patient"
+                else None,
+            ):
+                try:
+                    val = int(raw) if raw is not None else None
+                except (TypeError, ValueError):
+                    val = None
+                if val is not None and val > 0:
+                    candidate_pids.append(val)
+            for pid in candidate_pids:
+                if not await vis.can_view_patient(pid):
+                    visible_target_id = None
+                    visible_pid = None
+                    break
+        steps.append(
+            AssistantActionGroupStep(
+                action_id=row.action_id,
+                draft_id=row.id,
+                step_index=int(row.step_index or 0),
+                tool_name=row.tool_name,
+                version=int(row.version),
+                state=effective_state,
+                dependency_status=dependency_status,  # type: ignore[arg-type]
+                dependency_message=dependency_message,
+                confirmation_eligible=confirmation_eligible,
+                execution_status=execution.state if execution is not None else "not_executed",
+                target_entity_type=execution.target_entity_type if execution is not None else None,
+                target_entity_id=visible_target_id,
+                outcome_code=execution.outcome_code if execution is not None else None,
+                safe_error_code=execution.safe_error_code if execution is not None else None,
+                resolved_patient_id=visible_pid,
+                saved=succeeded,
+                executed=succeeded,
+            )
+        )
+
+    if all_succeeded and steps:
+        status = "complete"
+    elif any_succeeded and (any_failed or any_blocked):
+        status = "partial"
+    elif any_failed:
+        status = "failed"
+    elif any_blocked:
+        status = "blocked"
+    elif any_ready:
+        status = "ready"
+    elif any_waiting:
+        status = "collecting"
+    else:
+        status = "collecting"
+
+    return AssistantActionGroupPreview(group_id=group_id, status=status, steps=steps)
 
 
 def _normalize_action_run_id(idempotency_key: str) -> str:
@@ -2877,6 +3601,57 @@ class AssistantActionsService:
             raise HTTPException(status_code=404, detail="Action draft not found")
         return conv, action_drafts
 
+    async def _materialize_group_for_preview(
+        self,
+        *,
+        conv: AssistantConversation,
+        target: AssistantActionDraft,
+    ) -> AssistantActionDraft:
+        """Issue receipt-bound dependent versions before previewing, without confirming anything."""
+        if not target.group_id and not target.depends_on_action_id:
+            return target
+        stmt = select(AssistantActionDraft).where(
+            AssistantActionDraft.tenant_id == self.tenant_id,
+            AssistantActionDraft.owner_user_id == self.user_id,
+            AssistantActionDraft.conversation_id == conv.id,
+        )
+        if target.group_id:
+            stmt = stmt.where(AssistantActionDraft.group_id == target.group_id)
+        else:
+            related = [target.action_id]
+            if target.depends_on_action_id:
+                related.append(target.depends_on_action_id)
+            stmt = stmt.where(AssistantActionDraft.action_id.in_(related))
+        rows = list((await self.db.execute(stmt)).scalars().all())
+        if not rows:
+            return target
+        before = {(r.action_id, int(r.version)) for r in rows}
+        refreshed = await refresh_group_dependencies(
+            self.db,
+            current_user=self.user,
+            tenant_id=self.tenant_id,
+            conv=conv,
+            drafts=rows,
+            cipher=_require_cipher(),
+        )
+        changed = any(
+            (r.action_id, int(r.version)) not in before for r in refreshed
+        )
+        if not changed:
+            return target
+        await self.db.commit()
+        await _bind_postgres_rls_context(
+            self.db, tenant_id=self.tenant_id, user_id=self.user_id
+        )
+        latest = await _latest_draft_for_action(
+            self.db,
+            tenant_id=self.tenant_id,
+            owner_user_id=self.user_id,
+            action_id=target.action_id,
+            conversation_id=conv.id,
+        )
+        return latest or target
+
     async def get_action_draft(self, action_or_draft_id: str) -> AssistantActionDraftPreview:
         """Return an authorized preview of the action draft without sliding expiry or renewing challenges."""
         cipher = _require_cipher()
@@ -2891,6 +3666,7 @@ class AssistantActionsService:
             if matched_specific_draft
             else action_drafts[0]
         )
+        target = await self._materialize_group_for_preview(conv=conv, target=target)
 
         # Read decrypted params + verify digest, then revalidate live authority/visibility/save location
         try:
@@ -2949,12 +3725,31 @@ class AssistantActionsService:
                         detail="Patient access is no longer available for this action.",
                     )
         is_done = exec_row is not None or target.state in _FINISHED_DRAFT_STATES
+        resolution = await resolve_draft_dependency(
+            self.db,
+            draft=target,
+            tenant_id=self.tenant_id,
+            owner_user_id=self.user_id,
+            current_user=self.user,
+            conversation_id=conv.id,
+        )
+        dependency_status = resolution.status
+        if (
+            dependency_status == "satisfied"
+            and resolution.resolved_patient_id is not None
+            and target.patient_id is not None
+            and int(target.patient_id) != int(resolution.resolved_patient_id)
+        ):
+            dependency_status = "blocked_conflict"
         return build_action_draft_preview(
             target,
             now=check_now,
             patient_name=validated.patient.name if validated.patient is not None else None,
             cipher=cipher,
             execution=exec_row,
+            dependency_status=dependency_status,
+            dependency_message=_dependency_message(dependency_status),
+            resolved_patient_id=resolution.resolved_patient_id,
             missing_fields=[] if is_done else validated.missing_fields,
             warnings=[] if is_done else validated.warnings,
             duplicate_candidates=[] if is_done else validated.duplicate_candidates,
@@ -3011,49 +3806,90 @@ class AssistantActionsService:
                 detail="Stale action draft reference; review the latest version before editing.",
             )
 
-        if latest.state in ("executing", "succeeded", "failed", "uncertain"):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Action draft is '{latest.state}' and cannot be edited.",
-            )
-        existing_exec = (
-            await self.db.execute(
-                select(AssistantExecution.state).where(
-                    AssistantExecution.tenant_id == self.tenant_id,
-                    AssistantExecution.owner_user_id == self.user_id,
-                    AssistantExecution.action_id == latest.action_id,
-                    AssistantExecution.draft_version == int(latest.version),
-                )
-            )
-        ).scalar_one_or_none()
-        if existing_exec is not None:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Action draft is '{existing_exec}' and cannot be edited.",
-            )
-        if latest.state in ("cancelled", "expired", "superseded") or latest.invalidated_at is not None:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Action draft is '{latest.state}' and cannot be edited.",
-            )
-        deadline_utc = effective_confirmation_deadline(latest)
-        if latest.state == "ready" and (deadline_utc is None or deadline_utc <= now):
-            raise HTTPException(
-                status_code=409,
-                detail="Action draft confirmation has expired; prepare a new draft.",
-            )
-        if int(payload.version) != int(latest.version):
-            raise HTTPException(
-                status_code=409,
-                detail="Stale draft version; please review the latest version.",
-            )
-
         try:
             current_params = read_assistant_draft_parameters(latest, cipher=cipher)
         except (EncryptionError, DecryptionError) as exc:
             raise HTTPException(
                 status_code=503, detail="Action draft parameters cannot be decrypted."
             ) from exc
+
+        # Narrow exception to the ONLY retryable terminal case: a dependent, grouped
+        # appointment whose exact current version ended in an effect-free slot conflict.
+        # The failed draft and its receipt stay immutable; a new version gets fresh,
+        # independently reviewed authority and can never reuse the old receipt/challenge.
+        repairable_receipt = await _find_effect_free_slot_conflict_receipt(
+            self.db,
+            tenant_id=self.tenant_id,
+            owner_user_id=self.user_id,
+            draft=latest,
+            conversation_id=conv.id,
+        )
+        is_conflict_repair = repairable_receipt is not None
+
+        if is_conflict_repair:
+            if int(payload.version) != int(latest.version):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Stale draft version; please review the latest version.",
+                )
+            changed_booking_fields = {
+                key for key in (payload.parameters or {}) if key in _REPAIRABLE_BOOKING_FIELDS
+            }
+            if not changed_booking_fields:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "A conflicting appointment step needs an explicit change to its booking "
+                        "fields (date, time, duration, doctor_id or price_list_id) before a new "
+                        "reviewed version can be issued."
+                    ),
+                )
+            if all(
+                key in current_params and current_params[key] == (payload.parameters or {})[key]
+                for key in changed_booking_fields
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Booking fields were not changed; the conflicting slot is unchanged.",
+                )
+        else:
+            # All other terminal actions, executions and unknown outcomes stay non-retryable.
+            if latest.state in ("executing", "succeeded", "failed", "uncertain"):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Action draft is '{latest.state}' and cannot be edited.",
+                )
+            existing_exec = (
+                await self.db.execute(
+                    select(AssistantExecution.state).where(
+                        AssistantExecution.tenant_id == self.tenant_id,
+                        AssistantExecution.owner_user_id == self.user_id,
+                        AssistantExecution.action_id == latest.action_id,
+                        AssistantExecution.draft_version == int(latest.version),
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_exec is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Action draft is '{existing_exec}' and cannot be edited.",
+                )
+            if latest.state in ("cancelled", "expired", "superseded") or latest.invalidated_at is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Action draft is '{latest.state}' and cannot be edited.",
+                )
+            deadline_utc = effective_confirmation_deadline(latest)
+            if latest.state == "ready" and (deadline_utc is None or deadline_utc <= now):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Action draft confirmation has expired; prepare a new draft.",
+                )
+            if int(payload.version) != int(latest.version):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Stale draft version; please review the latest version.",
+                )
 
         # Verify current authority to review the existing draft and its current patient/target
         # BEFORE carrying forward protected parameters or allowing any retargeting.
@@ -3106,6 +3942,16 @@ class AssistantActionsService:
         patient_changed = (
             "patient_id" in fields_set and target_patient_id != latest.patient_id
         )
+        if (
+            latest.depends_on_action_id or latest.depends_on_draft_id
+        ) and patient_changed:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Dependent action patient target is bound to its prerequisite receipt "
+                    "and cannot be retargeted."
+                ),
+            )
 
         if "care_session_id" in fields_set:
             target_care_session_id = payload.care_session_id
@@ -3188,10 +4034,13 @@ class AssistantActionsService:
         )
         new_version = int(latest.version) + 1
 
-        # Invalidate old version in place without changing its version number
-        latest.state = "superseded"
-        latest.invalidated_at = now
-        await self.db.flush()
+        # A normal edit supersedes its old version. A conflict repair must leave the failed
+        # draft and its receipt untouched so failed history stays truthful and the old
+        # receipt/challenge can never authorize the newly issued version.
+        if not is_conflict_repair:
+            latest.state = "superseded"
+            latest.invalidated_at = now
+            await self.db.flush()
 
         new_draft = store_assistant_action_draft(
             self.db,  # type: ignore[arg-type]
@@ -3201,6 +4050,8 @@ class AssistantActionsService:
             action_id=latest.action_id,
             group_id=latest.group_id,
             step_index=latest.step_index,
+            depends_on_draft_id=latest.depends_on_draft_id,
+            depends_on_action_id=latest.depends_on_action_id,
             tool_name=latest.tool_name,
             tool_version=latest.tool_version or "1",
             patient_id=validated.patient_id,
@@ -3220,6 +4071,23 @@ class AssistantActionsService:
         )
         await self.db.refresh(new_draft)
         _clear_legacy_state_manager_if_matching(self.tenant_id, self.user_id, latest.action_id)
+
+        resolution = await resolve_draft_dependency(
+            self.db,
+            draft=new_draft,
+            tenant_id=self.tenant_id,
+            owner_user_id=self.user_id,
+            current_user=self.user,
+            conversation_id=conv.id,
+        )
+        dependency_status = resolution.status
+        if (
+            dependency_status == "satisfied"
+            and resolution.resolved_patient_id is not None
+            and new_draft.patient_id is not None
+            and int(new_draft.patient_id) != int(resolution.resolved_patient_id)
+        ):
+            dependency_status = "blocked_conflict"
 
         return build_action_draft_preview(
             new_draft,
@@ -3258,6 +4126,9 @@ class AssistantActionsService:
             knowledge_created_at=validated.knowledge_created_at,
             knowledge_actor_name=validated.knowledge_actor_name,
             knowledge_actor_id=validated.knowledge_actor_id,
+            dependency_status=dependency_status,
+            dependency_message=_dependency_message(dependency_status),
+            resolved_patient_id=resolution.resolved_patient_id,
         )
 
     async def _validate_locked_draft_for_confirmation(
@@ -3341,6 +4212,43 @@ class AssistantActionsService:
             now=check_now,
             cipher=active_cipher,
         )
+
+        # Any dependency edge (even an incomplete/one-sided link) must resolve before an
+        # otherwise-eligible version can be confirmed. Checking only depends_on_action_id
+        # let a corrupt draft-id-only edge bypass the gate when it held a minted challenge.
+        if latest.depends_on_action_id or latest.depends_on_draft_id:
+            resolution = await resolve_draft_dependency(
+                self.db,
+                draft=latest,
+                tenant_id=self.tenant_id,
+                owner_user_id=self.user_id,
+                current_user=self.user,
+                conversation_id=conv.id,
+            )
+            if resolution.status != "satisfied":
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        resolution.message
+                        or "Dependent action is blocked until its prerequisite succeeds."
+                    ),
+                )
+            if resolution.resolved_patient_id is not None:
+                if latest.patient_id is None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            "Dependent action requires a refreshed preview to bind the "
+                            "prerequisite receipt patient."
+                        ),
+                    )
+                if int(latest.patient_id) != int(resolution.resolved_patient_id):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            "Dependent action target does not match the prerequisite receipt."
+                        ),
+                    )
 
         validated = await validate_action_target_and_authority(
             self.db,
