@@ -1730,6 +1730,15 @@
     "confirm_pending": "Confirm pending action",
     "cancel_pending": "Cancel pending action",
     "toggle_assistant": "Toggle assistant",
+    "open_context": "Open assistant for this context",
+    "assist_here": "Assistant",
+    "close_assistant": "Close assistant",
+    "context_general": "General conversation",
+    "context_patient": "Patient conversation",
+    "patient_switch_label": "Patient switch",
+    "no_patient": "No patient",
+    "history_error": "Unable to restore the conversation. Please try again.",
+    "access_revoked": "Access to this conversation has been revoked.",
     "action_draft": {
       "title": "Action preview",
       "patient": "Patient",
@@ -1756,7 +1765,10 @@
         "uncertain": "Uncertain",
         "execution_deferred": "Validated (executor pending)"
       }
-    }
+    },
+    "conversation_history": "Conversation history",
+    "conversation_label": "Conversation {{id}} · {{date}}",
+    "new_conversation": "New conversation"
   },
   "billing": {
     "title": "Billing",

@@ -1,7 +1,14 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import AIChat from './AIChat';
-import { confirmActionDraft, sendAIQuery } from '@/api';
+import {
+    confirmActionDraft,
+    sendConversationMessage as sendAIQuery,
+    listConversations,
+    createConversation,
+    getConversation,
+    getPatients,
+} from '@/api';
 
 const fixture = vi.hoisted(() => ({
     quota: { is_enabled: true, daily_limit: 2, remaining_quota: null },
@@ -11,7 +18,11 @@ const fixture = vi.hoisted(() => ({
 }));
 
 vi.mock('@/api', () => ({
-    sendAIQuery: vi.fn(),
+    sendConversationMessage: vi.fn(),
+    listConversations: vi.fn(),
+    createConversation: vi.fn(),
+    getConversation: vi.fn(),
+    getPatients: vi.fn(),
     getActionDraft: vi.fn(),
     patchActionDraft: vi.fn(),
     confirmActionDraft: vi.fn(),
@@ -25,6 +36,7 @@ vi.mock('@/store/tenant.store', () => {
         },
     });
     useTenantStore.getState = () => ({ fetchTenant: fixture.refresh });
+    useTenantStore.subscribe = vi.fn();
     return { useTenantStore };
 });
 vi.mock('@/hooks/useVoiceInput', () => ({ useVoiceInput: () => ({ isListening: false, stopListening: fixture.noop, startListening: fixture.noop, toggleListening: fixture.noop, speechSupported: false }) }));
@@ -35,17 +47,25 @@ beforeEach(() => {
     vi.clearAllMocks();
     fixture.quota = { is_enabled: true, daily_limit: 2, remaining_quota: null };
     fixture.capabilities = { ai_insights: { key: 'ai_insights', effective_allowed: true, reason_code: 'active_grant' } };
+    listConversations.mockResolvedValue({ data: [] });
+    getConversation.mockResolvedValue({ data: null });
+    createConversation.mockResolvedValue({
+        data: { id: 'conv-quota-1', kind: 'general', patient_id: null, version: 1 },
+    });
+    getPatients.mockResolvedValue({ data: [] });
     Element.prototype.scrollIntoView = vi.fn();
 });
 
-function open() {
+async function open() {
     const view = render(<AIChat />);
     fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
+    // T030: wait for authorized history readiness before exercising sends.
+    await waitFor(() => expect(screen.getByTestId('assistant-panel')).toHaveAttribute('data-history-ready', 'true'));
     return view;
 }
 
-it('shows unavailable rather than fabricating zero remaining', () => {
-    open();
+it('shows unavailable rather than fabricating zero remaining', async () => {
+    await open();
     expect(screen.getByText(/Quota unavailable/)).toBeInTheDocument();
     expect(screen.queryByText('المتبقي اليوم: 0 من 2')).not.toBeInTheDocument();
 });
@@ -92,7 +112,7 @@ it('keeps an already admitted draft-bound confirmation usable when the daily quo
         },
     });
 
-    const view = open();
+    const view = await open();
     const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
     fireEvent.change(input, { target: { value: 'سجل دفعة 250' } });
     fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });

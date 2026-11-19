@@ -6,7 +6,15 @@ import {
     confirmActionDraft,
     getActionDraft,
     patchActionDraft,
-    sendAIQuery,
+    // T030: the panel now sends through the T015/T020 conversation endpoint.
+    // The local alias keeps the existing draft assertions readable; their
+    // fixture envelope is still the legacy nested shape, which the component
+    // accepts through its adapter alongside the canonical AssistantTurnResult.
+    sendConversationMessage as sendAIQuery,
+    listConversations,
+    createConversation,
+    getConversation,
+    getPatients,
 } from '@/api';
 
 const fixture = vi.hoisted(() => ({
@@ -17,7 +25,11 @@ const fixture = vi.hoisted(() => ({
 }));
 
 vi.mock('@/api', () => ({
-    sendAIQuery: vi.fn(),
+    sendConversationMessage: vi.fn(),
+    listConversations: vi.fn(),
+    createConversation: vi.fn(),
+    getConversation: vi.fn(),
+    getPatients: vi.fn(),
     getActionDraft: vi.fn(),
     patchActionDraft: vi.fn(),
     confirmActionDraft: vi.fn(),
@@ -32,6 +44,7 @@ vi.mock('@/store/tenant.store', () => {
         },
     });
     useTenantStore.getState = () => ({ fetchTenant: fixture.refresh });
+    useTenantStore.subscribe = vi.fn();
     return { useTenantStore };
 });
 
@@ -97,10 +110,18 @@ function makeDraftResponse(overrides = {}) {
     };
 }
 
+// T030: the panel now bootstraps authorized history before a send may create
+// a conversation. Wait for that readiness so the original draft assertions
+// keep testing the same send behaviour rather than transport timing.
+async function waitForHistoryReady() {
+    await waitFor(() => expect(screen.getByTestId('assistant-panel')).toHaveAttribute('data-history-ready', 'true'));
+}
+
 async function openAndIssueDraft(draftOverrides = {}) {
     sendAIQuery.mockResolvedValueOnce(makeDraftResponse(draftOverrides));
     const view = render(<AIChat />);
     fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
+    await waitForHistoryReady();
     const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
     fireEvent.change(input, { target: { value: 'سجل دفعة 250' } });
     fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
@@ -111,6 +132,14 @@ async function openAndIssueDraft(draftOverrides = {}) {
 beforeEach(() => {
     vi.clearAllMocks();
     fixture.quota = { is_enabled: true, daily_limit: 10, remaining_quota: 5, timezone: 'Africa/Cairo' };
+    // Empty authorized history: the panel installs a greeting and lazily
+    // creates a conversation on the first send.
+    listConversations.mockResolvedValue({ data: [] });
+    getConversation.mockResolvedValue({ data: null });
+    createConversation.mockResolvedValue({
+        data: { id: 'conv-t021-1', kind: 'general', patient_id: null, version: 1 },
+    });
+    getPatients.mockResolvedValue({ data: [] });
     Element.prototype.scrollIntoView = vi.fn();
 });
 
@@ -118,6 +147,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
     it('renders no demo draft initially and sends draft-bound confirm without prose or confirmed=true', async () => {
         const view = render(<AIChat />);
         fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
+        await waitForHistoryReady();
         expect(screen.queryByTestId('action-draft-preview')).not.toBeInTheDocument();
 
         sendAIQuery.mockResolvedValueOnce(makeDraftResponse({
@@ -554,6 +584,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
 
         render(<AIChat />);
         fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
+        await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
 
         // 1. Normal unrelated turn before registration
@@ -573,16 +604,21 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
         fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
         await waitFor(() => expect(screen.getByText('Brushing twice daily is recommended.')).toBeInTheDocument());
 
+        // T030 migration: the server owns canonical history (T015/T020), so
+        // the client never sends a context array or last_patient_name at all.
+        // The intent of the former assertions — that registration text and the
+        // unregistered patient name are never replayed as trusted context — is
+        // preserved more strongly by asserting those fields are absent.
         expect(sendAIQuery).toHaveBeenCalledTimes(3);
         const thirdCallArgs = sendAIQuery.mock.calls[2];
-        expect(thirdCallArgs[0]).toBe('Explain brushing frequency.');
-        expect(thirdCallArgs[1].last_patient_name).toBeNull();
-        const serializedCtx = JSON.stringify(thirdCallArgs[1].context);
-        expect(serializedCtx).toContain('What is oral hygiene?');
-        expect(serializedCtx).toContain('Oral hygiene keeps teeth clean.');
-        expect(serializedCtx).not.toContain(regName);
-        expect(serializedCtx).not.toContain('01574447706');
-        expect(serializedCtx).not.toContain(regSummary);
+        const serializedBody = JSON.stringify(thirdCallArgs[1]);
+        expect(thirdCallArgs[1].text).toBe('Explain brushing frequency.');
+        expect(thirdCallArgs[1]).not.toHaveProperty('context');
+        expect(thirdCallArgs[1]).not.toHaveProperty('last_patient_name');
+        expect(thirdCallArgs[1]).not.toHaveProperty('messages');
+        expect(serializedBody).not.toContain(regName);
+        expect(serializedBody).not.toContain('01574447706');
+        expect(serializedBody).not.toContain(regSummary);
     });
 
     it('renders appointment timezone, schedule, duration, doctor, and slot conflict warning accurately', async () => {
@@ -643,6 +679,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
 
         render(<AIChat />);
         fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
+        await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
         fireEvent.change(input, { target: { value: 'احجز موعد لـ Nadia Clinic يوم 2026-12-01 الساعة 14:30' } });
         fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
@@ -748,6 +785,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
 
         render(<AIChat />);
         fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
+        await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
         fireEvent.change(input, { target: { value: 'احجز موعد لـ Nadia Clinic يوم 2026-12-29' } });
         fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
@@ -914,6 +952,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
 
         render(<AIChat />);
         fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
+        await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
         fireEvent.change(input, { target: { value: 'Record clinical note' } });
         fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
@@ -1101,6 +1140,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
 
         render(<AIChat />);
         fireEvent.click(screen.getByLabelText(/Toggle assistant/i));
+        await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
         fireEvent.change(input, { target: { value: 'Plan Composite Filling tooth #14 cost 1200.50 paid 400' } });
         fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
@@ -1271,6 +1311,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
 
         render(<AIChat />);
         fireEvent.click(screen.getByLabelText(/Toggle assistant/i));
+        await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
         fireEvent.change(input, { target: { value: 'احفظ ساعات العمل من 9 صباحاً حتى 9 مساءً' } });
         fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });

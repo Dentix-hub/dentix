@@ -3,7 +3,7 @@
  * Floating chat interface for natural language queries with voice support
  * Features: Context Memory, Medical Scribe Mode, Draft-Bound Action Preview (T021)
  */
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import logger from '@/utils/logger';
 import {
     Send,
@@ -25,17 +25,30 @@ import {
     Ban,
 } from 'lucide-react';
 import {
-    sendAIQuery,
     getActionDraft,
     patchActionDraft,
     confirmActionDraft,
     cancelActionDraft,
+    listConversations,
+    createConversation,
+    getConversation,
+    sendConversationMessage,
+    getPatients,
 } from '@/api';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useTextToSpeech } from '@/hooks/useTextToSpeech';
 import { formatAIResponse } from '@/utils/aiResponseFormatter';
 import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
+import { queryClient, queryKeys } from '@/lib/queryClient';
+import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
+import {
+    GENERAL_CONTEXT,
+    contextKeyOf,
+    scopeKeyOf,
+    useAssistantOwnerKey,
+    useAssistantPanelStore,
+} from './assistantPanel.store';
 
 const NUMERIC_PARAM_FIELDS = new Set(['age', 'cost', 'paid_amount', 'duration', 'doctor_id', 'price_list_id', 'work_item_id']);
 const SERVER_OWNED_DRAFT_PARAM_FIELDS = new Set([
@@ -56,6 +69,93 @@ function unwrapApiData(response) {
         return response.data.data;
     }
     return response.data ?? response;
+}
+
+// T030: the T020 /send response is an AssistantTurnResult (already unwrapped
+// by apiClient), so action drafts live at the top level instead of under `data`.
+function extractDraftListFromTurn(turn) {
+    if (!turn || typeof turn !== 'object') return [];
+    // The T020 turn carries action_drafts at the top level. The legacy adapter
+    // shape nests them under `data`; accept both so older stored results and
+    // the /query adapter cannot silently lose a reviewable draft.
+    const drafts = Array.isArray(turn.action_drafts) && turn.action_drafts.length > 0
+        ? turn.action_drafts
+        : (Array.isArray(turn.data?.action_drafts) ? turn.data.action_drafts : []);
+    if (drafts.length > 0) {
+        return drafts
+            .map((item) => normalizeDraftItem(item, item === drafts[0] ? turn : {}))
+            .filter(Boolean);
+    }
+    const legacyDraft = turn.data && typeof turn.data === 'object' && turn.data.action_id && turn.data.draft_id
+        ? turn.data
+        : turn;
+    const single = normalizeDraftItem(legacyDraft.action_id && legacyDraft.draft_id ? legacyDraft : null, legacyDraft);
+    return single ? [single] : [];
+}
+
+function isLocalRegistrationTurn(turn) {
+    if (!turn || typeof turn !== 'object') return false;
+    const nested = turn.data && typeof turn.data === 'object' ? turn.data : {};
+    if (turn.provider_excluded === true || nested.provider_excluded === true) return true;
+    if (turn.tool === 'create_patient' || turn.original_tool === 'create_patient'
+        || nested.pending_tool === 'create_patient' || nested.original_tool === 'create_patient') return true;
+    if (turn._intent === 'patient_registration' || nested._intent === 'patient_registration'
+        || nested._intent === 'patient_registration_confirm') return true;
+    const drafts = Array.isArray(turn.action_drafts) ? turn.action_drafts : (nested.action_drafts || []);
+    return drafts.some((draft) => draft?.tool_name === 'create_patient');
+}
+
+function isCommercialDenial(err) {
+    const status = err?.response?.status;
+    if (status !== 403) return false;
+    const detail = String(err?.response?.data?.detail || '').toLowerCase();
+    // A 403 that is really a quota/plan gate is not a patient-scope revocation:
+    // it must not purge authorized history. Permission-loss wording identifies
+    // a genuine scope loss (401/404 and 403 without a commercial reason).
+    return ['quota', 'limit', 'subscription', 'plan', 'daily', 'capacity'].some((word) => detail.includes(word));
+}
+
+function isAccessRevokedError(err) {
+    const status = err?.response?.status;
+    if (status === 401 || status === 404) return true;
+    return status === 403 && !isCommercialDenial(err);
+}
+
+// Action drafts have their own truthful status receipts (expired, cancelled,
+// superseded …). Only an explicit permission loss purges them; 404/409/429 are
+// treated as T021 receipts/other errors, never as scope revocation.
+function isActionAccessRevoked(err) {
+    const status = err?.response?.status;
+    if (status === 401) return true;
+    return status === 403 && !isCommercialDenial(err);
+}
+
+function conversationMatchesScope(detail, context) {
+    if (!detail) return false;
+    if (detail.kind !== context.kind) return false;
+    if (context.kind === 'general') return detail.patient_id == null;
+    return Number(detail.patient_id) === Number(context.patientId);
+}
+
+function messagesFromDetail(detail) {
+    return (detail?.messages || []).map((message, index) => ({
+        id: `restored-${index}`,
+        role: message.author,
+        content: message.content,
+        type: 'restored',
+    }));
+}
+
+function greetingMessage(t) {
+    return [{
+        role: 'assistant',
+        content: t('ai_chat.welcome_message'),
+        type: 'greeting',
+    }];
+}
+
+function accessRevokedMessage(t) {
+    return [{ role: 'assistant', content: t('ai_chat.access_revoked'), type: 'error' }];
 }
 
 function getSafeActionErrorMeta(operation, err) {
@@ -141,30 +241,6 @@ function normalizeDraftItem(rawDraft, payload = {}) {
     };
 }
 
-function extractDraftListFromResponse(responseData) {
-    const payload = responseData?.data;
-    if (!payload || typeof payload !== 'object') return [];
-    if (Array.isArray(payload.action_drafts) && payload.action_drafts.length > 0) {
-        return payload.action_drafts
-            .map((item) => normalizeDraftItem(item, item === payload.action_drafts[0] ? payload : {}))
-            .filter(Boolean);
-    }
-    const single = normalizeDraftItem(payload.action_id && payload.draft_id ? payload : null, payload);
-    return single ? [single] : [];
-}
-
-function isLocalRegistrationResponse(responseData) {
-    const payload = responseData?.data;
-    if (!payload || typeof payload !== 'object') return false;
-    if (payload.provider_excluded === true) return true;
-    if (payload.pending_tool === 'create_patient' || payload.original_tool === 'create_patient') return true;
-    if (payload._intent === 'patient_registration' || payload._intent === 'patient_registration_confirm') return true;
-    if (Array.isArray(payload.action_drafts) && payload.action_drafts.some((d) => d?.tool_name === 'create_patient')) {
-        return true;
-    }
-    return false;
-}
-
 function isDraftExpiredAt(draft, nowMs) {
     if (!draft) return false;
     if (draft.state === 'expired') return true;
@@ -227,15 +303,34 @@ export default function AIChat() {
     const aiQuota = entitlements?.capacities?.ai;
     const isQuotaExhausted = !!(aiQuota && aiQuota.daily_limit > 0 && aiQuota.remaining_quota === 0);
     const [avatarError, setAvatarError] = useState(false);
-    // Initial greeting in current language
-    const [messages, setMessages] = useState([
-        {
-            role: 'assistant',
-            content: t('ai_chat.welcome_message'),
-            type: 'greeting'
-        }
-    ]);
-    const [isOpen, setIsOpen] = useState(false);
+
+    // Single shared panel state, owned by the Layout-mounted store.
+    const isOpen = useAssistantPanelStore((state) => state.isOpen);
+    const context = useAssistantPanelStore((state) => state.context);
+    const panelOwnerKey = useAssistantPanelStore((state) => state.ownerKey);
+    const epoch = useAssistantPanelStore((state) => state.epoch);
+    const returnFocus = useAssistantPanelStore((state) => state.returnFocus);
+    const panelOpen = useAssistantPanelStore((state) => state.open);
+    const panelClose = useAssistantPanelStore((state) => state.close);
+    const panelReset = useAssistantPanelStore((state) => state.resetForOwner);
+    const selectConversation = useAssistantPanelStore((state) => state.selectConversation);
+    const revokedScopes = useAssistantPanelStore((state) => state.revokedScopes);
+    const isCurrentRef = useRef(null);
+    isCurrentRef.current = (guard) => useAssistantPanelStore.getState().isCurrent(guard);
+    const captureGuard = () => useAssistantPanelStore.getState().snapshot();
+    // Translation functions are recreated by test/mocked providers on every
+    // render; keep a stable ref so the history effect never re-runs on identity.
+    const tRef = useRef(t);
+    tRef.current = t;
+
+    const derivedOwnerKey = useAssistantOwnerKey();
+    const ownerKey = panelOwnerKey || derivedOwnerKey;
+    const contextKey = contextKeyOf(context);
+    const scopeKey = scopeKeyOf(ownerKey, context);
+
+    // Chat content starts empty: nothing is invented. Server history or a real
+    // greeting is installed by the bootstrap effect below.
+    const [messages, setMessages] = useState([]);
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [isActionLoading, setIsActionLoading] = useState(false);
@@ -244,21 +339,90 @@ export default function AIChat() {
     const [isEditingDraft, setIsEditingDraft] = useState(false);
     const [editedParams, setEditedParams] = useState({});
     const [nowMs, setNowMs] = useState(() => Date.now());
-    const [autoSendAfterSpeech, setAutoSendAfterSpeech] = useState(false);
-    const [lastPatientName, setLastPatientName] = useState(null); // For context memory
     const [scribeMode, setScribeMode] = useState(false); // Medical Scribe Mode
+    const [patients, setPatients] = useState([]);
+    // T030 readiness: history bootstrap (list AND detail) must finish before a
+    // send may create a conversation. Voice results and sends raised while a
+    // previous scope is resolving are dropped, never queued.
+    const [historyReady, setHistoryReady] = useState(false);
+    const [selectedConversationId, setSelectedConversationId] = useState(null);
+    const [conversationList, setConversationList] = useState([]);
     const messagesEndRef = useRef(null);
     const inputRef = useRef(null);
+    const panelRef = useRef(null);
+    const floatingLauncherRef = useRef(null);
+    const patientSwitchRef = useRef(null);
+    const conversationIdRef = useRef(null);
     const sendSeqRef = useRef(0);
     const isChatPendingRef = useRef(false);
     const actionSeqRef = useRef(0);
     const draftGenRef = useRef(0);
     const activeDraftRef = useRef(null);
     const attemptKeyRef = useRef({ key: null, signature: null });
+    const historyReadyRef = useRef(false);
+    // A new conversation may only be created after an authorized empty list or
+    // an explicit "new conversation" choice — never while a detail read or a
+    // previous scope's history is still unresolved.
+    const creationAllowedRef = useRef(false);
+    const loadSeqRef = useRef(0);
+    // Guards against painting stale PHI in the frame between a route/epoch
+    // change and the layout effect that wipes local state.
+    const messagesEpochRef = useRef(epoch);
+
+    const setReady = useCallback((value) => {
+        historyReadyRef.current = value;
+        setHistoryReady(value);
+    }, []);
+
+    const isScopeBlocked = useCallback(
+        () => useAssistantPanelStore.getState().isScopeRevoked(scopeKey),
+        [scopeKey],
+    );
+
+    // Called on a confirmed permission loss. Every in-flight request from the
+    // old scope is invalidated, all temporary private state is purged, and the
+    // scope stays blocked until an authorized server read revalidates it.
+    const revokeScope = useCallback(() => {
+        sendSeqRef.current += 1;
+        loadSeqRef.current += 1;
+        draftGenRef.current += 1;
+        actionSeqRef.current += 1;
+        isChatPendingRef.current = false;
+        conversationIdRef.current = null;
+        creationAllowedRef.current = false;
+        attemptKeyRef.current = { key: null, signature: null };
+        const store = useAssistantPanelStore.getState();
+        store.markScopeRevoked(scopeKey);
+        setInput('');
+        setActiveDraft(null);
+        setDraftList([]);
+        setIsEditingDraft(false);
+        setEditedParams({});
+        setIsLoading(false);
+        setIsActionLoading(false);
+        setConversationList([]);
+        setSelectedConversationId(null);
+        setReady(false);
+        setMessages(accessRevokedMessage(tRef.current));
+    }, [scopeKey, setReady]);
 
     useEffect(() => {
         activeDraftRef.current = activeDraft;
     }, [activeDraft]);
+
+    // A different authenticated owner (logout, account/clinic switch) must not
+    // keep any prior panel state or owner-scoped selection marker.
+    useLayoutEffect(() => {
+        if (panelOwnerKey && panelOwnerKey !== derivedOwnerKey) {
+            panelReset(derivedOwnerKey);
+            queryClient.removeQueries({ queryKey: ['assistant'] });
+        }
+    }, [derivedOwnerKey, panelOwnerKey, panelReset]);
+
+    // The panel host is unique to Layout; when it goes away the panel closes.
+    useEffect(() => () => {
+        useAssistantPanelStore.getState().close();
+    }, []);
 
     // Refresh local clock periodically while an active ready draft is shown so expiry reflects real time
     useEffect(() => {
@@ -270,79 +434,183 @@ export default function AIChat() {
         return () => clearInterval(timer);
     }, [activeDraft]);
 
-    // Custom Hooks
     const {
         isListening,
         toggleListening,
         stopListening,
-        startListening,
         speechSupported,
-        transcript
-    } = useVoiceInput((finalText) => {
-        if (finalText.trim()) {
-            setAutoSendAfterSpeech(true);
-        }
-    });
-    const {
-        ttsEnabled,
-        setTtsEnabled,
-        speakText
-    } = useTextToSpeech(false);
+        transcript,
+    } = useVoiceInput(undefined, `${epoch}:${selectedConversationId ?? ''}:${isOpen}:${Boolean(revokedScopes[scopeKey])}`);
+    const { ttsEnabled, setTtsEnabled, speakText, cancelSpeech } = useTextToSpeech(false);
+
+    useLayoutEffect(() => {
+        cancelSpeech?.();
+    }, [cancelSpeech, epoch, isOpen, selectedConversationId, revokedScopes, scopeKey]);
+
+    // One owner/context/epoch at a time. Every async result is checked against
+    // this guard before touching client state, so a late completion from a
+    // previous patient/account/tenant can never cross into the current context.
+    // A layout effect wipes private view state before paint, so no old PHI is
+    // rendered under a newly bound context while history is resolving.
+    useLayoutEffect(() => {
+        sendSeqRef.current += 1;
+        loadSeqRef.current += 1;
+        draftGenRef.current += 1;
+        actionSeqRef.current += 1;
+        isChatPendingRef.current = false;
+        conversationIdRef.current = null;
+        creationAllowedRef.current = false;
+        attemptKeyRef.current = { key: null, signature: null };
+        messagesEpochRef.current = epoch;
+        setInput('');
+        setIsLoading(false);
+        setIsActionLoading(false);
+        setActiveDraft(null);
+        setDraftList([]);
+        setIsEditingDraft(false);
+        setEditedParams({});
+        setMessages([]);
+        setPatients([]);
+        setConversationList([]);
+        setSelectedConversationId(null);
+        setReady(false);
+        if (!isOpen) return undefined;
+
+        const guard = captureGuard();
+        let cancelled = false;
+
+        const restoreHistory = async () => {
+            try {
+                const listRes = await listConversations({
+                    kind: context.kind,
+                    patientId: context.kind === 'patient' ? Number(context.patientId) : undefined,
+                    limit: 50,
+                    offset: 0,
+                });
+                if (cancelled || !isCurrentRef.current(guard)) return;
+                const summaries = Array.isArray(listRes?.data) ? listRes.data : [];
+                setConversationList(summaries);
+                const scopedSelection = useAssistantPanelStore.getState().selectedConversationFor(scopeKey);
+                const newest = summaries.slice().sort((a, b) => (
+                    new Date(b.updated_at || b.last_message_at || b.created_at).getTime()
+                    - new Date(a.updated_at || a.last_message_at || a.created_at).getTime()
+                ))[0];
+                const selected = summaries.find((item) => item.id === scopedSelection) || newest;
+                if (selected) {
+                    const detailRes = await getConversation(selected.id);
+                    if (cancelled || !isCurrentRef.current(guard)) return;
+                    const detail = detailRes?.data;
+                    if (conversationMatchesScope(detail, context)) {
+                        // A successful, authorized detail read proves this
+                        // scope is accessible again.
+                        useAssistantPanelStore.getState().clearScopeRevoked(scopeKey);
+                        conversationIdRef.current = detail.id;
+                        setSelectedConversationId(detail.id);
+                        selectConversation(scopeKey, detail.id);
+                        const restored = messagesFromDetail(detail);
+                        setMessages(restored.length > 0 ? restored : greetingMessage(tRef.current));
+                        setReady(true);
+                        return;
+                    }
+                    revokeScope();
+                    return;
+                }
+                // Authorized empty selection (or a marker that no longer
+                // exists): the next send may create exactly one conversation.
+                useAssistantPanelStore.getState().clearScopeRevoked(scopeKey);
+                conversationIdRef.current = null;
+                creationAllowedRef.current = true;
+                setSelectedConversationId(null);
+                setMessages(greetingMessage(tRef.current));
+                setReady(true);
+            } catch (err) {
+                if (cancelled || !isCurrentRef.current(guard)) return;
+                logger.error('AI conversation history error', getSafeActionErrorMeta('history', err));
+                if (isAccessRevokedError(err)) {
+                    revokeScope();
+                    useTenantStore.getState().fetchTenant();
+                } else {
+                    // A transient/failing detail read must not hang the panel,
+                    // but it is not an authorized empty selection either.
+                    setMessages([{
+                        role: 'assistant',
+                        content: tRef.current('ai_chat.history_error'),
+                        type: 'warning',
+                    }]);
+                    setReady(true);
+                }
+            }
+        };
+        restoreHistory();
+
+        // The switch always offers the authenticated tenant's authorized
+        // patients; numeric ids are used, never a model-provided name.
+        getPatients().then((res) => {
+            if (cancelled || !isCurrentRef.current(guard)) return;
+            const list = Array.isArray(res?.data) ? res.data : [];
+            setPatients(list
+                .map((patient) => ({
+                    id: Number(patient.id),
+                    name: patient.full_name || patient.name || `#${patient.id}`,
+                }))
+                .filter((patient) => Number.isFinite(patient.id) && patient.id > 0));
+        }).catch(() => {
+            if (!cancelled && isCurrentRef.current(guard)) setPatients([]);
+        });
+        return () => { cancelled = true; };
+    }, [isOpen, ownerKey, contextKey, epoch, scopeKey, context, selectConversation, setReady, revokeScope]);
 
     const handleSend = useCallback(async (overrideInput) => {
         const messageText = typeof overrideInput === 'string' ? overrideInput.trim() : input.trim();
+        // Never create or send while history is still resolving, or for a scope
+        // whose access was revoked and not yet revalidated by the server.
         if (!messageText || isLoading || isChatPendingRef.current || isQuotaExhausted) return;
+        if (!historyReadyRef.current || isScopeBlocked() || !isCurrentRef.current(captureGuard())) return;
+        if (!conversationIdRef.current && !creationAllowedRef.current) return;
         if (isListening) {
             stopListening();
         }
         const seq = ++sendSeqRef.current;
-        const turnId = seq;
+        const guard = captureGuard();
         isChatPendingRef.current = true;
-        draftGenRef.current += 1;
-        const previousPatient = lastPatientName;
         setInput('');
-        setMessages(prev => [...prev, { id: turnId, role: 'user', content: messageText }]);
+        setMessages(prev => [...prev, { role: 'user', content: messageText }]);
         setIsLoading(true);
         try {
-            const conversationContext = messages
-                .filter((m) => !m.providerExcluded)
-                .slice(-10)
-                .map((m) => ({
-                    role: m.role,
-                    content: m.content
-                }));
-            const response = await sendAIQuery(messageText, {
-                context: conversationContext,
-                last_patient_name: lastPatientName,
-                scribe_mode: scribeMode
+            let conversationId = conversationIdRef.current;
+            if (!conversationId) {
+                const created = await createConversation({
+                    kind: context.kind,
+                    patient_id: context.kind === 'patient' ? Number(context.patientId) : undefined,
+                });
+                if (seq !== sendSeqRef.current || !isCurrentRef.current(guard)) return;
+                conversationId = created?.data?.id;
+                if (!conversationId) throw new Error('missing conversation id');
+                conversationIdRef.current = conversationId;
+                selectConversation(scopeKey, conversationId);
+            }
+            const response = await sendConversationMessage(conversationId, {
+                text: messageText,
+                source_refs: Array.isArray(context.sourceRefs) && context.sourceRefs.length > 0
+                    ? context.sourceRefs
+                    : undefined,
+                client_request_id: generateIdempotencyKey(),
+                scribe_mode: scribeMode,
             });
-            if (seq !== sendSeqRef.current) return;
-            const responseData = response?.data;
-            const incomingDrafts = extractDraftListFromResponse(responseData);
+            if (seq !== sendSeqRef.current || !isCurrentRef.current(guard)) return;
+            const turn = response?.data;
+            if (turn?.conversation_id && turn.conversation_id !== conversationId) return;
+            const incomingDrafts = extractDraftListFromTurn(turn);
             const incomingDraft = incomingDrafts.length > 0 ? incomingDrafts[0] : null;
-            const isExcludedTurn = isLocalRegistrationResponse(responseData);
+            const isExcludedTurn = isLocalRegistrationTurn(turn);
             const assistantMessage = {
-                ...formatAIResponse(responseData),
+                ...formatAIResponse(turn),
                 ...(isExcludedTurn ? { providerExcluded: true } : {}),
             };
-            setMessages(prev => [
-                ...prev.map((m) => (isExcludedTurn && m.id === turnId ? { ...m, providerExcluded: true } : m)),
-                assistantMessage,
-            ]);
+            setMessages(prev => [...prev, assistantMessage]);
             if (ttsEnabled && assistantMessage.content) {
                 speakText(assistantMessage.content);
             }
-            const responsePatientName = responseData?.data?.patient?.name || responseData?.data?.patient_name || null;
-            const responsePatientId = responseData?.data?.patient?.id ?? responseData?.data?.patient_id ?? null;
-
-            if (!isExcludedTurn) {
-                if (incomingDraft?.patient_name && incomingDraft.tool_name !== 'create_patient') {
-                    setLastPatientName(incomingDraft.patient_name);
-                } else if (responsePatientName) {
-                    setLastPatientName(responsePatientName);
-                }
-            }
-
             if (incomingDraft) {
                 draftGenRef.current += 1;
                 attemptKeyRef.current = { key: null, signature: null };
@@ -350,8 +618,8 @@ export default function AIChat() {
                 setDraftList(incomingDrafts);
                 setActiveDraft(incomingDraft);
             } else if (
-                responseData?.data?.action_state === 'cancelled'
-                || responseData?.data?.action_state === 'no_active_draft'
+                turn?.action_state === 'cancelled'
+                || turn?.action_state === 'no_active_draft'
             ) {
                 draftGenRef.current += 1;
                 attemptKeyRef.current = { key: null, signature: null };
@@ -369,13 +637,11 @@ export default function AIChat() {
                 ));
             } else if (
                 activeDraftRef.current
-                && (
-                    (responsePatientId != null && activeDraftRef.current.patient_id != null && Number(responsePatientId) !== Number(activeDraftRef.current.patient_id))
-                    || (responsePatientName && activeDraftRef.current.patient_name && responsePatientName !== activeDraftRef.current.patient_name)
-                    || (responsePatientName && previousPatient && responsePatientName !== previousPatient)
-                )
+                && (turn?.patient?.id ?? turn?.patient_id ?? turn?.data?.patient?.id ?? turn?.data?.patient_id) != null
+                && Number(turn?.patient?.id ?? turn?.patient_id ?? turn?.data?.patient?.id ?? turn?.data?.patient_id)
+                    !== Number(activeDraftRef.current.patient_id)
             ) {
-                // Context switched to a different patient: invalidate prior client preview state
+                // A different numeric patient in a server turn invalidates the preview.
                 draftGenRef.current += 1;
                 attemptKeyRef.current = { key: null, signature: null };
                 setIsEditingDraft(false);
@@ -383,16 +649,23 @@ export default function AIChat() {
                 setActiveDraft(null);
             }
         } catch (err) {
-            if (seq !== sendSeqRef.current) return;
+            // Use the guard captured BEFORE the I/O. Comparing a freshly
+            // captured snapshot against the live store would always pass and
+            // let a revoked/stale request restore content.
+            if (seq !== sendSeqRef.current || !isCurrentRef.current(guard)) return;
             logger.error('AI query error', getSafeActionErrorMeta('chat_send', err));
-            const detail = err.response?.data?.detail;
-            const isCommercialDenied = err.response?.status === 403 || err.response?.status === 429;
+            const detail = err?.response?.data?.detail;
+            if (isAccessRevokedError(err)) {
+                revokeScope();
+                useTenantStore.getState().fetchTenant();
+                return;
+            }
             setMessages(prev => [...prev, {
                 role: 'assistant',
                 content: typeof detail === 'string' ? detail : t('ai_chat.chat.connection_error'),
-                type: 'error'
+                type: err?.response?.status === 429 ? 'warning' : 'error'
             }]);
-            if (isCommercialDenied) {
+            if (err?.response?.status === 403 || err?.response?.status === 429) {
                 useTenantStore.getState().fetchTenant();
             }
         } finally {
@@ -402,7 +675,7 @@ export default function AIChat() {
                 setIsLoading(false);
             }
         }
-    }, [input, isLoading, isListening, isQuotaExhausted, lastPatientName, messages, scribeMode, speakText, stopListening, t, ttsEnabled]);
+    }, [context.kind, context.patientId, context.sourceRefs, input, isListening, isLoading, isQuotaExhausted, isScopeBlocked, revokeScope, scopeKey, selectConversation, scribeMode, speakText, stopListening, t, ttsEnabled]);
 
     const handleActionError = useCallback((err, targetDraft) => {
         const status = err?.response?.status;
@@ -415,6 +688,8 @@ export default function AIChat() {
             useTenantStore.getState().fetchTenant();
         }
 
+        // A server-supplied state is a legitimate T021 receipt. Keep it; never
+        // discard a confirmed status because the transport also failed.
         if (serverData && typeof serverData === 'object' && serverData.state) {
             setActiveDraft(prev => (
                 prev && prev.action_id === targetDraft.action_id
@@ -426,13 +701,46 @@ export default function AIChat() {
                     }
                     : prev
             ));
-        } else if (status === 403) {
-            setActiveDraft(prev => (
-                prev && prev.action_id === targetDraft.action_id
-                    ? { ...prev, state: 'revoked', confirmation_eligible: false, confirmation_challenge: null }
-                    : prev
-            ));
-        } else if (status === 404 || status === 409) {
+            setMessages(prev => [...prev, {
+                role: 'assistant',
+                content: detailStr || t('ai_chat.chat.connection_error'),
+                type: 'warning',
+            }]);
+            return;
+        }
+
+        // Confirmed permission loss: purge the revoked view, drafts and opaque
+        // selection instead of leaving revoked details on screen. The safe
+        // server error detail is still shown as a receipt of what happened.
+        if (isActionAccessRevoked(err)) {
+            revokeScope();
+            // Keep only a non-sensitive status receipt so the disabled confirm
+            // control stays truthful; no parameters, patient or challenge.
+            setActiveDraft({
+                action_id: targetDraft.action_id,
+                draft_id: targetDraft.draft_id,
+                tool_name: targetDraft.tool_name,
+                version: targetDraft.version,
+                state: 'revoked',
+                parameters: {},
+                missing_fields: [],
+                warnings: [],
+                duplicate_candidates: [],
+                confirmation_eligible: false,
+                confirmation_challenge: null,
+                expires_at: null,
+                saved: false,
+                executed: false,
+            });
+            setMessages(prev => [...prev, {
+                role: 'assistant',
+                content: detailStr || t('ai_chat.access_revoked'),
+                type: 'error',
+            }]);
+            return;
+        }
+
+        if (status === 404 || status === 409) {
             let nextState = targetDraft.state;
             if (lower.includes('expired')) nextState = 'expired';
             else if (lower.includes('cancelled')) nextState = 'cancelled';
@@ -450,25 +758,26 @@ export default function AIChat() {
             content: detailStr || t('ai_chat.chat.connection_error'),
             type: status === 403 ? 'error' : 'warning'
         }]);
-    }, [t]);
+    }, [revokeScope, t]);
 
     const handleReviewDraft = useCallback(async () => {
         const current = activeDraftRef.current;
         if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
         const gen = draftGenRef.current;
         const actionSeq = ++actionSeqRef.current;
+        const guard = captureGuard();
         setIsActionLoading(true);
         setNowMs(Date.now());
         try {
             const res = await getActionDraft(current.action_id);
-            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
             const preview = unwrapApiData(res);
             if (preview && preview.action_id) {
                 setActiveDraft(prev => (prev && prev.action_id === current.action_id ? { ...prev, ...preview } : preview));
                 setDraftList(prevList => prevList.map(d => (d.action_id === preview.action_id ? { ...d, ...preview } : d)));
             }
         } catch (err) {
-            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
             logger.error('Action draft error', getSafeActionErrorMeta('review', err));
             handleActionError(err, current);
         } finally {
@@ -491,6 +800,7 @@ export default function AIChat() {
         if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
         const gen = draftGenRef.current;
         const actionSeq = ++actionSeqRef.current;
+        const guard = captureGuard();
         setIsActionLoading(true);
         try {
             const nextParams = parseEditedDraftParameters(editedParams, current.parameters);
@@ -498,7 +808,7 @@ export default function AIChat() {
                 version: current.version,
                 parameters: nextParams,
             });
-            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
             const updated = unwrapApiData(res);
             if (updated && updated.action_id) {
                 attemptKeyRef.current = { key: null, signature: null };
@@ -507,7 +817,7 @@ export default function AIChat() {
                 setIsEditingDraft(false);
             }
         } catch (err) {
-            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
             logger.error('Action draft error', getSafeActionErrorMeta('patch', err));
             handleActionError(err, current);
         } finally {
@@ -536,6 +846,7 @@ export default function AIChat() {
         }
         const gen = draftGenRef.current;
         const actionSeq = ++actionSeqRef.current;
+        const guard = captureGuard();
         const sig = `${current.action_id}:${current.version}:${current.confirmation_challenge}`;
         const idemKey = attemptKeyRef.current.signature === sig && attemptKeyRef.current.key
             ? attemptKeyRef.current.key
@@ -549,7 +860,7 @@ export default function AIChat() {
                 challenge: current.confirmation_challenge,
                 idempotency_key: idemKey,
             });
-            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
             const result = unwrapApiData(res);
             const isActuallySaved = Boolean(result?.saved === true && result?.executed === true);
             const nextConfirmPatch = (prev) => ({
@@ -574,8 +885,22 @@ export default function AIChat() {
                 type: isActuallySaved ? 'success' : 'warning',
                 ...(current.tool_name === 'create_patient' ? { providerExcluded: true } : {}),
             }]);
+            if (isActuallySaved) {
+                // Targeted invalidation only; never a global refetch. A patient
+                // id is only used while the current authorized owner/context
+                // still matches the one that issued the draft.
+                const affectedPatientId = current.patient_id ?? current.parameters?.patient_id;
+                if (affectedPatientId != null && Number.isFinite(Number(affectedPatientId))
+                    && (context.kind === 'general' || Number(affectedPatientId) === Number(context.patientId))) {
+                    invalidatePatientClinicalQueries(queryClient, Number(affectedPatientId));
+                    queryClient.invalidateQueries({ queryKey: queryKeys.patientPayments(Number(affectedPatientId)) });
+                }
+                if (current.tool_name === 'create_appointment' || current.tool_name === 'smart_book_appointment') {
+                    queryClient.invalidateQueries({ queryKey: queryKeys.appointments });
+                }
+            }
         } catch (err) {
-            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
             logger.error('Action draft error', getSafeActionErrorMeta('confirm', err));
             handleActionError(err, current);
         } finally {
@@ -584,13 +909,14 @@ export default function AIChat() {
                 setIsActionLoading(false);
             }
         }
-    }, [handleActionError, isActionLoading, isLoading, t]);
+    }, [context.kind, context.patientId, handleActionError, isActionLoading, isLoading, t]);
 
     const handleCancelDraft = useCallback(async () => {
         const current = activeDraftRef.current;
         if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
         const gen = draftGenRef.current;
         const actionSeq = ++actionSeqRef.current;
+        const guard = captureGuard();
         const cancelKey = generateIdempotencyKey();
         setIsActionLoading(true);
         try {
@@ -598,7 +924,7 @@ export default function AIChat() {
                 version: current.version,
                 idempotency_key: cancelKey,
             });
-            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
             const result = unwrapApiData(res);
             attemptKeyRef.current = { key: null, signature: null };
             setIsEditingDraft(false);
@@ -629,7 +955,7 @@ export default function AIChat() {
                 ...(current.tool_name === 'create_patient' ? { providerExcluded: true } : {}),
             }]);
         } catch (err) {
-            if (gen !== draftGenRef.current || isChatPendingRef.current) return;
+            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
             logger.error('Action draft error', getSafeActionErrorMeta('cancel', err));
             handleActionError(err, current);
         } finally {
@@ -640,42 +966,111 @@ export default function AIChat() {
         }
     }, [handleActionError, isActionLoading, isLoading, t]);
 
-    // Sync transcript to input
+    // T030 scoped history picker. Opening (or revalidating) a conversation
+    // always goes through an authorized detail read; only an id that passes
+    // the current owner/context scope check is ever rendered.
+    const handleSelectConversation = useCallback(async (event) => {
+        const id = event.target.value;
+        const isNew = id === '__new__';
+        if (!isNew && !conversationList.some((item) => item.id === id)) return;
+        const guard = captureGuard();
+        if (!isCurrentRef.current(guard) || isScopeBlocked()) return;
+
+        const seq = ++loadSeqRef.current;
+        sendSeqRef.current += 1;
+        draftGenRef.current += 1;
+        actionSeqRef.current += 1;
+        isChatPendingRef.current = false;
+        conversationIdRef.current = null;
+        creationAllowedRef.current = isNew;
+        attemptKeyRef.current = { key: null, signature: null };
+        stopListening();
+        setInput('');
+        setActiveDraft(null);
+        setDraftList([]);
+        setIsEditingDraft(false);
+        setEditedParams({});
+        setIsActionLoading(false);
+        setSelectedConversationId(null);
+        setMessages(isNew ? greetingMessage(tRef.current) : []);
+        setReady(isNew);
+        setIsLoading(!isNew);
+        if (isNew) {
+            useAssistantPanelStore.getState().forgetConversation(scopeKey);
+            return;
+        }
+        try {
+            const res = await getConversation(id);
+            if (seq !== loadSeqRef.current || !isCurrentRef.current(guard)) return;
+            const detail = res?.data;
+            if (!conversationMatchesScope(detail, context)) {
+                // The server returned a conversation outside this scope: fail
+                // closed and purge rather than rendering anything from it.
+                revokeScope();
+                return;
+            }
+            useAssistantPanelStore.getState().clearScopeRevoked(scopeKey);
+            conversationIdRef.current = detail.id;
+            setSelectedConversationId(detail.id);
+            selectConversation(scopeKey, detail.id);
+            setActiveDraft(null);
+            setDraftList([]);
+            setIsEditingDraft(false);
+            setEditedParams({});
+            const restored = messagesFromDetail(detail);
+            setMessages(restored.length > 0 ? restored : greetingMessage(tRef.current));
+            setReady(true);
+        } catch (err) {
+            if (seq !== loadSeqRef.current || !isCurrentRef.current(guard)) return;
+            logger.error('AI conversation history error', getSafeActionErrorMeta('history_pick', err));
+            if (isAccessRevokedError(err)) {
+                revokeScope();
+            } else {
+                setMessages([{
+                    role: 'assistant',
+                    content: tRef.current('ai_chat.history_error'),
+                    type: 'warning',
+                }]);
+                setReady(true);
+            }
+        } finally {
+            if (seq === loadSeqRef.current) setIsLoading(false);
+        }
+    }, [context, conversationList, isScopeBlocked, revokeScope, scopeKey, selectConversation, setReady, stopListening]);
+
+    // Sync transcript to input only while the current scope is ready and
+    // authorized. Late voice results never leak into a rebound/revoked scope.
     useEffect(() => {
-        if (isListening) {
+        if (isListening && isOpen && historyReadyRef.current && !isScopeBlocked()) {
             setInput(transcript);
         }
-    }, [transcript, isListening]);
+    }, [transcript, isListening, isOpen, isScopeBlocked]);
     // Auto-scroll to bottom
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [messages, activeDraft]);
-    // Focus input when opened
+    // Focus moves into the panel on open, and back to the launcher that
+    // opened it on close (general launcher, patient chart or appointment).
     useEffect(() => {
         if (isOpen) {
+            panelRef.current?.focus?.({ preventScroll: true });
             inputRef.current?.focus();
         }
-    }, [isOpen]);
-    // Auto-send after speech recognition ends
+    }, [isOpen, contextKey]);
     useEffect(() => {
-        if (autoSendAfterSpeech && input.trim() && !isListening) {
-            setAutoSendAfterSpeech(false);
-            handleSend();
+        if (isOpen) return;
+        const target = returnFocus?.current;
+        if (target && typeof target.focus === 'function' && document.contains(target)) {
+            target.focus({ preventScroll: true });
         }
-    }, [autoSendAfterSpeech, handleSend, isListening, input]);
-    // Sync Scribe Mode with Microphone
-    useEffect(() => {
-        if (scribeMode) {
-            if (!isListening) startListening();
-        } else {
-            if (isListening) stopListening();
-        }
-    }, [isListening, scribeMode, startListening, stopListening]);
+    }, [isOpen, returnFocus]);
+
     // Quick action handler - transmits the exact query to backend
     const handleQuickAction = (displayLabel, queryText) => {
+        const guard = captureGuard();
         setInput(queryText);
         setTimeout(() => {
-            if (inputRef.current) {
+            if (inputRef.current && isCurrentRef.current(guard)) {
                 handleSend(queryText);
             }
         }, 100);
@@ -693,6 +1088,34 @@ export default function AIChat() {
             case 'success': return 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800';
             default: return 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700';
         }
+    };
+
+    const handleFloatingLauncher = () => {
+        if (isOpen) {
+            panelClose();
+            return;
+        }
+        panelOpen({ context: GENERAL_CONTEXT, ownerKey, returnFocus: floatingLauncherRef });
+    };
+    const handleSwitchToGeneral = () => {
+        panelOpen({ context: GENERAL_CONTEXT, ownerKey, returnFocus: patientSwitchRef });
+    };
+    const handleSwitchToPatient = (event) => {
+        const patientId = Number(event.target.value);
+        if (!Number.isFinite(patientId) || patientId <= 0) {
+            handleSwitchToGeneral();
+            return;
+        }
+        panelOpen({
+            context: {
+                kind: 'patient',
+                patientId,
+                source: 'patient_switch',
+                sourceRefs: [{ kind: 'patient', id: patientId }],
+            },
+            ownerKey,
+            returnFocus: patientSwitchRef,
+        });
     };
 
     const isDraftBusy = isActionLoading || isLoading;
@@ -718,12 +1141,24 @@ export default function AIChat() {
         ? Object.entries(activeDraft.parameters).filter(([key]) => !key.startsWith('snapshot_'))
         : [];
 
+    // Never paint stale PHI in the frame between a scope change and the layout
+    // effect that wipes local state.
+    const scopeIsCurrent = messagesEpochRef.current === epoch;
+    const visibleMessages = scopeIsCurrent ? messages : [];
+    const visibleDraft = scopeIsCurrent ? activeDraft : null;
+    const scopeBlocked = Boolean(revokedScopes[scopeKey]);
+    // Keep the field focusable during history bootstrap: submissions are
+    // suppressed in handleSend, not by stealing focus from the owner.
+    const inputDisabled = isLoading || isQuotaExhausted;
+
     return (
         <>
             {/* Floating Button */}
             <button
+                ref={floatingLauncherRef}
+                data-testid="assistant-floating-launcher"
                 aria-label={t('ai_chat.toggle_assistant', { defaultValue: 'فتح أو إغلاق المساعد / Toggle assistant' })}
-                onClick={() => setIsOpen(!isOpen)}
+                onClick={handleFloatingLauncher}
                 className={`fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-50 p-0 rounded-full shadow-2xl transition-all duration-300 end-6 ${isOpen
                     ? 'bg-slate-700 hover:bg-slate-800 rotate-90 w-14 h-14 flex items-center justify-center'
                     : 'bg-transparent animate-bounce-slow hover:scale-110'
@@ -745,7 +1180,15 @@ export default function AIChat() {
             </button>
             {/* Chat Window */}
             {isOpen && (
-                <div className="fixed bottom-[max(6rem,env(safe-area-inset-bottom))] z-50 w-96 max-w-[calc(100vw-3rem)] h-[500px] max-h-[70vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden animate-in slide-in-from-bottom-4 duration-300 end-6">
+                <div
+                    ref={panelRef}
+                    role="dialog"
+                    aria-label={t('ai_chat.title')}
+                    data-testid="assistant-panel"
+                    data-history-ready={historyReady ? 'true' : 'false'}
+                    tabIndex={-1}
+                    className="fixed bottom-[max(6rem,env(safe-area-inset-bottom))] z-50 w-96 max-w-[calc(100vw-3rem)] h-[500px] max-h-[70vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden animate-in slide-in-from-bottom-4 duration-300 end-6"
+                >
                     {/* Header */}
                     <div className="bg-gradient-to-r from-cyan-600 to-indigo-600 p-4 flex items-center gap-3">
                         <div className="bg-white/10 rounded-full border border-white/20 w-12 h-12 flex items-center justify-center overflow-hidden shrink-0">
@@ -784,7 +1227,79 @@ export default function AIChat() {
                         >
                             {ttsEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
                         </button>
+                        <button
+                            type="button"
+                            data-testid="assistant-panel-close"
+                            aria-label={t('ai_chat.close_assistant')}
+                            onClick={panelClose}
+                            className="p-2 rounded-lg transition-all bg-white/20 text-white/80 hover:bg-white/30"
+                        >
+                            <X size={16} />
+                        </button>
                     </div>
+                    {/* Context is explicit and never inferred from model output. */}
+                    <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800/60">
+                        <span
+                            data-testid="assistant-context-label"
+                            className={`rounded-full px-2 py-1 font-bold ${context.kind === 'patient'
+                                ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200'
+                                : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'}`}
+                        >
+                            {context.kind === 'patient'
+                                ? `${t('ai_chat.context_patient')} #${context.patientId}`
+                                : t('ai_chat.context_general')}
+                        </span>
+                        <label className="flex min-w-0 flex-1 items-center gap-1 text-slate-600 dark:text-slate-300">
+                            <span className="shrink-0">{t('ai_chat.patient_switch_label')}</span>
+                            <select
+                                ref={patientSwitchRef}
+                                data-testid="assistant-patient-switch"
+                                aria-label={t('ai_chat.patient_switch_label')}
+                                value={context.kind === 'patient' ? String(context.patientId) : ''}
+                                onChange={handleSwitchToPatient}
+                                className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                            >
+                                <option value="">{t('ai_chat.no_patient')}</option>
+                                {patients.map((patient) => (
+                                    <option key={patient.id} value={String(patient.id)}>#{patient.id} · {patient.name}</option>
+                                ))}
+                            </select>
+                        </label>
+                        <button
+                            type="button"
+                            data-testid="assistant-context-general"
+                            onClick={handleSwitchToGeneral}
+                            className="rounded-md border border-slate-300 px-2 py-1 font-bold text-slate-600 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
+                        >
+                            {t('ai_chat.context_general')}
+                        </button>
+                    </div>
+                    {/* Bounded, scoped history picker. Opening any entry is
+                        revalidated against the server detail endpoint. */}
+                    {conversationList.length > 0 && (
+                        <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900/50">
+                            <label className="flex min-w-0 flex-1 items-center gap-1 text-slate-600 dark:text-slate-300">
+                                <span className="shrink-0">{t('ai_chat.conversation_history')}</span>
+                                <select
+                                    data-testid="assistant-conversation-picker"
+                                    aria-label={t('ai_chat.conversation_history')}
+                                    value={selectedConversationId || '__new__'}
+                                    onChange={handleSelectConversation}
+                                    className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                                >
+                                    {conversationList.slice(0, 50).map((item) => (
+                                        <option key={item.id} value={item.id}>
+                                            {t('ai_chat.conversation_label', {
+                                                id: item.id,
+                                                date: item.updated_at || item.last_message_at || item.created_at || '',
+                                            })}
+                                        </option>
+                                    ))}
+                                    <option value="__new__">{t('ai_chat.new_conversation')}</option>
+                                </select>
+                            </label>
+                        </div>
+                    )}
                     {/* Quota Exhausted Warning (inference disabled; local draft review/confirm/edit/cancel remain available below) */}
                     {isQuotaExhausted && (
                         <div className="bg-amber-500/10 border-b border-amber-500/20 px-3 py-1.5 text-center text-xs text-amber-600 dark:text-amber-400 font-medium">
@@ -857,7 +1372,7 @@ export default function AIChat() {
                     )}
                     {/* Messages */}
                     <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                        {messages.map((msg, idx) => (
+                        {visibleMessages.map((msg, idx) => (
                             <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                                 <div className={`max-w-[85%] ${msg.role === 'user'
                                     ? 'bg-gradient-to-r from-cyan-600 to-indigo-600 text-white rounded-2xl rounded-br-sm'
@@ -893,7 +1408,7 @@ export default function AIChat() {
                             </div>
                         ))}
                         {/* Scoped Action Draft Preview Card (T021) */}
-                        {activeDraft && (
+                        {visibleDraft && (
                             <div
                                 data-testid="action-draft-preview"
                                 dir="auto"
@@ -1238,7 +1753,7 @@ export default function AIChat() {
                                 <button
                                     type="button"
                                     onClick={toggleListening}
-                                    disabled={isLoading}
+                                    disabled={!historyReady || scopeBlocked || inputDisabled}
                                     className={`px-4 py-3 rounded-xl transition-all ${isListening
                                         ? 'bg-red-500 text-white animate-pulse'
                                         : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-600'
@@ -1250,18 +1765,18 @@ export default function AIChat() {
                             <input
                                 ref={inputRef}
                                 type="text"
-                                value={input}
+                                value={scopeIsCurrent ? input : ''}
                                 onChange={(e) => setInput(e.target.value)}
                                 onKeyPress={handleKeyPress}
                                 placeholder={isListening ? t('ai_chat.chat.input_listening') : t('ai_chat.chat.input_placeholder')}
                                 className="flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-cyan-500 disabled:opacity-50"
-                                disabled={isLoading}
+                                disabled={inputDisabled}
                                 dir="auto"
                             />
                             <button
                                 type="button"
                                 onClick={handleSend}
-                                disabled={!input.trim() || isLoading || isQuotaExhausted}
+                                disabled={!input.trim() || inputDisabled || scopeBlocked}
                                 className="bg-gradient-to-r from-cyan-600 to-indigo-600 text-white px-4 py-3 rounded-xl hover:shadow-lg hover:scale-105 transition-all disabled:opacity-50 disabled:hover:scale-100 md:w-auto"
                             >
                                 <Send size={20} />

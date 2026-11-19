@@ -37,6 +37,7 @@ vi.mock('@/auth/useAuth', () => ({
 vi.mock('@/store/auth.store', () => {
     const fn = (selector) => (selector ? selector({ user: mockAuthState.user }) : { user: mockAuthState.user });
     fn.getState = () => ({ user: mockAuthState.user });
+    fn.subscribe = vi.fn();
     return { useAuthStore: fn };
 });
 

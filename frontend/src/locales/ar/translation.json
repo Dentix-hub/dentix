@@ -1730,6 +1730,15 @@
     "confirm_pending": "تأكيد الإجراء المعلّق",
     "cancel_pending": "إلغاء الإجراء المعلّق",
     "toggle_assistant": "فتح أو إغلاق المساعد",
+    "open_context": "فتح المساعد لهذا السياق",
+    "assist_here": "المساعد",
+    "close_assistant": "إغلاق المساعد",
+    "context_general": "محادثة عامة",
+    "context_patient": "محادثة مريض",
+    "patient_switch_label": "تبديل المريض",
+    "no_patient": "بدون مريض",
+    "history_error": "تعذّر استرجاع المحادثة. يرجى المحاولة مرة أخرى.",
+    "access_revoked": "تم سحب صلاحية الوصول إلى هذه المحادثة.",
     "action_draft": {
       "title": "معاينة الإجراء",
       "patient": "المريض",
@@ -1756,7 +1765,10 @@
         "uncertain": "غير محسوم",
         "execution_deferred": "تم التحقق (بانتظار المنفذ الآمن)"
       }
-    }
+    },
+    "conversation_history": "سجل المحادثات",
+    "conversation_label": "محادثة {{id}} · {{date}}",
+    "new_conversation": "محادثة جديدة"
   },
   "billing": {
     "title": "الحسابات",

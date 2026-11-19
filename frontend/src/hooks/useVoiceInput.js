@@ -1,8 +1,8 @@
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import logger from '@/utils/logger';
 
-export const useVoiceInput = (onFinalTranscript) => {
+export const useVoiceInput = (onFinalTranscript, scope) => {
     const [isListening, setIsListening] = useState(false);
     const [finalTranscript, setFinalTranscript] = useState('');
     const [interimTranscript, setInterimTranscript] = useState('');
@@ -10,16 +10,20 @@ export const useVoiceInput = (onFinalTranscript) => {
     const recognitionRef = useRef(null);
     const onFinalTranscriptRef = useRef(onFinalTranscript);
     const silenceTimerRef = useRef(null);
+    const retryTimerRef = useRef(null);
 
     // Update callback ref to avoid re-triggering effect
     useEffect(() => {
         onFinalTranscriptRef.current = onFinalTranscript;
     }, [onFinalTranscript]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (SpeechRecognition) {
             setSpeechSupported(true);
+            setIsListening(false);
+            setFinalTranscript('');
+            setInterimTranscript('');
             const recognition = new SpeechRecognition();
             recognition.continuous = true;
             recognition.interimResults = true;
@@ -27,6 +31,7 @@ export const useVoiceInput = (onFinalTranscript) => {
             recognition.maxAlternatives = 1;
 
             recognition.onresult = (event) => {
+                if (recognitionRef.current !== recognition) return;
                 // Clear any pending stop timer as user is speaking
                 if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
 
@@ -63,11 +68,13 @@ export const useVoiceInput = (onFinalTranscript) => {
             };
 
             recognition.onend = () => {
+                if (recognitionRef.current !== recognition) return;
                 setIsListening(false);
                 if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
             };
 
             recognition.onerror = (event) => {
+                if (recognitionRef.current !== recognition) return;
                 logger.warn('Speech recognition error:', event.error);
                 if (event.error === 'not-allowed') {
                     setIsListening(false);
@@ -83,13 +90,13 @@ export const useVoiceInput = (onFinalTranscript) => {
 
             // Cleanup on unmount
             return () => {
-                if (recognitionRef.current) {
-                    try { recognitionRef.current.abort(); } catch (e) { /* ignore */ }
-                }
+                recognitionRef.current = null;
+                clearTimeout(retryTimerRef.current);
+                try { recognition.abort(); } catch (e) { /* ignore */ }
                 if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
             };
         }
-    }, []);
+    }, [scope]);
 
     const startListening = useCallback(() => {
         if (!recognitionRef.current) return;
@@ -106,9 +113,11 @@ export const useVoiceInput = (onFinalTranscript) => {
             logger.warn("Speech start failed, resetting:", error);
             try { recognitionRef.current.abort(); } catch (e) { /* ignore */ }
 
-            setTimeout(() => {
+            const recognition = recognitionRef.current;
+            retryTimerRef.current = setTimeout(() => {
+                if (recognitionRef.current !== recognition) return;
                 try {
-                    recognitionRef.current.start();
+                    recognition.start();
                     setIsListening(true);
                 } catch (retryError) {
                     logger.error("Speech retry start error:", retryError);
