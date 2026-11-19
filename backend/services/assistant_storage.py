@@ -84,6 +84,33 @@ def store_assistant_message(
     return msg
 
 
+async def persisted_message_anchor(
+    db: Any, *, conversation_id: str, tenant_id: int
+) -> Optional[datetime]:
+    """Return the exact persisted most-recent message timestamp for a conversation.
+
+    T036/R3: the 30-day expiry anchor is the stored timestamp of the last
+    persisted user/assistant/tool payload row (or ``created_at`` for an empty
+    conversation), never a freshly sampled wall-clock reading taken while
+    updating the conversation.  Using the stored value keeps ``expires_at``
+    exactly equal to ``last_message_at + 30 days`` across every send path,
+    including replay and hand-written earlier message timestamps.
+    """
+    from sqlalchemy import func, select
+
+    stored = (
+        await db.execute(
+            select(func.max(AssistantMessage.created_at)).where(
+                AssistantMessage.conversation_id == conversation_id,
+                AssistantMessage.tenant_id == tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if stored is None:
+        return None
+    return stored.replace(tzinfo=timezone.utc) if stored.tzinfo is None else stored.astimezone(timezone.utc)
+
+
 def read_assistant_message_content(
     message: AssistantMessage,
     *,

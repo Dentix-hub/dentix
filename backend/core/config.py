@@ -108,6 +108,23 @@ def get_backup_missed_run_grace_seconds() -> int:
     )
 
 
+def is_assistant_retention_scheduler_enabled() -> bool:
+    """Control automated assistant retention scheduling. Default False (T036).
+
+    The retention worker itself stays independently invocable; this flag only
+    gates the automatic, disabled-by-default scheduler/outbox producer, mirroring
+    the existing backup-scheduler contract. It never enables live conversation
+    persistence or tombstone purging.
+    """
+    val = os.getenv("ASSISTANT_RETENTION_SCHEDULER_ENABLED", "false").lower().strip()
+    return val in {"true", "1", "yes"}
+
+
+def get_assistant_retention_batch_size() -> int:
+    """Maximum rows removed/redacted per retention batch (bounded, T036)."""
+    return _bounded_int_setting("ASSISTANT_RETENTION_BATCH_SIZE", 100, 1, 1000)
+
+
 def get_external_ai_phi_mode() -> Literal["deny", "deidentified", "contracted"]:
     """Control external AI transmission policy: deny, deidentified, contracted. Default deny."""
     mode = os.getenv("EXTERNAL_AI_PHI_MODE", "deny").lower().strip()

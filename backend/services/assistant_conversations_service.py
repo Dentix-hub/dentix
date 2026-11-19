@@ -31,7 +31,6 @@ from backend.models.assistant import (
     AssistantDeletionRecord,
     AssistantMessage,
     AssistantRequestRun,
-    default_conversation_expires_at,
 )
 from backend.schemas.assistant_conversations import (
     AssistantConversationDeleteResult,
@@ -45,6 +44,7 @@ from backend.schemas.assistant_conversations import (
     ConversationKind,
 )
 from backend.services.assistant_storage import (
+    persisted_message_anchor,
     read_assistant_message_content,
     record_conversation_deletion,
     store_assistant_message,
@@ -319,13 +319,19 @@ async def create_conversation(
         if not await visibility.can_view_patient(payload.patient_id):
             raise HTTPException(status_code=404, detail="Patient not found")
 
+    # T036: an empty conversation anchors its 30-day lifetime at created_at.
+    # Use one UTC instant for both fields so the persisted expires_at equals
+    # created_at + 30 days exactly (no microsecond clock-read skew).
+    created_now = datetime.now(timezone.utc)
     conv = AssistantConversation(
         id=str(uuid.uuid4()),
         tenant_id=effective_tenant_id,
         owner_user_id=user_id,
         kind=payload.kind,
         patient_id=payload.patient_id,
-        expires_at=default_conversation_expires_at(),
+        created_at=created_now,
+        updated_at=created_now,
+        expires_at=created_now + timedelta(days=CONVERSATION_RETENTION_DAYS),
     )
     db.add(conv)
     await db.commit()
@@ -596,8 +602,13 @@ async def append_message(
             detail="Assistant content encryption is unavailable.",
         ) from exc
 
-    conv.last_message_at = now
-    conv.expires_at = now + timedelta(days=CONVERSATION_RETENTION_DAYS)
+    # T036/R3: anchor at the exact persisted message timestamp (the last stored
+    # user/assistant/tool payload row), not the clock read at request start.
+    anchor = await persisted_message_anchor(
+        db, conversation_id=conv.id, tenant_id=effective_tenant_id
+    ) or _as_utc(conv.created_at) or now
+    conv.last_message_at = anchor
+    conv.expires_at = anchor + timedelta(days=CONVERSATION_RETENTION_DAYS)
     conv.version = conv.version + 1
 
     await db.commit()

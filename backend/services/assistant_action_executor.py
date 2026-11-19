@@ -4610,8 +4610,18 @@ class ActionExecutor:
         await _bind_postgres_rls_context(
             self.db, tenant_id=self.tenant_id, user_id=self.user_id
         )
-        conv_locked, locked_drafts = await actions_svc._lock_conversation_and_drafts(
-            conversation_id=conversation_id, action_id=action_id, for_update=True
+        # Phase 2 is internal settlement of a claim that was already committed
+        # in phase 1.  It must succeed even if DELETE/retention soft-deleted,
+        # tombstoned or purged the conversation while the external write was in
+        # flight; `_lock_conversation_and_drafts` is for NEW execution/public
+        # access and would wrongly reject that prior claim.  Exact
+        # tenant+owner+action+version binding is preserved by the helper.
+        conv_locked, locked_drafts = (
+            await actions_svc._lock_conversation_and_drafts_for_settlement(
+                conversation_id=conversation_id,
+                action_id=action_id,
+                draft_version=draft_version,
+            )
         )
         locked_draft = next(
             (d for d in locked_drafts if int(d.version) == draft_version),
@@ -4629,6 +4639,26 @@ class ActionExecutor:
                 .execution_options(populate_existing=True)
             )
         ).scalars().one()
+        # R3: the internal settlement seam may only finalize the *exact* claim
+        # committed in phase 1.  Re-bind every identity component plus the
+        # content-free digest and the expected open state under the held lock;
+        # a mismatch fails closed rather than settling an unrelated execution.
+        if (
+            str(locked_exec.conversation_id) != str(conversation_id)
+            or str(locked_exec.action_id) != str(action_id)
+            or locked_exec.draft_id != draft_id
+            or int(locked_exec.draft_version) != int(draft_version)
+            or locked_exec.payload_digest != exec_ctx.payload_digest
+            or locked_exec.idempotency_key_digest != key_digest
+            or locked_exec.state not in ("executing", "uncertain")
+            or locked_draft.id != draft_id
+            or locked_draft.payload_digest != exec_ctx.payload_digest
+            or int(locked_draft.version) != int(draft_version)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Committed claim identity changed before settlement.",
+            )
         locked_run = (
             await self.db.execute(
                 select(AssistantRequestRun)

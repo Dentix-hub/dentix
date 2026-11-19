@@ -3601,6 +3601,66 @@ class AssistantActionsService:
             raise HTTPException(status_code=404, detail="Action draft not found")
         return conv, action_drafts
 
+    async def _lock_conversation_and_drafts_for_settlement(
+        self,
+        *,
+        conversation_id: str,
+        action_id: str,
+        draft_version: int,
+    ) -> Tuple[AssistantConversation, List[AssistantActionDraft]]:
+        """Internal phase-2 lock for an ALREADY-CLAIMED two-phase execution.
+
+        A prior claim must settle even when the conversation was soft-deleted,
+        expired, tombstoned or content-purged in the meantime.  Unlike
+        `_lock_conversation_and_drafts` (new execution / public access), this
+        helper deliberately does not reject deleted_at/expires_at/tombstone and
+        does not decrypt draft parameters.  It preserves the exact
+        tenant + owner + conversation + action + version binding and the
+        conversation -> drafts (id ASC) lock order.  It is a narrow internal
+        finalization path only: no new authorization and no public read or
+        replay of purged content.
+        """
+        await _bind_postgres_rls_context(
+            self.db, tenant_id=self.tenant_id, user_id=self.user_id
+        )
+        conv_stmt = (
+            select(AssistantConversation)
+            .where(
+                AssistantConversation.id == conversation_id,
+                AssistantConversation.tenant_id == self.tenant_id,
+                AssistantConversation.owner_user_id == self.user_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        conv = (await self.db.execute(conv_stmt)).scalars().first()
+        if conv is None:
+            raise HTTPException(status_code=404, detail="Action draft not found")
+        drafts_stmt = (
+            select(AssistantActionDraft)
+            .where(
+                AssistantActionDraft.conversation_id == conv.id,
+                AssistantActionDraft.tenant_id == self.tenant_id,
+                AssistantActionDraft.owner_user_id == self.user_id,
+            )
+            .order_by(AssistantActionDraft.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        all_conv_drafts = list((await self.db.execute(drafts_stmt)).scalars().all())
+        action_drafts = sorted(
+            [
+                d
+                for d in all_conv_drafts
+                if d.action_id == action_id and int(d.version) == int(draft_version)
+            ],
+            key=lambda d: int(d.version),
+            reverse=True,
+        )
+        if not action_drafts:
+            raise HTTPException(status_code=404, detail="Action draft not found")
+        return conv, action_drafts
+
     async def _materialize_group_for_preview(
         self,
         *,

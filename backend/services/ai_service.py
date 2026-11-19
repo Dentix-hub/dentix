@@ -85,6 +85,7 @@ from backend.services.assistant_conversations_service import (
     is_message_provider_excluded,
 )
 from backend.services.assistant_storage import (
+    persisted_message_anchor,
     read_assistant_draft_parameters,
     read_assistant_message_content,
     store_assistant_action_draft,
@@ -2965,8 +2966,15 @@ class AIService:
             payload_msg_id = payload_msg.id
 
         conv.version = int(conv.version or 1) + 1
-        conv.last_message_at = datetime.now(timezone.utc)
-        conv.expires_at = default_conversation_expires_at()
+        # T036/R3: anchor at the EXACT persisted latest message timestamp, never
+        # a fresh clock reading taken while updating the conversation.  The
+        # 30-day contract measures from the last persisted user/assistant/tool
+        # payload row (or created_at for an empty conversation).
+        anchor = await persisted_message_anchor(
+            self.db, conversation_id=conv.id, tenant_id=tenant_id
+        ) or _as_utc(conv.created_at) or datetime.now(timezone.utc)
+        conv.last_message_at = anchor
+        conv.expires_at = anchor + timedelta(days=CONVERSATION_RETENTION_DAYS)
 
         turn_result = AssistantTurnResult(
             request_id=request_id,

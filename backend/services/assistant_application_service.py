@@ -55,7 +55,6 @@ from backend.models.assistant import (
     AssistantExecution,
     AssistantMessage,
     AssistantRequestRun,
-    default_conversation_expires_at,
     default_diagnostic_expires_at,
 )
 from backend.schemas.ai import AIQueryResponse
@@ -82,6 +81,7 @@ from backend.services.assistant_conversations_service import (
     is_message_provider_excluded,
 )
 from backend.services.assistant_storage import (
+    persisted_message_anchor,
     read_assistant_draft_parameters,
     read_assistant_message_content,
     store_assistant_action_draft,
@@ -2628,8 +2628,14 @@ class AssistantApplicationService:
         await self.db.flush()
 
         locked_conv.version = int(locked_conv.version or 1) + 1
-        locked_conv.last_message_at = now
-        locked_conv.expires_at = default_conversation_expires_at()
+        # T036/R3: anchor at the EXACT persisted latest message timestamp, never
+        # a fresh clock reading sampled before the messages were stored.  Both
+        # send paths therefore persist expires_at == last_message_at + 30 days.
+        anchor = await persisted_message_anchor(
+            self.db, conversation_id=locked_conv.id, tenant_id=self.effective_tenant_id
+        ) or _as_utc(locked_conv.created_at) or now
+        locked_conv.last_message_at = anchor
+        locked_conv.expires_at = anchor + timedelta(days=CONVERSATION_RETENTION_DAYS)
 
         turn_result = AssistantTurnResult(
             request_id=request_id,
