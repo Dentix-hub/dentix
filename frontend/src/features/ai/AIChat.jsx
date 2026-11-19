@@ -4,6 +4,7 @@
  * Features: Context Memory, Medical Scribe Mode, Draft-Bound Action Preview (T021)
  */
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import logger from '@/utils/logger';
 import {
     Send,
@@ -40,8 +41,6 @@ import { useTextToSpeech } from '@/hooks/useTextToSpeech';
 import { formatAIResponse } from '@/utils/aiResponseFormatter';
 import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
-import { queryClient, queryKeys } from '@/lib/queryClient';
-import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 import {
     GENERAL_CONTEXT,
     contextKeyOf,
@@ -49,6 +48,18 @@ import {
     useAssistantOwnerKey,
     useAssistantPanelStore,
 } from './assistantPanel.store';
+import {
+    invalidateSavedActionQueries,
+    isAuthoritativeSavedReceipt,
+    planSavedActionInvalidations,
+    retireStaleOwnerActionQueries,
+} from './invalidateSavedActionQueries';
+import {
+    isCommercialDenial,
+    isProviderCapacityError,
+    safeVisibleDetail,
+    visibleAssistantErrorMessage,
+} from './safeAssistantErrors';
 
 const NUMERIC_PARAM_FIELDS = new Set(['age', 'cost', 'paid_amount', 'duration', 'doctor_id', 'price_list_id', 'work_item_id']);
 const SERVER_OWNED_DRAFT_PARAM_FIELDS = new Set([
@@ -103,16 +114,6 @@ function isLocalRegistrationTurn(turn) {
         || nested._intent === 'patient_registration_confirm') return true;
     const drafts = Array.isArray(turn.action_drafts) ? turn.action_drafts : (nested.action_drafts || []);
     return drafts.some((draft) => draft?.tool_name === 'create_patient');
-}
-
-function isCommercialDenial(err) {
-    const status = err?.response?.status;
-    if (status !== 403) return false;
-    const detail = String(err?.response?.data?.detail || '').toLowerCase();
-    // A 403 that is really a quota/plan gate is not a patient-scope revocation:
-    // it must not purge authorized history. Permission-loss wording identifies
-    // a genuine scope loss (401/404 and 403 without a commercial reason).
-    return ['quota', 'limit', 'subscription', 'plan', 'daily', 'capacity'].some((word) => detail.includes(word));
 }
 
 function isAccessRevokedError(err) {
@@ -444,6 +445,10 @@ function parseEditedDraftParameters(editedValues, originalParameters) {
 
 export default function AIChat() {
     const { t, i18n } = useTranslation();
+    // Use the provider's cache (the app shares the singleton through it), so a
+    // saved write refreshes the mounted view and tests can assert with a real
+    // QueryClientProvider instead of the module-level client.
+    const queryClient = useQueryClient();
     const { entitlements } = useTenantStore();
     const aiQuota = entitlements?.capacities?.ai;
     const isQuotaExhausted = !!(aiQuota && aiQuota.daily_limit > 0 && aiQuota.remaining_quota === 0);
@@ -570,7 +575,10 @@ export default function AIChat() {
             panelReset(derivedOwnerKey);
             queryClient.removeQueries({ queryKey: ['assistant'] });
         }
-    }, [derivedOwnerKey, panelOwnerKey, panelReset]);
+        // T033: a role/tenant/user switch must not expose cached results that
+        // were invalidated for a previous actor.
+        retireStaleOwnerActionQueries(queryClient, derivedOwnerKey);
+    }, [derivedOwnerKey, panelOwnerKey, panelReset, queryClient]);
 
     // The panel host is unique to Layout; when it goes away the panel closes.
     useEffect(() => () => {
@@ -772,8 +780,15 @@ export default function AIChat() {
             });
             const incomingDraft = mergedDrafts.length > 0 ? mergedDrafts[0] : null;
             const isExcludedTurn = isLocalRegistrationTurn(turn);
+            const safeFailure = turn?.success === false && (
+                turn.outcome_type === 'error' || isCommercialDenial(turn) || isProviderCapacityError(turn)
+            );
             const assistantMessage = {
-                ...formatAIResponse(turn, i18n?.language),
+                ...(safeFailure ? {
+                    role: 'assistant',
+                    type: 'warning',
+                    content: visibleAssistantErrorMessage(turn, t),
+                } : formatAIResponse(turn, i18n?.language)),
                 ...(isExcludedTurn ? { providerExcluded: true } : {}),
             };
             setMessages(prev => [...prev, assistantMessage]);
@@ -826,7 +841,6 @@ export default function AIChat() {
             // let a revoked/stale request restore content.
             if (seq !== sendSeqRef.current || !isCurrentRef.current(guard)) return;
             logger.error('AI query error', getSafeActionErrorMeta('chat_send', err));
-            const detail = err?.response?.data?.detail;
             if (isAccessRevokedError(err)) {
                 revokeScope();
                 useTenantStore.getState().fetchTenant();
@@ -834,8 +848,10 @@ export default function AIChat() {
             }
             setMessages(prev => [...prev, {
                 role: 'assistant',
-                content: typeof detail === 'string' ? detail : t('ai_chat.chat.connection_error'),
-                type: err?.response?.status === 429 ? 'warning' : 'error'
+                content: visibleAssistantErrorMessage(err, t),
+                // Clinic quota and temporary provider capacity are safe,
+                // recoverable outcomes, not connection failures.
+                type: isProviderCapacityError(err) || isCommercialDenial(err) ? 'warning' : 'error'
             }]);
             if (err?.response?.status === 403 || err?.response?.status === 429) {
                 useTenantStore.getState().fetchTenant();
@@ -879,6 +895,7 @@ export default function AIChat() {
         const serverData = err?.response?.data?.data;
         const detailStr = typeof detail === 'string' ? detail : '';
         const lower = detailStr.toLowerCase();
+        const safeDetail = safeVisibleDetail(detailStr);
 
         if (status === 403 || status === 429) {
             useTenantStore.getState().fetchTenant();
@@ -904,7 +921,7 @@ export default function AIChat() {
             applyActionPatch(targetDraft.action_id, receipt);
             setMessages(prev => [...prev, {
                 role: 'assistant',
-                content: detailStr || t('ai_chat.chat.connection_error'),
+                content: visibleAssistantErrorMessage(err, t),
                 type: 'warning',
             }]);
             return;
@@ -946,7 +963,7 @@ export default function AIChat() {
             });
             setMessages(prev => [...prev, {
                 role: 'assistant',
-                content: detailStr || t('ai_chat.access_revoked'),
+                content: safeDetail || t('ai_chat.access_revoked'),
                 type: 'error',
             }]);
             return;
@@ -968,7 +985,7 @@ export default function AIChat() {
 
         setMessages(prev => [...prev, {
             role: 'assistant',
-            content: detailStr || t('ai_chat.chat.connection_error'),
+            content: visibleAssistantErrorMessage(err, t),
             type: status === 403 ? 'error' : 'warning'
         }]);
     }, [applyActionPatch, revokeScope, t]);
@@ -1090,12 +1107,7 @@ export default function AIChat() {
             const result = unwrapApiData(res);
             const claimsSaved = result?.saved === true || result?.executed === true
                 || result?.state === 'succeeded' || result?.execution_status === 'succeeded';
-            const isActuallySaved = result?.state === 'succeeded' && hasSuccessfulReceipt(result)
-                && Boolean(result.execution_id)
-                && result.action_id === current.action_id
-                && result.draft_id === current.draft_id
-                && Number(result.version) === Number(current.version)
-                && (!current.conversation_id || result.conversation_id === current.conversation_id);
+            const isActuallySaved = isAuthoritativeSavedReceipt(result, current);
             const receiptUnverified = claimsSaved && !isActuallySaved;
             const state = receiptUnverified ? 'uncertain' : (result?.state || current.state);
             applyActionPatch(current.action_id, {
@@ -1120,23 +1132,27 @@ export default function AIChat() {
                 role: 'assistant',
                 content: receiptUnverified
                     ? t('ai_chat.action_draft.states.uncertain', { defaultValue: 'Execution outcome uncertain' })
-                    : result?.message || t('ai_chat.action_draft.states.execution_deferred', { defaultValue: 'Validated (executor pending)' }),
+                    : (isActuallySaved && result.message) || visibleAssistantErrorMessage(
+                        result, t, 'ai_chat.action_draft.states.execution_deferred',
+                    ),
                 type: isActuallySaved ? 'success' : 'warning',
                 ...(current.tool_name === 'create_patient' ? { providerExcluded: true } : {}),
             }]);
             if (isActuallySaved) {
-                // Targeted invalidation only; never a global refetch. A patient
-                // id is only used while the current authorized owner/context
-                // still matches the one that issued the draft.
-                const affectedPatientId = current.patient_id ?? current.parameters?.patient_id;
-                if (affectedPatientId != null && Number.isFinite(Number(affectedPatientId))
-                    && (context.kind === 'general' || Number(affectedPatientId) === Number(context.patientId))) {
-                    invalidatePatientClinicalQueries(queryClient, Number(affectedPatientId));
-                    queryClient.invalidateQueries({ queryKey: queryKeys.patientPayments(Number(affectedPatientId)) });
-                }
-                if (current.tool_name === 'create_appointment' || current.tool_name === 'smart_book_appointment') {
-                    queryClient.invalidateQueries({ queryKey: queryKeys.appointments });
-                }
+                // T033: only a verified domain commit reaches this point. The
+                // plan uses authoritative receipt ids, never draft parameters,
+                // and the current owner/context scope decides which patient's
+                // view may be refreshed. No global refetch is performed.
+                const plan = planSavedActionInvalidations({
+                    result,
+                    draft: current,
+                    scope: {
+                        ownerKey,
+                        contextKind: context.kind,
+                        contextPatientId: context.patientId,
+                    },
+                });
+                invalidateSavedActionQueries(queryClient, plan, ownerKey);
             }
         } catch (err) {
             if (isActionStale(gen, actionSeq, guard)) return;
@@ -1145,7 +1161,7 @@ export default function AIChat() {
         } finally {
             releaseAction(actionSeq, guard);
         }
-    }, [applyActionPatch, context.kind, context.patientId, handleActionError, isActionLoading, isActionStale, isLoading, releaseAction, t]);
+    }, [applyActionPatch, context.kind, context.patientId, handleActionError, isActionLoading, isActionStale, isLoading, ownerKey, queryClient, releaseAction, t]);
 
     const handleCancelDraft = useCallback(async () => {
         const current = activeDraftRef.current;
@@ -1309,6 +1325,35 @@ export default function AIChat() {
             handleSend();
         }
     };
+    // Tab cycles through the dock controls. Escape closes the dock and
+    // returns focus to its launcher so keyboard users can resume the page.
+    const handlePanelKeyDown = useCallback((event) => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            panelClose();
+            return;
+        }
+        if (event.key !== 'Tab') return;
+        const root = panelRef.current;
+        if (!root) return;
+        const focusable = Array.from(root.querySelectorAll(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        )).filter((element) => element.getAttribute('aria-hidden') !== 'true');
+        if (focusable.length === 0) {
+            event.preventDefault();
+            root.focus({ preventScroll: true });
+            return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === root)) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    }, [panelClose]);
     const getMessageStyle = (type) => {
         switch (type) {
             case 'error': return 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800';
@@ -1389,6 +1434,9 @@ export default function AIChat() {
     const visibleMessages = scopeIsCurrent ? messages : [];
     const visibleDraft = scopeIsCurrent ? activeDraft : null;
     const scopeBlocked = Boolean(revokedScopes[scopeKey]);
+    // Explicit direction on the dialog shell; content fragments already use
+    // dir="auto" so mixed Arabic/English patient data stays readable.
+    const uiDir = String(i18n?.language || 'ar').toLowerCase().startsWith('ar') ? 'rtl' : 'ltr';
     // Keep the field focusable during history bootstrap: submissions are
     // suppressed in handleSend, not by stealing focus from the owner.
     const inputDisabled = isLoading || isQuotaExhausted;
@@ -1425,9 +1473,12 @@ export default function AIChat() {
                 <div
                     ref={panelRef}
                     role="dialog"
-                    aria-label={t('ai_chat.title')}
+                    aria-labelledby="ai-assistant-title"
+                    dir={uiDir}
+                    onKeyDown={handlePanelKeyDown}
                     data-testid="assistant-panel"
                     data-history-ready={historyReady ? 'true' : 'false'}
+                    data-dir={uiDir}
                     tabIndex={-1}
                     className="fixed bottom-[max(6rem,env(safe-area-inset-bottom))] z-50 w-96 max-w-[calc(100vw-3rem)] h-[500px] max-h-[70vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden animate-in slide-in-from-bottom-4 duration-300 end-6"
                 >
@@ -1441,7 +1492,7 @@ export default function AIChat() {
                             )}
                         </div>
                         <div className="flex-1">
-                            <h3 className="text-white font-bold">{t('ai_chat.title')}</h3>
+                            <h3 id="ai-assistant-title" className="text-white font-bold">{t('ai_chat.title')}</h3>
                             {aiQuota && aiQuota.daily_limit > 0 && aiQuota.remaining_quota != null ? (
                                 <p className="text-cyan-200 text-xs">
                                     {t('ai_chat.quota_status', {
@@ -1465,6 +1516,7 @@ export default function AIChat() {
                             type="button"
                             onClick={() => setTtsEnabled(!ttsEnabled)}
                             className={`p-2 rounded-lg transition-all ${ttsEnabled ? 'bg-green-500 text-white' : 'bg-white/20 text-white/70 hover:bg-white/30'}`}
+                            aria-label={ttsEnabled ? t('ai_chat.toggle_sound_off') : t('ai_chat.toggle_sound_on')}
                             title={ttsEnabled ? t('ai_chat.toggle_sound_off') : t('ai_chat.toggle_sound_on')}
                         >
                             {ttsEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
@@ -1593,6 +1645,8 @@ export default function AIChat() {
                                 ? 'bg-rose-500 text-white animate-pulse'
                                 : 'bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 hover:bg-rose-200 dark:hover:bg-rose-900/50'
                                 }`}
+                            aria-label={t('ai_chat.scribe_mode.tooltip')}
+                            aria-pressed={scribeMode ? 'true' : 'false'}
                             title={t('ai_chat.scribe_mode.tooltip')}
                         >
                             <FileEdit size={12} />
@@ -1613,7 +1667,13 @@ export default function AIChat() {
                         </div>
                     )}
                     {/* Messages */}
-                    <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                    <div
+                        role="log"
+                        aria-live="polite"
+                        aria-label={t('ai_chat.messages_label', { defaultValue: 'Assistant messages' })}
+                        data-testid="assistant-message-log"
+                        className="flex-1 overflow-y-auto p-4 space-y-4"
+                    >
                         {visibleMessages.map((msg, idx) => (
                             <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                                 <div className={`max-w-[85%] ${msg.role === 'user'
@@ -2142,6 +2202,8 @@ export default function AIChat() {
                                     type="button"
                                     onClick={toggleListening}
                                     disabled={!historyReady || scopeBlocked || inputDisabled}
+                                    aria-label={t('ai_chat.voice_toggle', { defaultValue: 'Toggle voice input' })}
+                                    aria-pressed={isListening ? 'true' : 'false'}
                                     className={`px-4 py-3 rounded-xl transition-all ${isListening
                                         ? 'bg-red-500 text-white animate-pulse'
                                         : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-600'
@@ -2165,6 +2227,7 @@ export default function AIChat() {
                                 type="button"
                                 onClick={handleSend}
                                 disabled={!input.trim() || inputDisabled || scopeBlocked}
+                                aria-label={t('ai_chat.send_message', { defaultValue: 'Send message' })}
                                 className="bg-gradient-to-r from-cyan-600 to-indigo-600 text-white px-4 py-3 rounded-xl hover:shadow-lg hover:scale-105 transition-all disabled:opacity-50 disabled:hover:scale-100 md:w-auto"
                             >
                                 <Send size={20} />

@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AIChat from './AIChat';
 import {
     confirmActionDraft,
@@ -9,6 +10,15 @@ import {
     getConversation,
     getPatients,
 } from '@/api';
+
+const testQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function ChatUnderProvider() {
+    return (
+        <QueryClientProvider client={testQueryClient}>
+            <AIChat />
+        </QueryClientProvider>
+    );
+}
 
 const fixture = vi.hoisted(() => ({
     quota: { is_enabled: true, daily_limit: 2, remaining_quota: null },
@@ -57,7 +67,7 @@ beforeEach(() => {
 });
 
 async function open() {
-    const view = render(<AIChat />);
+    const view = render(<ChatUnderProvider />);
     fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
     // T030: wait for authorized history readiness before exercising sends.
     await waitFor(() => expect(screen.getByTestId('assistant-panel')).toHaveAttribute('data-history-ready', 'true'));
@@ -121,7 +131,7 @@ it('keeps an already admitted draft-bound confirmation usable when the daily quo
 
     // Simulate daily quota reaching 0 after draft was issued
     fixture.quota = { is_enabled: true, daily_limit: 2, remaining_quota: 0 };
-    view.rerender(<AIChat />);
+    view.rerender(<ChatUnderProvider />);
 
     expect(screen.getByText(/تم استهلاك الحصة اليومية بالكامل/)).toBeInTheDocument();
     sendAIQuery.mockClear();

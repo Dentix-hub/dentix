@@ -8,46 +8,50 @@ import { queryKeys } from '@/lib/queryClient';
  *
  * @param {import('@tanstack/react-query').QueryClient} queryClient
  * @param {string|number} patientId
+ * @param {import('@tanstack/react-query').QueryFilters['predicate']} [predicate]
  */
-export const invalidatePatientClinicalQueries = (queryClient, patientId) => {
+export const invalidatePatientClinicalQueries = (queryClient, patientId, predicate) => {
     if (!queryClient || !patientId) return;
 
+    const invalidate = (queryKey) => queryClient.invalidateQueries(
+        predicate ? { queryKey, predicate } : { queryKey },
+    );
     const pid = String(patientId);
     const pidNum = Number(patientId);
 
     // 1. Clinical Workspace (odontogram projection)
-    queryClient.invalidateQueries({ queryKey: queryKeys.patientClinicalWorkspace(pid) });
+    invalidate(queryKeys.patientClinicalWorkspace(pid));
     if (!Number.isNaN(pidNum) && pidNum !== pid) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.patientClinicalWorkspace(pidNum) });
+        invalidate(queryKeys.patientClinicalWorkspace(pidNum));
     }
 
     // 2. Clinical Treatment Plans & candidates
-    queryClient.invalidateQueries({ queryKey: queryKeys.patientClinicalPlans(pid) });
+    invalidate(queryKeys.patientClinicalPlans(pid));
     if (!Number.isNaN(pidNum) && pidNum !== pid) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.patientClinicalPlans(pidNum) });
+        invalidate(queryKeys.patientClinicalPlans(pidNum));
     }
-    queryClient.invalidateQueries({ queryKey: ['patient', pid, 'clinical-plans'] });
-    queryClient.invalidateQueries({ queryKey: ['patient', pidNum, 'clinical-plans'] });
+    invalidate(['patient', pid, 'clinical-plans']);
+    invalidate(['patient', pidNum, 'clinical-plans']);
 
     // 3. Care Sessions (active, resumable, list)
-    queryClient.invalidateQueries({ queryKey: ['patient', pid, 'care-sessions'] });
-    queryClient.invalidateQueries({ queryKey: ['patient', pidNum, 'care-sessions'] });
+    invalidate(['patient', pid, 'care-sessions']);
+    invalidate(['patient', pidNum, 'care-sessions']);
 
     // 4. Treatments history
-    queryClient.invalidateQueries({ queryKey: queryKeys.patientTreatments(pid) });
+    invalidate(queryKeys.patientTreatments(pid));
     if (!Number.isNaN(pidNum) && pidNum !== pid) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.patientTreatments(pidNum) });
+        invalidate(queryKeys.patientTreatments(pidNum));
     }
 
     // 5. Patient Teeth status
-    queryClient.invalidateQueries({ queryKey: queryKeys.patientTeeth(pid) });
+    invalidate(queryKeys.patientTeeth(pid));
     if (!Number.isNaN(pidNum) && pidNum !== pid) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.patientTeeth(pidNum) });
+        invalidate(queryKeys.patientTeeth(pidNum));
     }
 
     // 6. Plan overlay query / cache if any
-    queryClient.invalidateQueries({ queryKey: ['patientPlanOverlay', pid] });
-    queryClient.invalidateQueries({ queryKey: ['patientPlanOverlay', pidNum] });
+    invalidate(['patientPlanOverlay', pid]);
+    invalidate(['patientPlanOverlay', pidNum]);
 };
 
 /**

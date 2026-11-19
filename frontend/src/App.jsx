@@ -1,6 +1,6 @@
 import { Routes, Route, useLocation, Navigate } from 'react-router-dom';
 import logger from '@/utils/logger';
-import { useEffect, Suspense, lazy } from 'react';
+import { useEffect, useSyncExternalStore, Suspense, lazy } from 'react';
 import { useTranslation } from 'react-i18next';
 // Auth
 import AuthProvider from '@/auth/AuthProvider';
@@ -17,7 +17,14 @@ import RootErrorBoundary from '@/shared/ui/ErrorBoundary';
 import GlobalErrorFallback from '@/shared/ui/GlobalErrorFallback';
 // React Query for data caching
 import { QueryClientProvider } from '@tanstack/react-query';
-import { queryClient } from '@/lib/queryClient';
+import {
+    getSessionQueryClient,
+    sessionQueryClientVersion,
+    setQueryClientOwner,
+    subscribeToSessionQueryClient,
+} from '@/lib/queryClient';
+import { useAuthStore } from '@/store/auth.store';
+import { useTenantStore } from '@/store/tenant.store';
 import { MotionProvider } from '@/lib/motion';
 // Lazy load pages
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -308,12 +315,25 @@ function AppRoutes() {
     );
 }
 
+// Rotate the cache synchronously with session identity. In-flight callbacks
+// still hold the old client, so they cannot restore data for the next owner.
+function syncQueryClientOwner() {
+    const { tenant, entitlements } = useTenantStore.getState();
+    const { user } = useAuthStore.getState();
+    setQueryClientOwner(user, tenant?.id ?? user?.tenant_id ?? entitlements?.tenant_id);
+}
+
+useAuthStore.subscribe(syncQueryClientOwner);
+useTenantStore.subscribe(syncQueryClientOwner);
+syncQueryClientOwner();
+
 export default function App() {
+    const queryClient = useSyncExternalStore(subscribeToSessionQueryClient, getSessionQueryClient);
     return (
         <RootErrorBoundary>
             <QueryClientProvider client={queryClient}>
                 <AuthProvider>
-                    <MotionProvider>
+                    <MotionProvider key={sessionQueryClientVersion}>
                         <ToastProvider />
                         <AppRoutes />
                         <InstallPrompt />

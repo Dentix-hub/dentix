@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AIChat from './AIChat';
 import {
     cancelActionDraft,
@@ -16,6 +17,15 @@ import {
     getConversation,
     getPatients,
 } from '@/api';
+
+const testQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function ChatUnderProvider() {
+    return (
+        <QueryClientProvider client={testQueryClient}>
+            <AIChat />
+        </QueryClientProvider>
+    );
+}
 
 const fixture = vi.hoisted(() => ({
     quota: { is_enabled: true, daily_limit: 10, remaining_quota: 5, timezone: 'Africa/Cairo' },
@@ -119,7 +129,7 @@ async function waitForHistoryReady() {
 
 async function openAndIssueDraft(draftOverrides = {}) {
     sendAIQuery.mockResolvedValueOnce(makeDraftResponse(draftOverrides));
-    const view = render(<AIChat />);
+    const view = render(<ChatUnderProvider />);
     fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
     await waitForHistoryReady();
     const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
@@ -145,7 +155,7 @@ beforeEach(() => {
 
 describe('T021 AIChat draft-bound preview and button contracts', () => {
     it('renders no demo draft initially and sends draft-bound confirm without prose or confirmed=true', async () => {
-        const view = render(<AIChat />);
+        const view = render(<ChatUnderProvider />);
         fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
         await waitForHistoryReady();
         expect(screen.queryByTestId('action-draft-preview')).not.toBeInTheDocument();
@@ -255,7 +265,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
 
         // Exhaust quota: Review and Cancel must still work locally
         fixture.quota = { is_enabled: true, daily_limit: 10, remaining_quota: 0, timezone: 'Africa/Cairo' };
-        view.rerender(<AIChat />);
+        view.rerender(<ChatUnderProvider />);
 
         getActionDraft.mockResolvedValueOnce({
             data: {
@@ -291,7 +301,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
     it('supports explicit cancel button at exhausted quota and clears confirmation authority', async () => {
         const view = await openAndIssueDraft();
         fixture.quota = { is_enabled: true, daily_limit: 10, remaining_quota: 0, timezone: 'Africa/Cairo' };
-        view.rerender(<AIChat />);
+        view.rerender(<ChatUnderProvider />);
 
         cancelActionDraft.mockResolvedValueOnce({
             data: {
@@ -419,7 +429,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
         view.unmount();
         const qView = await openAndIssueDraft({ action_id: 'act-quota-local', confirmation_challenge: 'chal-q' });
         fixture.quota = { is_enabled: true, daily_limit: 10, remaining_quota: 0, timezone: 'Africa/Cairo' };
-        qView.rerender(<AIChat />);
+        qView.rerender(<ChatUnderProvider />);
         expect(screen.getByRole('button', { name: /Confirm pending action/ })).not.toBeDisabled();
         expect(screen.getByRole('button', { name: /Review action draft/ })).not.toBeDisabled();
         expect(screen.getByRole('button', { name: /Cancel pending action/ })).not.toBeDisabled();
@@ -590,7 +600,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
                 },
             });
 
-        render(<AIChat />);
+        render(<ChatUnderProvider />);
         fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
         await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
@@ -685,7 +695,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
             },
         });
 
-        render(<AIChat />);
+        render(<ChatUnderProvider />);
         fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
         await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
@@ -791,7 +801,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
             },
         });
 
-        render(<AIChat />);
+        render(<ChatUnderProvider />);
         fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
         await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
@@ -960,7 +970,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
             },
         });
 
-        render(<AIChat />);
+        render(<ChatUnderProvider />);
         fireEvent.click(screen.getByRole('button', { name: /Toggle assistant/ }));
         await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
@@ -1150,7 +1160,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
             },
         });
 
-        render(<AIChat />);
+        render(<ChatUnderProvider />);
         fireEvent.click(screen.getByLabelText(/Toggle assistant/i));
         await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
@@ -1323,7 +1333,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
             },
         });
 
-        render(<AIChat />);
+        render(<ChatUnderProvider />);
         fireEvent.click(screen.getByLabelText(/Toggle assistant/i));
         await waitForHistoryReady();
         const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
