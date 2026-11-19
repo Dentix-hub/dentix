@@ -2,6 +2,7 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- T038 accepted locally at 926b60e3. Legacy expiry and exact replay-safe cancellation. 186 PG14 checks passed. See docs/product/ai-assistant/tasks/results/T038_REVIEW_926b60e3.md. Cutover stays off by default. T034 awaits accepted local ASR.
 - T037 accepted locally at 2243b6b0. Archive exclusions and atomic guarded restore. 148 synthetic verification cases passed. See docs/product/ai-assistant/tasks/results/T037_REVIEW_2243b6b0.md. Operational recovery gate pending. T038 local preparation eligible by card dependencies.
 
 - T036 accepted locally at 9d519978. PostgreSQL expiry, bounded deletion/diagnostics and durable execution settlement. 147 focused tests passed. See docs/product/ai-assistant/tasks/results/T036_REVIEW_9d519978.md. Scheduler off by default. T037 eligible; T034/T035 still await accepted ASR.
