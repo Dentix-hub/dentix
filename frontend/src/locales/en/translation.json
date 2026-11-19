@@ -1801,6 +1801,15 @@
         "blocked_conflict": "Blocked: previous step conflict"
       }
     },
+    "provenance": {
+      "source": "Source",
+      "period": "Period",
+      "policy": "Policy",
+      "retrieved_at": "Retrieved at",
+      "missing": "Missing",
+      "redacted": "Permission-redacted",
+      "unavailable": "Unavailable"
+    },
     "conversation_history": "Conversation history",
     "conversation_label": "Conversation {{id}} · {{date}}",
     "new_conversation": "New conversation"

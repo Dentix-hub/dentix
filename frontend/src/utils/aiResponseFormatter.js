@@ -1,8 +1,188 @@
 import logger from '@/utils/logger';
+
+/**
+ * T032 — truthful read formatting.
+ *
+ * Money is never formatted with `toFixed` on a string or a missing value.  A
+ * backend `display` envelope is preferred; it carries an explicit state so a
+ * legitimate zero, an exact decimal string, a missing value, an unavailable
+ * source, a permission-redacted field and an ambiguous identity stay distinct.
+ * Provenance is emitted both as plain text (so restored history, which keeps
+ * only message content, stays truthful) and as a structured object for the
+ * scoped panel to render.
+ */
+const READ_LABELS = {
+    ar: {
+        source: 'المصدر',
+        policy: 'السياسة',
+        period: 'الفترة',
+        retrievedAt: 'وقت الجلب',
+        refs: 'مراجع',
+        missing: 'مفقود',
+        unavailable: 'غير متاح',
+        redacted: 'محجوب بصلاحية',
+        unknown: 'غير معروف',
+        ambiguous: 'يحتاج تحديد',
+        zero: 'صفر',
+        currency: 'جنيه',
+        needsSelection: 'لم يتم تحديد مريض واحد؛ لا يوجد ملخص مؤكد.',
+        notReport: 'تحليل أولي من الإملاء؛ ليس تقريراً سريرياً معتمداً.',
+    },
+    en: {
+        source: 'Source',
+        policy: 'Policy',
+        period: 'Period',
+        retrievedAt: 'Retrieved at',
+        refs: 'Refs',
+        missing: 'Missing',
+        unavailable: 'Unavailable',
+        redacted: 'Permission-redacted',
+        unknown: 'Unknown',
+        ambiguous: 'Needs selection',
+        zero: 'zero',
+        currency: 'EGP',
+        needsSelection: 'No single patient selected; there is no confirmed summary.',
+        notReport: 'Draft dictation analysis only; not a verified clinical report.',
+    },
+};
+
+const normalizeLocale = (locale) => (locale === 'en' ? 'en' : 'ar');
+
+const labelsFor = (locale) => READ_LABELS[normalizeLocale(locale)];
+
+/** Exact decimal string without float parsing.  Returns null when not numeric. */
+export const toExactDecimalString = (value) => {
+    if (value === null || value === undefined || typeof value === 'boolean') return null;
+    if (typeof value === 'number') {
+        if (!Number.isFinite(value)) return null;
+        value = String(value);
+    }
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    if (!/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) return null;
+    const negative = trimmed.startsWith('-');
+    const digits = trimmed.replace(/^[+-]/, '');
+    const [whole, fraction = ''] = digits.split('.');
+    const padded = fraction.length === 0 ? `${whole}.00` : fraction.length === 1 ? `${whole}.${fraction}0` : `${whole}.${fraction}`;
+    return `${negative ? '-' : ''}${padded}`;
+};
+
+/** Format a backend display envelope (or a raw legacy value) truthfully. */
+export const formatReadValue = (envelope, locale = 'ar', withCurrency = true) => {
+    const labels = labelsFor(locale);
+    let state = 'ok';
+    let value = envelope;
+    if (envelope && typeof envelope === 'object' && typeof envelope.state === 'string') {
+        state = envelope.state;
+        value = envelope.value;
+    } else if (envelope === null || envelope === undefined || envelope === '') {
+        state = 'missing';
+        value = null;
+    }
+    const exact = toExactDecimalString(value);
+    if (state === 'redacted' || state === 'permission_redacted') return labels.redacted;
+    if (state === 'unavailable') return labels.unavailable;
+    if (state === 'unknown') return labels.unknown;
+    if (state === 'ambiguous') return labels.ambiguous;
+    if (state === 'missing' || (value === null && exact === null)) return labels.missing;
+    if (exact === null) return labels.unknown;
+    const suffix = withCurrency ? ` ${labels.currency}` : '';
+    const zeroMarker = state === 'zero' || Number(exact) === 0 ? ` (${labels.zero})` : '';
+    return `${exact}${zeroMarker}${suffix}`;
+};
+
+/** Human-readable value for non-money fields, keeping missing/redacted distinct. */
+const formatTextValue = (envelope, locale = 'ar') => {
+    const labels = labelsFor(locale);
+    if (envelope && typeof envelope === 'object' && typeof envelope.state === 'string') {
+        if (envelope.state === 'redacted' || envelope.state === 'permission_redacted') return labels.redacted;
+        if (envelope.state === 'missing' || envelope.value === null) return labels.missing;
+        if (envelope.state === 'unknown') return labels.unknown;
+        return String(envelope.value ?? labels.missing);
+    }
+    return envelope === null || envelope === undefined || envelope === '' ? labels.missing : String(envelope);
+};
+
+/** Build a typed provenance object from the server-owned data payload. */
+const extractProvenance = (data, freshness) => {
+    const prov = data && typeof data.provenance === 'object' ? data.provenance : null;
+    if (prov) return prov;
+    if (freshness && typeof freshness === 'object') {
+        return {
+            source: freshness.source_service || freshness.source,
+            definition_version: freshness.definition_version,
+            policy: freshness.policy,
+            period: freshness.source_period || (freshness.period ? { period: freshness.period } : null),
+            retrieved_at: freshness.fetched_at,
+            status: freshness.status,
+            source_refs: freshness.source_refs || [],
+            unavailable: freshness.unavailable,
+        };
+    }
+    return null;
+};
+
+const provenanceToStructured = (prov) => {
+    if (!prov) return null;
+    return {
+        source: prov.source || null,
+        definitionVersion: prov.definition_version || null,
+        policy: prov.policy || null,
+        period: prov.period || null,
+        retrievedAt: prov.retrieved_at || null,
+        status: prov.status || null,
+        sourceRefs: Array.isArray(prov.source_refs) ? prov.source_refs : [],
+        missing: Array.isArray(prov.missing_fields) ? prov.missing_fields : [],
+        redacted: Array.isArray(prov.redacted_fields) ? prov.redacted_fields : [],
+        unavailable: Array.isArray(prov.unavailable_fields) ? prov.unavailable_fields : [],
+    };
+};
+
+/** Append a compact provenance line to content so restored history stays truthful. */
+const withProvenance = (content, data, freshness, locale = 'ar') => {
+    const labels = labelsFor(locale);
+    const prov = extractProvenance(data, freshness);
+    if (!prov) return { content, provenance: null };
+    const parts = [];
+    if (prov.source) parts.push(`${labels.source}: ${prov.source}`);
+    if (prov.period) {
+        const period = typeof prov.period === 'string'
+            ? prov.period
+            : [prov.period.scope, prov.period.period, prov.period.date, prov.period.start, prov.period.end]
+                .filter(Boolean).join(' / ');
+        if (period) parts.push(`${labels.period}: ${period}`);
+    }
+    if (prov.policy) parts.push(`${labels.policy}: ${prov.policy}`);
+    if (prov.retrieved_at) parts.push(`${labels.retrievedAt}: ${prov.retrieved_at}`);
+    const flags = [];
+    if (prov.unavailable || prov.status === 'unavailable') flags.push(labels.unavailable);
+    if (prov.status === 'permission_redacted' || (prov.redacted_fields || []).length) flags.push(labels.redacted);
+    if ((prov.missing_fields || []).length) flags.push(`${labels.missing}: ${prov.missing_fields.join(', ')}`);
+    if (prov.status === 'ambiguous') flags.push(labels.ambiguous);
+    if (flags.length) parts.push(flags.join(' · '));
+    const line = parts.length ? `\n\n— ${parts.join(' · ')}` : '';
+    return { content: `${content}${line}`, provenance: provenanceToStructured(prov) };
+};
+
+const finalizeRead = (message, data, freshness, locale) => {
+    const { content, provenance } = withProvenance(message.content, data, freshness, locale);
+    return { ...message, content, provenance };
+};
+
+const isReadTool = (tool) => [
+    'get_patient_file', 'get_financial_record', 'get_patients_with_balance',
+    'get_appointments', 'get_dashboard_stats', 'get_subscription_info',
+    'get_clinic_info', 'get_users_list', 'get_today_payments', 'get_expenses',
+    'get_lab_orders', 'get_recent_treatments', 'get_procedures_list',
+    'get_procedure_price', 'find_available_slots', 'get_doctor_ranking',
+    'compare_periods', 'get_top_procedures', 'get_revenue_trend',
+    'get_ai_stats', 'summarize_patient', 'list_my_knowledge',
+].includes(tool);
+
 /**
  * Format AI API response into chat message structure
  */
-export const formatAIResponse = (data) => {
+export const formatAIResponse = (data, locale = 'ar') => {
     // Guard: Handle null/undefined response data
     if (!data) {
         return {
@@ -103,192 +283,260 @@ export const formatAIResponse = (data) => {
 
     // Patient File
     if (tool === 'get_patient_file') {
-        if (result.patients && result.patients.length > 1) {
-            // Multiple matches (Disambiguation)
-            const patientList = result.patients.map(p => `• ${p.name} (${p.phone || 'بدون رقم'})`).join('\n');
-            return {
+        const labels = labelsFor(locale);
+        if (result.multiple || (result.patients && result.patients.length > 1)) {
+            // Multiple matches (Disambiguation) — never a confirmed summary.
+            const patientList = (result.patients || []).map(p => `• ${p.name}`).join('\n');
+            return finalizeRead({
                 role: 'assistant',
-                content: `🔍 **${result.message}**\n\n${patientList}\n\nحدد اسم المريض بالضبط.`,
+                content: `🔍 **${result.message || labels.needsSelection}**\n\n${patientList}\n\n${labels.needsSelection}`,
                 type: 'info',
                 data: result,
-                suggestions: result.patients.slice(0, 3).map(p => `ملف ${p.name}`)
-            };
+                suggestions: (result.patients || []).slice(0, 3).map(p => `ملف ${p.name}`)
+            }, result, data.freshness, locale);
         }
         if (result.patient) {
             const p = result.patient;
+            const display = result.display || {};
             const treatments = result.recent_treatments || [];
+            const costs = Array.isArray(display.treatment_costs) ? display.treatment_costs : [];
             let treatmentText = treatments.length > 0
-                ? treatments.slice(0, 3).map(t => `• ${t.procedure} - ${t.cost} جنيه`).join('\n')
-                : 'لا توجد علاجات';
+                ? treatments.slice(0, 3).map((t, i) =>
+                    `• ${t.procedure} - ${formatReadValue(costs[i] ?? t.cost, locale)}`).join('\n')
+                : labels.missing;
+            const age = p.age === 0 ? '0' : (p.age ?? labels.missing);
+            const history = display.medical_history
+                ? formatTextValue(display.medical_history, locale)
+                : (p.medical_history || labels.missing);
 
-            return {
+            return finalizeRead({
                 role: 'assistant',
-                content: `📋 **ملف المريض: ${p.name}**\n\n👤 العمر: ${p.age || '-'}\n📞 الهاتف: ${p.phone || '-'}\n📝 التاريخ الطبي: ${p.medical_history || '-'}\n\n**آخر العلاجات:**\n${treatmentText}`,
+                content: `📋 **ملف المريض: ${p.name}**\n\n👤 العمر: ${age}\n📞 الهاتف: ${p.phone || labels.missing}\n📝 التاريخ الطبي: ${history}\n\n**آخر العلاجات:**\n${treatmentText}`,
                 type: 'patient',
                 data: result,
                 suggestions: [`${p.name} عليه كام`, `احجز موعد لـ ${p.name}`]
-            };
+            }, result, data.freshness, locale);
         }
-        // Fallback if success but no patient (shouldn't happen with new error handling, but safe to keep)
-        return {
+        // Success without a single patient identity: restrictive, no claimed summary.
+        return finalizeRead({
             role: 'assistant',
-            content: `❌ ${result.message || 'لم يتم العثور على المريض'}`,
-            type: 'warning'
-        };
+            content: `❌ ${result.message || labels.needsSelection}`,
+            type: 'warning',
+            data: result
+        }, result, data.freshness, locale);
     }
 
-    // Financial Record
+    // Financial Record — exact strings, explicit flags, no toFixed on strings/missing.
     if (tool === 'get_financial_record') {
-        return {
+        const labels = labelsFor(locale);
+        const display = result.display || {};
+        if (result.multiple || (result.patients && result.patients.length > 1)) {
+            return finalizeRead({
+                role: 'assistant',
+                content: `🔍 **${result.message || labels.needsSelection}**\n\n${(result.patients || []).map(p => `• ${p.name}`).join('\n')}\n\n${labels.needsSelection}`,
+                type: 'info',
+                data: result,
+                suggestions: (result.patients || []).slice(0, 3).map(p => `ملف ${p.name} عليه كام`)
+            }, result, data.freshness, locale);
+        }
+        if (display.status?.state === 'redacted' || result.provenance?.status === 'permission_redacted') {
+            return finalizeRead({
+                role: 'assistant',
+                content: `🚫 **${result.message || labels.redacted}**`,
+                type: 'warning',
+                data: result
+            }, result, data.freshness, locale);
+        }
+        const invoiced = formatReadValue(display.total_invoiced ?? result.total_invoiced, locale);
+        const paid = formatReadValue(display.total_paid ?? result.total_paid, locale);
+        const remaining = formatReadValue(display.remaining ?? result.remaining, locale);
+        const remainingOk = display.remaining?.state === 'ok' || toExactDecimalString(result.remaining) !== null;
+        return finalizeRead({
             role: 'assistant',
-            content: `💰 **${result.message}**\n\n📊 إجمالي التكلفة: ${result.total_cost?.toFixed(2) || 0} جنيه\n✅ المدفوع: ${result.total_paid?.toFixed(2) || 0} جنيه\n💳 المتبقي: ${result.remaining?.toFixed(2) || 0} جنيه\n\n📌 الحالة: ${result.status}`,
-            type: result.remaining > 0 ? 'warning' : 'success',
+            content: `💰 **${result.message || labels.source}**\n\n📊 إجمالي التكلفة: ${invoiced}\n✅ المدفوع: ${paid}\n💳 المتبقي: ${remaining}\n\n📌 الحالة: ${result.status ?? labels.unknown}`,
+            type: remainingOk ? 'warning' : 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
     // Appointments
     if (tool === 'get_appointments') {
         if (!result.appointments || result.appointments.length === 0) {
-            return {
+            return finalizeRead({
                 role: 'assistant',
                 content: `📅 ${result.message}`,
-                type: 'info'
-            };
+                type: 'info',
+                data: result
+            }, result, data.freshness, locale);
         }
         const apptList = result.appointments.map(a =>
             `• ${a.time} - ${a.patient_name} (${a.status})`
         ).join('\n');
 
-        return {
+        return finalizeRead({
             role: 'assistant',
             content: `📅 **${result.message}**\n\n${apptList}`,
             type: 'appointments',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
-    // Dashboard Stats
+    // Dashboard Stats — revenue is permission-redacted for unauthorized roles.
     if (tool === 'get_dashboard_stats') {
-        return {
+        const labels = labelsFor(locale);
+        const revenue = result.display?.period_revenue ?? result.today_revenue ?? result.period_revenue;
+        return finalizeRead({
             role: 'assistant',
-            content: `📊 **${result.message}**\n\n👥 إجمالي المرضى: ${result.total_patients}\n📆 مواعيد اليوم: ${result.today_appointments}\n💵 إيرادات اليوم: ${result.today_revenue?.toFixed(2) || 0} جنيه`,
+            content: `📊 **${result.message}**\n\n👥 إجمالي المرضى: ${result.total_patients ?? labels.unknown}\n📆 مواعيد اليوم: ${result.today_appointments ?? labels.unknown}\n💵 الإيرادات: ${formatReadValue(revenue, locale)}`,
             type: 'stats',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
     // Subscription Info
     if (tool === 'get_subscription_info') {
+        const labels = labelsFor(locale);
         const sub = result.subscription || {};
-        return {
+        return finalizeRead({
             role: 'assistant',
-            content: `📋 **معلومات الاشتراك**\n\n🎫 الخطة: ${sub.plan_name || 'مجاني'}\n💰 السعر: ${sub.plan_price || 0} جنيه\n📌 الحالة: ${sub.status === 'active' ? '✅ نشط' : '❌ غير نشط'}\n📅 تاريخ الانتهاء: ${sub.end_date || 'غير محدد'}`,
+            content: `📋 **معلومات الاشتراك**\n\n🎫 الخطة: ${sub.plan_name || labels.unknown}\n💰 السعر: ${formatReadValue(sub.plan_price, locale)}\n📌 الحالة: ${sub.is_active ? '✅ نشط' : '❌ غير نشط'}\n📅 تاريخ الانتهاء: ${sub.end_date || labels.missing}`,
             type: sub.is_active ? 'success' : 'warning',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
     // Clinic Info
     if (tool === 'get_clinic_info') {
+        const labels = labelsFor(locale);
         const clinic = result.clinic || {};
-        return {
+        return finalizeRead({
             role: 'assistant',
-            content: `🏥 **معلومات العيادة**\n\n📛 الاسم: ${clinic.name || '-'}\n👥 المستخدمين: ${clinic.users_count || 0}\n🧑‍⚕️ المرضى: ${clinic.patients_count || 0}\n📌 حالة الاشتراك: ${clinic.subscription_status || '-'}`,
+            content: `🏥 **معلومات العيادة**\n\n📛 الاسم: ${clinic.name || labels.missing}\n👥 المستخدمين: ${clinic.users_count ?? 0}\n🧑‍⚕️ المرضى: ${clinic.patients_count ?? 0}\n📌 حالة الاشتراك: ${clinic.subscription_status || labels.missing}`,
             type: 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
-    // Users List
+    // Users List — no email or fabricated name/activity fields.
     if (tool === 'get_users_list') {
+        const labels = labelsFor(locale);
         const usersList = (result.users || []).map(u =>
-            `• ${u.full_name || u.username} (${u.role})`
+            `• ${u.full_name || u.username || labels.missing} (${u.role || labels.missing})`
         ).join('\n');
-        return {
+        return finalizeRead({
             role: 'assistant',
-            content: `👥 **${result.message}**\n\n${usersList || 'لا يوجد مستخدمين'}`,
+            content: `👥 **${result.message}**\n\n${usersList || labels.missing}`,
             type: 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
-    // Today Payments
+    // Today Payments — no green success when source/money is unavailable.
     if (tool === 'get_today_payments') {
+        const labels = labelsFor(locale);
         const paymentsList = (result.payments || []).slice(0, 10).map(p =>
-            `• ${p.patient_name}: ${p.amount} جنيه`
+            `• ${p.patient_name || labels.missing}: ${formatReadValue(p.amount, locale)}`
         ).join('\n');
-        return {
+        return finalizeRead({
             role: 'assistant',
-            content: `💰 **${result.message}**\n\n📊 عدد المدفوعات: ${result.count || 0}\n\n${paymentsList || 'لا توجد مدفوعات'}`,
-            type: 'success',
+            content: `💰 **${result.message}**\n\n📊 عدد المدفوعات: ${result.count ?? 0}\n${paymentsList || labels.missing}`,
+            type: 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
-    // Expenses
+    // Expenses — strings are never passed to toFixed.
     if (tool === 'get_expenses') {
+        const labels = labelsFor(locale);
         const expensesList = Object.entries(result.by_category || {}).map(([cat, amount]) =>
-            `• ${cat}: ${amount.toFixed(2)} جنيه`
+            `• ${cat}: ${formatReadValue(amount, locale)}`
         ).join('\n');
-        return {
+        return finalizeRead({
             role: 'assistant',
-            content: `💸 **${result.message}**\n\n📊 عدد: ${result.count || 0}\n\n**حسب التصنيف:**\n${expensesList || 'لا توجد مصروفات'}`,
+            content: `💸 **${result.message}**\n\n📊 عدد: ${result.count ?? 0}\n\n**حسب التصنيف:**\n${expensesList || labels.missing}`,
             type: 'warning',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
     // Lab Orders
     if (tool === 'get_lab_orders') {
+        const labels = labelsFor(locale);
         const ordersList = (result.orders || []).slice(0, 10).map(o =>
-            `• ${o.patient_name} - ${o.work_type} (${o.status})`
+            `• ${o.patient_name || labels.missing} - ${o.work_type || labels.missing} (${o.status || labels.missing})`
         ).join('\n');
-        return {
+        return finalizeRead({
             role: 'assistant',
-            content: `🔬 **${result.message}**\n\n${ordersList || 'لا توجد طلبات'}`,
+            content: `🔬 **${result.message}**\n\n${ordersList || labels.missing}`,
             type: 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
-    // Recent Treatments
+    // Recent Treatments — per-patient cost is permission-gated server-side.
     if (tool === 'get_recent_treatments') {
-        const treatmentsList = (result.treatments || []).slice(0, 10).map(t =>
-            `• ${t.patient_name} - ${t.procedure}: ${t.cost || 0} جنيه`
+        const labels = labelsFor(locale);
+        const items = Array.isArray(result.display?.items) ? result.display.items : [];
+        const treatmentsList = (result.treatments || []).slice(0, 10).map((t, i) =>
+            `• ${t.patient_name || labels.missing} - ${t.procedure || labels.missing}: ${formatReadValue(items[i]?.cost ?? t.cost, locale)}`
         ).join('\n');
-        return {
+        return finalizeRead({
             role: 'assistant',
-            content: `🩺 **${result.message}**\n\n${treatmentsList || 'لا توجد علاجات'}`,
+            content: `🩺 **${result.message}**\n\n${treatmentsList || labels.missing}`,
             type: 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
     // Procedures List
     if (tool === 'get_procedures_list') {
+        const labels = labelsFor(locale);
         const procList = (result.procedures || []).slice(0, 15).map(p =>
-            `• ${p.name}: ${p.price || 0} جنيه`
+            `• ${p.name || labels.missing}: ${formatReadValue(p.price, locale)}`
         ).join('\n');
-        return {
+        return finalizeRead({
             role: 'assistant',
-            content: `📋 **${result.message}**\n\n${procList || 'لا توجد إجراءات'}`,
+            content: `📋 **${result.message}**\n\n${procList || labels.missing}`,
             type: 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
+    }
+
+    // Procedure Price — source authority (price list) is shown, no history average.
+    if (tool === 'get_procedure_price') {
+        const labels = labelsFor(locale);
+        if (result.multiple) {
+            return finalizeRead({
+                role: 'assistant',
+                content: `🔍 **${result.message || labels.ambiguous}**\n\n${(result.procedures || []).map(p => `• ${p.name}`).join('\n')}`,
+                type: 'info',
+                data: result
+            }, result, data.freshness, locale);
+        }
+        return finalizeRead({
+            role: 'assistant',
+            content: `💰 **${result.message || labels.unknown}**\n\n${labels.source}: ${formatTextValue(result.display?.price_list ?? result.data?.price_list_name, locale)}`,
+            type: result.display?.price?.state === 'missing' || result.display?.price?.state === 'unavailable' ? 'warning' : 'info',
+            data: result
+        }, result, data.freshness, locale);
     }
 
     // Patients with Balance
     if (tool === 'get_patients_with_balance') {
-        const patientsList = (result.patients || []).slice(0, 10).map(p =>
-            `• ${p.name}: ${p.balance?.toFixed(2) || 0} جنيه`
+        const labels = labelsFor(locale);
+        const display = result.display || {};
+        const balances = Array.isArray(display.balances) ? display.balances : [];
+        const patientsList = (result.patients || []).slice(0, 10).map((p, i) =>
+            `• ${p.name || labels.missing}: ${formatReadValue(balances[i] ?? p.balance, locale)}`
         ).join('\n');
-        return {
+        const totalEnv = display.total_outstanding ?? result.total_outstanding;
+        const hasRealValue = toExactDecimalString(totalEnv?.value ?? totalEnv) !== null;
+        return finalizeRead({
             role: 'assistant',
-            content: `💳 **${result.message}**\n\n💰 إجمالي المستحق: ${result.total_outstanding?.toFixed(2) || 0} جنيه\n\n${patientsList || 'لا يوجد مدينين'}`,
-            type: result.total_outstanding > 0 ? 'warning' : 'success',
+            content: `💳 **${result.message}**\n\n💰 إجمالي المستحق: ${formatReadValue(totalEnv, locale)}\n\n${patientsList || labels.missing}`,
+            type: hasRealValue ? 'warning' : 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
     // Create Payment (Action)
@@ -315,24 +563,25 @@ export const formatAIResponse = (data) => {
 
     // AI Stats
     if (tool === 'get_ai_stats') {
-        return {
+        return finalizeRead({
             role: 'assistant',
             content: result.message,
             type: 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
     // Smart Scheduling - Available Slots
     if (tool === 'find_available_slots') {
+        const labels = labelsFor(locale);
         const slots = (result.available_slots || []).slice(0, 8).join('، ');
-        return {
+        return finalizeRead({
             role: 'assistant',
-            content: `📅 **${result.message}**\n\n⏰ المتاح: ${slots || 'لا يوجد'}`,
+            content: `📅 **${result.message}**\n\n⏰ المتاح: ${slots || labels.missing}`,
             type: 'info',
             data: result,
             suggestions: result.suggestions
-        };
+        }, result, data.freshness, locale);
     }
 
     // Smart Booking
@@ -357,42 +606,42 @@ export const formatAIResponse = (data) => {
 
     // Analytics - Doctor Ranking
     if (tool === 'get_doctor_ranking') {
-        return {
+        return finalizeRead({
             role: 'assistant',
             content: result.message,
             type: 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
     // Analytics - Compare Periods
     if (tool === 'compare_periods') {
-        return {
+        return finalizeRead({
             role: 'assistant',
             content: result.message,
             type: result.change_percent >= 0 ? 'success' : 'warning',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
     // Analytics - Top Procedures
     if (tool === 'get_top_procedures') {
-        return {
+        return finalizeRead({
             role: 'assistant',
             content: result.message,
             type: 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
     // Analytics - Revenue Trend
     if (tool === 'get_revenue_trend') {
-        return {
+        return finalizeRead({
             role: 'assistant',
             content: result.message,
             type: 'info',
             data: result
-        };
+        }, result, data.freshness, locale);
     }
 
     // WhatsApp - Reminders
@@ -417,15 +666,28 @@ export const formatAIResponse = (data) => {
         };
     }
 
-    // Patient Summary
+    // Patient Summary — medical context is clinical, finance is permission-gated.
     if (tool === 'summarize_patient') {
-        return {
+        const labels = labelsFor(locale);
+        if (result.multiple || (result.patients && result.patients.length > 1)) {
+            return finalizeRead({
+                role: 'assistant',
+                content: `🔍 **${result.message || labels.ambiguous}**\n\n${labels.needsSelection}`,
+                type: 'info',
+                data: result
+            }, result, data.freshness, locale);
+        }
+        const due = result.display?.total_due;
+        const financeLine = due
+            ? `\n\n💳 ${formatReadValue(due, locale)}`
+            : '';
+        return finalizeRead({
             role: 'assistant',
-            content: result.message,
+            content: `${result.message || ''}${financeLine}`,
             type: 'info',
             data: result,
             suggestions: result.suggestions
-        };
+        }, result, data.freshness, locale);
     }
 
     // Medical Scribe - Record Note
@@ -451,15 +713,17 @@ export const formatAIResponse = (data) => {
         };
     }
 
-    // Medical Scribe - Parse Dictation
+    // Medical Scribe - Parse Dictation — draft analysis, never a real report.
     if (tool === 'parse_medical_dictation') {
-        return {
+        const labels = labelsFor(locale);
+        const note = result.display?.analysis?.note || labels.notReport;
+        return finalizeRead({
             role: 'assistant',
-            content: result.message,
+            content: `${result.message || ''}\n\n⚠️ ${note}`,
             type: 'info',
             data: result,
             suggestions: result.suggestions
-        };
+        }, result, data.freshness, locale);
     }
 
     // Conversational response / Scribe Unsaved Draft
@@ -487,11 +751,15 @@ export const formatAIResponse = (data) => {
         };
     }
 
-    // Default
-    return {
+    // Default — read tools still receive provenance even without a bespoke branch.
+    const fallback = {
         role: 'assistant',
         content: data.message || JSON.stringify(result, null, 2),
         type: 'info',
         suggestions: result.suggestions
     };
+    if (isReadTool(tool)) {
+        return finalizeRead({ ...fallback, data: result }, result, data.freshness, locale);
+    }
+    return fallback;
 };

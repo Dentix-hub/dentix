@@ -1,6 +1,7 @@
 from typing import Dict
 from ... import models
 from ...core.permissions import Permission, has_permission
+from ..read_provenance import build_provenance, money_envelope, text_envelope
 from .base import BaseHandler
 
 # Import Services
@@ -32,7 +33,27 @@ class AdminHandler(BaseHandler):
         )
         data = await self.analytics.get_dashboard_summary(period, include_revenue=can_view_revenue)
 
-        return {"message": f"📊 إحصائيات ({period})", **data}
+        result = {"message": f"📊 إحصائيات ({period})", **data}
+        # Dashboard revenue comes from the analytics service's own Payment
+        # aggregate, NOT FinanceSummaryService.  Claim only the analytics source
+        # and definition; never stamp a canonical finance-summary version on it.
+        result["provenance"] = build_provenance(
+            "get_dashboard_stats",
+            source="analytics_service:dashboard",
+            period={"scope": "clinic_local", "period": period},
+            policy="REPORT_READ" if can_view_revenue else "APPOINTMENT_READ",
+            definition_version="analytics-read-v1",
+        )
+        # Revenue is gate-kept by REPORT_READ in the analytics service; keep a
+        # typed projection so the formatter never treats a missing value as zero.
+        result["display"] = {
+            "period_revenue": (
+                money_envelope(data.get("period_revenue"))
+                if can_view_revenue
+                else {"state": "permission_redacted", "value": None}
+            )
+        }
+        return result
 
     async def get_subscription_info(self, params: Dict) -> Dict:
         """Get subscription information for the tenant."""
@@ -59,19 +80,21 @@ class AdminHandler(BaseHandler):
         res = await self.db.execute(stmt)
         users = res.scalars().all()
 
+        # No fabricated names/activity and no email disclosure: only fields the
+        # tenant user registry actually stores and the server policy allows.
         return {
             "message": f"قائمة المستخدمين: {len(users)} مستخدم",
             "users": [
                 {
                     "id": u.id,
                     "username": u.username,
-                    "full_name": u.username,  # fallback as username is often used as name
+                    "full_name": text_envelope(u.full_name, authorized=True)["value"] or u.username,
                     "role": u.role,
-                    "email": u.email,
-                    "is_active": True,  # No is_active on User model? Default to True
+                    "is_active": bool(getattr(u, "is_active", True)),
                 }
                 for u in users
             ],
+            "provenance": build_provenance("get_users_list"),
         }
 
     async def get_doctor_ranking(self, params: Dict) -> Dict:
@@ -94,7 +117,15 @@ class AdminHandler(BaseHandler):
         else:
             message = "لا يوجد بيانات كافية للترتيب."
 
-        return {"message": message, **data}
+        return {
+            "message": message,
+            **data,
+            "provenance": build_provenance(
+                "get_doctor_ranking",
+                source="analytics_service:doctor_ranking",
+                period={"scope": "period", "period": period, "metric": metric},
+            ),
+        }
 
     async def compare_periods(self, params: Dict) -> Dict:
         """Compare two periods (revenue, patients, appointments)."""
@@ -122,7 +153,15 @@ class AdminHandler(BaseHandler):
         message += f"• {period2}: {p2_val:,.0f}{unit}\n"
         message += f"• التغير: {change:+.1f}%"
 
-        return {"message": message, **data}
+        return {
+            "message": message,
+            **data,
+            "provenance": build_provenance(
+                "compare_periods",
+                source="analytics_service:period_comparison",
+                period={"scope": "two_periods", "period1": period1, "period2": period2, "metric": metric},
+            ),
+        }
 
     async def get_ai_stats(self, params: Dict) -> Dict:
         """Get AI usage statistics."""
@@ -189,7 +228,15 @@ class AdminHandler(BaseHandler):
         for i, item in enumerate(top_list, 1):
             message += f"{i}. {item['name']}: {item['count']} مرة ({item['revenue']:,.0f} ج.م)\n"
 
-        return {"message": message, **data}
+        return {
+            "message": message,
+            **data,
+            "provenance": build_provenance(
+                "get_top_procedures",
+                source="analytics_service:procedure_ranking",
+                period={"scope": "period", "period": period, "limit": limit},
+            ),
+        }
 
     async def get_revenue_trend(self, params: Dict) -> Dict:
         """Get revenue trend over time."""
@@ -202,7 +249,15 @@ class AdminHandler(BaseHandler):
         for item in trend[-5:]:  # Show last 5
             message += f"• {item['date']}: {item['revenue']:,.0f} ج.م\n"
 
-        return {"message": message, **data}
+        return {
+            "message": message,
+            **data,
+            "provenance": build_provenance(
+                "get_revenue_trend",
+                source="analytics_service:collections_trend",
+                period={"scope": "period", "period": period},
+            ),
+        }
 
     async def send_appointment_reminders(self, params: Dict) -> Dict:
         """Return truthful unavailability status for WhatsApp reminders (T009)."""

@@ -1801,6 +1801,15 @@
         "blocked_conflict": "محجوز: تعارض في الخطوة السابقة"
       }
     },
+    "provenance": {
+      "source": "المصدر",
+      "period": "الفترة",
+      "policy": "السياسة",
+      "retrieved_at": "وقت الجلب",
+      "missing": "مفقود",
+      "redacted": "محجوب بصلاحية",
+      "unavailable": "غير متاح"
+    },
     "conversation_history": "سجل المحادثات",
     "conversation_label": "محادثة {{id}} · {{date}}",
     "new_conversation": "محادثة جديدة"

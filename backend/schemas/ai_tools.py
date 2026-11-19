@@ -321,6 +321,14 @@ class ToolExecutionOutput(BaseModel):
     error: Optional[str] = Field(None, description="رسالة الخطأ إن وجدت")
     error_code: Optional[str] = Field(None, description="كود الخطأ المعياري")
 
+    # T032: typed read provenance and safe value projection.  These fields are
+    # server-owned; client or model output can never supply them.
+    provenance: Optional[Dict[str, Any]] = Field(None, description="مصدر/فترة/سياسة/وقت الجلب")
+    display: Optional[Dict[str, Any]] = Field(None, description="قيم آمنة بنصوص عشرية exact")
+    missing_data: Optional[List[str]] = Field(None, description="حقول مفقودة صراحةً")
+    redacted_fields: Optional[List[str]] = Field(None, description="حقول محجوبة بصلاحية الدور")
+    unavailable: Optional[bool] = Field(None, description="المصدر غير متاح")
+
 
 class PatientReadOutput(ToolExecutionOutput):
     patients: Optional[List[Dict[str, Any]]] = None

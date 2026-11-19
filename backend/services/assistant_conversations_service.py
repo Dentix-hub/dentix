@@ -22,6 +22,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
+from backend.ai.read_provenance import safe_stored_message_for_actor
 from backend.core.security import DecryptionError, EncryptionError
 from backend.models.assistant import (
     CONVERSATION_RETENTION_DAYS,
@@ -29,6 +30,7 @@ from backend.models.assistant import (
     AssistantConversation,
     AssistantDeletionRecord,
     AssistantMessage,
+    AssistantRequestRun,
     default_conversation_expires_at,
 )
 from backend.schemas.assistant_conversations import (
@@ -433,6 +435,25 @@ async def get_conversation(
     )
     messages = list((await db.execute(msg_stmt)).scalars().all())
 
+    # Server-owned tool provenance: an assistant message's originating read tool
+    # is recorded on AssistantRequestRun, never in the client payload or message
+    # text.  Past finance-wide text is re-checked against the CURRENT actor below.
+    # Rows without a recorded tool (pre-T032) have no tool provenance and are
+    # deliberately left unchanged.
+    run_refs_stmt = select(AssistantRequestRun.execution_receipt_refs).where(
+        AssistantRequestRun.conversation_id == conv.id,
+        AssistantRequestRun.tenant_id == effective_tenant_id,
+        AssistantRequestRun.owner_user_id == user_id,
+    )
+    tool_by_message: dict[str, str] = {}
+    for run_refs in (await db.execute(run_refs_stmt)).scalars().all():
+        if not isinstance(run_refs, dict):
+            continue
+        tool = run_refs.get("tool")
+        assistant_msg_id = run_refs.get("assistant_message_id")
+        if isinstance(tool, str) and isinstance(assistant_msg_id, str):
+            tool_by_message[assistant_msg_id] = tool
+
     # Fail closed if any stored reference or payload patient scope was deleted or revoked
     collected_refs: List[AssistantSourceRef] = []
     seen_ref_keys: set[tuple[str, int]] = set()
@@ -445,6 +466,12 @@ async def get_conversation(
                 collected_refs.append(ref)
 
         decrypted_item = _decrypt_message(m)
+        if m.author == "assistant":
+            safe_content = safe_stored_message_for_actor(
+                tool_by_message.get(m.id), decrypted_item.content, user=current_user
+            )
+            if safe_content != decrypted_item.content:
+                decrypted_item = decrypted_item.model_copy(update={"content": safe_content})
         if m.author == "tool":
             raw_content = decrypted_item.content.lstrip()
             if raw_content.startswith("{"):

@@ -30,6 +30,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend import models
 from backend.ai.errors import AIException, AIValidationError
 from backend.ai.executor import ToolExecutor
+from backend.ai.read_provenance import (
+    recheck_stored_read_for_actor,
+    safe_stored_message_for_actor,
+)
 from backend.ai.policy.execution_policy import policy_engine
 from backend.ai.privacy.context_resolver import ContextResolver, PatientResolution
 from backend.ai.security.sanitizer import AISanitizer
@@ -1057,6 +1061,17 @@ def _derive_freshness_and_missing(
             freshness["period"] = str(params["period"])
         if params.get("date"):
             freshness["date"] = str(params["date"])
+    # T032: carry the server service, definition and controlling policy from the
+    # read facade into restored history.  Never derive these from client input.
+    if isinstance(tool_result, dict) and isinstance(tool_result.get("provenance"), dict):
+        prov = tool_result["provenance"]
+        if prov.get("source"):
+            freshness["source_service"] = prov["source"]
+        for key in ("definition_version", "policy", "status", "unavailable"):
+            if key in prov:
+                freshness[key] = prov[key]
+        if isinstance(prov.get("period"), dict):
+            freshness["source_period"] = dict(prov["period"])
 
     missing: List[str] = []
     if isinstance(tool_result, dict):
@@ -1072,6 +1087,14 @@ def _derive_freshness_and_missing(
             for mf in tool_result["missing_fields"]:
                 if isinstance(mf, str) and mf not in missing:
                     missing.append(mf)
+        prov = tool_result.get("provenance")
+        if isinstance(prov, dict):
+            for mf in prov.get("missing_fields") or []:
+                if isinstance(mf, str) and mf not in missing:
+                    missing.append(mf)
+            for uf in prov.get("unavailable_fields") or []:
+                if isinstance(uf, str) and f"{uf}.unavailable" not in missing:
+                    missing.append(f"{uf}.unavailable")
 
     return freshness, (missing or None)
 
@@ -1497,6 +1520,12 @@ class AssistantApplicationService:
             AssistantRequestRun.owner_user_id == self.user_id,
         )
         excluded_msg_ids: set[str] = set()
+        # Server-owned tool provenance: map an assistant message to the read tool
+        # that produced it so past finance text can be re-checked against the
+        # CURRENT actor when this history is assembled for the provider.  Rows
+        # without a recorded tool (pre-T032) have no tool provenance and are
+        # deliberately left untouched.
+        tool_by_message: dict[str, str] = {}
         for run_refs in (await self.db.execute(run_stmt)).scalars().all():
             if not isinstance(run_refs, dict):
                 continue
@@ -1510,6 +1539,10 @@ class AssistantApplicationService:
                     mid = run_refs.get(key)
                     if isinstance(mid, str) and mid:
                         excluded_msg_ids.add(mid)
+            tool = run_refs.get("tool")
+            assistant_msg_id = run_refs.get("assistant_message_id")
+            if isinstance(tool, str) and isinstance(assistant_msg_id, str):
+                tool_by_message[assistant_msg_id] = tool
 
         vis = get_visibility_service(self.db, self.user, self.effective_tenant_id)
         refs_to_verify: List[AssistantSourceRef] = []
@@ -1572,6 +1605,10 @@ class AssistantApplicationService:
                     status_code=503,
                     detail="Conversation content cannot be decrypted.",
                 ) from exc
+            if msg.author == "assistant":
+                plaintext = safe_stored_message_for_actor(
+                    tool_by_message.get(msg.id), plaintext, user=self.user
+                )
             if total_chars + len(plaintext) > _MAX_HISTORY_CHARS:
                 remaining = max(0, _MAX_HISTORY_CHARS - total_chars)
                 if remaining == 0:
@@ -1776,6 +1813,7 @@ class AssistantApplicationService:
 
         # Recheck all referenced patients and source_refs BEFORE returning any stored content
         vis = get_visibility_service(self.db, self.user, self.effective_tenant_id)
+        verified_pids: set[int] = set()
         if payload_dict is not None:
             for pid in payload_dict.get("referenced_patient_ids") or []:
                 if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
@@ -1784,6 +1822,7 @@ class AssistantApplicationService:
                             status_code=403,
                             detail="Patient access is no longer available for this request.",
                         )
+                    verified_pids.add(pid)
 
         raw_src_refs = (
             payload_dict.get("source_refs")
@@ -2136,6 +2175,21 @@ class AssistantApplicationService:
                 rehydrated_data.pop("confirmation_challenge", None)
         if refs.get("provider_excluded") is True:
             rehydrated_data = {**(rehydrated_data or {}), "provider_excluded": True}
+
+        # T032 corrective review: a stored result was projected under the role
+        # that created it.  Re-check it under the CURRENT actor so a finance
+        # payload created while finance-authorized is not disclosed after a role
+        # change (GET /requests, idempotent send replay).  This is server-owned,
+        # uses only the recorded tool identifier, and never re-dispatches a tool.
+        rehydrated_data = recheck_stored_read_for_actor(
+            tool_name,
+            rehydrated_data,
+            user=self.user,
+            authorized_patient_ids=verified_pids or None,
+        )
+        decrypted_message = safe_stored_message_for_actor(
+            tool_name, decrypted_message, user=self.user
+        )
 
         rehydrated_suggestions = (
             sanitize_suggestions(payload_dict.get("suggestions"))

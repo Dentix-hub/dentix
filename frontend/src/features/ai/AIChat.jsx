@@ -443,7 +443,7 @@ function parseEditedDraftParameters(editedValues, originalParameters) {
 }
 
 export default function AIChat() {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const { entitlements } = useTenantStore();
     const aiQuota = entitlements?.capacities?.ai;
     const isQuotaExhausted = !!(aiQuota && aiQuota.daily_limit > 0 && aiQuota.remaining_quota === 0);
@@ -773,7 +773,7 @@ export default function AIChat() {
             const incomingDraft = mergedDrafts.length > 0 ? mergedDrafts[0] : null;
             const isExcludedTurn = isLocalRegistrationTurn(turn);
             const assistantMessage = {
-                ...formatAIResponse(turn),
+                ...formatAIResponse(turn, i18n?.language),
                 ...(isExcludedTurn ? { providerExcluded: true } : {}),
             };
             setMessages(prev => [...prev, assistantMessage]);
@@ -847,7 +847,7 @@ export default function AIChat() {
                 setIsLoading(false);
             }
         }
-    }, [context.kind, context.patientId, context.sourceRefs, input, isListening, isLoading, isQuotaExhausted, isScopeBlocked, revokeScope, scopeKey, selectConversation, scribeMode, speakText, stopListening, t, ttsEnabled]);
+    }, [context.kind, context.patientId, context.sourceRefs, input, i18n?.language, isListening, isLoading, isQuotaExhausted, isScopeBlocked, revokeScope, scopeKey, selectConversation, scribeMode, speakText, stopListening, t, ttsEnabled]);
 
     // A stale response must never mutate a newer draft generation, a newer
     // action attempt, a pending chat turn or a rebound/revoked scope.
@@ -1631,6 +1631,42 @@ export default function AIChat() {
                                             i % 2 === 1 ? <strong key={i}>{part}</strong> : part
                                         )}
                                     </div>
+                                    {/* T032: server-owned source provenance for read results */}
+                                    {msg.provenance && (
+                                        <div
+                                            data-testid="ai-read-provenance"
+                                            dir="auto"
+                                            className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-600 text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5"
+                                        >
+                                            {msg.provenance.source && (
+                                                <div>{t('ai_chat.provenance.source')}: {msg.provenance.source}</div>
+                                            )}
+                                            {msg.provenance.period && (
+                                                <div>{t('ai_chat.provenance.period')}: {typeof msg.provenance.period === 'string'
+                                                    ? msg.provenance.period
+                                                    : Object.values(msg.provenance.period).filter(Boolean).join(' / ')}</div>
+                                            )}
+                                            {msg.provenance.policy && (
+                                                <div>{t('ai_chat.provenance.policy')}: {msg.provenance.policy}</div>
+                                            )}
+                                            {msg.provenance.retrievedAt && (
+                                                <div>{t('ai_chat.provenance.retrieved_at')}: {msg.provenance.retrievedAt}</div>
+                                            )}
+                                            {(msg.provenance.missing?.length > 0 || msg.provenance.redacted?.length > 0 || msg.provenance.unavailable?.length > 0) && (
+                                                <div className="flex flex-wrap gap-2">
+                                                    {msg.provenance.missing?.length > 0 && (
+                                                        <span>{t('ai_chat.provenance.missing')}: {msg.provenance.missing.join(', ')}</span>
+                                                    )}
+                                                    {msg.provenance.redacted?.length > 0 && (
+                                                        <span>{t('ai_chat.provenance.redacted')}: {msg.provenance.redacted.join(', ')}</span>
+                                                    )}
+                                                    {msg.provenance.unavailable?.length > 0 && (
+                                                        <span>{t('ai_chat.provenance.unavailable')}: {msg.provenance.unavailable.join(', ')}</span>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
                                     {/* Smart Suggestions */}
                                     {msg.suggestions && msg.suggestions.length > 0 && (
                                         <div className="mt-3 pt-2 border-t border-slate-200 dark:border-slate-600 flex flex-wrap gap-2">

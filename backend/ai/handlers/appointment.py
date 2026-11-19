@@ -6,6 +6,7 @@ from .base import BaseHandler
 from backend.crud.appointment import NON_CONFLICTING_STATUSES
 from backend.services.patient_service import PatientService
 from backend.services.visibility_service import get_visibility_service
+from ..read_provenance import build_provenance
 from backend.utils.tenant_time import (
     DEFAULT_TENANT_TIMEZONE,
     appointments_overlap,
@@ -82,6 +83,10 @@ class AppointmentHandler(BaseHandler):
                 "date": str(target_date),
                 "clinic_timezone": tz_name,
                 "appointments": [],
+                "provenance": build_provenance(
+                    "get_appointments",
+                    period={"scope": "clinic_local_day", "date": str(target_date), "timezone": tz_name},
+                ),
             }
 
         appointments = [
@@ -101,6 +106,11 @@ class AppointmentHandler(BaseHandler):
             "date": str(target_date),
             "clinic_timezone": tz_name,
             "appointments": appointments,
+            "provenance": build_provenance(
+                "get_appointments",
+                period={"scope": "clinic_local_day", "date": str(target_date), "timezone": tz_name},
+                source_refs=[{"kind": "appointment", "id": a["id"]} for a in appointments if isinstance(a.get("id"), int)],
+            ),
         }
 
     async def find_available_slots(self, params: Dict) -> Dict:
@@ -181,6 +191,10 @@ class AppointmentHandler(BaseHandler):
                 "available_slots": [],
                 "suggestions_only": True,
                 "suggestions": ["شوف مواعيد بكره", "شوف مواعيد الأسبوع القادم"],
+                "provenance": build_provenance(
+                    "find_available_slots",
+                    period={"scope": "clinic_local_day", "date": str(target_date), "timezone": tz_name},
+                ),
             }
 
         return {
@@ -192,6 +206,10 @@ class AppointmentHandler(BaseHandler):
             "total_available": len(all_slots),
             "suggestions_only": True,
             "suggestions": [f"احجز الساعة {all_slots[0]}"],
+            "provenance": build_provenance(
+                "find_available_slots",
+                period={"scope": "clinic_local_day", "date": str(target_date), "timezone": tz_name, "period": period},
+            ),
         }
 
     async def smart_book_appointment(self, params: Dict) -> Dict:

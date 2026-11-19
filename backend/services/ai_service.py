@@ -24,6 +24,7 @@ from backend.schemas.assistant_conversations import (
 )
 from backend.ai.agent.core import get_agent
 from backend.ai.config import get_fast_model
+from backend.ai.read_provenance import project_read_result
 from backend.ai.provider_gateway import (
     ProviderDispatchError,
     ProviderGatewayDeniedError,
@@ -2550,8 +2551,32 @@ class AIService:
 
         safe_data: Optional[Dict[str, Any]] = dict(extra_safe_data) if extra_safe_data else None
         if write_draft_spec is None and isinstance(tool_result, dict) and outcome_type == "answer":
-            # Keep sanitized tool output data for UI / read consumers (stored encrypted, never in AIReservation)
-            safe_data = {k: v for k, v in tool_result.items() if not str(k).startswith("_")}
+            # T032: only actor/patient-authorized, source-backed fields may reach
+            # the client payload or encrypted restored history.  The raw tool
+            # result (which can contain clinic-wide finance data) is never copied
+            # verbatim.  Projection fails closed when patient identity is absent.
+            # Pass the *verified* visible patient-id set: each id in
+            # `referenced_pids` was already rechecked with the visibility
+            # service above.  Projection never infers visibility from mere
+            # presence of an id in the raw result.
+            safe_data = project_read_result(
+                tool_name,
+                tool_result,
+                user=self.user,
+                patient_authorized=bool(
+                    referenced_pids
+                    or (conv.patient_id if conv.kind == "patient" else None)
+                    or resolved_patient_id
+                ),
+                authorized_patient_ids=set(referenced_pids),
+            )
+            # If projection replaced the message because finance fields were
+            # redacted, the redacted text (not the raw financial wording) is
+            # what is stored as history and exposed as model-facing text.
+            if isinstance(safe_data, dict) and (
+                "message_en" in safe_data or "message" in (safe_data.get("redacted_fields") or [])
+            ):
+                message_text = safe_data.get("message") or message_text
 
         user_msg = store_assistant_message(
             self.db,

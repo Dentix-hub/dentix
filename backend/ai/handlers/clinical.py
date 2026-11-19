@@ -11,6 +11,14 @@ from ...services.clinical_service import ClinicalService
 from ...services.scribe_service import ScribeService
 from ...services.patient_service import PatientService
 from backend.services.visibility_service import get_visibility_service
+from backend.core.permissions import Permission, has_permission
+from ..read_provenance import (
+    STATE_AMBIGUOUS,
+    STATE_OK,
+    build_provenance,
+    money_envelope,
+    text_envelope,
+)
 from backend.utils.patient_search_normalization import (
     escaped_like_pattern,
     normalize_patient_name_for_search,
@@ -38,9 +46,32 @@ class ClinicalHandler(BaseHandler):
             patient_ids = await visibility_service.get_visible_patient_ids()
 
         treatments = await self.clinical.get_recent_treatments(patient_ids=patient_ids)
+        role = getattr(self.user, "role", "guest")
+        can_view_finance = has_permission(role, Permission.RECEIVABLE_READ)
+        if not can_view_finance:
+            # Protected roles must not receive raw per-row clinical costs even
+            # before the read projection boundary (provider text / egress).
+            treatments = [
+                {k: v for k, v in t.items() if k != "cost"} if isinstance(t, dict) else t
+                for t in (treatments or [])
+            ]
         return {
             "message": f"آخر العلاجات: {len(treatments)} علاج",
             "treatments": treatments,
+            "provenance": build_provenance(
+                "get_recent_treatments",
+                status=STATE_OK,
+                source_refs=[{"kind": "treatment", "id": t["id"]} for t in treatments if isinstance(t.get("id"), int)],
+            ),
+            "display": {
+                "items": [
+                    {
+                        "procedure": text_envelope(t.get("procedure"), authorized=True),
+                        "cost": money_envelope(t.get("cost"), authorized=can_view_finance),
+                    }
+                    for t in treatments
+                ]
+            },
         }
 
     @risk_level(RiskLevel.SAFE)
@@ -53,7 +84,32 @@ class ClinicalHandler(BaseHandler):
             patient_ids = await visibility_service.get_visible_patient_ids()
 
         orders = await self.clinical.get_lab_orders(status, patient_ids=patient_ids)
-        return {"message": f"طلبات المعمل: {len(orders)} طلب", "orders": orders}
+        role = getattr(self.user, "role", "guest")
+        can_view_finance = has_permission(role, Permission.RECEIVABLE_READ)
+        if not can_view_finance:
+            orders = [
+                {k: v for k, v in o.items() if k != "cost"} if isinstance(o, dict) else o
+                for o in (orders or [])
+            ]
+        return {
+            "message": f"طلبات المعمل: {len(orders)} طلب",
+            "orders": orders,
+            "provenance": build_provenance(
+                "get_lab_orders",
+                status=STATE_OK,
+                period={"scope": "status", "status": status},
+            ),
+            "display": {
+                "items": [
+                    {
+                        "work_type": text_envelope(o.get("work_type"), authorized=True),
+                        "status": text_envelope(o.get("status"), authorized=True),
+                        "cost": money_envelope(o.get("cost"), authorized=can_view_finance),
+                    }
+                    for o in orders
+                ]
+            },
+        }
 
     @risk_level(RiskLevel.WRITE)
     async def record_medical_note(self, params: Dict) -> Dict:
@@ -161,6 +217,20 @@ class ClinicalHandler(BaseHandler):
                 "data": procedures,
                 "patient": patient_info,
                 "action": "scribe_analyzed",
+                # Dictation analysis is a draft aid, never a real clinic report.
+                "provenance": build_provenance(
+                    "parse_medical_dictation",
+                    source="scribe:dictation_analysis",
+                    status=STATE_AMBIGUOUS,
+                    detail={"interpretation": "draft_only_not_a_clinical_report"},
+                ),
+                "display": {
+                    "analysis": {
+                        "state": STATE_AMBIGUOUS,
+                        "value": None,
+                        "note": "تحليل أولي من الإملاء؛ ليس تقريراً سريرياً معتمداً.",
+                    }
+                },
             }
         except Exception as e:
             return {"error": "scribe_error", "message": str(e)}
