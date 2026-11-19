@@ -83,6 +83,12 @@ async def export_clinic_archive_data(db, tenant_id, *, validate_restore=True):
         for row in user_rows
     ]
     payload = {'data': result}
+    # T037: assert on the *produced* archive that no assistant conversation,
+    # draft, temporary request content, quota or reservation section slipped in.
+    from backend.services.assistant_restore_barrier import (
+        assert_clinic_archive_excludes_transient_state,
+    )
+    assert_clinic_archive_excludes_transient_state(result)
     from backend.services.tenant_archive_history import disclose_unresolved_treatment_history
     disclose_unresolved_treatment_history(result)
     if validate_restore:

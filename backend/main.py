@@ -65,6 +65,27 @@ async def lifespan(app: FastAPI):
     # connection may carry BYPASSRLS.
     await database.verify_system_database_role()
 
+    # T037 (A07): compute the *enforced* assistant restore-gate state.  The
+    # durable, target-bound marker installed by guarded_restore before any
+    # restore data becomes visible is authoritative; the signed gate record is
+    # consulted only when that marker is VERIFIED.  The assistant routers carry
+    # a real request dependency on this state, so it is not observability-only.
+    # This never enables live persistence or an out-of-band restore; an absent,
+    # CLOSED, unverifiable or wrong-target marker keeps the gate denied.
+    try:
+        from backend.services.assistant_restore_admission import (
+            compute_assistant_admission_state,
+        )
+        app.state.assistant_restore_gate = compute_assistant_admission_state()
+        logger.info(
+            "[STARTUP] assistant restore gate: %s (enforced; live persistence unchanged)",
+            app.state.assistant_restore_gate,
+        )
+    except Exception:
+        # Fail closed on any gate-evaluation failure without blocking startup.
+        app.state.assistant_restore_gate = "denied"
+        logger.error("[STARTUP] assistant restore gate evaluation failed; gate denied")
+
     # Performance Diagnostics (PR4) - safe startup pool settings log & event setup
     from backend.core.perf_diagnostics import (
         is_perf_enabled,

@@ -23,7 +23,15 @@ from backend.core.tenancy import get_current_tenant_id
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/ai", tags=["AI Assistant"])
+from backend.services.assistant_restore_admission import require_assistant_restore_gate
+
+# T037 (A07): additional fail-closed restore-gate admission check on the AI turn
+# route, preserving all existing permission/tenant dependencies.
+router = APIRouter(
+    prefix="/ai",
+    tags=["AI Assistant"],
+    dependencies=[Depends(require_assistant_restore_gate)],
+)
 
 
 @router.post("/query", response_model=AIQueryResponse)

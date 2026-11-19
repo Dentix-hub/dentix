@@ -28,7 +28,16 @@ from backend.services.assistant_action_executor import (
 )
 from backend.services.assistant_actions_service import AssistantActionsService
 
-router = APIRouter(prefix="/ai/actions", tags=["AI Assistant Actions"])
+from backend.services.assistant_restore_admission import require_assistant_restore_gate
+
+# T037 (A07): additional fail-closed restore-gate admission check; existing
+# RBAC dependencies are unchanged.  No restored draft/confirmation is served
+# while the durable target marker is CLOSED.
+router = APIRouter(
+    prefix="/ai/actions",
+    tags=["AI Assistant Actions"],
+    dependencies=[Depends(require_assistant_restore_gate)],
+)
 
 
 @router.get(

@@ -25,7 +25,17 @@ from backend.schemas.assistant_conversations import (
 from backend.services import assistant_conversations_service
 from backend.services.assistant_application_service import AssistantApplicationService
 
-router = APIRouter(prefix="/ai/conversations", tags=["AI Assistant Conversations"])
+from backend.services.assistant_restore_admission import require_assistant_restore_gate
+
+# T037 (A07): fail-closed admission guard.  This is an *additional* check on top
+# of the existing RBAC dependencies; it does not grant any capability.  A CLOSED
+# restore gate refuses conversation reads/writes before any restored content is
+# served, bound to the startup state computed from the durable target marker.
+router = APIRouter(
+    prefix="/ai/conversations",
+    tags=["AI Assistant Conversations"],
+    dependencies=[Depends(require_assistant_restore_gate)],
+)
 
 
 @router.post(
