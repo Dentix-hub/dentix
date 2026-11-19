@@ -232,12 +232,31 @@ function normalizeDraftItem(rawDraft, payload = {}) {
             ? rawDraft.duplicate_candidates
             : (Array.isArray(payload.duplicate_candidates) ? payload.duplicate_candidates : []),
         expires_at: rawDraft.expires_at ?? payload.expires_at ?? null,
+        issued_at: rawDraft.issued_at ?? payload.issued_at ?? null,
+        invalidated_at: rawDraft.invalidated_at ?? payload.invalidated_at ?? null,
+        confirmed_at: rawDraft.confirmed_at ?? payload.confirmed_at ?? null,
         confirmation_eligible: Boolean(rawDraft.confirmation_eligible ?? payload.confirmation_eligible ?? false),
         confirmation_challenge: rawDraft.confirmation_challenge ?? payload.confirmation_challenge ?? null,
+        // T031: grouped steps carry their own canonical ids, version, challenge
+        // and dependency verdict. Never inherit these from a sibling step.
+        group_id: rawDraft.group_id ?? payload.group_id ?? null,
+        step_index: Number(rawDraft.step_index ?? payload.step_index ?? 0),
+        depends_on_draft_id: rawDraft.depends_on_draft_id ?? payload.depends_on_draft_id ?? null,
+        depends_on_action_id: rawDraft.depends_on_action_id ?? payload.depends_on_action_id ?? null,
+        dependency_status: rawDraft.dependency_status ?? payload.dependency_status ?? 'not_applicable',
+        dependency_message: rawDraft.dependency_message ?? payload.dependency_message ?? null,
+        resolved_patient_id: rawDraft.resolved_patient_id ?? payload.resolved_patient_id ?? null,
         saved: Boolean(rawDraft.saved ?? false),
         approved: Boolean(rawDraft.approved ?? false),
         executed: Boolean(rawDraft.executed ?? false),
-        execution_status: rawDraft.execution_status ?? null,
+        execution_status: rawDraft.execution_status ?? payload.execution_status ?? null,
+        outcome: rawDraft.outcome ?? null,
+        outcome_code: rawDraft.outcome_code ?? null,
+        safe_error_code: rawDraft.safe_error_code ?? null,
+        execution_id: rawDraft.execution_id ?? null,
+        target_entity_type: rawDraft.target_entity_type ?? null,
+        target_entity_id: rawDraft.target_entity_id ?? null,
+        completed_at: rawDraft.completed_at ?? null,
     };
 }
 
@@ -247,6 +266,132 @@ function isDraftExpiredAt(draft, nowMs) {
     if (!draft.expires_at) return false;
     const parsed = Date.parse(draft.expires_at);
     return Number.isFinite(parsed) && parsed <= nowMs;
+}
+
+// T031: a green "saved" state is only allowed when the server returned a real
+// successful receipt. A confirmation acknowledgement without a domain commit
+// (execution_deferred), an uncertain answer or a transport failure never counts.
+function hasSuccessfulReceipt(draft) {
+    if (!draft || draft.saved !== true || draft.executed !== true) return false;
+    const status = String(draft.execution_status || '').toLowerCase();
+    return status === 'succeeded';
+}
+
+function conflictCodeOf(draft) {
+    const code = String(draft?.outcome_code || draft?.safe_error_code || '').toLowerCase();
+    if (draft?.state === 'conflict' || code.includes('conflict')) return code || 'conflict';
+    return null;
+}
+
+const CONFIRMABLE_DEPENDENCY_STATES = new Set(['not_applicable', 'satisfied', undefined, null, '']);
+
+function isStepConfirmable(draft) {
+    return Boolean(draft)
+        && CONFIRMABLE_DEPENDENCY_STATES.has(draft.dependency_status)
+        && !String(draft.dependency_status || '').startsWith('blocked_')
+        && draft.dependency_status !== 'waiting';
+}
+
+// Single truthful outcome for the review card. The server state/receipt wins;
+// a local clock only turns a still-ready draft into `expired`.
+function deriveActionOutcome(draft, nowMs) {
+    if (!draft) return null;
+    const state = String(draft.state || '').toLowerCase();
+    const execution = String(draft.execution_status || '').toLowerCase();
+    if (state === 'expired' || (state === 'ready' && isDraftExpiredAt(draft, nowMs))) return 'expired';
+    if (state === 'cancelled') return 'cancelled';
+    if (state === 'superseded') return 'superseded';
+    if (state === 'revoked') return 'revoked';
+    if (String(draft.dependency_status || '').startsWith('blocked_')) return 'blocked';
+    if (state === 'uncertain' || execution === 'uncertain' || draft.outcome === 'uncertain') return 'uncertain';
+    if (state === 'executing' || execution === 'executing') return 'executing';
+    if (execution === 'execution_deferred' || draft.outcome === 'confirmation_validated_not_executed') {
+        return 'execution_deferred';
+    }
+    if (hasSuccessfulReceipt(draft)) return 'succeeded';
+    // A terminal "succeeded" label without a successful receipt is not a save.
+    if (state === 'succeeded') return 'uncertain';
+    if (conflictCodeOf(draft)) return 'conflict';
+    if (state === 'failed' || execution === 'failed') return 'failed';
+    if (state === 'blocked') return 'blocked';
+    if (draft.dependency_status === 'waiting') return 'waiting';
+    if (state === 'collecting') return 'collecting';
+    return 'ready';
+}
+
+// A short, truthful effect summary built only from fields the server authored.
+function describeActionEffect(draft) {
+    if (!draft) return '';
+    const tool = String(draft.tool_name || '');
+    if (tool === 'create_payment' && draft.amount != null) return `${draft.amount} ${draft.currency || 'EGP'}`;
+    if ((tool === 'create_appointment' || tool === 'smart_book_appointment') && draft.scheduled_at_local) {
+        return draft.scheduled_at_local;
+    }
+    if (tool === 'record_medical_note' && (draft.storage_location_label || draft.storage_location)) {
+        return draft.storage_location_label || draft.storage_location;
+    }
+    if (draft.target_entity_type && draft.target_entity_id != null) {
+        return `${draft.target_entity_type} #${draft.target_entity_id}`;
+    }
+    return tool;
+}
+
+function getOutcomeBadgeStyle(outcome) {
+    if (outcome === 'succeeded') {
+        return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200';
+    }
+    if (['failed', 'conflict', 'expired', 'revoked', 'cancelled', 'superseded'].includes(outcome)) {
+        return 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200';
+    }
+    if (['uncertain', 'blocked', 'waiting', 'executing', 'execution_deferred'].includes(outcome)) {
+        return 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200';
+    }
+    return 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200';
+}
+
+function deriveGroupStatus(steps, fallback) {
+    if (!Array.isArray(steps) || steps.length === 0) return fallback || 'ready';
+    const outcomes = steps.map((step) => step.outcome);
+    const succeeded = outcomes.filter((value) => value === 'succeeded').length;
+    const unsuccessful = outcomes.filter((value) => [
+        'failed', 'conflict', 'uncertain', 'expired', 'cancelled', 'blocked',
+    ].includes(value)).length;
+    if (succeeded > 0 && unsuccessful > 0) return 'partial';
+    if (succeeded === outcomes.length) return 'complete';
+    if (outcomes.some((value) => value === 'blocked')) return 'blocked';
+    if (outcomes.some((value) => value === 'failed' || value === 'conflict')) return 'failed';
+    if (outcomes.some((value) => value === 'executing')) return 'executing';
+    return fallback || 'ready';
+}
+
+function extractActionGroupsFromTurn(turn) {
+    if (!turn || typeof turn !== 'object') return [];
+    const groups = Array.isArray(turn.action_groups) && turn.action_groups.length > 0
+        ? turn.action_groups
+        : (Array.isArray(turn.data?.action_groups) ? turn.data.action_groups : []);
+    return groups.filter((group) => group && group.group_id).map((group) => ({
+        group_id: group.group_id,
+        status: group.status || 'ready',
+        steps: (Array.isArray(group.steps) ? group.steps : []).filter((step) => step && step.action_id).map((step) => ({
+            action_id: step.action_id,
+            draft_id: step.draft_id,
+            step_index: Number(step.step_index ?? 0),
+            tool_name: step.tool_name || '',
+            version: Number(step.version ?? 1),
+            state: step.state || 'ready',
+            dependency_status: step.dependency_status || 'not_applicable',
+            dependency_message: step.dependency_message || null,
+            confirmation_eligible: Boolean(step.confirmation_eligible),
+            execution_status: step.execution_status || null,
+            target_entity_type: step.target_entity_type || null,
+            target_entity_id: step.target_entity_id || null,
+            outcome_code: step.outcome_code || null,
+            safe_error_code: step.safe_error_code || null,
+            resolved_patient_id: step.resolved_patient_id ?? null,
+            saved: Boolean(step.saved),
+            executed: Boolean(step.executed),
+        })),
+    }));
 }
 
 function getEditableDraftFields(parameters, missingFields = []) {
@@ -336,6 +481,9 @@ export default function AIChat() {
     const [isActionLoading, setIsActionLoading] = useState(false);
     const [activeDraft, setActiveDraft] = useState(null);
     const [draftList, setDraftList] = useState([]);
+    // T031: the server's grouped plan projection (AssistantActionGroupPreview).
+    // Each step keeps its own action/draft ids, version, challenge and verdict.
+    const [actionGroups, setActionGroups] = useState([]);
     const [isEditingDraft, setIsEditingDraft] = useState(false);
     const [editedParams, setEditedParams] = useState({});
     const [nowMs, setNowMs] = useState(() => Date.now());
@@ -357,6 +505,9 @@ export default function AIChat() {
     const isChatPendingRef = useRef(false);
     const actionSeqRef = useRef(0);
     const draftGenRef = useRef(0);
+    // Synchronous latch: two clicks in one tick both close over isActionLoading
+    // as false, so UI disabling alone cannot stop rapid re-submission.
+    const actionInFlightRef = useRef(false);
     const activeDraftRef = useRef(null);
     const attemptKeyRef = useRef({ key: null, signature: null });
     const historyReadyRef = useRef(false);
@@ -388,6 +539,7 @@ export default function AIChat() {
         draftGenRef.current += 1;
         actionSeqRef.current += 1;
         isChatPendingRef.current = false;
+        actionInFlightRef.current = false;
         conversationIdRef.current = null;
         creationAllowedRef.current = false;
         attemptKeyRef.current = { key: null, signature: null };
@@ -396,6 +548,7 @@ export default function AIChat() {
         setInput('');
         setActiveDraft(null);
         setDraftList([]);
+        setActionGroups([]);
         setIsEditingDraft(false);
         setEditedParams({});
         setIsLoading(false);
@@ -458,6 +611,7 @@ export default function AIChat() {
         draftGenRef.current += 1;
         actionSeqRef.current += 1;
         isChatPendingRef.current = false;
+        actionInFlightRef.current = false;
         conversationIdRef.current = null;
         creationAllowedRef.current = false;
         attemptKeyRef.current = { key: null, signature: null };
@@ -467,6 +621,7 @@ export default function AIChat() {
         setIsActionLoading(false);
         setActiveDraft(null);
         setDraftList([]);
+        setActionGroups([]);
         setIsEditingDraft(false);
         setEditedParams({});
         setMessages([]);
@@ -601,7 +756,21 @@ export default function AIChat() {
             const turn = response?.data;
             if (turn?.conversation_id && turn.conversation_id !== conversationId) return;
             const incomingDrafts = extractDraftListFromTurn(turn);
-            const incomingDraft = incomingDrafts.length > 0 ? incomingDrafts[0] : null;
+            const incomingGroups = extractActionGroupsFromTurn(turn);
+            // Merge the server's per-step verdict into each draft without
+            // copying one step's identity or challenge onto another.
+            const stepByActionId = new Map(
+                incomingGroups.flatMap((group) => group.steps).map((step) => [step.action_id, step]),
+            );
+            const mergedDrafts = incomingDrafts.map((draft) => {
+                const step = stepByActionId.get(draft.action_id);
+                if (!step) return draft;
+                if (step.draft_id !== draft.draft_id || step.version !== draft.version) {
+                    return { ...draft, confirmation_eligible: false, confirmation_challenge: null };
+                }
+                return { ...draft, ...step, tool_name: draft.tool_name || step.tool_name };
+            });
+            const incomingDraft = mergedDrafts.length > 0 ? mergedDrafts[0] : null;
             const isExcludedTurn = isLocalRegistrationTurn(turn);
             const assistantMessage = {
                 ...formatAIResponse(turn),
@@ -615,7 +784,8 @@ export default function AIChat() {
                 draftGenRef.current += 1;
                 attemptKeyRef.current = { key: null, signature: null };
                 setIsEditingDraft(false);
-                setDraftList(incomingDrafts);
+                setDraftList(mergedDrafts);
+                setActionGroups(incomingGroups);
                 setActiveDraft(incomingDraft);
             } else if (
                 turn?.action_state === 'cancelled'
@@ -625,6 +795,7 @@ export default function AIChat() {
                 attemptKeyRef.current = { key: null, signature: null };
                 setIsEditingDraft(false);
                 setDraftList([]);
+                setActionGroups([]);
                 setActiveDraft(prev => (
                     prev
                         ? {
@@ -646,6 +817,7 @@ export default function AIChat() {
                 attemptKeyRef.current = { key: null, signature: null };
                 setIsEditingDraft(false);
                 setDraftList([]);
+                setActionGroups([]);
                 setActiveDraft(null);
             }
         } catch (err) {
@@ -677,7 +849,31 @@ export default function AIChat() {
         }
     }, [context.kind, context.patientId, context.sourceRefs, input, isListening, isLoading, isQuotaExhausted, isScopeBlocked, revokeScope, scopeKey, selectConversation, scribeMode, speakText, stopListening, t, ttsEnabled]);
 
-    const handleActionError = useCallback((err, targetDraft) => {
+    // A stale response must never mutate a newer draft generation, a newer
+    // action attempt, a pending chat turn or a rebound/revoked scope.
+    const isActionStale = useCallback((gen, actionSeq, guard) => (
+        gen !== draftGenRef.current
+        || actionSeq !== actionSeqRef.current
+        || isChatPendingRef.current
+        || !isCurrentRef.current(guard)
+    ), []);
+
+    // Apply one patch only to the matching canonical action id, across the
+    // visible card, its list entry and its grouped-step projection.
+    const applyActionPatch = useCallback((actionId, updater) => {
+        const patchOf = (prev) => (typeof updater === 'function' ? updater(prev) : updater);
+        setActiveDraft(prev => (prev && prev.action_id === actionId ? { ...prev, ...patchOf(prev) } : prev));
+        setDraftList(prevList => prevList.map(d => (d.action_id === actionId ? { ...d, ...patchOf(d) } : d)));
+    }, []);
+
+    const releaseAction = useCallback((actionSeq, guard) => {
+        if (actionSeq !== actionSeqRef.current || !isCurrentRef.current(guard)) return;
+        actionInFlightRef.current = false;
+        setIsActionLoading(false);
+        useTenantStore.getState().fetchTenant();
+    }, []);
+
+    const handleActionError = useCallback((err, targetDraft, writeMayHaveStarted = false) => {
         const status = err?.response?.status;
         const detail = err?.response?.data?.detail;
         const serverData = err?.response?.data?.data;
@@ -688,25 +884,41 @@ export default function AIChat() {
             useTenantStore.getState().fetchTenant();
         }
 
-        // A server-supplied state is a legitimate T021 receipt. Keep it; never
-        // discard a confirmed status because the transport also failed.
+        // A server-supplied state is a legitimate receipt (including the 409
+        // already_executing / already_finished cancel outcomes). Keep it truthful
+        // and never discard it because the transport also reported an error.
         if (serverData && typeof serverData === 'object' && serverData.state) {
-            setActiveDraft(prev => (
-                prev && prev.action_id === targetDraft.action_id
-                    ? {
-                        ...prev,
-                        state: serverData.state,
-                        confirmation_eligible: false,
-                        confirmation_challenge: null,
-                    }
-                    : prev
-            ));
+            const receipt = {
+                state: serverData.state,
+                confirmation_eligible: false,
+                confirmation_challenge: null,
+            };
+            if ('saved' in serverData) receipt.saved = Boolean(serverData.saved);
+            if ('executed' in serverData) receipt.executed = Boolean(serverData.executed);
+            if ('execution_status' in serverData) receipt.execution_status = serverData.execution_status;
+            if ('outcome_code' in serverData) receipt.outcome_code = serverData.outcome_code;
+            if ('safe_error_code' in serverData) receipt.safe_error_code = serverData.safe_error_code;
+            if ('already_executing' in serverData) receipt.already_executing = Boolean(serverData.already_executing);
+            if ('already_finished' in serverData) receipt.already_finished = Boolean(serverData.already_finished);
+            if ('cancelled' in serverData) receipt.cancelled = Boolean(serverData.cancelled);
+            applyActionPatch(targetDraft.action_id, receipt);
             setMessages(prev => [...prev, {
                 role: 'assistant',
                 content: detailStr || t('ai_chat.chat.connection_error'),
                 type: 'warning',
             }]);
             return;
+        }
+
+        // A timeout/transport cut after a possible write is uncertain, never a
+        // success and never an automatic retry.
+        if ((writeMayHaveStarted && (status == null || status >= 500))
+            || lower.includes('uncertain') || lower.includes('unknown outcome')) {
+            applyActionPatch(targetDraft.action_id, {
+                state: 'uncertain',
+                confirmation_eligible: false,
+                confirmation_challenge: null,
+            });
         }
 
         // Confirmed permission loss: purge the revoked view, drafts and opaque
@@ -745,12 +957,13 @@ export default function AIChat() {
             if (lower.includes('expired')) nextState = 'expired';
             else if (lower.includes('cancelled')) nextState = 'cancelled';
             else if (lower.includes('superseded') || lower.includes('stale')) nextState = 'superseded';
+            else if (lower.includes('conflict')) nextState = 'failed';
             else if (status === 404) nextState = 'cancelled';
-            setActiveDraft(prev => (
-                prev && prev.action_id === targetDraft.action_id
-                    ? { ...prev, state: nextState, confirmation_eligible: false, confirmation_challenge: null }
-                    : prev
-            ));
+            applyActionPatch(targetDraft.action_id, {
+                state: nextState,
+                confirmation_eligible: false,
+                confirmation_challenge: null,
+            });
         }
 
         setMessages(prev => [...prev, {
@@ -758,11 +971,12 @@ export default function AIChat() {
             content: detailStr || t('ai_chat.chat.connection_error'),
             type: status === 403 ? 'error' : 'warning'
         }]);
-    }, [revokeScope, t]);
+    }, [applyActionPatch, revokeScope, t]);
 
     const handleReviewDraft = useCallback(async () => {
         const current = activeDraftRef.current;
-        if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
+        if (!current || isActionLoading || actionInFlightRef.current || isLoading || isChatPendingRef.current) return;
+        actionInFlightRef.current = true;
         const gen = draftGenRef.current;
         const actionSeq = ++actionSeqRef.current;
         const guard = captureGuard();
@@ -770,80 +984,92 @@ export default function AIChat() {
         setNowMs(Date.now());
         try {
             const res = await getActionDraft(current.action_id);
-            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
+            if (isActionStale(gen, actionSeq, guard)) return;
             const preview = unwrapApiData(res);
-            if (preview && preview.action_id) {
-                setActiveDraft(prev => (prev && prev.action_id === current.action_id ? { ...prev, ...preview } : preview));
-                setDraftList(prevList => prevList.map(d => (d.action_id === preview.action_id ? { ...d, ...preview } : d)));
+            if (preview && preview.action_id === current.action_id) {
+                // A refetch may only reissue authority for the action it read.
+                applyActionPatch(current.action_id, {
+                    ...preview,
+                    group_id: preview.group_id ?? current.group_id ?? null,
+                    step_index: preview.step_index ?? current.step_index ?? 0,
+                });
             }
         } catch (err) {
-            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
+            if (isActionStale(gen, actionSeq, guard)) return;
             logger.error('Action draft error', getSafeActionErrorMeta('review', err));
             handleActionError(err, current);
         } finally {
-            useTenantStore.getState().fetchTenant();
-            if (actionSeq === actionSeqRef.current) {
-                setIsActionLoading(false);
-            }
+            releaseAction(actionSeq, guard);
         }
-    }, [handleActionError, isActionLoading, isLoading]);
+    }, [applyActionPatch, handleActionError, isActionLoading, isActionStale, isLoading, releaseAction]);
 
     const handleStartEditDraft = useCallback(() => {
         const current = activeDraftRef.current;
-        if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
+        if (!current || isActionLoading || actionInFlightRef.current || isLoading || isChatPendingRef.current) return;
+        // Editing opens a new review; the previous confirmation is no longer valid.
+        attemptKeyRef.current = { key: null, signature: null };
         setEditedParams(getEditableDraftFields(current.parameters, current.missing_fields));
         setIsEditingDraft(true);
     }, [isActionLoading, isLoading]);
 
     const handleSaveEditDraft = useCallback(async () => {
         const current = activeDraftRef.current;
-        if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
+        if (!current || isActionLoading || actionInFlightRef.current || isLoading || isChatPendingRef.current) return;
+        actionInFlightRef.current = true;
         const gen = draftGenRef.current;
         const actionSeq = ++actionSeqRef.current;
         const guard = captureGuard();
         setIsActionLoading(true);
+        applyActionPatch(current.action_id, {
+            confirmation_challenge: null,
+            confirmation_eligible: false,
+        });
         try {
             const nextParams = parseEditedDraftParameters(editedParams, current.parameters);
             const res = await patchActionDraft(current.action_id, {
                 version: current.version,
                 parameters: nextParams,
             });
-            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
+            if (isActionStale(gen, actionSeq, guard)) return;
             const updated = unwrapApiData(res);
-            if (updated && updated.action_id) {
+            if (updated?.action_id === current.action_id
+                && Number(updated.version) > Number(current.version)
+                && updated.draft_id && updated.draft_id !== current.draft_id) {
+                // Only the server may issue the replacement version/challenge.
+                // Until it does, the prior confirmation stays purged.
+                const challenge = updated.confirmation_challenge || null;
                 attemptKeyRef.current = { key: null, signature: null };
-                setActiveDraft(prev => (prev && prev.action_id === current.action_id ? { ...prev, ...updated } : updated));
-                setDraftList(prevList => prevList.map(d => (d.action_id === updated.action_id ? { ...d, ...updated } : d)));
+                applyActionPatch(current.action_id, {
+                    ...updated,
+                    confirmation_challenge: challenge,
+                    confirmation_eligible: Boolean(updated.confirmation_eligible) && Boolean(challenge),
+                    saved: false,
+                    executed: false,
+                    execution_status: updated.execution_status ?? null,
+                });
                 setIsEditingDraft(false);
             }
         } catch (err) {
-            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
+            if (isActionStale(gen, actionSeq, guard)) return;
             logger.error('Action draft error', getSafeActionErrorMeta('patch', err));
             handleActionError(err, current);
         } finally {
-            useTenantStore.getState().fetchTenant();
-            if (actionSeq === actionSeqRef.current) {
-                setIsActionLoading(false);
-            }
+            releaseAction(actionSeq, guard);
         }
-    }, [editedParams, handleActionError, isActionLoading, isLoading]);
+    }, [applyActionPatch, editedParams, handleActionError, isActionLoading, isActionStale, isLoading, releaseAction]);
 
     const handleConfirmDraft = useCallback(async () => {
         const current = activeDraftRef.current;
         const currentNow = Date.now();
         setNowMs(currentNow);
-        if (
-            !current
-            || isActionLoading
-            || isLoading
-            || isChatPendingRef.current
-            || current.state !== 'ready'
+        if (!current || isActionLoading || actionInFlightRef.current || isLoading || isChatPendingRef.current) return;
+        if (deriveActionOutcome(current, currentNow) !== 'ready'
             || !current.confirmation_eligible
             || !current.confirmation_challenge
-            || isDraftExpiredAt(current, currentNow)
-        ) {
+            || !isStepConfirmable(current)) {
             return;
         }
+        actionInFlightRef.current = true;
         const gen = draftGenRef.current;
         const actionSeq = ++actionSeqRef.current;
         const guard = captureGuard();
@@ -860,28 +1086,41 @@ export default function AIChat() {
                 challenge: current.confirmation_challenge,
                 idempotency_key: idemKey,
             });
-            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
+            if (isActionStale(gen, actionSeq, guard)) return;
             const result = unwrapApiData(res);
-            const isActuallySaved = Boolean(result?.saved === true && result?.executed === true);
-            const nextConfirmPatch = (prev) => ({
-                ...prev,
-                state: result?.state || prev.state,
+            const claimsSaved = result?.saved === true || result?.executed === true
+                || result?.state === 'succeeded' || result?.execution_status === 'succeeded';
+            const isActuallySaved = result?.state === 'succeeded' && hasSuccessfulReceipt(result)
+                && Boolean(result.execution_id)
+                && result.action_id === current.action_id
+                && result.draft_id === current.draft_id
+                && Number(result.version) === Number(current.version)
+                && (!current.conversation_id || result.conversation_id === current.conversation_id);
+            const receiptUnverified = claimsSaved && !isActuallySaved;
+            const state = receiptUnverified ? 'uncertain' : (result?.state || current.state);
+            applyActionPatch(current.action_id, {
+                state,
                 saved: isActuallySaved,
-                executed: Boolean(result?.executed),
-                execution_status: result?.execution_status || 'execution_deferred',
-                current_patient_due: prev.tool_name === 'create_payment' ? null : prev.current_patient_due,
+                executed: isActuallySaved,
+                execution_status: receiptUnverified ? 'uncertain' : (result?.execution_status || 'execution_deferred'),
+                outcome: result?.outcome ?? null,
+                outcome_code: result?.outcome_code ?? null,
+                safe_error_code: result?.safe_error_code ?? null,
+                execution_id: isActuallySaved ? result.execution_id : null,
+                target_entity_type: isActuallySaved ? result.target_entity_type : null,
+                target_entity_id: isActuallySaved ? result.target_entity_id : null,
+                confirmed_at: result?.completed_at ?? current.confirmed_at ?? null,
+                confirmation_eligible: false,
+                confirmation_challenge: null,
+                current_patient_due: isActuallySaved && current.tool_name === 'create_payment'
+                    ? null
+                    : current.current_patient_due,
             });
-            setActiveDraft(prev => (
-                prev && prev.action_id === current.action_id
-                    ? nextConfirmPatch(prev)
-                    : prev
-            ));
-            setDraftList(prevList => prevList.map(d => (
-                d.action_id === current.action_id ? nextConfirmPatch(d) : d
-            )));
             setMessages(prev => [...prev, {
                 role: 'assistant',
-                content: result?.message || t('ai_chat.action_draft.states.execution_deferred', { defaultValue: 'Validated (executor pending)' }),
+                content: receiptUnverified
+                    ? t('ai_chat.action_draft.states.uncertain', { defaultValue: 'Execution outcome uncertain' })
+                    : result?.message || t('ai_chat.action_draft.states.execution_deferred', { defaultValue: 'Validated (executor pending)' }),
                 type: isActuallySaved ? 'success' : 'warning',
                 ...(current.tool_name === 'create_patient' ? { providerExcluded: true } : {}),
             }]);
@@ -900,20 +1139,18 @@ export default function AIChat() {
                 }
             }
         } catch (err) {
-            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
+            if (isActionStale(gen, actionSeq, guard)) return;
             logger.error('Action draft error', getSafeActionErrorMeta('confirm', err));
-            handleActionError(err, current);
+            handleActionError(err, current, true);
         } finally {
-            useTenantStore.getState().fetchTenant();
-            if (actionSeq === actionSeqRef.current) {
-                setIsActionLoading(false);
-            }
+            releaseAction(actionSeq, guard);
         }
-    }, [context.kind, context.patientId, handleActionError, isActionLoading, isLoading, t]);
+    }, [applyActionPatch, context.kind, context.patientId, handleActionError, isActionLoading, isActionStale, isLoading, releaseAction, t]);
 
     const handleCancelDraft = useCallback(async () => {
         const current = activeDraftRef.current;
-        if (!current || isActionLoading || isLoading || isChatPendingRef.current) return;
+        if (!current || isActionLoading || actionInFlightRef.current || isLoading || isChatPendingRef.current) return;
+        actionInFlightRef.current = true;
         const gen = draftGenRef.current;
         const actionSeq = ++actionSeqRef.current;
         const guard = captureGuard();
@@ -924,47 +1161,35 @@ export default function AIChat() {
                 version: current.version,
                 idempotency_key: cancelKey,
             });
-            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
+            if (isActionStale(gen, actionSeq, guard)) return;
             const result = unwrapApiData(res);
+            const nextState = result?.state || 'cancelled';
+            const wasNotCancelled = Boolean(result?.already_executing || result?.already_finished
+                || nextState === 'executing' || nextState === 'succeeded');
             attemptKeyRef.current = { key: null, signature: null };
             setIsEditingDraft(false);
-            setActiveDraft(prev => (
-                prev && prev.action_id === current.action_id
-                    ? {
-                        ...prev,
-                        state: result?.state || 'cancelled',
-                        confirmation_eligible: false,
-                        confirmation_challenge: null,
-                    }
-                    : prev
-            ));
-            setDraftList(prevList => prevList.map(d => (
-                d.action_id === current.action_id
-                    ? {
-                        ...d,
-                        state: result?.state || 'cancelled',
-                        confirmation_eligible: false,
-                        confirmation_challenge: null,
-                    }
-                    : d
-            )));
+            applyActionPatch(current.action_id, {
+                state: nextState,
+                cancelled: Boolean(result?.cancelled),
+                already_executing: Boolean(result?.already_executing),
+                already_finished: Boolean(result?.already_finished),
+                confirmation_eligible: false,
+                confirmation_challenge: null,
+            });
             setMessages(prev => [...prev, {
                 role: 'assistant',
-                content: result?.message || t('ai_chat.action_draft.states.cancelled', { defaultValue: 'Cancelled' }),
-                type: 'info',
+                content: result?.message || t(`ai_chat.action_draft.states.${nextState}`, { defaultValue: nextState }),
+                type: wasNotCancelled ? 'warning' : 'info',
                 ...(current.tool_name === 'create_patient' ? { providerExcluded: true } : {}),
             }]);
         } catch (err) {
-            if (gen !== draftGenRef.current || isChatPendingRef.current || !isCurrentRef.current(guard)) return;
+            if (isActionStale(gen, actionSeq, guard)) return;
             logger.error('Action draft error', getSafeActionErrorMeta('cancel', err));
             handleActionError(err, current);
         } finally {
-            useTenantStore.getState().fetchTenant();
-            if (actionSeq === actionSeqRef.current) {
-                setIsActionLoading(false);
-            }
+            releaseAction(actionSeq, guard);
         }
-    }, [handleActionError, isActionLoading, isLoading, t]);
+    }, [applyActionPatch, handleActionError, isActionLoading, isActionStale, isLoading, releaseAction, t]);
 
     // T030 scoped history picker. Opening (or revalidating) a conversation
     // always goes through an authorized detail read; only an id that passes
@@ -981,6 +1206,7 @@ export default function AIChat() {
         draftGenRef.current += 1;
         actionSeqRef.current += 1;
         isChatPendingRef.current = false;
+        actionInFlightRef.current = false;
         conversationIdRef.current = null;
         creationAllowedRef.current = isNew;
         attemptKeyRef.current = { key: null, signature: null };
@@ -988,6 +1214,7 @@ export default function AIChat() {
         setInput('');
         setActiveDraft(null);
         setDraftList([]);
+        setActionGroups([]);
         setIsEditingDraft(false);
         setEditedParams({});
         setIsActionLoading(false);
@@ -1015,6 +1242,7 @@ export default function AIChat() {
             selectConversation(scopeKey, detail.id);
             setActiveDraft(null);
             setDraftList([]);
+            setActionGroups([]);
             setIsEditingDraft(false);
             setEditedParams({});
             const restored = messagesFromDetail(detail);
@@ -1118,32 +1346,46 @@ export default function AIChat() {
         });
     };
 
+    // Never paint stale PHI in the frame between a scope change and the layout
+    // effect that wipes local state.
+    const scopeIsCurrent = messagesEpochRef.current === epoch;
     const isDraftBusy = isActionLoading || isLoading;
-    const isDraftExpired = isDraftExpiredAt(activeDraft, nowMs);
-    const effectiveDraftState = activeDraft
-        ? (activeDraft.state === 'ready' && isDraftExpired ? 'expired' : activeDraft.state)
-        : null;
+    // The single truthful outcome for the card: server receipt first, local
+    // clock only turns a still-ready draft into `expired`.
+    const effectiveDraftState = deriveActionOutcome(activeDraft, nowMs);
     const canConfirmDraft = Boolean(
         activeDraft
         && effectiveDraftState === 'ready'
         && activeDraft.confirmation_eligible
         && activeDraft.confirmation_challenge
-        && !isDraftExpired
+        && isStepConfirmable(activeDraft)
+        && !isEditingDraft
         && !isDraftBusy
     );
+    // A started execution is never promised as cancellable; Review retrieves
+    // its result instead.
     const canEditOrCancelDraft = Boolean(
         activeDraft
         && ['ready', 'collecting'].includes(effectiveDraftState)
-        && !isDraftExpired
         && !isDraftBusy
     );
     const paramEntries = activeDraft && activeDraft.parameters && typeof activeDraft.parameters === 'object'
         ? Object.entries(activeDraft.parameters).filter(([key]) => !key.startsWith('snapshot_'))
         : [];
 
-    // Never paint stale PHI in the frame between a scope change and the layout
-    // effect that wipes local state.
-    const scopeIsCurrent = messagesEpochRef.current === epoch;
+    // Join the server's group projection with the live per-draft state so a
+    // succeeded step, a failed step and a blocked dependent stay independent.
+    const visibleGroups = scopeIsCurrent ? actionGroups.map((group) => {
+        const steps = group.steps.map((step) => {
+            const live = draftList.find((draft) => draft.action_id === step.action_id || draft.draft_id === step.draft_id)
+                || (activeDraft && (activeDraft.action_id === step.action_id || activeDraft.draft_id === step.draft_id)
+                    ? activeDraft
+                    : null);
+            const merged = live ? { ...step, ...live } : step;
+            return { ...merged, outcome: deriveActionOutcome(merged, nowMs) };
+        });
+        return { ...group, steps, displayStatus: deriveGroupStatus(steps, group.status) };
+    }) : [];
     const visibleMessages = scopeIsCurrent ? messages : [];
     const visibleDraft = scopeIsCurrent ? activeDraft : null;
     const scopeBlocked = Boolean(revokedScopes[scopeKey]);
@@ -1407,10 +1649,79 @@ export default function AIChat() {
                                 </div>
                             </div>
                         ))}
-                        {/* Scoped Action Draft Preview Card (T021) */}
+                        {/* T031: each grouped step keeps its own canonical ids, version,
+                            challenge, dependency verdict and truthful outcome. */}
+                        {visibleGroups.map((group) => (
+                            <div
+                                key={group.group_id}
+                                data-testid="action-draft-group"
+                                data-group-status={group.displayStatus}
+                                dir="auto"
+                                className="border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 rounded-xl p-3 text-xs space-y-2 text-start"
+                            >
+                                <div className="flex items-center justify-between gap-2 font-bold text-slate-800 dark:text-slate-100">
+                                    <span>{t('ai_chat.action_draft.group_title', { defaultValue: 'Grouped actions' })}</span>
+                                    <span data-testid="action-group-status" className="rounded-full bg-indigo-100 dark:bg-indigo-900/40 px-2 py-0.5 font-medium">
+                                        {t(`ai_chat.action_draft.group_status.${group.displayStatus}`, { defaultValue: group.displayStatus })}
+                                    </span>
+                                </div>
+                                {group.steps.map((step) => {
+                                    const isActive = Boolean(activeDraft
+                                        && (activeDraft.action_id === step.action_id || activeDraft.draft_id === step.draft_id));
+                                    const stepConfirmable = isStepConfirmable(step) && step.outcome === 'ready'
+                                        && Boolean(step.confirmation_eligible && step.confirmation_challenge);
+                                    return (
+                                        <button
+                                            key={step.action_id}
+                                            type="button"
+                                            data-testid="action-group-step"
+                                            data-step-index={step.step_index}
+                                            data-outcome={step.outcome}
+                                            data-dependency={step.dependency_status}
+                                            data-saved={hasSuccessfulReceipt(step) ? 'true' : 'false'}
+                                            disabled={isDraftBusy}
+                                            aria-pressed={isActive}
+                                            onClick={() => {
+                                                const target = draftList.find(
+                                                    (draft) => draft.action_id === step.action_id || draft.draft_id === step.draft_id,
+                                                );
+                                                if (!target) return;
+                                                attemptKeyRef.current = { key: null, signature: null };
+                                                setIsEditingDraft(false);
+                                                setActiveDraft(target);
+                                            }}
+                                            className={`w-full text-start rounded-lg border px-2 py-1.5 transition-colors ${
+                                                isActive
+                                                    ? 'border-indigo-600 bg-indigo-600 text-white'
+                                                    : 'border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800 text-slate-800 dark:text-slate-100'
+                                            }`}
+                                        >
+                                            <span className="font-bold">{step.step_index + 1}. {step.tool_name}</span>
+                                            {' · '}
+                                            <span>{t(`ai_chat.action_draft.states.${step.outcome}`, { defaultValue: step.outcome })}</span>
+                                            {' · '}
+                                            <span>{t('ai_chat.action_draft.version', { defaultValue: 'v' })}{step.version}</span>
+                                            {step.dependency_status && step.dependency_status !== 'not_applicable' && (
+                                                <span data-testid="action-group-dependency" className="block text-[11px] opacity-90">
+                                                    {step.dependency_message
+                                                        || t(`ai_chat.action_draft.dependency.${step.dependency_status}`, { defaultValue: step.dependency_status })}
+                                                </span>
+                                            )}
+                                            {stepConfirmable && (
+                                                <span className="block text-[11px] opacity-90">
+                                                    {t('ai_chat.action_draft.step_authorized', { defaultValue: 'Ready for its own confirmation' })}
+                                                </span>
+                                            )}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        ))}
+                        {/* Scoped Action Draft Preview Card (T021/T031) */}
                         {visibleDraft && (
                             <div
                                 data-testid="action-draft-preview"
+                                data-outcome={effectiveDraftState}
                                 dir="auto"
                                 className="border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/30 rounded-xl p-3 text-xs space-y-2 text-start"
                             >
@@ -1418,13 +1729,28 @@ export default function AIChat() {
                                     <span className="font-bold text-slate-800 dark:text-slate-100">
                                         {t('ai_chat.action_draft.title', { defaultValue: 'معاينة الإجراء / Action preview' })}: {activeDraft.tool_name}
                                     </span>
-                                    <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium">
+                                    <span
+                                        data-testid="action-draft-state"
+                                        data-outcome={effectiveDraftState}
+                                        className={`px-2 py-0.5 rounded-full font-medium ${getOutcomeBadgeStyle(effectiveDraftState)}`}
+                                    >
                                         {t(`ai_chat.action_draft.states.${effectiveDraftState}`, { defaultValue: effectiveDraftState })}
                                         {' · '}
                                         {t('ai_chat.action_draft.version', { defaultValue: 'v' })}{activeDraft.version}
                                     </span>
                                 </div>
-                                {draftList.length > 1 && (
+                                <div data-testid="action-draft-effect" className="text-slate-700 dark:text-slate-300 font-medium">
+                                    <span className="font-medium">{t('ai_chat.action_draft.effect', { defaultValue: 'Effect' })}:</span>{' '}
+                                    <span>{describeActionEffect(activeDraft)}</span>
+                                </div>
+                                {activeDraft.dependency_status && activeDraft.dependency_status !== 'not_applicable' && (
+                                    <div data-testid="action-draft-dependency" className="text-amber-800 dark:text-amber-200 font-medium">
+                                        <span className="font-medium">{t('ai_chat.action_draft.dependency_label', { defaultValue: 'Depends on' })}:</span>{' '}
+                                        <span>{activeDraft.dependency_message
+                                            || t(`ai_chat.action_draft.dependency.${activeDraft.dependency_status}`, { defaultValue: activeDraft.dependency_status })}</span>
+                                    </div>
+                                )}
+                                {draftList.length > 1 && visibleGroups.length === 0 && (
                                     <div data-testid="action-draft-companion-tabs" className="flex flex-wrap gap-1.5">
                                         {draftList.map((dItem, idx) => (
                                             <button
@@ -1616,9 +1942,26 @@ export default function AIChat() {
                                     </div>
                                 )}
                                 {activeDraft.expires_at && (
-                                    <div className="text-slate-600 dark:text-slate-400">
+                                    <div data-testid="action-draft-expires" className="text-slate-600 dark:text-slate-400">
                                         <span className="font-medium">{t('ai_chat.action_draft.expires_at', { defaultValue: 'Expires at' })}:</span>{' '}
                                         <span>{new Date(activeDraft.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                                    </div>
+                                )}
+                                {(activeDraft.execution_id || activeDraft.target_entity_id != null || activeDraft.outcome_code) && (
+                                    <div data-testid="action-draft-receipt" className="text-slate-700 dark:text-slate-300 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1">
+                                        <span className="font-medium">{t('ai_chat.action_draft.receipt', { defaultValue: 'Receipt' })}:</span>{' '}
+                                        <span>
+                                            {activeDraft.target_entity_type && activeDraft.target_entity_id != null
+                                                ? `${activeDraft.target_entity_type} #${activeDraft.target_entity_id}`
+                                                : (activeDraft.execution_id || '')}
+                                            {activeDraft.outcome_code ? ` · ${activeDraft.outcome_code}` : ''}
+                                        </span>
+                                    </div>
+                                )}
+                                {effectiveDraftState === 'executing' && (
+                                    <div data-testid="action-draft-executing" className="flex items-center gap-1 text-amber-700 dark:text-amber-300 font-medium">
+                                        <Loader2 size={12} className="animate-spin" />
+                                        <span>{t('ai_chat.action_draft.executing_hint', { defaultValue: 'Execution started; review retrieves the result.' })}</span>
                                     </div>
                                 )}
                                 {Array.isArray(activeDraft.missing_fields) && activeDraft.missing_fields.length > 0 && (
@@ -1689,20 +2032,24 @@ export default function AIChat() {
                                         </div>
                                     </div>
                                 )}
-                                <div className="flex flex-wrap gap-2 pt-1">
+                                <div data-testid="action-draft-controls" className="flex flex-wrap gap-2 pt-1">
                                     <button
                                         type="button"
+                                        data-testid="action-draft-review"
                                         disabled={isDraftBusy}
                                         onClick={handleReviewDraft}
                                         aria-label={t('ai_chat.action_draft.review', { defaultValue: 'مراجعة المسودة / Review action draft' })}
                                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-300 disabled:opacity-50"
                                     >
                                         <RefreshCw size={12} />
-                                        <span>{t('ai_chat.action_draft.review', { defaultValue: 'Review' })}</span>
+                                        <span>{t(effectiveDraftState === 'executing'
+                                            ? 'ai_chat.action_draft.retrieve'
+                                            : 'ai_chat.action_draft.review', { defaultValue: effectiveDraftState === 'executing' ? 'Retrieve result' : 'Review' })}</span>
                                     </button>
                                     {canEditOrCancelDraft && Object.keys(getEditableDraftFields(activeDraft.parameters, activeDraft.missing_fields)).length > 0 && !isEditingDraft && (
                                         <button
                                             type="button"
+                                            data-testid="action-draft-edit"
                                             disabled={isDraftBusy}
                                             onClick={handleStartEditDraft}
                                             aria-label={t('ai_chat.action_draft.edit', { defaultValue: 'تعديل المسودة / Edit action draft' })}
@@ -1714,7 +2061,9 @@ export default function AIChat() {
                                     )}
                                     <button
                                         type="button"
+                                        data-testid="action-draft-confirm"
                                         disabled={!canConfirmDraft}
+                                        aria-busy={isDraftBusy ? 'true' : 'false'}
                                         onClick={handleConfirmDraft}
                                         aria-label={t('ai_chat.action_draft.confirm', { defaultValue: 'تأكيد الإجراء المعلّق / Confirm pending action' })}
                                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
@@ -1724,13 +2073,16 @@ export default function AIChat() {
                                     </button>
                                     <button
                                         type="button"
+                                        data-testid="action-draft-cancel"
                                         disabled={!canEditOrCancelDraft}
                                         onClick={handleCancelDraft}
                                         aria-label={t('ai_chat.action_draft.cancel', { defaultValue: 'إلغاء الإجراء المعلّق / Cancel pending action' })}
                                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-200 hover:bg-rose-200 disabled:opacity-50"
                                     >
                                         <Ban size={12} />
-                                        <span>{t('ai_chat.action_draft.cancel', { defaultValue: 'Cancel' })}</span>
+                                        <span>{t(effectiveDraftState === 'executing'
+                                            ? 'ai_chat.action_draft.cancel_unavailable'
+                                            : 'ai_chat.action_draft.cancel', { defaultValue: effectiveDraftState === 'executing' ? 'Cannot cancel while executing' : 'Cancel' })}</span>
                                     </button>
                                 </div>
                             </div>

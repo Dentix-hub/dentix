@@ -439,6 +439,14 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
             });
             fireEvent.click(screen.getByRole('button', { name: /Confirm pending action/ }));
             await waitFor(() => expect(confirmActionDraft).toHaveBeenCalledTimes(1));
+            expect(screen.getByTestId('action-draft-state')).toHaveAttribute('data-outcome', 'uncertain');
+            const reviewed = makeDraftResponse({
+                confirmation_challenge: 'SYNTHETIC_CHAL_SECRET_999',
+                parameters: { patient_name: 'Ahmed Synthetic', amount: 777, clinical_secret: 'SENSITIVE_NOTE' },
+            }).data.data.action_drafts[0];
+            getActionDraft.mockResolvedValueOnce({ data: reviewed });
+            fireEvent.click(screen.getByRole('button', { name: /Review action draft/ }));
+            await screen.findByRole('button', { name: /Edit action draft/ });
 
             patchActionDraft.mockRejectedValueOnce({
                 response: { status: 409 },
@@ -453,7 +461,7 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
                 config: { headers: { Authorization: 'Bearer SECRET_TOK' } },
             });
             fireEvent.click(screen.getByRole('button', { name: /Review action draft/ }));
-            await waitFor(() => expect(getActionDraft).toHaveBeenCalledTimes(1));
+            await waitFor(() => expect(getActionDraft).toHaveBeenCalledTimes(2));
 
             const loggedText = JSON.stringify(errorSpy.mock.calls);
             expect(loggedText).not.toContain('SYNTHETIC_CHAL_SECRET_999');
@@ -864,6 +872,8 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
                 saved: true,
                 executed: true,
                 execution_status: 'succeeded',
+                execution_id: 'synthetic-execution',
+                conversation_id: 'conv-t021-1',
                 target_entity_type: 'appointment',
                 target_entity_id: '8801',
                 message: 'تم تنفيذ وحفظ الإجراء (create_appointment) بنجاح.',
@@ -1083,6 +1093,8 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
                 saved: true,
                 executed: true,
                 execution_status: 'succeeded',
+                execution_id: 'synthetic-execution',
+                conversation_id: 'conv-t021-1',
                 target_entity_type: 'payment',
                 target_entity_id: '551',
                 message: 'Payment recorded',
@@ -1231,6 +1243,8 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
                 saved: true,
                 executed: true,
                 execution_status: 'succeeded',
+                execution_id: 'synthetic-execution',
+                conversation_id: 'conv-t021-1',
                 message: 'Payment recorded',
             },
         });
@@ -1331,6 +1345,8 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
                 saved: true,
                 executed: true,
                 execution_status: 'succeeded',
+                execution_id: 'synthetic-execution',
+                conversation_id: 'conv-t021-1',
                 message: 'تم تنفيذ وحفظ الإجراء (learn_clinic_info) بنجاح.',
             },
         });

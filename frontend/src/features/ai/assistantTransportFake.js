@@ -51,9 +51,17 @@ export function createAssistantTransportFake() {
                     reject: (response) => {
                         const error = new Error('Deferred transport rejection');
                         error.config = config;
+                        if (response?.networkError) {
+                            reject(error);
+                            return;
+                        }
                         error.response = {
                             status: response.status,
-                            data: { success: false, detail: response.detail || 'request failed' },
+                            data: {
+                                success: false,
+                                detail: response.detail || 'request failed',
+                                ...(response.data !== undefined ? { data: response.data } : {}),
+                            },
                         };
                         reject(error);
                     },
@@ -65,7 +73,11 @@ export function createAssistantTransportFake() {
             error.config = config;
             error.response = {
                 status: result.status,
-                data: { success: false, detail: result.detail || 'request failed' },
+                data: {
+                    success: false,
+                    detail: result.detail || 'request failed',
+                    ...(result.data !== undefined ? { data: result.data } : {}),
+                },
             };
             throw error;
         }
@@ -97,7 +109,7 @@ export function createAssistantTransportFake() {
             const pending = deferred.get(key);
             if (!pending) throw new Error(`No deferred transport call for ${key}`);
             deferred.delete(key);
-            if (response?.status >= 400) pending.reject(response);
+            if (response?.networkError || response?.status >= 400) pending.reject(response);
             else pending.resolve(response || { data: null });
         },
         callsFor(urlFragment, method) {
