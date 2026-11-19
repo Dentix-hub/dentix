@@ -396,6 +396,141 @@ class AIService:
                     )
         return None
 
+    async def _has_current_durable_binding(
+        self, pending: Optional[Dict[str, Any]]
+    ) -> Optional[bool]:
+        """Validate a pending pointer against the live, exact-scoped durable draft.
+
+        A pointer that merely claims ``action_id``/``draft_id`` is not authority.
+        Every identifier it carries (action id, draft id, version, canonical tool)
+        must agree with the *latest* live draft under this tenant/owner, the draft
+        must be in an active state, and its conversation must still be usable
+        (not deleted, tombstoned or expired).  Absent/mismatched/stale paths are
+        ``False``; a database failure is ``None`` (indeterminate — it must never
+        be read as proof that a valid pointer expired).  Read-only: writes nothing.
+        """
+        from backend.services.assistant_legacy_cutover import is_current_durable_pending
+
+        if not is_current_durable_pending(pending):
+            return False
+        tenant_id = getattr(self.user, "tenant_id", None)
+        user_id = getattr(self.user, "id", None)
+        can_query_db = hasattr(self.db, "execute") and not isinstance(self.db, Mock)
+        if not (can_query_db and tenant_id and user_id):
+            # No authoritative store available: a claim cannot be promoted, but
+            # pure-call-site tests still treat it as a non-current legacy pointer.
+            return False
+        action_id = pending.get("action_id")
+        draft_id = pending.get("draft_id")
+        version = pending.get("version")
+        pending_tool = pending.get("tool")
+        now = datetime.now(timezone.utc)
+        try:
+            await _bind_postgres_rls_context(
+                self.db, tenant_id=int(tenant_id), user_id=int(user_id)
+            )
+            stmt = (
+                select(AssistantActionDraft)
+                .where(
+                    AssistantActionDraft.tenant_id == int(tenant_id),
+                    AssistantActionDraft.owner_user_id == int(user_id),
+                )
+                .execution_options(populate_existing=True)
+            )
+            if action_id:
+                stmt = stmt.where(AssistantActionDraft.action_id == str(action_id))
+            elif draft_id:
+                stmt = stmt.where(AssistantActionDraft.id == str(draft_id))
+            else:  # defensive; is_current_durable_pending already excluded this
+                return False
+            draft = (
+                await self.db.execute(
+                    stmt.order_by(AssistantActionDraft.version.desc()).limit(1)
+                )
+            ).scalars().first()
+            if draft is not None and draft_id and not action_id:
+                # A draft-id-only pointer must also be the newest version of its
+                # action, otherwise it is a stale binding.
+                newer = (
+                    await self.db.execute(
+                        select(AssistantActionDraft.id)
+                        .where(
+                            AssistantActionDraft.tenant_id == int(tenant_id),
+                            AssistantActionDraft.owner_user_id == int(user_id),
+                            AssistantActionDraft.action_id == draft.action_id,
+                            AssistantActionDraft.version > draft.version,
+                        )
+                        .limit(1)
+                    )
+                ).first()
+                if newer is not None:
+                    return False
+        except Exception:
+            return None
+        if draft is None:
+            return False
+        # Every supplied identifier must agree with the latest exact live draft;
+        # a stale version/draft id never authorises the current binding.
+        if action_id and draft.action_id != str(action_id):
+            return False
+        if draft_id and draft.id != str(draft_id):
+            return False
+        if version is not None:
+            try:
+                if int(draft.version) != int(version):
+                    return False
+            except (TypeError, ValueError):
+                return False
+        if pending_tool:
+            from backend.services.ai_quota_service import AIQuotaService
+
+            if AIQuotaService._safe_tool(pending_tool) != draft.tool_name:
+                return False
+        if draft.state not in ("collecting", "ready"):
+            return False
+        if draft.invalidated_at is not None:
+            return False
+        if draft.state == "ready":
+            from backend.services.assistant_actions_service import (
+                effective_confirmation_deadline,
+            )
+
+            deadline = effective_confirmation_deadline(draft)
+            if deadline is None or deadline <= now:
+                return False
+        # The bound conversation must still be usable under the same scope.
+        try:
+            conv = (
+                await self.db.execute(
+                    select(AssistantConversation)
+                    .where(
+                        AssistantConversation.id == draft.conversation_id,
+                        AssistantConversation.tenant_id == int(tenant_id),
+                        AssistantConversation.owner_user_id == int(user_id),
+                    )
+                    .execution_options(populate_existing=True)
+                )
+            ).scalars().first()
+            if conv is None or conv.deleted_at is not None:
+                return False
+            expires_utc = _as_utc(conv.expires_at)
+            if expires_utc is None or expires_utc <= now:
+                return False
+            tombstone = (
+                await self.db.execute(
+                    select(AssistantDeletionRecord.id).where(
+                        AssistantDeletionRecord.tenant_id == int(tenant_id),
+                        AssistantDeletionRecord.owner_user_id == int(user_id),
+                        AssistantDeletionRecord.conversation_id == draft.conversation_id,
+                    )
+                )
+            ).first()
+            if tombstone is not None:
+                return False
+        except Exception:
+            return None
+        return True
+
     async def _replay_chat_response(self, reservation) -> AIQueryResponse:
         receipt = AIQuotaService.parse_chat_receipt(reservation) or {}
         safe_data_raw = receipt.get("safe_data") if isinstance(receipt.get("safe_data"), dict) else {}
@@ -502,10 +637,49 @@ class AIService:
                     message="عذراً، لم يعد لديك صلاحية للوصول إلى هذا المريض.",
                     data=data,
                 )
+            # An in-flight confirmation may already be executing.  It stays
+            # request_pending with its explicit state: never project it as an
+            # expired, never-executed legacy command and never re-request or
+            # mutate the receipt.  Terminal outcomes above stay authoritative.
+            if action_state == "executing":
+                data["action_state"] = action_state
+                return AIQueryResponse(
+                    success=False,
+                    error="request_pending",
+                    message="الطلب السابق قيد التنفيذ أو تعذر التحقق من اكتمال الحفظ؛ لن يُعاد إرساله تلقائيًا.",
+                    data=data,
+                )
+
+            # T038 (A08, D28): prove whether a pointer is a current, scoped
+            # durable draft BEFORE ending anything.  A replay of an older
+            # reservation must never remove a different/current pointer; the old
+            # receipt is correlated by its exact parent/reservation reference.
+            from backend.services.assistant_legacy_cutover import (
+                build_legacy_pending_expired_response,
+                expire_legacy_pending_for_turn,
+                is_legacy_cutover_active,
+            )
+
+            cutover_active = is_legacy_cutover_active()
             state = state_manager.get_session(self.user.tenant_id, self.user.id)
-            pending = state.pending_confirmation
-            if pending and pending.get("parent_reservation_id") == reservation.reservation_id:
-                tool = pending["tool"]
+            pending = (
+                state.pending_confirmation
+                if isinstance(state.pending_confirmation, dict)
+                else None
+            )
+            correlated = bool(
+                pending and pending.get("parent_reservation_id") == reservation.reservation_id
+            )
+            current_durable = (
+                await self._has_current_durable_binding(pending)
+                if cutover_active and correlated
+                else False
+            )
+
+            # An existing current durable-run replay stays authoritative: keep
+            # current RBAC/visibility checks and direct the client to the card.
+            if correlated and (current_durable or not cutover_active):
+                tool = AIQuotaService._safe_tool(pending.get("tool")) or receipt_tool or "response"
                 pending_denial = await self._recheck_replay_authorization(
                     tool=tool,
                     patient_id=pending.get("patient_id"),
@@ -527,6 +701,29 @@ class AIService:
                         "approved": False,
                     },
                 )
+
+            if cutover_active and current_durable is not None:
+                # No current durable run backs this receipt.  End ONLY the exact
+                # legacy pointer correlated with this old reservation, using a
+                # compare-and-clear of the object inspected above so a pointer
+                # installed during the awaited lookup survives. The stored
+                # receipt supplies the same expiry status after a cold restart.
+                if pending and current_durable is False and correlated:
+                    expire_legacy_pending_for_turn(
+                        tenant_id=self.user.tenant_id,
+                        user_id=self.user.id,
+                        session_manager=state_manager,
+                        replayed=True,
+                        request_status=getattr(reservation, "status", None),
+                        expected_pointer=pending,
+                    )
+                canonical_tool = AIQuotaService._safe_tool(receipt_tool)
+                return build_legacy_pending_expired_response(
+                    {"tool": canonical_tool} if canonical_tool else None,
+                    replayed=True,
+                    request_status=getattr(reservation, "status", None),
+                )
+
             return AIQueryResponse(
                 success=False,
                 error="confirmation_state_unavailable",
@@ -6366,6 +6563,177 @@ class AIService:
         res_p = await self.db.execute(stmt)
         return res_p.scalars().first() is not None
 
+    async def _legacy_query_cancel(
+        self,
+        text: str,
+        *,
+        idempotency_key: Optional[str],
+        pending: Optional[Dict[str, Any]] = None,
+    ) -> Optional[AIQueryResponse]:
+        """Cancel an exact current draft or replay a scoped cancellation receipt."""
+        from backend.services.assistant_actions_service import AssistantActionsService
+
+        action_service = AssistantActionsService(
+            self.db, self.user, tenant_id=int(self.user.tenant_id)
+        )
+        try:
+            if pending is None:
+                if idempotency_key is None:
+                    return None
+                outcome = await action_service.replay_legacy_query_cancel(
+                    idempotency_key=idempotency_key, text=text
+                )
+                if outcome is None:
+                    return None
+            else:
+                outcome = await action_service.cancel_action_draft(
+                    str(pending["draft_id"]),
+                    header_idempotency_key=idempotency_key,
+                    legacy_query_text=text,
+                )
+        except HTTPException as exc:
+            conflict = exc.status_code == 409 and exc.detail == "Conflicting replay for idempotency_key."
+            return AIQueryResponse(
+                success=False,
+                error="idempotency_conflict" if conflict else "cancel_not_applied",
+                message=(
+                    "المفتاح مستخدم لطلب مختلف."
+                    if conflict
+                    else "تعذر إلغاء المسودة أو التحقق من الإلغاء."
+                ),
+            )
+
+        status, result = outcome
+        if status == 200 and result.cancelled and result.state == "cancelled":
+            if pending is not None:
+                state_manager.clear_pending_confirmation_if_unchanged(
+                    self.user.tenant_id, self.user.id, pending
+                )
+            return AIQueryResponse(
+                success=True,
+                tool="response",
+                message=result.message or "تم إلغاء الأمر.",
+                data={
+                    "action_state": result.state,
+                    "version": result.version,
+                    "replayed": result.replayed,
+                },
+            )
+        return AIQueryResponse(
+            success=False,
+            error="cancel_not_applied",
+            message=result.message or "تعذر إلغاء المسودة.",
+            data={"action_state": result.state, "version": result.version},
+        )
+
+    async def _cutover_text_ack(
+        self,
+        text: str,
+        *,
+        idempotency_key: Optional[str] = None,
+        is_no: bool = False,
+    ) -> Optional[AIQueryResponse]:
+        """Answer a short text acknowledgement under the local cutover (D28).
+
+        Precedence, always scoped to the served tenant/user:
+          1. an exact persisted acknowledgement receipt (same key + body) is
+             replayed, with changed-body idempotency conflicts preserved, even
+             if a different stale pointer is resident;
+          2. a live current durable draft is preserved: a positive token gets a
+             zero-charge reply, while a rejection cancels the exact draft through
+             the version-bound canonical service with its authoritative status;
+          3. a confirmed legacy pointer is ended with an explicit, truthful
+             expiry via compare-and-clear of the exact inspected object;
+          4. an unbound repeat (no memory, no receipt) is a zero-charge reply and
+             never claims a stored replay just because a key was supplied.
+
+        Returns ``None`` when the cutover is inactive so the supported legacy
+        preview/cancel path is untouched.  No branch dispatches a provider.
+        """
+        from backend.services.assistant_legacy_cutover import (
+            build_unbound_ack_response,
+            expire_legacy_pending_for_turn,
+            is_legacy_cutover_active,
+        )
+
+        if not is_legacy_cutover_active():
+            return None
+        tenant_id = getattr(self.user, "tenant_id", None)
+        user_id = getattr(self.user, "id", None)
+        if not tenant_id:
+            return None
+        can_query_db = hasattr(self.db, "execute") and not isinstance(self.db, Mock)
+
+        # 1. Exact persisted acknowledgement replay is authoritative, including
+        #    changed-body conflict handling, regardless of a resident pointer.
+        if idempotency_key and can_query_db and user_id:
+            try:
+                existing_child = (
+                    await AIQuotaService.async_lookup_reservation_by_idempotency_key(
+                        self.db,
+                        tenant_id=tenant_id,
+                        user_id=user_id,
+                        idempotency_key=idempotency_key,
+                        allowed_operations=frozenset({"ai_chat_confirm", "ai_chat_cancel"}),
+                        payload={"text": text},
+                    )
+                )
+                if existing_child is not None:
+                    return await self._replay_chat_response(existing_child)
+            except (IdempotencyConflictError, ScopeMismatchError) as exc:
+                return AIQueryResponse(
+                    success=False,
+                    error="idempotency_conflict",
+                    message=str(exc),
+                )
+
+            stored_cancel = await self._legacy_query_cancel(
+                text, idempotency_key=idempotency_key
+            )
+            if stored_cancel is not None:
+                return stored_cancel
+
+        # 2/3. Classify the in-memory pointer.  A current, scoped durable draft
+        #      is never consumed by the legacy boundary.
+        pending = None
+        if user_id:
+            session = state_manager.get_session(tenant_id, user_id)
+            pending = (
+                session.pending_confirmation
+                if isinstance(session.pending_confirmation, dict)
+                else None
+            )
+        current_durable = (
+            await self._has_current_durable_binding(pending)
+            if pending is not None
+            else False
+        )
+        if pending is not None and current_durable is True:
+            # Keep the intended positive/negative compatibility of the legacy
+            # route; never cancel from a stale memory pointer.
+            current = state_manager.get_session(tenant_id, user_id).pending_confirmation
+            if is_no and pending.get("draft_id") and current is pending:
+                return await self._legacy_query_cancel(
+                    text, idempotency_key=idempotency_key, pending=pending
+                )
+            return build_unbound_ack_response()
+        if pending is not None and current_durable is False:
+            expired = expire_legacy_pending_for_turn(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                session_manager=state_manager,
+                expected_pointer=pending,
+            )
+            if expired is not None:
+                return expired
+        # A database failure (current_durable is None) is not proof of expiry:
+        # no pointer is cleared and no durable mutation is attempted here.
+
+        # 4. Unbound repeat (including after a cold restart): a zero-charge
+        #    compatible reply with no pointer, receipt, provider or draft work.
+        #    A fresh key is not a stored receipt — never claim replayed=True.
+        return build_unbound_ack_response(replayed=False)
+
     async def _detect_confirmation(
         self,
         text: str,
@@ -6391,6 +6759,19 @@ class AIService:
 
         if not self.user or not getattr(self.user, "tenant_id", None):
             return None
+
+        # T038 (A08, D28): with the cutover active a short text acknowledgement
+        # is answered locally.  An exact persisted acknowledgement replay stays
+        # authoritative, a current scoped durable draft is preserved (a text
+        # token cannot confirm it), a legacy pointer is ended explicitly, and an
+        # unbound repeat is zero-charge.  Nothing falls through to provider,
+        # quota, intent write or draft preparation.  Default legacy is a no-op.
+        if (is_yes and not is_no) or (is_no and not is_yes):
+            cutover_reply = await self._cutover_text_ack(
+                text, idempotency_key=idempotency_key, is_no=is_no
+            )
+            if cutover_reply is not None:
+                return cutover_reply
 
         can_query_db = hasattr(self.db, "execute") and not isinstance(self.db, Mock)
         if can_query_db and getattr(self.user, "id", None) and getattr(self.user, "tenant_id", None):

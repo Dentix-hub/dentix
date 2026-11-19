@@ -125,6 +125,22 @@ def get_assistant_retention_batch_size() -> int:
     return _bounded_int_setting("ASSISTANT_RETENTION_BATCH_SIZE", 100, 1, 1000)
 
 
+def get_assistant_legacy_cutover_version() -> Literal["legacy", "durable-v1"]:
+    """Transitional cutover version for the legacy ``/ai/query`` compatibility path (T038).
+
+    ``legacy`` (the default) keeps the existing supported envelope and preview-only
+    behaviour unchanged. ``durable-v1`` ends any pending command staged by the
+    legacy in-memory state manager with an explicit expiry status so a fresh
+    preparation and a fresh, server-bound confirmation are required. This is a
+    local cutover *preparation* switch only: no live transition, activation,
+    history rewrite, backfill or quota reset is performed by setting it.
+    """
+    value = os.getenv("ASSISTANT_LEGACY_CUTOVER_VERSION", "legacy").strip().lower()
+    if value not in {"legacy", "durable-v1"}:
+        return "legacy"
+    return value  # type: ignore[return-value]
+
+
 def get_external_ai_phi_mode() -> Literal["deny", "deidentified", "contracted"]:
     """Control external AI transmission policy: deny, deidentified, contracted. Default deny."""
     mode = os.getenv("EXTERNAL_AI_PHI_MODE", "deny").lower().strip()

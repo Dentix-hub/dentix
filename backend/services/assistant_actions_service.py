@@ -4690,12 +4690,42 @@ class AssistantActionsService:
             ),
         )
 
+    async def replay_legacy_query_cancel(
+        self, *, idempotency_key: str, text: str
+    ) -> Optional[Tuple[int, ActionCancelResult]]:
+        """Resolve the old client's stored cancellation before considering current memory."""
+        await _bind_postgres_rls_context(
+            self.db, tenant_id=self.tenant_id, user_id=self.user_id
+        )
+        refs = (
+            await self.db.execute(
+                select(AssistantRequestRun.execution_receipt_refs).where(
+                    AssistantRequestRun.tenant_id == self.tenant_id,
+                    AssistantRequestRun.owner_user_id == self.user_id,
+                    AssistantRequestRun.client_request_id
+                    == _normalize_action_run_id(f"legacy-query-cancel:{idempotency_key}"),
+                )
+            )
+        ).scalar_one_or_none()
+        if refs is None:
+            return None
+        if not isinstance(refs, dict) or refs.get("operation") != "action_cancel" or not refs.get("draft_id"):
+            raise HTTPException(status_code=409, detail="Conflicting replay for idempotency_key.")
+        return await self.cancel_action_draft(
+            str(refs["draft_id"]),
+            header_idempotency_key=idempotency_key,
+            legacy_query_text=text,
+            replay_only=True,
+        )
+
     async def cancel_action_draft(
         self,
         action_or_draft_id: str,
         payload: Optional[ActionDraftCancelRequest] = None,
         *,
         header_idempotency_key: Optional[str] = None,
+        legacy_query_text: Optional[str] = None,
+        replay_only: bool = False,
     ) -> Tuple[int, ActionCancelResult]:
         """Cancel an unexecuted draft version without mutating version identity.
 
@@ -4762,6 +4792,12 @@ class AssistantActionsService:
             action_id=action_id,
             version=requested_version,
         )
+        if legacy_query_text is not None:
+            cancel_fp = hashlib.sha256(
+                f"{cancel_fp}:{legacy_query_text}".encode("utf-8")
+            ).hexdigest()
+            if idem_key:
+                idem_key = f"legacy-query-cancel:{idem_key}"
         run_client_req_id = _normalize_action_run_id(idem_key) if idem_key else None
 
         if run_client_req_id:
@@ -4809,6 +4845,9 @@ class AssistantActionsService:
                     request_id=existing_run.id,
                     message=str(refs.get("message") or "تم استرجاع نتيجة الإلغاء."),
                 )
+
+        if replay_only:
+            raise HTTPException(status_code=409, detail="Conflicting replay for idempotency_key.")
 
         if matched_specific_draft and latest.id != action_or_draft_id:
             specific_row = next(
@@ -5015,7 +5054,8 @@ class AssistantActionsService:
                 )
             raise
 
-        _clear_legacy_state_manager_if_matching(self.tenant_id, self.user_id, action_id)
+        if legacy_query_text is None:
+            _clear_legacy_state_manager_if_matching(self.tenant_id, self.user_id, action_id)
         return 200, ActionCancelResult(
             action_id=action_id,
             draft_id=latest.id,
