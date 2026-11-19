@@ -2,6 +2,8 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- T037 accepted locally at 2243b6b0. Archive exclusions and atomic guarded restore. 148 synthetic verification cases passed. See docs/product/ai-assistant/tasks/results/T037_REVIEW_2243b6b0.md. Operational recovery gate pending. T038 local preparation eligible by card dependencies.
+
 - T036 accepted locally at 9d519978. PostgreSQL expiry, bounded deletion/diagnostics and durable execution settlement. 147 focused tests passed. See docs/product/ai-assistant/tasks/results/T036_REVIEW_9d519978.md. Scheduler off by default. T037 eligible; T034/T035 still await accepted ASR.
 
 - T033 accepted locally at 3eaddf9d. Receipt-bound cache refresh, isolated sessions and accessible AR/EN dock. 159 frontend tests and lint/build/design passed. See docs/product/ai-assistant/tasks/results/T033_REVIEW_3eaddf9d.md. T034 awaits accepted ASR; T036 is eligible.
