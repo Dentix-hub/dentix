@@ -2,6 +2,8 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- T030 accepted locally at 0db14bd0. One scoped assistant panel, server history and selection restore. 79 frontend and 20 PG14 server checks passed. See docs/product/ai-assistant/tasks/results/T030_REVIEW_0db14bd0.md.
+
 - T029 accepted locally at e7ccd14f. Compound actions preserve partial success with independent review, scoped receipts and replay. PG14 697 passed. See docs/product/ai-assistant/tasks/results/T029_REVIEW_e7ccd14f.md.
 
 - T028 accepted (2026-11-18) at 56e0210c. Confirmed tenant-scoped clinic knowledge writes with serialized authority and persistent effect reconciliation. 590 PG14 and 17 UI tests passed. Review docs/product/ai-assistant/tasks/results/T028_REVIEW_56e0210c.md. T029 next.
