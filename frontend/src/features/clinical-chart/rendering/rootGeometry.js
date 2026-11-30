@@ -116,7 +116,14 @@ const resolveToothRootSpec = (anatomy, rootId) => {
     const lengthAdjustment = anatomy.toothType === 'molar' ? getMolarLengthAdjustment(position) : 0;
     const adjustedSpec = { ...baseSpec, apexY: baseSpec.apexY + lengthAdjustment };
 
-    return anatomy.side === 'left' ? mirrorRootSpec(adjustedSpec) : adjustedSpec;
+    // Base specs place mesial roots toward west (x < 25) and distal toward east (x > 25).
+    // Maxillary roots are rotated 180deg in ToothRootLayer (flipping X and Y), while
+    // mandibular roots render unrotated. Mirror accordingly so mesial faces the midline
+    // in standard dental view (patient right on screen-left, patient left on screen-right).
+    const shouldMirrorX = anatomy.arch === 'maxillary'
+        ? anatomy.side === 'left'
+        : anatomy.side === 'right';
+    return shouldMirrorX ? mirrorRootSpec(adjustedSpec) : adjustedSpec;
 };
 
 const rootEntries = Object.values(DENTAL_ANATOMY_REGISTRY).flatMap((anatomy) =>
