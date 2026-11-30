@@ -2,6 +2,7 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- T041 (`READY_FOR_REVIEW`, 2026-11-30, `feat/ai-assistant-a08-transition`, docs-only over `0fa9c712` + `db5330d1`): cumulative A01–A08 index, D01–D28 matrix, live catalog (`32+3+4+3` + `10` writers), verified vs unmet gates, `<=15`m staging checklist, Free pilot/rollback plan, draft PR, and ADR 0005 (`PROPOSED`) evidence update; `E01–E04` (`T042–T050`) `NOT_STARTED`. See [results/T041.md](docs/product/ai-assistant/tasks/results/T041.md).
 - T040 (`PARTIAL`, 2026-11-30, `feat/ai-assistant-a08-transition`, frozen runtime `0fa9c712` after 4 CI-reconciliation fixes atop `000e6c52`): local CI backend `2564 passed / 1 skipped` (`84.37%` cov, exit 0), PG14 RLS `87 passed` (exit 0), 39-file AI PG14 rerun `536 passed` (`DENTIX_REQUIRE_PG_TESTS=1`, exit 0), Ruff/Bandit/Smoke/`verify_t003`/`verify_t005` PASS, Frontend `203` files / `1415 passed` + lint/build/guardrails PASS. See [results/T040.md](docs/product/ai-assistant/tasks/results/T040.md).
   - Remaining unmet release gates: Safety exit `64` (pre-existing on `origin/staging`), fresh Groq Free ZDR `>=95%` eval (`NOT_RUN`; A01 T004 52%/56%), deferred voice `T034`/`T035`, `T006` ops DR sign-off, and owner staging `WEB_ACCEPTED`.
 

@@ -6,11 +6,13 @@ Date: 2026-11-11
 ## Evidence
 
 - Owner-approved design decisions D06, D09, D13, D18, D24–D26 in `docs/product/ai-assistant/DECISIONS.md`.
-- Current in-process state: `backend/ai/agent/state_manager.py`.
+- Baseline in-process state (retained only as session helper / legacy reference): `backend/ai/agent/state_manager.py`.
 - Existing PostgreSQL/RLS contract: `docs/adr/0003-postgresql-production-database.md`, `docs/adr/0004-layered-tenant-isolation.md`, `backend/database.py`.
 - Existing durable quota ledger: `backend/models/ai_accounting.py`, `backend/services/ai_quota_service.py`.
-- Existing internal commits that must be reconciled, not assumed composable: `backend/services/patient_service.py`, `backend/services/appointment_service.py`, `backend/services/clinical_service.py`, `backend/services/care_session_service.py`.
-- Proposed implementation contracts: `docs/product/ai-assistant/SPEC.md`; no new tables or execution code have been implemented.
+- Reconciled domain services (`commit=False` composability in A05): `backend/services/patient_service.py`, `backend/services/appointment_service.py`, `backend/services/clinical_service.py`, `backend/services/care_session_service.py`, `backend/services/billing_service.py`, `backend/services/treatment_service.py`.
+- Implemented A03–A08 Alembic migrations (PostgreSQL 14 preflight & drift verified on frozen runtime `0fa9c712`): `backend/alembic/versions/4c5d6e7f8a9b_add_assistant_conversations_and_messages.py`, `5d6e7f8a9b0c_add_assistant_action_drafts_and_executions.py`, `6e7f8a9b0c1d_add_assistant_request_runs_and_provider_windows.py`, `7f8a9b0c1d2e_add_assistant_deletion_records.py`.
+- Implemented durable ORM models & services: `backend/models/assistant.py`, `backend/services/assistant_conversations_service.py`, `backend/services/assistant_actions_service.py`, `backend/services/assistant_action_executor.py`, `backend/services/assistant_application_service.py`, `backend/services/assistant_retention_service.py`, `backend/services/assistant_restore_barrier.py`, `backend/services/assistant_rollout_service.py`.
+- Local verification evidence on frozen runtime `0fa9c712` recorded in `docs/product/ai-assistant/tasks/results/T040.md` and `docs/product/ai-assistant/tasks/results/T041.md` (`536` AI PG14 tests passed with `DENTIX_REQUIRE_PG_TESTS=1`; `2564` backend CI tests passed at `84.37%` coverage; `87` restricted-role PG14 RLS/concurrency tests passed); this ADR intentionally remains `PROPOSED` until staging/CI/stronger-model promotion acceptance.
 
 ## Context
 
