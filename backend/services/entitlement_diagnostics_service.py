@@ -24,11 +24,13 @@ from backend.core.commercial_registry import (
     LAUNCH_PLAN_SPECS,
     canonicalize_plan_name,
 )
-from backend.core.config import get_subscription_enforcement_mode
+from backend.core.config import get_subscription_enforcement_mode, is_ai_disabled
+from backend.services.assistant_rollout_service import get_assistant_rollout_snapshot
 from backend.services.commercial_decision import (
     CommercialDecisionEngine,
     CommercialReasonCode,
 )
+from backend.services.entitlement_service import EntitlementService
 from backend.services.subscription_state_machine import (
     SubscriptionState,
     normalize_state,
@@ -113,7 +115,7 @@ async def build_tenant_entitlement_diagnostics(
     is_ai_enabled = bool(plan and plan.is_ai_enabled)
 
     # Historical AI requests logged today (diagnostic measurement only)
-    today_start = current_time.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start = current_time.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
     stmt_ai = select(func.count(models.AILog.id)).where(
         models.AILog.tenant_id == tenant_id,
         models.AILog.created_at >= today_start,
@@ -135,23 +137,15 @@ async def build_tenant_entitlement_diagnostics(
     if raw_status == "trial" and tenant.grace_period_until and not tenant.future_plan_id:
         configuration_warnings.append("Legacy trial has a grace timestamp without an explicit paid-start marker; review its receipts before reconciliation.")
 
-    # Active Commercial Overrides for this tenant
-    active_overrides: Dict[str, bool] = {}
-    if hasattr(models, "CommercialTenantOverride"):
-        now_naive = current_time.replace(tzinfo=None)
-        stmt_ov = select(models.CommercialTenantOverride).where(
-            models.CommercialTenantOverride.tenant_id == tenant_id,
-            or_(
-                models.CommercialTenantOverride.expires_at.is_(None),
-                models.CommercialTenantOverride.expires_at > now_naive,
-            ),
+    # Active emergency restrictions & commercial overrides for this tenant
+    emergency_restrictions, active_overrides = (
+        await EntitlementService.async_resolve_restrictions_and_overrides(
+            db, tenant_id, now=current_time
         )
-        ov_rows = (await db.execute(stmt_ov)).scalars().all()
-        for r in ov_rows:
-            if r.override_value == "allow":
-                active_overrides[r.capability_key] = True
-            elif r.override_value == "deny":
-                active_overrides[r.capability_key] = False
+    )
+    if is_ai_disabled():
+        emergency_restrictions.add("ai_insights")
+    ai_rollout_snapshot = await get_assistant_rollout_snapshot(db, tenant_id)
 
     for cap_key, defn in CAPABILITY_REGISTRY.items():
         decision = CommercialDecisionEngine.evaluate_capability(
@@ -161,6 +155,7 @@ async def build_tenant_entitlement_diagnostics(
             now=current_time,
             override_mode=mode,
             commercial_overrides=active_overrides,
+            emergency_restrictions=emergency_restrictions,
         )
 
         enforcement_status = "not_enforced"
@@ -250,6 +245,7 @@ async def build_tenant_entitlement_diagnostics(
                 "historical_diagnostic_count": historical_ai_log_count,
                 "historical_diagnostic_label": "Old AILog request count for today; historical diagnostics only",
                 **ai_usage,
+                **ai_rollout_snapshot,
                 "quota_ledger_source": ai_usage["quota_source"],
                 "quota_ledger_note": "Authoritative clinic-local reservation ledger",
                 "window_reset": ai_usage["end_utc"],

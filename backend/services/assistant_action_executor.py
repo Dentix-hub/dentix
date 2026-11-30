@@ -60,6 +60,10 @@ from backend.services.assistant_conversations_service import (
     _bind_postgres_rls_context,
     _require_tenant_and_user,
 )
+from backend.services.assistant_rollout_service import (
+    evaluate_assistant_emergency_block,
+    raise_assistant_rollout_http_error,
+)
 from backend.services.assistant_storage import (
     compute_payload_digest,
     read_assistant_draft_parameters,
@@ -635,6 +639,25 @@ async def _execute_create_patient_writer(ctx: ActionExecutionContext) -> ActionW
     )
 
 
+async def _enforce_live_emergency_and_rollout_gates(
+    db: AsyncSession,
+    *,
+    live_executor: ToolExecutor,
+    tenant_id: int,
+    tool_name: str,
+) -> None:
+    """Enforce emergency/global kill-switches and rollout/writer gates inside the live write lock."""
+    emergency_block = await evaluate_assistant_emergency_block(db, tenant_id)
+    if emergency_block:
+        raise_assistant_rollout_http_error(*emergency_block)
+    rollout_err = await live_executor._rollout_error(tool_name)
+    if rollout_err:
+        raise_assistant_rollout_http_error(
+            str(rollout_err.get("error_code") or "rollout_restricted"),
+            str(rollout_err.get("message") or "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
+        )
+
+
 async def _verify_live_booking_authority_under_slot_lock(
     ctx: ActionExecutionContext,
     *,
@@ -728,12 +751,12 @@ async def _verify_live_booking_authority_under_slot_lock(
             status_code=403,
             detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
         )
-    rollout_err = await live_executor._rollout_error(ctx.tool_name)
-    if rollout_err:
-        raise HTTPException(
-            status_code=403,
-            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
-        )
+    await _enforce_live_emergency_and_rollout_gates(
+        ctx.db,
+        live_executor=live_executor,
+        tenant_id=ctx.tenant_id,
+        tool_name=ctx.tool_name,
+    )
 
     live_actor_role = str(getattr(live_actor, "role", "") or "").strip().lower()
     if live_actor_role == "doctor" and doctor_id != int(live_actor.id):
@@ -1097,12 +1120,12 @@ async def _verify_live_note_authority_under_lock(
             status_code=403,
             detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
         )
-    rollout_err = await live_executor._rollout_error(ctx.tool_name)
-    if rollout_err:
-        raise HTTPException(
-            status_code=403,
-            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
-        )
+    await _enforce_live_emergency_and_rollout_gates(
+        ctx.db,
+        live_executor=live_executor,
+        tenant_id=ctx.tenant_id,
+        tool_name=ctx.tool_name,
+    )
 
     patient_stmt = select(models.Patient).where(
         models.Patient.id == int(ctx.patient_id),
@@ -1469,12 +1492,12 @@ async def _verify_live_payment_authority_under_lock(
             status_code=403,
             detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
         )
-    rollout_err = await live_executor._rollout_error(ctx.tool_name)
-    if rollout_err:
-        raise HTTPException(
-            status_code=403,
-            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
-        )
+    await _enforce_live_emergency_and_rollout_gates(
+        ctx.db,
+        live_executor=live_executor,
+        tenant_id=ctx.tenant_id,
+        tool_name=ctx.tool_name,
+    )
 
     live_patient = (
         await ctx.db.execute(
@@ -1735,12 +1758,12 @@ async def _verify_live_clinical_t027_authority_under_lock(
             status_code=403,
             detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
         )
-    rollout_err = await live_executor._rollout_error(ctx.tool_name)
-    if rollout_err:
-        raise HTTPException(
-            status_code=403,
-            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
-        )
+    await _enforce_live_emergency_and_rollout_gates(
+        ctx.db,
+        live_executor=live_executor,
+        tenant_id=ctx.tenant_id,
+        tool_name=ctx.tool_name,
+    )
 
     live_patient = (
         await ctx.db.execute(
@@ -2138,6 +2161,7 @@ async def _verify_live_knowledge_t028_authority_under_lock(
     tenant_id: int,
     user_id: int,
     tool_name: str,
+    check_write_rollout: bool = True,
 ) -> models.User:
     """Re-verify live tenant, active actor role, RBAC, capability, and rollout under serialized lock."""
     live_tenant = (
@@ -2202,12 +2226,17 @@ async def _verify_live_knowledge_t028_authority_under_lock(
             status_code=403,
             detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
         )
-    rollout_err = await live_executor._rollout_error(tool_name)
-    if rollout_err:
-        raise HTTPException(
-            status_code=403,
-            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
+    if check_write_rollout:
+        await _enforce_live_emergency_and_rollout_gates(
+            db,
+            live_executor=live_executor,
+            tenant_id=tenant_id,
+            tool_name=tool_name,
         )
+    else:
+        emergency_block = await evaluate_assistant_emergency_block(db, tenant_id)
+        if emergency_block:
+            raise_assistant_rollout_http_error(*emergency_block)
     return live_actor
 
 
@@ -2701,10 +2730,12 @@ class ActionExecutor:
                 check_care_session_open=False,
                 check_availability=False,
                 allow_reviewed_provenance=True,
+                check_write_rollout=False,
+                check_emergency=True,
             )
         else:
             # Receipt exists even if conversation/draft was later purged: still enforce live RBAC,
-            # commercial capability, and patient visibility.
+            # commercial capability, emergency block, and patient visibility.
             executor = ToolExecutor(db, self.user)
             chat_perm_err = executor._permission_error("response")
             if chat_perm_err:
@@ -2724,6 +2755,9 @@ class ActionExecutor:
                     status_code=403,
                     detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
                 )
+            emergency_block = await evaluate_assistant_emergency_block(db, self.tenant_id)
+            if emergency_block:
+                raise_assistant_rollout_http_error(*emergency_block)
 
         # Also revalidate target patient visibility when the receipt created or points to a patient
         vis = get_visibility_service(db, self.user, self.tenant_id)
@@ -3813,6 +3847,7 @@ class ActionExecutor:
                 tenant_id=self.tenant_id,
                 user_id=self.user_id,
                 tool_name=writer.tool_name,
+                check_write_rollout=False,
             )
             self.user = live_actor
 
@@ -3996,6 +4031,13 @@ class ActionExecutor:
                 raise HTTPException(
                     status_code=409, detail="Action draft payload digest verification failed."
                 )
+
+            await _enforce_live_emergency_and_rollout_gates(
+                self.db,
+                live_executor=ToolExecutor(self.db, live_actor),
+                tenant_id=self.tenant_id,
+                tool_name=writer.tool_name,
+            )
 
             return await self._execute_external_two_phase_action(
                 actions_svc=actions_svc,

@@ -15,10 +15,20 @@ function errorPayload(error) {
     return error?.response?.data ?? error;
 }
 
+function headerErrorCode(error) {
+    const headers = error?.response?.headers;
+    if (!headers) return undefined;
+    if (typeof headers.get === 'function') {
+        return headers.get('X-Dentix-Error-Code') ?? headers.get('x-dentix-error-code') ?? undefined;
+    }
+    return headers['x-dentix-error-code'] ?? headers['X-Dentix-Error-Code'];
+}
+
 function errorCode(error) {
     const payload = errorPayload(error);
     return payload?.data?.safe_error_code ?? payload?.data?.outcome_code
-        ?? payload?.safe_error_code ?? payload?.outcome_code ?? payload?.error ?? payload?.error_code;
+        ?? payload?.safe_error_code ?? payload?.outcome_code ?? payload?.error ?? payload?.error_code
+        ?? headerErrorCode(error);
 }
 
 function isClinicQuotaError(error) {
@@ -32,6 +42,45 @@ function isClinicQuotaError(error) {
 
 export function isCommercialDenial(error) {
     return errorCode(error) === 'plan_restricted' || isClinicQuotaError(error);
+}
+
+const ROLLOUT_ERROR_MAP = {
+    ai_emergency_disabled: [
+        'ai_chat.rollout.globally_disabled',
+        'المساعد الذكي معطل مؤقتاً من إدارة المنصة. / AI Assistant is temporarily disabled for maintenance.',
+    ],
+    emergency_restriction_active: [
+        'ai_chat.rollout.globally_disabled',
+        'المساعد الذكي معطل مؤقتاً من إدارة المنصة. / AI Assistant is temporarily disabled for maintenance.',
+    ],
+    ai_disabled: [
+        'ai_chat.rollout.globally_disabled',
+        'المساعد الذكي معطل مؤقتاً من إدارة المنصة. / AI Assistant is temporarily disabled for maintenance.',
+    ],
+    read_only_mode: [
+        'ai_chat.rollout.read_only',
+        'المساعد في وضع القراءة فقط حالياً. / AI Assistant is currently in read-only mode.',
+    ],
+    assistant_writers_disabled: [
+        'ai_chat.rollout.writers_paused',
+        'تنفيذ الإجراءات عبر المساعد متوقف مؤقتاً؛ يمكنك استخدام المسارات اليدوية. / Assistant write actions are paused; please use manual workflows.',
+    ],
+    assistant_rollout_disabled: [
+        'ai_chat.rollout.rollout_disabled',
+        'المساعد الذكي غير مفعّل لهذه العيادة في مرحلة الإطلاق الحالية. / AI Assistant is not enabled for this clinic in the current rollout.',
+    ],
+    rollout_restricted: [
+        'ai_chat.rollout.clinical_rollout_disabled',
+        'هذه الميزة غير مفعلة في مرحلة الإطلاق الحالية للعيادة. / This capability is not enabled for the clinic in the current rollout.',
+    ],
+    rollout_check_failed: [
+        'ai_chat.rollout.check_failed',
+        'تعذر التحقق من حالة إتاحة المساعد الذكي. / Unable to verify AI Assistant rollout availability.',
+    ],
+};
+
+export function isRolloutControlError(error) {
+    return Object.prototype.hasOwnProperty.call(ROLLOUT_ERROR_MAP, errorCode(error));
 }
 
 export function isProviderCapacityError(error) {
@@ -51,7 +100,12 @@ export function visibleAssistantErrorMessage(error, t, fallbackKey = 'ai_chat.ch
             defaultValue: 'Daily quota fully consumed. Resets automatically at midnight.',
         });
     }
-    if (errorCode(error) === 'plan_restricted') return t('ai_chat.quota_unavailable');
+    const code = errorCode(error);
+    if (code === 'plan_restricted') return t('ai_chat.quota_unavailable');
+    const rolloutEntry = ROLLOUT_ERROR_MAP[code];
+    if (rolloutEntry) {
+        return t(rolloutEntry[0], { defaultValue: rolloutEntry[1] });
+    }
     const payload = errorPayload(error);
     const status = payload?.data?.state ?? payload?.request_status ?? payload?.state;
 

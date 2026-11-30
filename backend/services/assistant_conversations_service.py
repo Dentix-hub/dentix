@@ -43,6 +43,11 @@ from backend.schemas.assistant_conversations import (
     ConversationCreateRequest,
     ConversationKind,
 )
+from backend.services.assistant_rollout_service import (
+    evaluate_assistant_emergency_block,
+    evaluate_assistant_surface_access,
+    raise_assistant_rollout_http_error,
+)
 from backend.services.assistant_storage import (
     persisted_message_anchor,
     read_assistant_message_content,
@@ -312,6 +317,14 @@ async def create_conversation(
 ) -> AssistantConversationSummary:
     effective_tenant_id, user_id = _require_tenant_and_user(current_user, tenant_id)
     await _bind_postgres_rls_context(db, tenant_id=effective_tenant_id, user_id=user_id)
+    surface_block = await evaluate_assistant_surface_access(
+        db,
+        tenant_id=effective_tenant_id,
+        require_durable_rollout=True,
+        check_emergency=True,
+    )
+    if surface_block:
+        raise_assistant_rollout_http_error(*surface_block)
 
     if payload.kind == "patient":
         assert payload.patient_id is not None
@@ -352,6 +365,9 @@ async def list_conversations(
 ) -> List[AssistantConversationSummary]:
     effective_tenant_id, user_id = _require_tenant_and_user(current_user, tenant_id)
     await _bind_postgres_rls_context(db, tenant_id=effective_tenant_id, user_id=user_id)
+    emergency_block = await evaluate_assistant_emergency_block(db, effective_tenant_id)
+    if emergency_block:
+        raise_assistant_rollout_http_error(*emergency_block)
 
     now = _utcnow()
     stmt = (
@@ -402,6 +418,9 @@ async def get_conversation(
 ) -> AssistantConversationDetail:
     effective_tenant_id, user_id = _require_tenant_and_user(current_user, tenant_id)
     await _bind_postgres_rls_context(db, tenant_id=effective_tenant_id, user_id=user_id)
+    emergency_block = await evaluate_assistant_emergency_block(db, effective_tenant_id)
+    if emergency_block:
+        raise_assistant_rollout_http_error(*emergency_block)
 
     now = _utcnow()
     stmt = select(AssistantConversation).where(
@@ -521,6 +540,14 @@ async def append_message(
 ) -> AssistantMessageAppendResult:
     effective_tenant_id, user_id = _require_tenant_and_user(current_user, tenant_id)
     await _bind_postgres_rls_context(db, tenant_id=effective_tenant_id, user_id=user_id)
+    surface_block = await evaluate_assistant_surface_access(
+        db,
+        tenant_id=effective_tenant_id,
+        require_durable_rollout=True,
+        check_emergency=True,
+    )
+    if surface_block:
+        raise_assistant_rollout_http_error(*surface_block)
 
     now = _utcnow()
     stmt = (

@@ -1793,6 +1793,15 @@
     "no_patient": "No patient",
     "history_error": "Unable to restore the conversation. Please try again.",
     "access_revoked": "Access to this conversation has been revoked.",
+    "rollout": {
+      "globally_disabled": "AI Assistant is temporarily disabled for safety/maintenance. Manual clinic workflows remain available.",
+      "rollout_disabled": "The new AI Assistant is not enabled for this clinic in the current rollout phase.",
+      "read_only": "AI Assistant is currently in read-only mode; write actions are paused while read and review remain available.",
+      "writers_paused": "Assistant write actions are temporarily paused; manual clinic workflows and unexecuted draft cancellation remain available.",
+      "clinical_rollout_disabled": "This clinical write capability is not enabled for the clinic in the current rollout.",
+      "check_failed": "Unable to verify AI Assistant rollout status on the server.",
+      "voice_deferred": "Voice input is currently disabled."
+    },
     "action_draft": {
       "title": "Action preview",
       "patient": "Patient",

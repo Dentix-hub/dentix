@@ -57,6 +57,7 @@ import {
 import {
     isCommercialDenial,
     isProviderCapacityError,
+    isRolloutControlError,
     safeVisibleDetail,
     visibleAssistantErrorMessage,
 } from './safeAssistantErrors';
@@ -119,7 +120,7 @@ function isLocalRegistrationTurn(turn) {
 function isAccessRevokedError(err) {
     const status = err?.response?.status;
     if (status === 401 || status === 404) return true;
-    return status === 403 && !isCommercialDenial(err);
+    return status === 403 && !isCommercialDenial(err) && !isRolloutControlError(err);
 }
 
 // Action drafts have their own truthful status receipts (expired, cancelled,
@@ -128,7 +129,7 @@ function isAccessRevokedError(err) {
 function isActionAccessRevoked(err) {
     const status = err?.response?.status;
     if (status === 401) return true;
-    return status === 403 && !isCommercialDenial(err);
+    return status === 403 && !isCommercialDenial(err) && !isRolloutControlError(err);
 }
 
 function conversationMatchesScope(detail, context) {
@@ -452,6 +453,12 @@ export default function AIChat() {
     const { entitlements } = useTenantStore();
     const aiQuota = entitlements?.capacities?.ai;
     const isQuotaExhausted = !!(aiQuota && aiQuota.daily_limit > 0 && aiQuota.remaining_quota === 0);
+    const isAiGloballyDisabled = Boolean(aiQuota?.globally_disabled);
+    const isAiRolloutDisabled = Boolean(aiQuota && aiQuota.durable_rollout_enabled === false);
+    const isAiWritersPaused = Boolean(
+        aiQuota && (aiQuota.read_only === true || aiQuota.writers_enabled === false)
+    );
+    const isAiSurfaceBlocked = isAiGloballyDisabled || isAiRolloutDisabled;
     const [avatarError, setAvatarError] = useState(false);
 
     // Single shared panel state, owned by the Layout-mounted store.
@@ -727,7 +734,7 @@ export default function AIChat() {
         const messageText = typeof overrideInput === 'string' ? overrideInput.trim() : input.trim();
         // Never create or send while history is still resolving, or for a scope
         // whose access was revoked and not yet revalidated by the server.
-        if (!messageText || isLoading || isChatPendingRef.current || isQuotaExhausted) return;
+        if (!messageText || isLoading || isChatPendingRef.current || isQuotaExhausted || isAiSurfaceBlocked) return;
         if (!historyReadyRef.current || isScopeBlocked() || !isCurrentRef.current(captureGuard())) return;
         if (!conversationIdRef.current && !creationAllowedRef.current) return;
         if (isListening) {
@@ -851,7 +858,7 @@ export default function AIChat() {
                 content: visibleAssistantErrorMessage(err, t),
                 // Clinic quota and temporary provider capacity are safe,
                 // recoverable outcomes, not connection failures.
-                type: isProviderCapacityError(err) || isCommercialDenial(err) ? 'warning' : 'error'
+                type: isProviderCapacityError(err) || isCommercialDenial(err) || isRolloutControlError(err) ? 'warning' : 'error'
             }]);
             if (err?.response?.status === 403 || err?.response?.status === 429) {
                 useTenantStore.getState().fetchTenant();
@@ -863,7 +870,7 @@ export default function AIChat() {
                 setIsLoading(false);
             }
         }
-    }, [context.kind, context.patientId, context.sourceRefs, input, i18n?.language, isListening, isLoading, isQuotaExhausted, isScopeBlocked, revokeScope, scopeKey, selectConversation, scribeMode, speakText, stopListening, t, ttsEnabled]);
+    }, [context.kind, context.patientId, context.sourceRefs, input, i18n?.language, isAiSurfaceBlocked, isListening, isLoading, isQuotaExhausted, isScopeBlocked, revokeScope, scopeKey, selectConversation, scribeMode, speakText, stopListening, t, ttsEnabled]);
 
     // A stale response must never mutate a newer draft generation, a newer
     // action attempt, a pending chat turn or a rebound/revoked scope.
@@ -1406,6 +1413,8 @@ export default function AIChat() {
         && isStepConfirmable(activeDraft)
         && !isEditingDraft
         && !isDraftBusy
+        && !isAiSurfaceBlocked
+        && !isAiWritersPaused
     );
     // A started execution is never promised as cancellable; Review retrieves
     // its result instead.
@@ -1414,6 +1423,8 @@ export default function AIChat() {
         && ['ready', 'collecting'].includes(effectiveDraftState)
         && !isDraftBusy
     );
+    const canEditDraft = canEditOrCancelDraft && !isAiSurfaceBlocked && !isAiWritersPaused;
+    const canCancelDraft = canEditOrCancelDraft && !isAiGloballyDisabled;
     const paramEntries = activeDraft && activeDraft.parameters && typeof activeDraft.parameters === 'object'
         ? Object.entries(activeDraft.parameters).filter(([key]) => !key.startsWith('snapshot_'))
         : [];
@@ -1439,7 +1450,7 @@ export default function AIChat() {
     const uiDir = String(i18n?.language || 'ar').toLowerCase().startsWith('ar') ? 'rtl' : 'ltr';
     // Keep the field focusable during history bootstrap: submissions are
     // suppressed in handleSend, not by stealing focus from the owner.
-    const inputDisabled = isLoading || isQuotaExhausted;
+    const inputDisabled = isLoading || isQuotaExhausted || isAiSurfaceBlocked;
 
     return (
         <>
@@ -1594,6 +1605,28 @@ export default function AIChat() {
                             </label>
                         </div>
                     )}
+                    {/* Rollout & Safe Kill-Switch Banner (T039) */}
+                    {(isAiGloballyDisabled || isAiRolloutDisabled || isAiWritersPaused) && (
+                        <div
+                            data-testid="ai-rollout-banner"
+                            data-rollout-state={
+                                isAiGloballyDisabled
+                                    ? 'globally_disabled'
+                                    : isAiRolloutDisabled
+                                        ? 'rollout_disabled'
+                                        : 'writers_paused'
+                            }
+                            className="bg-amber-500/10 border-b border-amber-500/20 px-3 py-1.5 text-center text-xs text-amber-700 dark:text-amber-300 font-medium"
+                        >
+                            {isAiGloballyDisabled
+                                ? t('ai_chat.rollout.globally_disabled')
+                                : isAiRolloutDisabled
+                                    ? t('ai_chat.rollout.rollout_disabled')
+                                    : aiQuota?.read_only
+                                        ? t('ai_chat.rollout.read_only')
+                                        : t('ai_chat.rollout.writers_paused')}
+                        </div>
+                    )}
                     {/* Quota Exhausted Warning (inference disabled; local draft review/confirm/edit/cancel remain available below) */}
                     {isQuotaExhausted && (
                         <div className="bg-amber-500/10 border-b border-amber-500/20 px-3 py-1.5 text-center text-xs text-amber-600 dark:text-amber-400 font-medium">
@@ -1607,32 +1640,36 @@ export default function AIChat() {
                     <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-700 flex gap-2 overflow-x-auto">
                         <button
                             type="button"
+                            disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.appointments'), t('ai_chat.quick_queries.appointments'))}
-                            className="flex items-center gap-1 px-3 py-1.5 bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 rounded-full text-xs whitespace-nowrap hover:bg-cyan-200 dark:hover:bg-cyan-900/50 transition-all"
+                            className="flex items-center gap-1 px-3 py-1.5 bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 rounded-full text-xs whitespace-nowrap hover:bg-cyan-200 dark:hover:bg-cyan-900/50 transition-all disabled:opacity-50"
                         >
                             <Calendar size={12} />
                             <span>{t('ai_chat.quick_actions.appointments')}</span>
                         </button>
                         <button
                             type="button"
+                            disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.debtors'), t('ai_chat.quick_queries.debtors'))}
-                            className="flex items-center gap-1 px-3 py-1.5 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 rounded-full text-xs whitespace-nowrap hover:bg-amber-200 dark:hover:bg-amber-900/50 transition-all"
+                            className="flex items-center gap-1 px-3 py-1.5 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 rounded-full text-xs whitespace-nowrap hover:bg-amber-200 dark:hover:bg-amber-900/50 transition-all disabled:opacity-50"
                         >
                             <DollarSign size={12} />
                             <span>{t('ai_chat.quick_actions.debtors')}</span>
                         </button>
                         <button
                             type="button"
+                            disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.staff'), t('ai_chat.quick_queries.staff'))}
-                            className="flex items-center gap-1 px-3 py-1.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded-full text-xs whitespace-nowrap hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-all"
+                            className="flex items-center gap-1 px-3 py-1.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded-full text-xs whitespace-nowrap hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-all disabled:opacity-50"
                         >
                             <Users size={12} />
                             <span>{t('ai_chat.quick_actions.staff')}</span>
                         </button>
                         <button
                             type="button"
+                            disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.clinic'), t('ai_chat.quick_queries.clinic'))}
-                            className="flex items-center gap-1 px-3 py-1.5 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 rounded-full text-xs whitespace-nowrap hover:bg-emerald-200 dark:hover:bg-emerald-900/50 transition-all"
+                            className="flex items-center gap-1 px-3 py-1.5 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 rounded-full text-xs whitespace-nowrap hover:bg-emerald-200 dark:hover:bg-emerald-900/50 transition-all disabled:opacity-50"
                         >
                             <Building2 size={12} />
                             <span>{t('ai_chat.quick_actions.clinic')}</span>
@@ -1734,8 +1771,9 @@ export default function AIChat() {
                                                 <button
                                                     type="button"
                                                     key={si}
+                                                    disabled={inputDisabled || scopeBlocked}
                                                     onClick={() => handleQuickAction(suggestion, suggestion)}
-                                                    className="text-xs px-2 py-1 bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 rounded-full hover:bg-cyan-200 dark:hover:bg-cyan-900/50 transition-all"
+                                                    className="text-xs px-2 py-1 bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 rounded-full hover:bg-cyan-200 dark:hover:bg-cyan-900/50 transition-all disabled:opacity-50"
                                                 >
                                                     💡 {suggestion}
                                                 </button>
@@ -1765,7 +1803,9 @@ export default function AIChat() {
                                     const isActive = Boolean(activeDraft
                                         && (activeDraft.action_id === step.action_id || activeDraft.draft_id === step.draft_id));
                                     const stepConfirmable = isStepConfirmable(step) && step.outcome === 'ready'
-                                        && Boolean(step.confirmation_eligible && step.confirmation_challenge);
+                                        && Boolean(step.confirmation_eligible && step.confirmation_challenge)
+                                        && !isAiSurfaceBlocked
+                                        && !isAiWritersPaused;
                                     return (
                                         <button
                                             key={step.action_id}
@@ -2142,7 +2182,7 @@ export default function AIChat() {
                                             ? 'ai_chat.action_draft.retrieve'
                                             : 'ai_chat.action_draft.review', { defaultValue: effectiveDraftState === 'executing' ? 'Retrieve result' : 'Review' })}</span>
                                     </button>
-                                    {canEditOrCancelDraft && Object.keys(getEditableDraftFields(activeDraft.parameters, activeDraft.missing_fields)).length > 0 && !isEditingDraft && (
+                                    {canEditDraft && Object.keys(getEditableDraftFields(activeDraft.parameters, activeDraft.missing_fields)).length > 0 && !isEditingDraft && (
                                         <button
                                             type="button"
                                             data-testid="action-draft-edit"
@@ -2170,7 +2210,7 @@ export default function AIChat() {
                                     <button
                                         type="button"
                                         data-testid="action-draft-cancel"
-                                        disabled={!canEditOrCancelDraft}
+                                        disabled={!canCancelDraft}
                                         onClick={handleCancelDraft}
                                         aria-label={t('ai_chat.action_draft.cancel', { defaultValue: 'إلغاء الإجراء المعلّق / Cancel pending action' })}
                                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-200 hover:bg-rose-200 disabled:opacity-50"

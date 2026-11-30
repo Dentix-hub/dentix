@@ -2,6 +2,9 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- T039 (`READY_FOR_REVIEW`, 2026-11-30, `feat/ai-assistant-a08-transition`): rollout flags (`assistant_durable_rollout`, `assistant_writers_enabled`, `clinical_vnext_native_writes`), safe emergency/read-only kill-switches, fail-closed deferred voice (`useVoiceInput` OFF), diagnostics snapshot, `AIChat` rollout states, and [RUNBOOK.md](docs/product/ai-assistant/RUNBOOK.md). See [results/T039.md](docs/product/ai-assistant/tasks/results/T039.md).
+  - Verification: PG14 8-suite gate 147 passed (exit 0); Ruff PASS; Frontend Vitest 11 files / 103 passed + ESLint + Vite build PASS; SQLite 66 passed / 8 PG-skipped / 1 pre-existing fail (`test_audit_log_persistence`).
+
 - A08 staging reconciliation (2026-11-30, `feat/ai-assistant-a08-transition` merged `origin/staging` @ `0cba36c4` preserving `T001`–`T038` SHAs): resolved `backend/crud/patient.py` (PG locks + `commit` param), `invalidatePatientClinicalQueries.js` (owner `predicate` + new domain keys), `CURRENT_STATE.md`, and aligned `PatientDetails.identityLoading.test.jsx` `useAuthStore.subscribe` mock.
   - Verification: A08 PG14 gate 186 passed (exit 0); 4 PG14 overlapping backend suites 45 passed (exit 0); 8 SQLite backend suites 74 passed / 31 PG-gated skipped (exit 0); Ruff `--config ruff.toml` PASS; 16 Vitest files 171 passed (exit 0); ESLint + Vite build PASS.
 

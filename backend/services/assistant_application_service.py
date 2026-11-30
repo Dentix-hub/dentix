@@ -80,6 +80,11 @@ from backend.services.assistant_conversations_service import (
     _validate_and_canonicalize_source_refs,
     is_message_provider_excluded,
 )
+from backend.services.assistant_rollout_service import (
+    evaluate_assistant_emergency_block,
+    evaluate_assistant_surface_access,
+    raise_assistant_rollout_http_error,
+)
 from backend.services.assistant_storage import (
     persisted_message_anchor,
     read_assistant_draft_parameters,
@@ -2243,6 +2248,11 @@ class AssistantApplicationService:
         await _bind_postgres_rls_context(
             self.db, tenant_id=self.effective_tenant_id, user_id=self.user_id
         )
+        emergency_block = await evaluate_assistant_emergency_block(
+            self.db, self.effective_tenant_id
+        )
+        if emergency_block:
+            raise_assistant_rollout_http_error(*emergency_block)
         run = (
             await self.db.execute(
                 select(AssistantRequestRun).where(
@@ -3300,11 +3310,25 @@ class AssistantApplicationService:
                         status_code=409,
                         detail="Conflicting replay for client_request_id.",
                     )
+                emergency_block = await evaluate_assistant_emergency_block(
+                    self.db, self.effective_tenant_id
+                )
+                if emergency_block:
+                    raise_assistant_rollout_http_error(*emergency_block)
                 return await self._reconstruct_turn_from_run(
                     existing_run,
                     conv=conv,
                     raw_client_request_id=payload.client_request_id,
                 )
+
+        surface_block = await evaluate_assistant_surface_access(
+            self.db,
+            tenant_id=self.effective_tenant_id,
+            require_durable_rollout=True,
+            check_emergency=True,
+        )
+        if surface_block:
+            raise_assistant_rollout_http_error(*surface_block)
 
         # T029: author a bounded compound plan from the ordinary text BEFORE any standalone
         # registration/booking handler can consume the whole turn. Client proposal values are

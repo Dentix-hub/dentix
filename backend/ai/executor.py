@@ -303,63 +303,32 @@ class ToolExecutor:
         return None
 
     async def _rollout_error(self, tool_name: str) -> Dict[str, Any] | None:
-        """Enforce read-only mode and clinical feature-flag rollout controls (T008)."""
-        from backend.core.config import is_ai_read_only
+        """Enforce assistant rollout flags, read-only mode, writer kill-switch, and clinical rollout controls (T008/T039)."""
+        from backend.services.assistant_rollout_service import (
+            evaluate_assistant_writer_access,
+        )
 
         defn = tool_registry.get_definition(tool_name)
         if defn is None:
             return None
 
-        # AI Read-Only Guard for write tools
-        if is_ai_read_only() and defn.is_write:
+        denial = await evaluate_assistant_writer_access(
+            self.db,
+            tenant_id=self.tenant_id,
+            tool_name=tool_name,
+            is_write=defn.is_write,
+            clinical_native_write_tools=CLINICAL_NATIVE_WRITE_TOOLS,
+            check_emergency=False,
+            check_write_rollout=True,
+        )
+        if denial is not None:
+            code, msg = denial
             return {
                 "success": False,
-                "error_code": "read_only_mode",
-                "message": "⚠️ النظام في وضع 'القراءة فقط'. العمليات التي تغير البيانات غير مسموح بها حالياً.",
+                "error_code": code,
+                "message": msg,
                 "risk_level": "BLOCKED",
             }
-
-        # Clinical Rollout check for standalone native clinical write tools
-        if tool_name in CLINICAL_NATIVE_WRITE_TOOLS:
-            if self.db is None or not hasattr(self.db, "execute"):
-                return {
-                    "success": False,
-                    "error_code": "rollout_check_failed",
-                    "message": "تعذر التحقق من حالة ميزة الإطلاق السريري لعدم توفر قاعدة البيانات.",
-                    "risk_level": "BLOCKED",
-                }
-
-            from backend.services.feature_service import FeatureFlagService
-            from backend.services.clinical_workspace_service import (
-                FEATURE_FLAG_CLINICAL_NATIVE_WRITES,
-            )
-
-            try:
-                is_enabled = await FeatureFlagService.is_feature_enabled(
-                    self.db, FEATURE_FLAG_CLINICAL_NATIVE_WRITES, self.tenant_id
-                )
-            except Exception as e:
-                logger.exception(
-                    "Rollout feature flag check failed for tool=%s tenant=%s: %s",
-                    tool_name,
-                    self.tenant_id,
-                    e,
-                )
-                return {
-                    "success": False,
-                    "error_code": "rollout_check_failed",
-                    "message": "تعذر التحقق من حالة ميزة الإطلاق السريري للعيادة.",
-                    "risk_level": "BLOCKED",
-                }
-
-            if not is_enabled:
-                return {
-                    "success": False,
-                    "error_code": "rollout_restricted",
-                    "message": "الميزة السريرية غير مفعلة في مرحلة الإطلاق الحالية للعيادة.",
-                    "risk_level": "BLOCKED",
-                }
-
         return None
 
     async def _patient_visibility_error(

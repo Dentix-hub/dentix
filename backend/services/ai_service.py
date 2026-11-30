@@ -84,6 +84,10 @@ from backend.services.assistant_conversations_service import (
     _validate_and_canonicalize_source_refs,
     is_message_provider_excluded,
 )
+from backend.services.assistant_rollout_service import (
+    evaluate_assistant_emergency_block,
+    evaluate_assistant_surface_access,
+)
 from backend.services.assistant_storage import (
     persisted_message_anchor,
     read_assistant_draft_parameters,
@@ -3578,6 +3582,24 @@ class AIService:
                     message=quota_error.message or "الخدمة غير متاحة حالياً.",
                 )
 
+            surface_block = await evaluate_assistant_surface_access(
+                self.db,
+                tenant_id=owner_tenant_id,
+                require_durable_rollout=True,
+                check_emergency=True,
+            )
+            if surface_block:
+                block_code, block_msg = surface_block
+                diag_policy_check = False
+                final_response_data = {"success": False, "error": block_code, "message": block_msg}
+                diag_metrics["error_type"] = block_code
+                return _error_turn(
+                    req_id=request_id,
+                    request_status="denied",
+                    safe_error=block_code,
+                    message=block_msg,
+                )
+
             # Reserve quota atomically (also guards concurrent duplicate client_request_id)
             try:
                 reservation = await self._reserve_quota(
@@ -5248,6 +5270,21 @@ class AIService:
         try:
             await self._ensure_tenant_and_plan()
             AIValidationLayer.validate_request(text)
+
+            emergency_block = await evaluate_assistant_emergency_block(
+                self.db,
+                getattr(self.user, "tenant_id", None) if self.user else None,
+            )
+            if emergency_block:
+                block_code, block_msg = emergency_block
+                diag_policy_check = False
+                final_response_data = {"success": False, "error": block_code, "message": block_msg}
+                diag_metrics["error_type"] = block_code
+                return AIQueryResponse(
+                    success=False,
+                    error=block_code,
+                    message=block_msg,
+                )
 
             # 1. Zero-provider textual confirmation/cancellation path (NEVER runs domain writers)
             detect_sig = inspect.signature(self._detect_confirmation)
@@ -7364,6 +7401,14 @@ class AIService:
                 success=False,
                 error=cap_err.get("error_code", "plan_restricted"),
                 message=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
+                tool="create_patient",
+            )
+        emergency_block = await evaluate_assistant_emergency_block(self.db, tenant_id)
+        if emergency_block:
+            return AIQueryResponse(
+                success=False,
+                error=emergency_block[0],
+                message=emergency_block[1],
                 tool="create_patient",
             )
         rollout_err = await self.executor._rollout_error("create_patient")

@@ -2838,11 +2838,18 @@ async def validate_action_target_and_authority(
     allow_reviewed_provenance: bool = False,
     verify_live_booking_provenance: bool = False,
     allow_price_list_selection: bool = False,
+    check_write_rollout: bool = True,
+    check_emergency: bool = True,
 ) -> ValidatedActionContext:
     """Revalidate ToolCatalog, RBAC, commercial capability, rollout, patient, and care-session scope.
 
     Composable across draft issuance, GET, PATCH, confirm, and T022/T023 ActionExecutor.
     """
+    from backend.services.assistant_rollout_service import (
+        evaluate_assistant_emergency_block,
+        raise_assistant_rollout_http_error,
+    )
+
     defn = tool_registry.get_definition(tool_name)
     if defn is None or tool_name not in APPROVED_CATALOG_TOOL_NAMES or not defn.is_write:
         raise HTTPException(
@@ -2880,14 +2887,25 @@ async def validate_action_target_and_authority(
         raise HTTPException(
             status_code=403,
             detail=cap_err.get("message", "الخدمة غير متاحة وفق الباقة الحالية."),
+            headers=(
+                {"X-Dentix-Error-Code": str(cap_err.get("error_code"))}
+                if cap_err.get("error_code")
+                else None
+            ),
         )
 
-    rollout_err = await executor._rollout_error(tool_name)
-    if rollout_err:
-        raise HTTPException(
-            status_code=403,
-            detail=rollout_err.get("message", "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
-        )
+    if check_emergency:
+        emergency_err = await evaluate_assistant_emergency_block(db, tenant_id)
+        if emergency_err is not None:
+            raise_assistant_rollout_http_error(*emergency_err)
+
+    if check_write_rollout:
+        rollout_err = await executor._rollout_error(tool_name)
+        if rollout_err:
+            raise_assistant_rollout_http_error(
+                str(rollout_err.get("error_code") or "rollout_restricted"),
+                str(rollout_err.get("message") or "الميزة غير متاحة في مرحلة الإطلاق الحالية."),
+            )
 
     if not isinstance(params, dict):
         raise HTTPException(status_code=422, detail="Draft parameters must be a JSON object.")
@@ -3736,6 +3754,16 @@ class AssistantActionsService:
                 status_code=503, detail="Action draft parameters cannot be decrypted."
             ) from exc
 
+        exec_row = (
+            await self.db.execute(
+                select(AssistantExecution).where(
+                    AssistantExecution.tenant_id == self.tenant_id,
+                    AssistantExecution.owner_user_id == self.user_id,
+                    AssistantExecution.action_id == target.action_id,
+                    AssistantExecution.draft_version == int(target.version),
+                )
+            )
+        ).scalars().first()
         check_now = _utcnow()
         deadline_utc = effective_confirmation_deadline(target)
         is_unexpired_mutable = (
@@ -3757,17 +3785,9 @@ class AssistantActionsService:
             check_care_session_open=is_unexpired_mutable,
             check_availability=is_unexpired_mutable if target.tool_name == FORGET_KNOWLEDGE_TOOL else False,
             allow_reviewed_provenance=True,
+            check_write_rollout=(exec_row is None),
+            check_emergency=True,
         )
-        exec_row = (
-            await self.db.execute(
-                select(AssistantExecution).where(
-                    AssistantExecution.tenant_id == self.tenant_id,
-                    AssistantExecution.owner_user_id == self.user_id,
-                    AssistantExecution.action_id == target.action_id,
-                    AssistantExecution.draft_version == int(target.version),
-                )
-            )
-        ).scalars().first()
         if (
             exec_row is not None
             and exec_row.target_entity_type == "patient"
@@ -4784,6 +4804,8 @@ class AssistantActionsService:
             check_care_session_open=False,
             check_availability=False,
             allow_reviewed_provenance=True,
+            check_write_rollout=False,
+            check_emergency=False,
         )
 
         cancel_fp = self._cancel_fingerprint(

@@ -169,12 +169,21 @@ def get_rag_mode() -> Literal["off", "isolated"]:
 
 def is_ai_read_only() -> bool:
     """Check if AI is in Read-Only mode. Defaults to False."""
-    return os.getenv("AI_READ_ONLY", "false").lower() == "true"
+    return os.getenv("AI_READ_ONLY", "false").strip().lower() in {"true", "1", "yes"}
 
 
 def is_ai_disabled() -> bool:
     """Kill Switch: Globally disable AI features."""
-    return os.getenv("AI_GLOBAL_DISABLE", "false").lower() == "true"
+    return os.getenv("AI_GLOBAL_DISABLE", "false").strip().lower() in {"true", "1", "yes"}
+
+
+def is_assistant_rollout_require_flag() -> bool:
+    """When True, missing assistant rollout FeatureFlag rows fail closed (T039)."""
+    return os.getenv("ASSISTANT_ROLLOUT_REQUIRE_FLAG", "false").strip().lower() in {
+        "true",
+        "1",
+        "yes",
+    }
 
 
 def is_clinical_treatment_plans_enabled() -> bool:
