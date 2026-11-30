@@ -172,7 +172,7 @@ export function validateMarketingHtml(html, distDir = null, options = {}) {
     errors.push(`${lang}/index.html illegally contains PWA manifest link`);
   }
 
-  // 7. Action Links: Login must point to / (never /login)
+  // 7. Action Links: Login must point to /login (never bare / which redirects anonymous visitors to /ar)
   const links = doc.querySelectorAll('a');
   let loginCount = 0;
   let hasLangSwitch = false;
@@ -186,13 +186,9 @@ export function validateMarketingHtml(html, distDir = null, options = {}) {
 
     if (loginTexts.some((lt) => text.includes(lt.toLowerCase()))) {
       loginCount++;
-      if (href !== '/') {
-        errors.push(`Login link must point to '/', found '${href}'`);
+      if (href !== '/login') {
+        errors.push(`Login link must point to '/login', found '${href}'`);
       }
-    }
-
-    if (href === '/login' || href.startsWith('/login?')) {
-      errors.push(`Direct link to /login found: '${href}'`);
     }
 
     if (href === targetLangSwitch) {
@@ -211,7 +207,7 @@ export function validateMarketingHtml(html, distDir = null, options = {}) {
   }
 
   if (loginCount < 2) {
-    errors.push(`Expected at least 2 login links pointing to '/', found ${loginCount} in ${canonical}`);
+    errors.push(`Expected at least 2 login links pointing to '/login', found ${loginCount} in ${canonical}`);
   }
 
   if (!hasLangSwitch) {
@@ -407,11 +403,11 @@ export function validateRobotsTxt(robotsTxt) {
   return errors;
 }
 
-export function validateCssBudget(cssContent, maxGzipBytes = 25 * 1024) {
+export function validateCssBudget(cssContent, maxGzipBytes = 25 * 1024, label = 'marketing.css') {
   const errors = [];
   const gzipped = gzipSync(Buffer.from(cssContent, 'utf8'));
   if (gzipped.length > maxGzipBytes) {
-    errors.push(`marketing.css exceeds gzip budget: ${gzipped.length} bytes > ${maxGzipBytes} bytes`);
+    errors.push(`${label} exceeds gzip budget: ${gzipped.length} bytes > ${maxGzipBytes} bytes`);
   }
   return { errors, gzipBytes: gzipped.length, rawBytes: cssContent.length };
 }
@@ -423,7 +419,8 @@ export function validatePrecacheExclusions(swContent) {
     swContent.includes('"ar/index') ||
     swContent.includes('en/index.html') ||
     swContent.includes('"en/index') ||
-    swContent.includes('marketing/marketing.css')
+    swContent.includes('marketing/marketing.css') ||
+    swContent.includes('marketing/landing.css')
   ) {
     errors.push('sw.js precache manifest illegally contains marketing artifacts (ar/**, en/**, or marketing/**)');
   }
@@ -463,6 +460,7 @@ export function runVerification(distDir = 'dist') {
     'index.html',
     ...CURRENT_ACTIVE_INDEXABLE_ROUTES.map(url => `${new URL(url).pathname.slice(1)}/index.html`),
     'marketing/marketing.css',
+    'marketing/landing.css',
     'robots.txt',
     'sitemap.xml',
     'sw.js',
@@ -497,10 +495,13 @@ export function runVerification(distDir = 'dist') {
   allErrors.push(...validateRobotsTxt(robotsTxt));
 
   // 9. Validate CSS Budget
-  const cssContent = readFileSync(path.join(resolvedDist, 'marketing/marketing.css'), 'utf8');
-  const cssResult = validateCssBudget(cssContent);
-  allErrors.push(...cssResult.errors);
-  console.log(`[verify-marketing] marketing.css raw size: ${(cssResult.rawBytes / 1024).toFixed(2)} KiB, gzip: ${(cssResult.gzipBytes / 1024).toFixed(2)} KiB`);
+  for (const cssRel of ['marketing/marketing.css', 'marketing/landing.css']) {
+    const cssContent = readFileSync(path.join(resolvedDist, cssRel), 'utf8');
+    const cssName = path.basename(cssRel);
+    const cssResult = validateCssBudget(cssContent, 25 * 1024, cssName);
+    allErrors.push(...cssResult.errors);
+    console.log(`[verify-marketing] ${cssName} raw size: ${(cssResult.rawBytes / 1024).toFixed(2)} KiB, gzip: ${(cssResult.gzipBytes / 1024).toFixed(2)} KiB`);
+  }
 
   // 10. Validate Precache
   const swContent = readFileSync(path.join(resolvedDist, 'sw.js'), 'utf8');

@@ -39,7 +39,9 @@ export default defineConfig(({ mode }) => ({
                 // the installed PWA out of landscape on tablets.
                 orientation: 'any',
                 scope: '/',
-                start_url: '/',
+                // Keep id/scope at '/' for installed PWAs; query marker lets anonymous
+                // installability checks and fresh Home Screen launches enter the SPA directly.
+                start_url: '/?source=pwa',
                 lang: 'ar',
                 dir: 'rtl',
                 icons: [
@@ -76,7 +78,7 @@ export default defineConfig(({ mode }) => ({
                 // are cached at runtime by the service worker. Baseline was
                 // 121 entries / 2.90 MiB. Note: workbox-build ignores inline
                 // negation patterns, so exclusions use globIgnores.
-                globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+                globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
                 globIgnores: [
                     'assets/vendor-charts-*.js',
                     'assets/vendor-calendar-*.js',

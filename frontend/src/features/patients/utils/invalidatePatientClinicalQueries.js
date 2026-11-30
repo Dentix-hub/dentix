@@ -1,10 +1,11 @@
 import { queryKeys } from '@/lib/queryClient';
+import { financeKeys } from '@/features/finance/queryKeys';
 
 /**
  * Centrally invalidates all clinical-related queries for a given patient.
  * Ensures odontogram, clinical workspace, treatment plans, plan overlays,
- * care sessions, teeth statuses, and treatment history stay strictly consistent
- * after any clinical mutation (treatments, findings, procedures, lab handoffs).
+ * care sessions, teeth statuses, billing/lab caches, finance summaries,
+ * and inventory caches stay strictly consistent after any clinical mutation.
  *
  * @param {import('@tanstack/react-query').QueryClient} queryClient
  * @param {string|number} patientId
@@ -18,16 +19,17 @@ export const invalidatePatientClinicalQueries = (queryClient, patientId, predica
     );
     const pid = String(patientId);
     const pidNum = Number(patientId);
+    const hasNumericPid = !Number.isNaN(pidNum) && pidNum !== pid;
 
     // 1. Clinical Workspace (odontogram projection)
     invalidate(queryKeys.patientClinicalWorkspace(pid));
-    if (!Number.isNaN(pidNum) && pidNum !== pid) {
+    if (hasNumericPid) {
         invalidate(queryKeys.patientClinicalWorkspace(pidNum));
     }
 
     // 2. Clinical Treatment Plans & candidates
     invalidate(queryKeys.patientClinicalPlans(pid));
-    if (!Number.isNaN(pidNum) && pidNum !== pid) {
+    if (hasNumericPid) {
         invalidate(queryKeys.patientClinicalPlans(pidNum));
     }
     invalidate(['patient', pid, 'clinical-plans']);
@@ -37,21 +39,40 @@ export const invalidatePatientClinicalQueries = (queryClient, patientId, predica
     invalidate(['patient', pid, 'care-sessions']);
     invalidate(['patient', pidNum, 'care-sessions']);
 
-    // 4. Treatments history
+    // 4. Treatments history, clinical work items, lab orders, & payments
     invalidate(queryKeys.patientTreatments(pid));
-    if (!Number.isNaN(pidNum) && pidNum !== pid) {
+    if (hasNumericPid) {
         invalidate(queryKeys.patientTreatments(pidNum));
+    }
+    invalidate(['patient', pid, 'clinical-work-items']);
+    if (hasNumericPid) {
+        invalidate(['patient', pidNum, 'clinical-work-items']);
+    }
+    invalidate(['patient', pid, 'lab-orders']);
+    if (hasNumericPid) {
+        invalidate(['patient', pidNum, 'lab-orders']);
+    }
+    invalidate(['patient', pid, 'payments']);
+    if (hasNumericPid) {
+        invalidate(['patient', pidNum, 'payments']);
     }
 
     // 5. Patient Teeth status
     invalidate(queryKeys.patientTeeth(pid));
-    if (!Number.isNaN(pidNum) && pidNum !== pid) {
+    if (hasNumericPid) {
         invalidate(queryKeys.patientTeeth(pidNum));
     }
 
     // 6. Plan overlay query / cache if any
     invalidate(['patientPlanOverlay', pid]);
     invalidate(['patientPlanOverlay', pidNum]);
+
+    // 7. Finance & Dashboard & Inventory caches
+    invalidate(financeKeys.all);
+    invalidate(queryKeys.dashboardStats);
+    invalidate(['inventory-stock']);
+    invalidate(['active-sessions']);
+    invalidate(['material-stock']);
 };
 
 /**
@@ -68,6 +89,7 @@ export const invalidateAllPatientsClinicalQueries = (queryClient) => {
             if (!Array.isArray(key) || key[0] !== 'patient') return false;
             return [
                 'clinical-workspace',
+                'clinical-work-items',
                 'clinical-plans',
                 'care-sessions',
                 'treatments',

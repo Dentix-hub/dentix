@@ -1,4 +1,5 @@
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 from typing import List, Optional, Tuple
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import func, select, or_
@@ -157,12 +158,15 @@ class InventoryService:
         mat = Material(**data.model_dump(), tenant_id=tenant_id)
         db.add(mat)
         await db.commit()
-        await db.refresh(mat)
-        return mat
+        stmt = (
+            select(Material)
+            .options(joinedload(Material.category))
+            .where(Material.id == mat.id, Material.tenant_id == tenant_id)
+        )
+        return (await db.execute(stmt)).scalars().first()
 
     async def get_materials(self, tenant_id: int, db: AsyncSession = None) -> List[Material]:
         db = self._get_db(db)
-        from sqlalchemy.orm import joinedload
         stmt = (
             select(Material)
             .options(joinedload(Material.category))
@@ -193,8 +197,12 @@ class InventoryService:
             setattr(mat, key, value)
 
         await db.commit()
-        await db.refresh(mat)
-        return mat
+        stmt_loaded = (
+            select(Material)
+            .options(joinedload(Material.category))
+            .where(Material.id == mat.id, Material.tenant_id == tenant_id)
+        )
+        return (await db.execute(stmt_loaded)).scalars().first()
 
     # --- STOCK LOGIC ---
     async def get_material_stock_summary(
@@ -288,9 +296,9 @@ class InventoryService:
         Creates SEPARATE StockItems for each unit so each can have its own session.
         """
         await self.ensure_commercial_writes_enabled(tenant_id, db)
+        if quantity is None or quantity <= 0:
+            raise ValueError("Quantity must be greater than zero")
         db = self._get_db(db)
-
-        # 1. Check Batch
         stmt_batch = select(Batch).where(
             Batch.batch_number == batch_data.batch_number,
             Batch.material_id == material_id,
@@ -317,8 +325,10 @@ class InventoryService:
         ratio = mat.packaging_ratio if mat and mat.packaging_ratio > 0 else 1.0
         ratio_decimal = as_decimal(ratio)
 
-        # Update Material Standard Price with latest cost
-        if batch_data.cost_per_unit > 0:
+        # Populate Reference Standard Price only if not explicitly configured (> 0)
+        if batch_data.cost_per_unit > 0 and (
+            mat.standard_price is None or mat.standard_price <= 0
+        ):
             new_package_price = as_decimal(batch_data.cost_per_unit) * ratio_decimal
             mat.standard_price = new_package_price
             db.add(mat)
@@ -368,10 +378,22 @@ class InventoryService:
 
         await db.commit()
 
-        # Return the first created item (for API compatibility)
+        # Return the first created item with eager-loaded relationships for StockItemRead
         if created_items:
-            await db.refresh(created_items[0])
-            return created_items[0]
+            stmt_item = (
+                select(StockItem)
+                .options(
+                    joinedload(StockItem.warehouse),
+                    joinedload(StockItem.batch)
+                    .joinedload(Batch.material)
+                    .joinedload(Material.category),
+                )
+                .where(
+                    StockItem.id == created_items[0].id,
+                    StockItem.tenant_id == tenant_id,
+                )
+            )
+            return (await db.execute(stmt_item)).scalars().first()
 
         # Fallback: if quantity was 0 or less, return empty item
         return StockItem(
@@ -575,16 +597,18 @@ class InventoryService:
         - If item is not 'Open' (no active session), requires auto_open=True or fails.
         """
         await self.ensure_commercial_writes_enabled(tenant_id, db)
+        if quantity is None or quantity <= 0:
+            raise ValueError("Quantity must be greater than zero")
         db = self._get_db(db)
-
-        # 0. Resolve Warehouse (Default to CLINIC if not specified)
-        if not warehouse_id:
+        explicit_warehouse_id = warehouse_id
+        preferred_clinic_wh_id = None
+        if not explicit_warehouse_id:
             clinic_wh_stmt = select(Warehouse).where(
                 Warehouse.tenant_id == tenant_id, Warehouse.type == "CLINIC"
             )
             clinic_wh = (await db.execute(clinic_wh_stmt)).scalars().first()
             if clinic_wh:
-                warehouse_id = clinic_wh.id
+                preferred_clinic_wh_id = clinic_wh.id
 
         # 1. Validation: Non-Divisible Integer Check (SKIP if active session exists)
         stmt_mat = select(Material).where(
@@ -596,14 +620,16 @@ class InventoryService:
         if not mat:
             raise ValueError(f"Material {material_id} not found")
 
-        # Check if this material has an active session
+        # Check if this material has an active session within the tenant boundary
         stmt_active_sess = (
             select(func.count(MaterialSession.id))
             .join(StockItem)
             .join(Batch)
             .where(
                 Batch.material_id == material_id,
-                MaterialSession.status == "ACTIVE"
+                StockItem.tenant_id == tenant_id,
+                MaterialSession.tenant_id == tenant_id,
+                MaterialSession.status == "ACTIVE",
             )
         )
 
@@ -630,7 +656,8 @@ class InventoryService:
 
         # Find eligible StockItems
         active_session_subquery = select(MaterialSession.stock_item_id).where(
-            MaterialSession.status == "ACTIVE"
+            MaterialSession.tenant_id == tenant_id,
+            MaterialSession.status == "ACTIVE",
         )
 
         stmt_items = (
@@ -646,8 +673,8 @@ class InventoryService:
             )
         )
 
-        if warehouse_id:
-            stmt_items = stmt_items.where(StockItem.warehouse_id == warehouse_id)
+        if explicit_warehouse_id:
+            stmt_items = stmt_items.where(StockItem.warehouse_id == explicit_warehouse_id)
 
         if batch_id:
             stmt_items = stmt_items.where(Batch.id == batch_id)
@@ -656,13 +683,12 @@ class InventoryService:
         stmt_items = stmt_items.order_by(Batch.expiry_date.asc())
 
         # Load relations eagerly
-        from sqlalchemy.orm import joinedload
         stmt_items = stmt_items.options(joinedload(StockItem.batch).joinedload(Batch.material))
 
         result_items = await db.execute(stmt_items)
         stock_items_raw = result_items.scalars().all()
 
-        # Reorder: Active session items first, then rest by expiry
+        # Reorder: Active session items first, preferring CLINIC warehouse when warehouse_id wasn't specified, then FIFO by expiry
         items_with_session = []
         items_without_session = []
         for si in stock_items_raw:
@@ -671,6 +697,14 @@ class InventoryService:
                 items_with_session.append(si)
             else:
                 items_without_session.append(si)
+
+        if preferred_clinic_wh_id is not None:
+            items_with_session.sort(
+                key=lambda si: 0 if si.warehouse_id == preferred_clinic_wh_id else 1
+            )
+            items_without_session.sort(
+                key=lambda si: 0 if si.warehouse_id == preferred_clinic_wh_id else 1
+            )
 
         stock_items = items_with_session + items_without_session
 
@@ -982,10 +1016,16 @@ class InventoryService:
         Transfer stock between warehouses (e.g., MAIN -> CLINIC).
         """
         await self.ensure_commercial_writes_enabled(tenant_id, db)
+        if quantity is None or quantity <= 0:
+            raise ValueError("Quantity must be greater than zero")
         db = self._get_db(db)
 
         # 1. Source Item
-        stmt_src = select(StockItem).where(StockItem.id == stock_item_id)
+        stmt_src = (
+            select(StockItem)
+            .options(joinedload(StockItem.batch))
+            .where(StockItem.id == stock_item_id, StockItem.tenant_id == tenant_id)
+        )
         source_item = (await db.execute(stmt_src)).scalars().first()
         if not source_item:
             raise ValueError("Source stock item not found")
@@ -1017,8 +1057,13 @@ class InventoryService:
             await db.flush()
 
         # 3. Validation: Non-Divisible Check
-        stmt_mat = select(Material).where(Material.id == source_item.batch.material_id)
+        stmt_mat = select(Material).where(
+            Material.id == source_item.batch.material_id,
+            Material.tenant_id == tenant_id,
+        )
         mat = (await db.execute(stmt_mat)).scalars().first()
+        if not mat:
+            raise ValueError("Material not found")
         if mat.type == "NON_DIVISIBLE" and not float(quantity).is_integer():
             raise ValueError(
                 f"Invalid Transfer Quantity: {mat.name} cannot be transferred in fractional amounts."
