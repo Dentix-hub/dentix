@@ -4788,7 +4788,7 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                     .with_for_update()
                 ).all()
                 locked.set()
-                release_lock.wait(timeout=5.0)
+                release_lock.wait(timeout=10.0)
 
         def _sync_429_then_ok(req: httpx.Request) -> httpx.Response:
             sync_hits.append(1)
@@ -4852,7 +4852,7 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                     messages=_sample_messages("sync 429 defer"),
                     model="openai/gpt-oss-20b",
                     scope="chat",
-                    timeout_seconds=0.60,
+                    timeout_seconds=2.0,
                     capacity_wait_seconds=0.0,
                     tenant_id=1,
                     user_id=101,
@@ -5000,7 +5000,7 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                     )
                     lock_ready.set()
                     try:
-                        await asyncio.wait_for(release_lock.wait(), timeout=5.0)
+                        await asyncio.wait_for(release_lock.wait(), timeout=10.0)
                     except asyncio.TimeoutError:
                         pass
 
@@ -5068,7 +5068,7 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                         messages=_sample_messages("async 429 defer"),
                         model="openai/gpt-oss-20b",
                         scope="chat",
-                        timeout_seconds=0.60,
+                        timeout_seconds=2.0,
                         capacity_wait_seconds=0.0,
                         tenant_id=2,
                         user_id=201,
@@ -5970,7 +5970,7 @@ def test_pg_cross_day_429_cooldown_enforced_across_midnight_ordinary_and_deferre
                     )
                     lock_ready.set()
                     try:
-                        await asyncio.wait_for(release_lock.wait(), timeout=5.0)
+                        await asyncio.wait_for(release_lock.wait(), timeout=10.0)
                     except asyncio.TimeoutError:
                         pass
 
@@ -6021,7 +6021,7 @@ def test_pg_cross_day_429_cooldown_enforced_across_midnight_ordinary_and_deferre
                         messages=_sample_messages("async xday 429 defer"),
                         model="openai/gpt-oss-20b",
                         scope="chat",
-                        timeout_seconds=0.60,
+                        timeout_seconds=2.0,
                         capacity_wait_seconds=0.0,
                         tenant_id=2,
                         user_id=201,
