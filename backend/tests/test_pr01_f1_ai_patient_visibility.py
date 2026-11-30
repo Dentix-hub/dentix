@@ -410,7 +410,11 @@ async def test_doctor_appointment_tool_obeys_canonical_visibility(async_db_sessi
     assert not await vis_a.can_view_patient(hidden_patient.id)
     assert await vis_a.can_view_patient(visible_patient_a.id)
 
-    today_time = datetime.now().replace(hour=11, minute=30, second=0, microsecond=0)
+    from datetime import time as dt_time
+    from backend.utils.tenant_time import resolve_canonical_timezone_name, tenant_local_date
+
+    clinic_today = tenant_local_date(resolve_canonical_timezone_name(f1_setup["tenant_a"].timezone))
+    today_time = datetime.combine(clinic_today, dt_time(11, 30))
     vis_appt_a = models.Appointment(
         tenant_id=tenant_id,
         patient_id=visible_patient_a.id,

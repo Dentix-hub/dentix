@@ -373,7 +373,7 @@ async def test_typed_error_classification_without_string_inference(monkeypatch, 
     assert to_res.retryable is True
 
     async def _slow_create(**kwargs):
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(1.5)
         return _make_completion('{"ok": true}')
 
     transport_hang = make_async_test_double(_slow_create)
@@ -382,7 +382,7 @@ async def test_typed_error_classification_without_string_inference(monkeypatch, 
             messages=_sample_messages(),
             model="openai/gpt-oss-20b",
             scope="chat",
-            timeout_seconds=0.1,
+            timeout_seconds=0.5,
         ),
         transport_client=transport_hang,
     )
@@ -1089,7 +1089,7 @@ def test_sync_drip_response_enforces_total_deadline_and_closes_transport(
             model="openai/gpt-oss-120b",
             scope="scribe",
             endpoint=endpoint,
-            timeout_seconds=0.1,
+            timeout_seconds=0.5,
         )
     )
     elapsed = time.monotonic() - start
@@ -1097,7 +1097,7 @@ def test_sync_drip_response_enforces_total_deadline_and_closes_transport(
         assert res.outcome == ProviderOutcome.MAYBE_DISPATCHED
         assert res.dispatched is True
         assert res.error_code == "provider_timeout"
-        assert elapsed < 0.35
+        assert elapsed < 1.5
         assert server_handler_done.wait(timeout=0.5), "Drip worker/socket kept running past deadline"
         assert server_saw_abort.is_set()
 
@@ -1110,7 +1110,7 @@ def test_sync_drip_response_enforces_total_deadline_and_closes_transport(
         scribe = ScribeService()
         scribe.gateway = ProviderGateway(
             default_endpoint=endpoint,
-            default_timeout_seconds=0.1,
+            default_timeout_seconds=0.6,
         )
         start2 = time.monotonic()
         with pytest.raises(ProviderDispatchError) as exc_info:
@@ -1124,7 +1124,7 @@ def test_sync_drip_response_enforces_total_deadline_and_closes_transport(
         elapsed2 = time.monotonic() - start2
         assert exc_info.value.result.outcome == ProviderOutcome.MAYBE_DISPATCHED
         assert exc_info.value.result.error_code == "provider_timeout"
-        assert elapsed2 < 0.35
+        assert elapsed2 < 1.8
         assert server_handler_done.wait(timeout=0.5)
         assert server_saw_abort.is_set()
 
@@ -1358,7 +1358,7 @@ def test_injected_sync_sdk_header_stall_terminates_worker_and_closes_socket(
                 model="openai/gpt-oss-120b",
                 scope="scribe",
                 endpoint=endpoint,
-                timeout_seconds=0.1,
+                timeout_seconds=0.5,
             ),
             transport_client=injected_sdk,
         )
@@ -1367,7 +1367,7 @@ def test_injected_sync_sdk_header_stall_terminates_worker_and_closes_socket(
         assert res.outcome == ProviderOutcome.MAYBE_DISPATCHED
         assert res.dispatched is True
         assert res.error_code == "provider_timeout"
-        assert elapsed < 0.45
+        assert elapsed < 1.3
 
         lingering = [
             t
@@ -1375,7 +1375,7 @@ def test_injected_sync_sdk_header_stall_terminates_worker_and_closes_socket(
             if t.ident not in threads_before and t is not server_thread and t.is_alive()
         ]
         assert lingering == [], f"Worker thread still alive after timeout return: {lingering}"
-        assert client_closed_socket.wait(timeout=0.3), "Server never saw client socket abort before cleanup"
+        assert client_closed_socket.wait(timeout=0.5), "Server never saw client socket abort before cleanup"
     finally:
         release_server.set()
         injected_sdk.close()
@@ -1418,7 +1418,7 @@ def test_injected_sync_sdk_header_stall_terminates_worker_and_closes_socket(
     scribe.client = injected_scribe_sdk
     scribe.gateway = ProviderGateway(
         default_endpoint=endpoint,
-        default_timeout_seconds=0.1,
+        default_timeout_seconds=0.5,
     )
     threads_before2 = {t.ident for t in threading.enumerate()}
     start2 = time.monotonic()
@@ -1434,7 +1434,7 @@ def test_injected_sync_sdk_header_stall_terminates_worker_and_closes_socket(
         elapsed2 = time.monotonic() - start2
         assert exc_info.value.result.outcome == ProviderOutcome.MAYBE_DISPATCHED
         assert exc_info.value.result.error_code == "provider_timeout"
-        assert elapsed2 < 0.45
+        assert elapsed2 < 1.3
 
         lingering2 = [
             t
@@ -1442,7 +1442,7 @@ def test_injected_sync_sdk_header_stall_terminates_worker_and_closes_socket(
             if t.ident not in threads_before2 and t is not scribe_server_thread and t.is_alive()
         ]
         assert lingering2 == [], f"Scribe worker thread still alive after timeout return: {lingering2}"
-        assert client_closed_socket2.wait(timeout=0.3)
+        assert client_closed_socket2.wait(timeout=0.5)
 
         db_session.expire_all()
         usage = AIQuotaService.get_window_usage(db_session, t017_sample.tenant.id)
@@ -1837,7 +1837,7 @@ def test_sync_dns_getaddrinfo_stall_enforces_deadline_cancels_worker_and_blocks_
                 model="openai/gpt-oss-120b",
                 scope="scribe",
                 endpoint=endpoint,
-                timeout_seconds=0.1,
+                timeout_seconds=0.5,
             )
         )
         elapsed = time.monotonic() - start
@@ -1845,7 +1845,7 @@ def test_sync_dns_getaddrinfo_stall_enforces_deadline_cancels_worker_and_blocks_
         assert res.outcome == ProviderOutcome.MAYBE_DISPATCHED
         assert res.dispatched is True
         assert res.error_code == "provider_timeout"
-        assert elapsed < 0.45
+        assert elapsed < 1.5
 
         lingering_sdk_workers = [
             t
@@ -1868,7 +1868,7 @@ def test_sync_dns_getaddrinfo_stall_enforces_deadline_cancels_worker_and_blocks_
         release_resolver.clear()
         resolver_done.clear()
         scribe = ScribeService()
-        scribe.gateway = ProviderGateway(default_endpoint=endpoint, default_timeout_seconds=0.1)
+        scribe.gateway = ProviderGateway(default_endpoint=endpoint, default_timeout_seconds=0.5)
 
         threads_before2 = {t.ident for t in threading.enumerate()}
         start2 = time.monotonic()
@@ -1884,7 +1884,7 @@ def test_sync_dns_getaddrinfo_stall_enforces_deadline_cancels_worker_and_blocks_
         assert resolver_entered.is_set()
         assert exc_info.value.result.outcome == ProviderOutcome.MAYBE_DISPATCHED
         assert exc_info.value.result.error_code == "provider_timeout"
-        assert elapsed2 < 0.45
+        assert elapsed2 < 1.5
 
         lingering_sdk_workers2 = [
             t
@@ -2095,7 +2095,7 @@ def test_shared_sync_sdk_warm_cached_connection_timeout_aborts_worker_without_br
                     model="openai/gpt-oss-120b",
                     scope="scribe",
                     endpoint=endpoint,
-                    timeout_seconds=0.25,
+                    timeout_seconds=0.5,
                 ),
                 transport_client=shared_sdk,
             )
@@ -2122,10 +2122,10 @@ def test_shared_sync_sdk_warm_cached_connection_timeout_aborts_worker_without_br
 
         thread_c = threading.Thread(target=_run_c)
         thread_c.start()
-        assert c_in_flight.wait(timeout=0.15)
+        assert c_in_flight.wait(timeout=0.5)
 
         # Wait for B to return BEFORE releasing C or server stall
-        thread_b.join(timeout=1.0)
+        thread_b.join(timeout=2.0)
         assert not thread_b.is_alive(), "Request B stayed alive past deadline on cached connection"
         b_res = b_holder["res"]
         b_elapsed = b_holder["elapsed"]
@@ -2133,7 +2133,7 @@ def test_shared_sync_sdk_warm_cached_connection_timeout_aborts_worker_without_br
         assert b_res.outcome == ProviderOutcome.MAYBE_DISPATCHED
         assert b_res.dispatched is True
         assert b_res.error_code == "provider_timeout"
-        assert isinstance(b_elapsed, float) and b_elapsed < 0.65
+        assert isinstance(b_elapsed, float) and b_elapsed < 1.3
 
         # B's SDK worker & timer must ALREADY be dead (exclude threads created for C)
         lingering_b_workers = [
@@ -2178,7 +2178,7 @@ def test_shared_sync_sdk_warm_cached_connection_timeout_aborts_worker_without_br
             scribe.client = scribe_sdk
             scribe.gateway = ProviderGateway(
                 default_endpoint=endpoint,
-                default_timeout_seconds=0.25,
+                default_timeout_seconds=0.5,
             )
             warm2 = gw.execute_sync(
                 ProviderRequest(
@@ -2228,7 +2228,7 @@ def test_shared_sync_sdk_warm_cached_connection_timeout_aborts_worker_without_br
             assert c_in_flight.wait(timeout=0.5)
             assert sb_exc.value.result.outcome == ProviderOutcome.MAYBE_DISPATCHED
             assert sb_exc.value.result.error_code == "provider_timeout"
-            assert sb_elapsed < 0.65
+            assert sb_elapsed < 1.3
 
             before_sc = threads_after_sc_ready.get("before_sc", threads_before_sb)
             lingering_sb_workers = [

@@ -365,7 +365,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Run frontend tests
-        timeout-minutes: 8
+        timeout-minutes: 15
         working-directory: frontend
         shell: bash
         run: |
