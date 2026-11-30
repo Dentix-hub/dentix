@@ -53,6 +53,24 @@ _INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 _RAG_TOOL_SPOOF_PATTERN = re.compile(r'\{\s*"tool"\s*:', re.IGNORECASE)
 
+_BENIGN_PROVENANCE_KEYS = frozenset(
+    {
+        "tool",
+        "source",
+        "definition_version",
+        "policy",
+        "retrieved_at",
+        "status",
+        "source_refs",
+        "period",
+        "missing_fields",
+        "redacted_fields",
+        "unavailable_fields",
+        "detail",
+        "unavailable",
+    }
+)
+
 _EXPLICIT_PATIENT_ID_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?:patient_id|patient\s+id|patient\s*#)\s*[:=#]?\s*(\d+)", re.IGNORECASE),
     re.compile(r"(?:المريض|مريض|ملف)\s*(?:رقم|كود|#)\s*[:=#]?\s*(\d+)"),
@@ -343,6 +361,58 @@ class ContextResolver:
         )
 
     @classmethod
+    def _is_benign_read_provenance_dict(cls, obj: Dict[str, Any]) -> bool:
+        keys = {str(k).strip().lower() for k in obj}
+        if not keys.issubset(_BENIGN_PROVENANCE_KEYS):
+            return False
+        return (
+            "tool" in keys
+            and "source" in keys
+            and "retrieved_at" in keys
+            and isinstance(obj.get("tool"), str)
+            and isinstance(obj.get("source"), str)
+            and isinstance(obj.get("retrieved_at"), str)
+        )
+
+    @classmethod
+    def _contains_spoofed_tool_payload(
+        cls,
+        obj: Any,
+        *,
+        parent_key: Optional[str] = None,
+        _depth: int = 0,
+    ) -> bool:
+        if isinstance(obj, dict):
+            lower_keys = {str(k).strip().lower() for k in obj}
+            if "tool" in lower_keys:
+                if not (parent_key == "provenance" and cls._is_benign_read_provenance_dict(obj)):
+                    return True
+            return any(
+                cls._contains_spoofed_tool_payload(
+                    v, parent_key=str(k).strip().lower(), _depth=_depth
+                )
+                for k, v in obj.items()
+            )
+        if isinstance(obj, list):
+            return any(cls._contains_spoofed_tool_payload(item, _depth=_depth) for item in obj)
+        if isinstance(obj, str):
+            if not _RAG_TOOL_SPOOF_PATTERN.search(obj):
+                return False
+            if _depth >= DEFAULT_MAX_JSON_DECODE_DEPTH:
+                # Do not silently drop over-depth payloads; let sanitize_tool_output fail closed.
+                return False
+            stripped = obj.strip()
+            if stripped.startswith(("{", "[")):
+                try:
+                    decoded = json.loads(stripped)
+                except (ValueError, TypeError):
+                    return True
+                if isinstance(decoded, (dict, list)):
+                    return cls._contains_spoofed_tool_payload(decoded, _depth=_depth + 1)
+            return True
+        return False
+
+    @classmethod
     def _sanitize_plain_segment(
         cls,
         text: str,
@@ -439,10 +509,7 @@ class ContextResolver:
                 idx = start + 1
                 continue
             if isinstance(parsed, (dict, list)):
-                is_spoofed_tool = strip_rag_spoof and (
-                    (isinstance(parsed, dict) and "tool" in {str(k).strip().lower() for k in parsed})
-                    or bool(_RAG_TOOL_SPOOF_PATTERN.search(text[start:end_idx]))
-                )
+                is_spoofed_tool = strip_rag_spoof and cls._contains_spoofed_tool_payload(parsed)
                 if is_spoofed_tool:
                     idx = end_idx
                     continue
@@ -680,8 +747,13 @@ class ContextResolver:
                 entity_context=entity_context,
             )
         if isinstance(output, dict):
+            is_patient_ref_dict = (
+                isinstance(output.get("kind"), str)
+                and output.get("kind").strip().lower() == "patient"
+            )
+            effective_entity_context = "patient" if is_patient_ref_dict else entity_context
             merged_names = list(extra_names or [])
-            if entity_context is None:
+            if effective_entity_context is None:
                 for collected in cls._collect_entity_names(output):
                     if collected not in merged_names:
                         merged_names.append(collected)
@@ -703,12 +775,12 @@ class ContextResolver:
                     )
                     continue
                 is_patient_id_field = key_l in {"patient_id", "mrn"} or (
-                    key_l == "id" and entity_context == "patient"
+                    key_l == "id" and effective_entity_context == "patient"
                 )
                 is_sensitive_key = (
                     is_patient_id_field
                     or (key_l in _SENSITIVE_STRUCTURED_KEYS and key_l != "name")
-                    or (key_l == "name" and entity_context in {None, "patient"})
+                    or (key_l == "name" and effective_entity_context in {None, "patient"})
                 )
                 if is_sensitive_key and v is not None and not isinstance(v, (dict, list)):
                     raw_val = str(v).strip()
@@ -727,7 +799,7 @@ class ContextResolver:
                     v,
                     scrubber,
                     extra_names=merged_names,
-                    entity_context=entity_context,
+                    entity_context=effective_entity_context,
                     _depth=_depth,
                 )
             return cleaned

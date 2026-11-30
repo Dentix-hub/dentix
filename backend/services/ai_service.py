@@ -36,6 +36,7 @@ from backend.ai.tools.security import get_tool_risk
 from backend.ai.validation_layer import AIValidationLayer
 from backend.ai.security.sanitizer import AISanitizer
 from backend.ai.errors import AIException, AIValidationError
+from backend.ai.privacy.scrubber import contains_decodable_json_payload
 from backend.ai.policy.execution_policy import policy_engine
 from backend.ai.agent.state_manager import state_manager
 from backend.ai.tools.definitions import APPROVED_CATALOG_TOOL_NAMES
@@ -1193,7 +1194,8 @@ class AIService:
                 continue
             content = item.get("content")
             if isinstance(content, str) and content.strip():
-                cleaned.append({"role": role, "content": content[:1500]})
+                max_len = 16384 if contains_decodable_json_payload(content) else 1500
+                cleaned.append({"role": role, "content": content[:max_len]})
         return cleaned or None
 
     _MAX_LOCAL_EXCLUSION_SCAN = 500

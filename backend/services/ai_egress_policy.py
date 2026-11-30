@@ -90,6 +90,10 @@ def _scrub_patient_json_obj(
     flags are preserved across str->JSON decode boundaries so entity context is never lost.
     """
     if isinstance(obj, dict):
+        effective_in_patient = in_patient or (
+            isinstance(obj.get("kind"), str)
+            and obj.get("kind").strip().lower() == "patient"
+        )
         cleaned: dict[Any, Any] = {}
         for k, v in obj.items():
             key_l = str(k).strip().lower()
@@ -98,16 +102,16 @@ def _scrub_patient_json_obj(
             elif key_l in _NON_PATIENT_CONTAINERS:
                 cleaned[k] = _scrub_patient_json_obj(v, in_patient=False, _depth=_depth)
             elif isinstance(v, (dict, list)):
-                cleaned[k] = _scrub_patient_json_obj(v, in_patient=in_patient, _depth=_depth)
+                cleaned[k] = _scrub_patient_json_obj(v, in_patient=effective_in_patient, _depth=_depth)
             elif v is not None:
                 sval = str(v).strip()
                 is_masked = bool(_MASKED_TOKEN_RE.match(sval))
                 if not is_masked and (
-                    key_l == "patient_id" or (in_patient and key_l == "id")
+                    key_l == "patient_id" or (effective_in_patient and key_l == "id")
                 ):
                     cleaned[k] = "[PATIENT_ID]"
                 elif not is_masked and (
-                    key_l in _PATIENT_NAME_KEYS or (in_patient and key_l == "name")
+                    key_l in _PATIENT_NAME_KEYS or (effective_in_patient and key_l == "name")
                 ):
                     cleaned[k] = "[PERSON]"
                 elif not is_masked and key_l in {"phone", "mobile", "الهاتف"}:
@@ -120,7 +124,7 @@ def _scrub_patient_json_obj(
                     cleaned[k] = "[ADDRESS]"
                 elif isinstance(v, str) and ("{" in v or "[" in v):
                     cleaned[k] = _redact_patient_json_containers(
-                        v, in_patient=in_patient, _depth=_depth
+                        v, in_patient=effective_in_patient, _depth=_depth
                     )
                 else:
                     cleaned[k] = v

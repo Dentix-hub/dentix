@@ -28,11 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
-from backend.core.config import (
-    is_ai_disabled,
-    is_ai_read_only,
-    is_assistant_rollout_require_flag,
-)
+from backend.core import config as core_config
 from backend.services.clinical_workspace_service import (
     FEATURE_FLAG_CLINICAL_NATIVE_WRITES,
 )
@@ -126,7 +122,7 @@ async def evaluate_assistant_emergency_block(
     tenant_id: Optional[int] = None,
 ) -> Optional[Tuple[str, str]]:
     """Fail-closed check for global AI maintenance mode and DB emergency restrictions."""
-    if is_ai_disabled():
+    if core_config.is_ai_disabled():
         _log_rollout_denial(
             gate="emergency",
             code="ai_emergency_disabled",
@@ -175,13 +171,15 @@ async def is_assistant_rollout_flag_enabled(
         return (False, "voice_deferred_unverified")
 
     if key == FEATURE_FLAG_CLINICAL_NATIVE_WRITES:
-        if not _is_usable_db(db):
+        if db is None or not hasattr(db, "execute"):
             return (False, "rollout_check_failed")
         try:
             enabled = await FeatureFlagService.is_feature_enabled(
                 db, FEATURE_FLAG_CLINICAL_NATIVE_WRITES, tenant_id
             )
-            return (bool(enabled), "clinical_rollout_flag" if enabled else "clinical_rollout_disabled")
+            if not isinstance(enabled, bool):
+                return (False, "rollout_check_failed")
+            return (enabled, "clinical_rollout_flag" if enabled else "clinical_rollout_disabled")
         except Exception as exc:
             logger.error(
                 "assistant_clinical_rollout_check_failed tenant_id=%s exc_type=%s",
@@ -191,7 +189,7 @@ async def is_assistant_rollout_flag_enabled(
             return (False, "rollout_check_failed")
 
     require_flag = (
-        is_assistant_rollout_require_flag()
+        core_config.is_assistant_rollout_require_flag()
         if require_existing_flag is None
         else bool(require_existing_flag)
     )
@@ -313,7 +311,7 @@ async def evaluate_assistant_writer_access(
             )
             return (code, msg)
 
-        if is_ai_read_only():
+        if core_config.is_ai_read_only():
             _log_rollout_denial(
                 gate="writer",
                 code="read_only_mode",
@@ -365,7 +363,7 @@ async def get_assistant_rollout_snapshot(
 ) -> Dict[str, Any]:
     """Read-only, PII-free snapshot of assistant rollout & kill-switch flags."""
     globally_disabled = (await evaluate_assistant_emergency_block(db, tenant_id)) is not None
-    read_only = bool(is_ai_read_only())
+    read_only = bool(core_config.is_ai_read_only())
     durable_enabled, _ = await is_assistant_rollout_flag_enabled(
         db, FEATURE_FLAG_ASSISTANT_DURABLE, tenant_id
     )
