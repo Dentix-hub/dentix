@@ -918,6 +918,115 @@ def test_postgres_provider_windows_isolated_after_runtime_privilege_sync(
         admin_engine.dispose()
 
 
+def test_postgres_container_dual_role_preflight_preserves_provider_windows_and_role_isolation(
+    pg_server: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify dual-role startup without owner URL preserves provider_windows isolation and prevents role escalation."""
+    db_url = _create_temp_db(pg_server, "dentix_t013_container_dual")
+    uid = uuid.uuid4().hex[:8]
+    app_role = f"t013_dual_app_{uid}"
+    sys_role = f"t013_dual_sys_{uid}"
+    password = "synthetic-t013-password"
+
+    admin_engine = create_engine(db_url)
+    try:
+        for key in (
+            "MIGRATION_DATABASE_URL",
+            "OWNER_DATABASE_URL",
+            "SYSTEM_DATABASE_URL",
+            "BACKUP_SOURCE_DATABASE_URL",
+            "DENTIX_MIGRATION_SET_ROLE",
+        ):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.setenv("DATABASE_URL", db_url)
+        assert preflight_migrations.run_alembic_upgrade() is True
+
+        with admin_engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"CREATE ROLE {app_role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD :pw"
+                ),
+                {"pw": password},
+            )
+            conn.execute(
+                text(
+                    f"CREATE ROLE {sys_role} LOGIN NOSUPERUSER BYPASSRLS PASSWORD :pw"
+                ),
+                {"pw": password},
+            )
+            conn.execute(
+                text(
+                    f"GRANT USAGE ON SCHEMA public TO {app_role}, {sys_role}"
+                )
+            )
+            conn.execute(
+                text(
+                    "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public "
+                    f"TO {app_role}, {sys_role}"
+                )
+            )
+            conn.execute(
+                text(f'REVOKE ALL ON TABLE assistant_provider_windows FROM {app_role}')
+            )
+            conn.execute(
+                text(
+                    "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public "
+                    f"TO {app_role}, {sys_role}"
+                )
+            )
+
+        app_url = _role_login_url(db_url, app_role, password)
+        sys_url = _role_login_url(db_url, sys_role, password)
+        monkeypatch.setenv("DATABASE_URL", app_url)
+        monkeypatch.setenv("SYSTEM_DATABASE_URL", sys_url)
+
+        assert preflight_migrations.run_alembic_upgrade() is True
+        assert preflight_migrations.run_migration_health_check() is True
+
+        with admin_engine.connect() as conn:
+            is_member = conn.execute(
+                text("SELECT pg_has_role(:app_role, :sys_role, 'MEMBER')"),
+                {"app_role": app_role, "sys_role": sys_role},
+            ).scalar_one()
+            assert bool(is_member) is False
+
+        app_engine = create_engine(app_url)
+        try:
+            with pytest.raises((ProgrammingError, psycopg2.Error)):
+                with app_engine.begin() as conn:
+                    conn.execute(text("SELECT COUNT(*) FROM assistant_provider_windows"))
+        finally:
+            app_engine.dispose()
+
+        sys_engine = create_engine(sys_url)
+        try:
+            with sys_engine.begin() as conn:
+                count = conn.execute(
+                    text("SELECT COUNT(*) FROM assistant_provider_windows")
+                ).scalar_one()
+                assert count == 0
+        finally:
+            sys_engine.dispose()
+    finally:
+        with admin_engine.begin() as conn:
+            conn.execute(text(f"REVOKE ALL ON SCHEMA public FROM {app_role}, {sys_role}"))
+            conn.execute(
+                text(
+                    "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public "
+                    f"FROM {app_role}, {sys_role}"
+                )
+            )
+            conn.execute(
+                text(
+                    "REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public "
+                    f"FROM {app_role}, {sys_role}"
+                )
+            )
+            conn.execute(text(f"DROP ROLE IF EXISTS {app_role}"))
+            conn.execute(text(f"DROP ROLE IF EXISTS {sys_role}"))
+        admin_engine.dispose()
+
+
 def test_postgres_request_run_rejects_null_reservation_actor_and_upgrades_stale_trigger(
     pg_server: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:

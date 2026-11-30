@@ -1588,6 +1588,11 @@ def _prepare_postgresql_migration_privileges(engine, migration_url: str) -> None
             )
             with cand_engine.begin() as conn:
                 actor_user = str(conn.execute(text("SELECT current_user")).scalar() or "")
+                actor_priv = conn.execute(
+                    text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = :r"),
+                    {"r": actor_user},
+                ).first()
+                actor_is_privileged = bool(actor_priv and (actor_priv[0] or actor_priv[1]))
                 logger.info(
                     "[PREFLIGHT] Synchronizing privileges from %s (user=%r) -> target_role=%r",
                     env_name,
@@ -1597,6 +1602,11 @@ def _prepare_postgresql_migration_privileges(engine, migration_url: str) -> None
                 for role_to_grant in {migration_user, target_role}:
                     if not role_to_grant:
                         continue
+                    target_priv = conn.execute(
+                        text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = :r"),
+                        {"r": role_to_grant},
+                    ).first()
+                    target_is_privileged = bool(target_priv and (target_priv[0] or target_priv[1]))
                     q_role = _quote_ident(role_to_grant)
                     for stmt in (
                         f"GRANT USAGE, CREATE ON SCHEMA public TO {q_role}",
@@ -1608,15 +1618,24 @@ def _prepare_postgresql_migration_privileges(engine, migration_url: str) -> None
                                 conn.execute(text(stmt))
                         except Exception:
                             pass
-
-                    if actor_user and actor_user != role_to_grant:
+                    if not target_is_privileged:
                         try:
                             with conn.begin_nested():
                                 conn.execute(
-                                    text(f"GRANT {_quote_ident(actor_user)} TO {q_role}")
+                                    text(f'REVOKE ALL ON "assistant_provider_windows" FROM {q_role}')
                                 )
                         except Exception:
                             pass
+
+                    if actor_user and actor_user != role_to_grant:
+                        if not (actor_is_privileged and not target_is_privileged):
+                            try:
+                                with conn.begin_nested():
+                                    conn.execute(
+                                        text(f"GRANT {_quote_ident(actor_user)} TO {q_role}")
+                                    )
+                            except Exception:
+                                pass
 
                         owned_tables = list(
                             conn.execute(
