@@ -307,7 +307,7 @@ def test_gate_record_authenticity_and_no_environment_bypass(monkeypatch, tmp_pat
 
 def _db_url(url: str, database: str) -> str:
     parsed = make_url(url)
-    return str(parsed.set(database=database))
+    return parsed.set(database=database).render_as_string(hide_password=False)
 
 
 @pytest.fixture(scope="module")
@@ -1422,13 +1422,17 @@ def test_restore_lock_serializes_connection_urls_for_same_postgresql_target(t037
 def test_postgresql_stage_url_preserves_supplied_connection_configuration(t037_pg):
     from scripts.ops.guarded_restore import _create_staging
 
-    url = make_url(t037_pg.new_target()).set(password="synthetic-local-password")
+    url = make_url(t037_pg.new_target()).update_query_dict({"application_name": "dentix-stage"})
+    if not url.password:
+        url = url.set(password=f"t037-{uuid.uuid4().hex[:8]}")
     stage_url, cleanup = _create_staging(url.render_as_string(hide_password=False), "postgresql")
     try:
         stage = make_url(stage_url)
         assert stage.password == url.password
+        assert stage.password is not None and stage.password != "***"
         assert stage.username == url.username
         assert (stage.host, stage.port) == (url.host, url.port)
+        assert stage.query == url.query
         assert stage.database != url.database
     finally:
         cleanup()

@@ -20,6 +20,7 @@ import pytest
 from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine, select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
 
@@ -143,7 +144,7 @@ def _pg_base_url() -> str | None:
 
 
 def _admin_url(base_url: str) -> str:
-    return base_url.rsplit("/", 1)[0] + "/postgres"
+    return make_url(base_url).set(database="postgres").render_as_string(hide_password=False)
 
 
 def _create_db(base_url: str, db_name: str) -> str:
@@ -153,7 +154,7 @@ def _create_db(base_url: str, db_name: str) -> str:
             cx.execute(text(f'CREATE DATABASE "{db_name}"'))
     finally:
         conn.dispose()
-    return base_url.rsplit("/", 1)[0] + f"/{db_name}"
+    return make_url(base_url).set(database=db_name).render_as_string(hide_password=False)
 
 
 def _drop_db(base_url: str, db_name: str) -> None:
@@ -187,6 +188,7 @@ def _alembic_upgrade(db_url: str) -> None:
 def _ensure_roles(db_url: str) -> tuple[str, str]:
     """Create an app (NOBYPASSRLS) role and a dedicated system (BYPASSRLS) role."""
     app, system = "dentix_t036_app", "dentix_t036_sys"
+    role_pw = uuid.uuid4().hex
     engine = create_engine(db_url, future=True)
     try:
         with engine.begin() as cx:
@@ -195,7 +197,8 @@ def _ensure_roles(db_url: str) -> tuple[str, str]:
                 cx.execute(
                     text(
                         f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='{role}') "
-                        f"THEN CREATE ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE {suffix}; "
+                        f"THEN CREATE ROLE {role} LOGIN PASSWORD '{role_pw}' NOSUPERUSER NOCREATEDB NOCREATEROLE {suffix}; "
+                        f"ELSE ALTER ROLE {role} WITH LOGIN PASSWORD '{role_pw}' NOSUPERUSER NOCREATEDB NOCREATEROLE {suffix}; "
                         f"END IF; END $$;"
                     )
                 )
@@ -208,8 +211,11 @@ def _ensure_roles(db_url: str) -> tuple[str, str]:
                 cx.execute(text(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {role}"))
     finally:
         engine.dispose()
-    host_and_db = db_url.split("://", 1)[1].split("@", 1)[1]
-    return f"postgresql://{app}@{host_and_db}", f"postgresql://{system}@{host_and_db}"
+    parsed = make_url(db_url)
+    return (
+        parsed.set(username=app, password=role_pw).render_as_string(hide_password=False),
+        parsed.set(username=system, password=role_pw).render_as_string(hide_password=False),
+    )
 
 
 @pytest.fixture(scope="module")
