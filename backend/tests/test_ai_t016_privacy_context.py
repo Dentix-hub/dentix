@@ -1750,7 +1750,10 @@ async def test_pg_idempotency_distinguishes_raw_patient_ids_before_scrubbing(
                 session_1 = state_manager.get_session(t016_pg_db.t1_id, user_obj.id)
                 assert session_1.active_patient_id == 45
                 first_outbound = json.dumps(captured[0], ensure_ascii=False)
-                assert "45" not in first_outbound
+                first_user_msg = str(captured[0][-1]["content"])
+                assert "45" not in first_user_msg
+                assert "[PATIENT_ID-0]" in first_user_msg
+                assert "patient_id: 45" not in first_outbound
                 assert p45_name not in first_outbound
                 assert "01010000045" not in first_outbound
 

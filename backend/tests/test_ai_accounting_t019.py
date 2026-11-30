@@ -677,7 +677,13 @@ async def test_t019_row6_uncertain_persists_across_age_and_requires_audited_reco
             )
         )
         assert row.status == ReservationStatus.UNCERTAIN.value
+        window = db.get(AIQuotaWindow, row.window_id)
+        assert window is not None
+        row.created_at = window.start_utc + timedelta(hours=1)
+        row.updated_at = row.created_at
+        db.commit()
         future_same_day = row.created_at + timedelta(hours=2)
+        assert window.start_utc <= future_same_day < window.end_utc
         usage_later = AIQuotaService.get_window_usage(db, env.tenant.id, now_utc=future_same_day)
         assert usage_later["uncertain_count"] == 1
         assert usage_later["remaining_quota"] == 4
