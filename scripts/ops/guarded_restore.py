@@ -208,9 +208,12 @@ def _validate_decrypted_format(
         raw_path = Path(temp.name)
         temp.write(raw)
     raw_path.chmod(0o600)
+    list_env = os.environ.copy()
+    list_env.setdefault("PGHOST", "localhost")
     try:
         subprocess.run(
             ["pg_restore", "--list", str(raw_path)],
+            env=list_env,
             check=True,
             capture_output=True,
         )
@@ -287,6 +290,80 @@ def _create_staging(target_url: str, engine_name: str):
     raise RuntimeError(f"Unsupported restore engine: {engine_name}")
 
 
+_UNRECOGNIZED_TX_TIMEOUT = b'unrecognized configuration parameter "transaction_timeout"'
+
+
+def _filter_pg17_transaction_timeout_preamble(src_path: Path, dst_path: Path) -> None:
+    """Copy a pg_restore SQL stream while omitting PG 17's transaction_timeout preamble GUC."""
+    in_preamble = True
+    with src_path.open("rb") as src, dst_path.open("wb") as dst:
+        for line in src:
+            if in_preamble:
+                stripped = line.strip()
+                if stripped == b"SET transaction_timeout = 0;":
+                    continue
+                if stripped and not stripped.startswith(
+                    (b"--", b"\\restrict ", b"SET ", b"SELECT pg_catalog.set_config(")
+                ):
+                    in_preamble = False
+            dst.write(line)
+
+
+def _pg_restore_single_transaction(dump_path: Path, target_url: str) -> None:
+    """Atomically restore a custom-format PostgreSQL dump, handling PG17 transaction_timeout on PG14-16."""
+    env, database = _pg_env(target_url)
+    try:
+        subprocess.run(
+            [
+                "pg_restore",
+                "--exit-on-error",
+                "--single-transaction",
+                "--no-owner",
+                "--no-privileges",
+                f"--dbname={database}",
+                str(dump_path),
+            ],
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+        return
+    except subprocess.CalledProcessError as exc:
+        if _UNRECOGNIZED_TX_TIMEOUT not in (exc.stderr or b""):
+            raise
+
+    with tempfile.NamedTemporaryFile(suffix=".sql", delete=False) as raw_sql_tmp:
+        sql_path = Path(raw_sql_tmp.name)
+    sql_path.chmod(0o600)
+    with tempfile.NamedTemporaryFile(suffix=".filtered.sql", delete=False) as filtered_tmp:
+        filtered_path = Path(filtered_tmp.name)
+    filtered_path.chmod(0o600)
+    try:
+        subprocess.run(
+            ["pg_restore", "--no-owner", "--no-privileges", f"--file={sql_path}", str(dump_path)],
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+        _filter_pg17_transaction_timeout_preamble(sql_path, filtered_path)
+        subprocess.run(
+            [
+                "psql",
+                "--no-psqlrc",
+                "--single-transaction",
+                "--set=ON_ERROR_STOP=1",
+                f"--dbname={database}",
+                f"--file={filtered_path}",
+            ],
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+    finally:
+        sql_path.unlink(missing_ok=True)
+        filtered_path.unlink(missing_ok=True)
+
+
 def _restore_into_staging(raw: bytes, engine_name: str, stage_url: str) -> None:
     """Restore the verified artifact into the disposable stage only."""
     if engine_name == "sqlite":
@@ -296,17 +373,12 @@ def _restore_into_staging(raw: bytes, engine_name: str, stage_url: str) -> None:
         return
     if engine_name != "postgresql":
         raise RuntimeError(f"Unsupported restore engine: {engine_name}")
-    env, database = _pg_env(stage_url)
     with tempfile.NamedTemporaryFile(suffix=".dump", delete=False) as temp:
         raw_path = Path(temp.name)
         temp.write(raw)
     raw_path.chmod(0o600)
     try:
-        subprocess.run(
-            ["pg_restore", "--exit-on-error", "--single-transaction", "--no-owner",
-             "--no-privileges", f"--dbname={database}", str(raw_path)],
-            env=env, check=True, capture_output=True,
-        )
+        _pg_restore_single_transaction(raw_path, stage_url)
     finally:
         raw_path.unlink(missing_ok=True)
 
@@ -405,14 +477,9 @@ def _publish_reconciled(stage_url: str, target_url: str, engine_name: str) -> No
              f"--file={dump_path}"],
             env=_pg_env(stage_url)[0], check=True, capture_output=True,
         )
-        env, database = _pg_env(target_url)
         # --single-transaction makes publication all-or-nothing on the target:
         # an interruption rolls back to the pre-restore (empty) state.
-        subprocess.run(
-            ["pg_restore", "--exit-on-error", "--single-transaction", "--no-owner",
-             "--no-privileges", f"--dbname={database}", str(dump_path)],
-            env=env, check=True, capture_output=True,
-        )
+        _pg_restore_single_transaction(dump_path, target_url)
     finally:
         dump_path.unlink(missing_ok=True)
 

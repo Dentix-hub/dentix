@@ -4773,6 +4773,7 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
         )
         start_lock = threading.Event()
         locked = threading.Event()
+        release_lock = threading.Event()
         sync_hits: list[int] = []
 
         def _hold_day_sync() -> None:
@@ -4787,7 +4788,7 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                     .with_for_update()
                 ).all()
                 locked.set()
-                time.sleep(0.35)
+                release_lock.wait(timeout=5.0)
 
         def _sync_429_then_ok(req: httpx.Request) -> httpx.Response:
             sync_hits.append(1)
@@ -4851,7 +4852,7 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                     messages=_sample_messages("sync 429 defer"),
                     model="openai/gpt-oss-20b",
                     scope="chat",
-                    timeout_seconds=0.18,
+                    timeout_seconds=0.60,
                     capacity_wait_seconds=0.0,
                     tenant_id=1,
                     user_id=101,
@@ -4861,8 +4862,10 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                 ),
                 transport_client=sdk_sync,
             )
+            assert res1.dispatched is True
             assert res1.status_code == 429
             assert res1.capacity_reconcile_pending is True
+            release_lock.set()
             th_sync.join(timeout=3.0)
             assert not th_sync.is_alive()
             del res1
@@ -4964,6 +4967,7 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                 assert min_later.actual_output_tokens == 3
                 assert day_after.actual_requests == 51
         finally:
+            release_lock.set()
             sdk_sync.close()
             th_sync.join(timeout=3.0)
 
@@ -4981,6 +4985,7 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
             sys_async = create_async_engine(pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1))
             async_hits: list[int] = []
             lock_ready = asyncio.Event()
+            release_lock = asyncio.Event()
             lock_task: Optional[asyncio.Task[None]] = None
 
             async def _hold_day_async() -> None:
@@ -4994,7 +4999,10 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                         .with_for_update()
                     )
                     lock_ready.set()
-                    await asyncio.sleep(0.35)
+                    try:
+                        await asyncio.wait_for(release_lock.wait(), timeout=5.0)
+                    except asyncio.TimeoutError:
+                        pass
 
             async def _async_429_then_ok(req: httpx.Request) -> httpx.Response:
                 nonlocal lock_task
@@ -5060,7 +5068,7 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                         messages=_sample_messages("async 429 defer"),
                         model="openai/gpt-oss-20b",
                         scope="chat",
-                        timeout_seconds=0.18,
+                        timeout_seconds=0.60,
                         capacity_wait_seconds=0.0,
                         tenant_id=2,
                         user_id=201,
@@ -5070,9 +5078,11 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                     ),
                     transport_client=sdk_async,
                 )
+                assert ares1.dispatched is True
                 assert ares1.status_code == 429
                 assert ares1.capacity_reconcile_pending is True
                 assert lock_task is not None
+                release_lock.set()
                 await lock_task
                 del ares1
 
@@ -5146,6 +5156,9 @@ def test_pg_deferred_429_preserves_original_headers_and_cooldown_across_fresh_wo
                     assert a_min0.actual_requests == 0
                     assert a_day.actual_requests == 41
             finally:
+                release_lock.set()
+                if lock_task is not None and not lock_task.done():
+                    await lock_task
                 await sdk_async.close()
                 await app_async.dispose()
                 await sys_async.dispose()
@@ -5941,6 +5954,7 @@ def test_pg_cross_day_429_cooldown_enforced_across_midnight_ordinary_and_deferre
             sys_async = create_async_engine(pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1))
             async_hits: list[int] = []
             lock_ready = asyncio.Event()
+            release_lock = asyncio.Event()
             lock_task: Optional[asyncio.Task[None]] = None
 
             async def _hold_old_day() -> None:
@@ -5955,7 +5969,10 @@ def test_pg_cross_day_429_cooldown_enforced_across_midnight_ordinary_and_deferre
                         .with_for_update()
                     )
                     lock_ready.set()
-                    await asyncio.sleep(0.35)
+                    try:
+                        await asyncio.wait_for(release_lock.wait(), timeout=5.0)
+                    except asyncio.TimeoutError:
+                        pass
 
             async def _async_xday_handler(req: httpx.Request) -> httpx.Response:
                 nonlocal lock_task
@@ -6004,7 +6021,7 @@ def test_pg_cross_day_429_cooldown_enforced_across_midnight_ordinary_and_deferre
                         messages=_sample_messages("async xday 429 defer"),
                         model="openai/gpt-oss-20b",
                         scope="chat",
-                        timeout_seconds=0.18,
+                        timeout_seconds=0.60,
                         capacity_wait_seconds=0.0,
                         tenant_id=2,
                         user_id=201,
@@ -6014,9 +6031,11 @@ def test_pg_cross_day_429_cooldown_enforced_across_midnight_ordinary_and_deferre
                     ),
                     transport_client=sdk_async,
                 )
+                assert ares1.dispatched is True
                 assert ares1.status_code == 429
                 assert ares1.capacity_reconcile_pending is True
                 assert lock_task is not None
+                release_lock.set()
                 await lock_task
                 del ares1
 
@@ -6092,6 +6111,9 @@ def test_pg_cross_day_429_cooldown_enforced_across_midnight_ordinary_and_deferre
                     assert new_row_a2.actual_input_tokens == 11
                     assert new_row_a2.actual_output_tokens == 4
             finally:
+                release_lock.set()
+                if lock_task is not None and not lock_task.done():
+                    await lock_task
                 await sdk_async.close()
                 await app_async.dispose()
                 await sys_async.dispose()

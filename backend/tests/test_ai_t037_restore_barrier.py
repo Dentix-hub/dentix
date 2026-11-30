@@ -1503,3 +1503,30 @@ def test_later_record_for_another_target_does_not_hide_current_verified_record(
         ) == "restore_barrier_verified"
     finally:
         engine.dispose()
+
+
+def test_pg17_preamble_filter_strips_only_header_transaction_timeout(tmp_path):
+    from scripts.ops.guarded_restore import _filter_pg17_transaction_timeout_preamble
+
+    raw_sql = (
+        b"-- PostgreSQL database dump\n"
+        b"\n"
+        b"\\restrict synthetic_token_01\n"
+        b"SET statement_timeout = 0;\n"
+        b"SET transaction_timeout = 0;\n"
+        b"SELECT pg_catalog.set_config('search_path', '', false);\n"
+        b"SET row_security = off;\n"
+        b"CREATE TABLE t1 (id integer, body text);\n"
+        b"COPY public.t1 (id, body) FROM stdin;\n"
+        b"1\tSET transaction_timeout = 0;\n"
+        b"\\.\n"
+    )
+    src = tmp_path / "in.sql"
+    dst = tmp_path / "out.sql"
+    src.write_bytes(raw_sql)
+    _filter_pg17_transaction_timeout_preamble(src, dst)
+    filtered = dst.read_bytes()
+    assert b"\n1\tSET transaction_timeout = 0;\n" in filtered
+    assert filtered.splitlines() == [
+        line for i, line in enumerate(raw_sql.splitlines()) if i != 4
+    ]
