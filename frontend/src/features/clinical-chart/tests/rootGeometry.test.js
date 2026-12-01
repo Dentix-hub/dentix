@@ -65,4 +65,21 @@ describe('root anatomy geometry', () => {
         expect(getRootGeometry('52')[0].displayScale.y).toBeLessThan(getRootGeometry('51')[0].displayScale.y);
         expect(getRootGeometry('16')[0].displayScale).not.toEqual(getRootGeometry('13')[0].displayScale);
     });
+
+    it('mirrors mandibular molar roots so mesial roots face the midline in standard dental orientation', () => {
+        const rightLowerPerm = getRootGeometry('46');
+        const leftLowerPerm = getRootGeometry('36');
+        const rightLowerPrim = getRootGeometry('85');
+        const leftLowerPrim = getRootGeometry('75');
+
+        expect(rightLowerPerm.find((r) => r.rootId === 'mesial').apexAnchor.x).toBeGreaterThan(25);
+        expect(rightLowerPerm.find((r) => r.rootId === 'distal').apexAnchor.x).toBeLessThan(25);
+        expect(leftLowerPerm.find((r) => r.rootId === 'mesial').apexAnchor.x).toBeLessThan(25);
+        expect(leftLowerPerm.find((r) => r.rootId === 'distal').apexAnchor.x).toBeGreaterThan(25);
+
+        expect(rightLowerPrim.find((r) => r.rootId === 'mesial').apexAnchor.x).toBeGreaterThan(25);
+        expect(rightLowerPrim.find((r) => r.rootId === 'distal').apexAnchor.x).toBeLessThan(25);
+        expect(leftLowerPrim.find((r) => r.rootId === 'mesial').apexAnchor.x).toBeLessThan(25);
+        expect(leftLowerPrim.find((r) => r.rootId === 'distal').apexAnchor.x).toBeGreaterThan(25);
+    });
 });
