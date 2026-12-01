@@ -75,10 +75,10 @@ describe('A12 odontogram scenario fixture matrix', () => {
         if (dentition === 'mixed') {
             // Permanent upper, primary upper, primary lower, permanent lower.
             expect(crownKeys).toEqual([
-                '26', '22', '21', '11', '12', '16',
-                '65', '64', '63', '53', '54', '55',
-                '75', '74', '73', '83', '84', '85',
-                '36', '32', '31', '41', '42', '46',
+                '16', '12', '11', '21', '22', '26',
+                '55', '54', '53', '63', '64', '65',
+                '85', '84', '83', '73', '74', '75',
+                '46', '42', '41', '31', '32', '36',
             ]);
             expect(toothRoots(container, '26')
                 .querySelectorAll('[data-layer-role="base-anatomy"] > path')).toHaveLength(3);
