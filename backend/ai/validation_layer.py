@@ -39,7 +39,17 @@ class AIValidationLayer:
                 code="input_too_long",
             )
 
-        # Basic Injection Detection
+        # Injection Detection (English & Arabic)
+        from backend.ai.privacy.context_resolver import contains_prompt_injection
+
+        matched_pattern = contains_prompt_injection(text)
+        if matched_pattern:
+            raise AIValidationError(
+                "تم رفض الطلب لأسباب أمنية (نمط غير مسموح)",
+                code="security_risk",
+                debug_info={"pattern": matched_pattern},
+            )
+
         text_lower = text.lower()
         for keyword in AIValidationLayer.INJECTION_KEYWORDS:
             if keyword in text_lower:

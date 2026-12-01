@@ -65,6 +65,7 @@ import WeeklyCalendar from '@/shared/ui/WeeklyCalendar';
 import FollowUpDashboard from '@/features/appointments/FollowUpDashboard';
 import { useAuth } from '@/auth/useAuth';
 import { useTenantStore } from '@/store/tenant.store';
+import AssistantLauncherButton from '@/features/ai/AssistantLauncherButton';
 
 const STATUS_OPTIONS = [
     'Scheduled',
@@ -684,6 +685,22 @@ export default function Appointments() {
                         <div className="rounded-xl border border-border bg-surface-subtle p-3 text-sm font-bold text-text-primary">
                             {patients.find(p => p.id === editModal.appt?.patient_id)?.name || editModal.appt?.patient_name || t('common.unknown', 'Unknown')}
                         </div>
+                        {Number(editModal.appt?.patient_id) > 0 && Number(editModal.appt?.id) > 0 && (
+                            <AssistantLauncherButton
+                                className="mt-2 w-full"
+                                testId="appointment-assistant-launcher"
+                                label={t('ai_chat.assist_here', 'Assistant')}
+                                context={{
+                                    kind: 'patient',
+                                    patientId: Number(editModal.appt.patient_id),
+                                    source: 'appointment',
+                                    sourceRefs: [
+                                        { kind: 'appointment', id: Number(editModal.appt.id) },
+                                        { kind: 'patient', id: Number(editModal.appt.patient_id) },
+                                    ],
+                                }}
+                            />
+                        )}
                     </div>
                     <DateTimePicker
                         label={t('appointments.edit_form.datetime')}

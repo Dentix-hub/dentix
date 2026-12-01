@@ -2,7 +2,7 @@ import logging
 from typing import Dict, Any, List, Optional, Set
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, text
 from backend import models, schemas, crud
 
 logger = logging.getLogger(__name__)
@@ -98,10 +98,15 @@ class ClinicalService:
         ]
 
     async def record_medical_note(
-        self, patient: models.Patient, note: str, note_type: str = "general"
+        self,
+        patient: models.Patient,
+        note: str,
+        note_type: str = "general",
+        *,
+        commit: bool = True,
+        tooth_key: Optional[str] = None,
     ) -> str:
-        """Append note to patient file."""
-        current_notes = patient.notes or ""
+        """Append note to patient file with PostgreSQL row/advisory lock serialization."""
         type_labels = {
             "diagnosis": "🔍 تشخيص",
             "procedure": "🩺 إجراء",
@@ -110,15 +115,86 @@ class ClinicalService:
             "general": "📝 ملاحظة",
         }
         type_label = type_labels.get(note_type, "📝 ملاحظة")
+        clean_note = (note or "").strip()
+        tooth_suffix = f" [FDI {tooth_key}]" if tooth_key else ""
         new_note = (
-            f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M')}] {type_label}: {note}"
+            f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M')}] {type_label}{tooth_suffix}: {clean_note}"
         )
-        patient.notes = (current_notes + new_note).strip()
-        await self.db.commit()
+
+        target_patient = patient
+        if isinstance(self.db, AsyncSession) and isinstance(getattr(patient, "id", None), int):
+            bind = getattr(self.db, "bind", None)
+            if bind is None and hasattr(self.db, "get_bind"):
+                try:
+                    bind = self.db.get_bind()
+                except Exception:
+                    bind = None
+            dialect_name = getattr(getattr(bind, "dialect", None), "name", None)
+            if dialect_name == "postgresql":
+                lock_key = f"{self.tenant_id}:patient_notes:{int(patient.id)}"
+                await self.db.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+                    {"lock_key": lock_key},
+                )
+            res = await self.db.execute(
+                select(models.Patient)
+                .where(
+                    models.Patient.id == int(patient.id),
+                    models.Patient.tenant_id == self.tenant_id,
+                    models.Patient.is_deleted.is_(False),
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            locked_patient = res.scalar_one_or_none()
+            if locked_patient is None:
+                raise ValueError(f"Patient {patient.id} not found for tenant {self.tenant_id}")
+            target_patient = locked_patient
+
+        current_notes = target_patient.notes or ""
+        updated_notes = (current_notes + new_note).strip()
+        target_patient.notes = updated_notes
+        if target_patient is not patient:
+            patient.notes = updated_notes
+
+        if isinstance(self.db, AsyncSession) and isinstance(getattr(target_patient, "id", None), int):
+            actor_uid = (
+                int(self.user_id)
+                if isinstance(self.user_id, int)
+                and not isinstance(self.user_id, bool)
+                and self.user_id > 0
+                else None
+            )
+            self.db.add(
+                models.ClinicalEvent(
+                    tenant_id=self.tenant_id,
+                    patient_id=int(target_patient.id),
+                    event_type="patient_file_note_recorded",
+                    occurred_at=datetime.now(timezone.utc),
+                    actor_user_id=actor_uid,
+                    payload={
+                        "note_type": note_type,
+                        "tooth_key": tooth_key,
+                        "source": "clinical_service",
+                    },
+                    notes=new_note.strip(),
+                )
+            )
+
+        if commit:
+            await self.db.commit()
+        else:
+            await self.db.flush()
         return new_note
 
     async def update_tooth_status(
-        self, patient: models.Patient, tooth_str: str, condition: str, notes: str
+        self,
+        patient: models.Patient,
+        tooth_str: str,
+        condition: str,
+        notes: str,
+        *,
+        commit: bool = True,
     ) -> Dict[str, Any]:
         """Update tooth status with FDI parsing."""
         fdi_number = self._parse_tooth_number(tooth_str)
@@ -131,7 +207,7 @@ class ClinicalService:
             condition=condition,
             notes=notes,
         )
-        await crud.update_tooth_status(self.db, status_data, self.tenant_id)
+        await crud.update_tooth_status(self.db, status_data, self.tenant_id, commit=commit)
 
         return {"fdi": fdi_number, "condition": condition, "patient": patient.name}
 

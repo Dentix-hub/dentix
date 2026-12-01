@@ -212,10 +212,15 @@ class AnalyticsService:
 
         total_requests = len(logs)
         success_count = sum(1 for log in logs if log.success)
+        latencies = [
+            float(log.execution_time_ms)
+            for log in logs
+            if log.execution_time_ms is not None
+        ]
         avg_latency = (
-            sum(log.response_time_ms for log in logs) / total_requests
-            if total_requests > 0
-            else 0
+            sum(latencies) / len(latencies)
+            if latencies
+            else None
         )
 
         # Top tools

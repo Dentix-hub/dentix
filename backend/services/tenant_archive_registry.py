@@ -55,6 +55,16 @@ ARCHIVE_COLUMNS = {
 STAFF_REFERENCE_SECTION = "staff_references"
 STAFF_REFERENCE_COLUMNS = frozenset({"id", "username", "full_name", "email", "commission_percent", "fixed_salary", "per_appointment_fee", "hire_date"})
 
+# T037 (A07): fail closed at import time if a transient assistant table or an
+# operational counter is ever added to the clinic business-archive allowlist.
+# This is independent of any caller permission: no archive role can include
+# excluded state by widening this registry.
+from backend.services.assistant_restore_barrier import (  # noqa: E402
+    assert_clinic_archive_excludes_transient_state as _assert_archive_exclusions,
+)
+
+_assert_archive_exclusions(ARCHIVE_COLUMNS)
+
 # Clinical references stored without SQL foreign keys still need the same
 # validation and ID remapping as declared foreign keys during recovery.
 CLINICAL_REFERENCE_COLUMNS = {

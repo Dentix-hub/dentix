@@ -49,7 +49,7 @@ async def get_ai_stats(
     ensure_super_admin(current_user)
 
     # Calculate time range
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     if period == "24h":
         start_time = now - timedelta(hours=24)
     elif period == "7d":
@@ -64,32 +64,40 @@ async def get_ai_stats(
         select(func.count(models.AILog.id)).filter(models.AILog.timestamp >= start_time)
     )).scalar() or 0
 
-    # Success Rate
+    # Success Rate (None when 0 requests — never fabricate 100%)
     success_count = (await db.execute(
         select(func.count(models.AILog.id)).filter(
             models.AILog.timestamp >= start_time,
             models.AILog.status == "SUCCESS"
         )
     )).scalar() or 0
-    success_rate = (success_count / total_requests * 100) if total_requests > 0 else 100
+    success_rate = round(success_count / total_requests * 100, 1) if total_requests > 0 else None
 
-    # Avg Latency
+    # Avg Latency (None when unavailable — never fabricate 0)
     avg_latency = (await db.execute(
         select(func.avg(models.AILog.execution_time_ms)).filter(models.AILog.timestamp >= start_time)
-    )).scalar() or 0
+    )).scalar()
+    avg_latency_ms = int(avg_latency) if avg_latency is not None else None
 
-    # Token Usage
-    total_tokens = (await db.execute(
-        select(func.sum(models.AILog.tokens_in) + func.sum(models.AILog.tokens_out)).filter(
-            models.AILog.timestamp >= start_time
-        )
-    )).scalar() or 0
+    # Token Usage (distinguish 0 from unavailable None)
+    token_row = (await db.execute(
+        select(
+            func.count(models.AILog.tokens_in).label("known_in_count"),
+            func.count(models.AILog.tokens_out).label("known_out_count"),
+            func.sum(models.AILog.tokens_in).label("sum_in"),
+            func.sum(models.AILog.tokens_out).label("sum_out"),
+        ).filter(models.AILog.timestamp >= start_time)
+    )).first()
+    if token_row and ((token_row.known_in_count or 0) > 0 or (token_row.known_out_count or 0) > 0):
+        total_tokens = int(token_row.sum_in or 0) + int(token_row.sum_out or 0)
+    else:
+        total_tokens = None
 
     return success_response(data={
         "period": period,
         "total_requests": total_requests,
-        "success_rate": round(success_rate, 1),
-        "avg_latency_ms": int(avg_latency),
+        "success_rate": success_rate,
+        "avg_latency_ms": avg_latency_ms,
         "total_tokens": total_tokens,
     })
 
@@ -123,14 +131,14 @@ async def get_intent_analytics(
     for tool, count, latency, failures in stats:
         tool_name = tool if tool else "chat_unknown"
         fail_count = failures if failures else 0
-        fail_rate = (fail_count / count * 100) if count > 0 else 0
+        fail_rate = (fail_count / count * 100) if count > 0 else None
 
         result_data.append(
             {
                 "intent": tool_name,
                 "usage": count,
-                "avg_latency": int(latency or 0),
-                "failure_rate": round(fail_rate, 1),
+                "avg_latency": int(latency) if latency is not None else None,
+                "failure_rate": round(fail_rate, 1) if fail_rate is not None else None,
             }
         )
 
@@ -192,15 +200,18 @@ async def get_confidence_heatmap(
     result = await db.execute(stmt)
     results = result.all()
 
-    heatmap = {}  # { intent: { low: 0, medium: 0, high: 0 } }
+    heatmap = {}  # { intent: { low: 0, medium: 0, high: 0, unknown: 0 } }
 
     for row in results:
         intent = row.tool
-        conf = row.confidence or 0.0
-
         if intent not in heatmap:
-            heatmap[intent] = {"low": 0, "medium": 0, "high": 0}
+            heatmap[intent] = {"low": 0, "medium": 0, "high": 0, "unknown": 0}
 
+        if row.confidence is None:
+            heatmap[intent]["unknown"] += 1
+            continue
+
+        conf = float(row.confidence)
         if conf < 0.4:
             heatmap[intent]["low"] += 1
         elif conf < 0.7:
@@ -208,12 +219,18 @@ async def get_confidence_heatmap(
         else:
             heatmap[intent]["high"] += 1
 
-    # Format for Frontend: [{intent, low, medium, high}]
+    # Format for Frontend: [{intent, low, medium, high, unknown}]
     formatted = []
     for k, v in heatmap.items():
-        if v["low"] + v["medium"] + v["high"] > 0:  # Only active intents
+        if v["low"] + v["medium"] + v["high"] + v["unknown"] > 0:
             formatted.append(
-                {"intent": k, "low": v["low"], "medium": v["medium"], "high": v["high"]}
+                {
+                    "intent": k,
+                    "low": v["low"],
+                    "medium": v["medium"],
+                    "high": v["high"],
+                    "unknown": v["unknown"],
+                }
             )
 
     return success_response(data=formatted)
@@ -232,7 +249,7 @@ async def get_cost_analytics(
     ensure_super_admin(current_user)
 
     # Calculate time range
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     if period == "24h":
         start_time = now - timedelta(hours=24)
     elif period == "7d":
@@ -250,6 +267,10 @@ async def get_cost_analytics(
         select(
             func.sum(models.AILog.tokens_in).label("total_in"),
             func.sum(models.AILog.tokens_out).label("total_out"),
+            func.count(models.AILog.tokens_in).label("known_in_count"),
+            func.count(models.AILog.tokens_out).label("known_out_count"),
+            func.sum(models.AILog.cost).label("recorded_cost"),
+            func.count(models.AILog.cost).label("known_cost_count"),
             func.count(models.AILog.id).label("total_reqs"),
         )
         .filter(models.AILog.timestamp >= start_time)
@@ -257,12 +278,24 @@ async def get_cost_analytics(
     result_usage = await db.execute(stmt_usage)
     usage_stats = result_usage.first()
 
-    total_in = usage_stats.total_in or 0
-    total_out = usage_stats.total_out or 0
-
-    estimated_cost = ((total_in / 1_000_000) * INPUT_COST_PER_1M) + (
-        (total_out / 1_000_000) * OUTPUT_COST_PER_1M
+    has_tokens = bool(
+        usage_stats
+        and ((usage_stats.known_in_count or 0) > 0 or (usage_stats.known_out_count or 0) > 0)
     )
+    total_in = int(usage_stats.total_in or 0) if has_tokens else None
+    total_out = int(usage_stats.total_out or 0) if has_tokens else None
+    total_tokens = (total_in + total_out) if (total_in is not None and total_out is not None) else None
+
+    if usage_stats and (usage_stats.known_cost_count or 0) > 0 and usage_stats.recorded_cost is not None:
+        estimated_cost: Optional[float] = round(float(usage_stats.recorded_cost), 4)
+    elif has_tokens:
+        estimated_cost = round(
+            (((total_in or 0) / 1_000_000) * INPUT_COST_PER_1M)
+            + (((total_out or 0) / 1_000_000) * OUTPUT_COST_PER_1M),
+            4,
+        )
+    else:
+        estimated_cost = None
 
     # 2. ROI Calculation (Time Saved)
     roi_map = {
@@ -293,12 +326,16 @@ async def get_cost_analytics(
 
     return success_response(data={
         "period": period,
-        "total_tokens": total_in + total_out,
-        "estimated_cost_usd": round(estimated_cost, 4),
+        "total_tokens": total_tokens,
+        "estimated_cost_usd": estimated_cost,
         "roi": {
             "hours_saved": hours_saved,
             "money_saved_usd": money_saved_usd,
-            "net_benefit_usd": round(money_saved_usd - estimated_cost, 2),
+            "net_benefit_usd": (
+                round(money_saved_usd - estimated_cost, 2)
+                if estimated_cost is not None
+                else None
+            ),
         },
     })
 
@@ -426,10 +463,19 @@ async def get_ai_logs(
                 "user_id": log.user_id,
                 "tenant_id": log.tenant_id,
                 "tool": log.tool,
+                "model": log.model,
                 "status": log.status,
                 "latency": log.execution_time_ms,
-                "tokens": (log.tokens_in or 0) + (log.tokens_out or 0),
+                "tokens": (
+                    (log.tokens_in or 0) + (log.tokens_out or 0)
+                    if (log.tokens_in is not None or log.tokens_out is not None)
+                    else None
+                ),
+                "tokens_in": log.tokens_in,
+                "tokens_out": log.tokens_out,
+                "confidence": log.confidence,
                 "error": log.error_type,
+                "content_redacted": True,
             }
             for log in logs
         ],
@@ -446,7 +492,8 @@ async def get_log_details(
     current_user: models.User = Depends(require_permission(Permission.AI_CHAT)),
 ):
     """
-    Deep dive into a specific log entry (Payloads).
+    Deep dive into a specific log entry (bounded safe diagnostic metadata only;
+    historic plaintext/content/raw-trace fields are never echoed).
     """
     ensure_super_admin(current_user)
 
@@ -460,13 +507,20 @@ async def get_log_details(
         "id": log.id,
         "trace_id": log.trace_id,
         "timestamp": log.timestamp,
-        "input_text": log.input_text,
-        "output_text": log.output_text,
-        "tool_params": log.tool_params,
-        "tool_result": log.tool_result,
-        "error_details": log.error_details,
-        "confidence": log.confidence or 1.0,
+        "tenant_id": log.tenant_id,
+        "user_id": log.user_id,
+        "tool": log.tool,
+        "model": log.model,
+        "status": log.status,
+        "error_type": log.error_type,
+        "execution_time_ms": log.execution_time_ms,
+        "tokens_in": log.tokens_in,
+        "tokens_out": log.tokens_out,
+        "cost": float(log.cost) if log.cost is not None else None,
+        "confidence": log.confidence,
+        "policy_check": log.policy_check,
         "scribe_mode": log.scribe_mode,
+        "content_redacted": True,
     })
 
 
@@ -485,7 +539,7 @@ class ClinicStats(BaseModel):
 
 async def get_detailed_analytics(db: AsyncSession, tenant_id: int, days: int = 30) -> str:
     """Fetch deep KPIs: Margins, High-Cost procedures, and Efficiency."""
-    start_date = datetime.now(timezone.utc) - timedelta(days=days)
+    start_date = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
     cost_engine = CostEngine(db, tenant_id)
 
     # 1. Top Procedures by Volume and Net Profitability
@@ -540,7 +594,7 @@ async def get_detailed_analytics(db: AsyncSession, tenant_id: int, days: int = 3
                 }
             )
     except Exception as e:
-        logger.error(f"Error fetching top procedures: {e}")
+        logger.error("Error fetching top procedures (%s)", type(e).__name__)
         proc_details = []
 
     # 2. Lab Usage vs Revenue
@@ -560,7 +614,7 @@ async def get_detailed_analytics(db: AsyncSession, tenant_id: int, days: int = 3
         res = await db.execute(stmt)
         lab_by_doctor = res.all()
     except Exception as e:
-        logger.error(f"Error fetching lab usage: {e}")
+        logger.error("Error fetching lab usage (%s)", type(e).__name__)
         lab_by_doctor = []
 
     # 3. Low Stock Alerts for Critical Materials
@@ -652,6 +706,8 @@ async def analyze_clinic(
         )
 
     if getattr(reservation, "is_replay", False):
+        if reservation.status == ReservationStatus.RELEASED.value:
+            raise HTTPException(status_code=409, detail=reservation.error_reason or "request_released")
         if reservation.status != ReservationStatus.CONSUMED.value:
             raise HTTPException(status_code=409, detail="request_pending")
         cached_insights = AIQuotaService.cached_analysis(reservation)
@@ -665,7 +721,7 @@ async def analyze_clinic(
     try:
         detailed_context = await get_detailed_analytics(db, current_user.tenant_id)
     except Exception as e:
-        logger.error(f"Failed to get detailed context: {e}")
+        logger.error("Failed to get detailed context (%s)", type(e).__name__)
         detailed_context = ""
 
     # Safeguard stats
@@ -710,9 +766,10 @@ async def analyze_clinic(
     await AIQuotaService.async_finalize_reservation(
         bind=db,
         tenant_id=current_user.tenant_id,
+        user_id=current_user.id,
         reservation_id=reservation.reservation_id,
         status=ReservationStatus.CONSUMED,
-        reconciliation_notes=json.dumps({"kind": "analysis_result_v1", "message": response.message}),
+        reconciliation_notes=json.dumps({"kind": "analysis_result_v1", "message": response.message}, ensure_ascii=False),
     )
 
     return success_response(data={"insights": response.message})

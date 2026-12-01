@@ -131,6 +131,12 @@ RLS_TABLES = (
     "commercial_tenant_overrides",
     "ai_quota_windows",
     "ai_reservations",
+    "assistant_conversations",
+    "assistant_messages",
+    "assistant_action_drafts",
+    "assistant_executions",
+    "assistant_request_runs",
+    "assistant_deletion_records",
 )
 
 CHILD_TENANT_RELATIONSHIPS = (
@@ -200,6 +206,19 @@ CHILD_TENANT_RELATIONSHIPS = (
     # AI Reservation Ledger Window and User Links (PR-07)
     ("ai_reservations", "window_id", "ai_quota_windows", False),
     ("ai_reservations", "user_id", "users", True),
+    # AI Assistant Conversations User & Patient Links (T011 / A03)
+    ("assistant_conversations", "owner_user_id", "users", False),
+    ("assistant_conversations", "patient_id", "patients", True),
+    # AI Assistant Action Drafts & Executions Links (T012 / A03)
+    ("assistant_action_drafts", "owner_user_id", "users", False),
+    ("assistant_action_drafts", "patient_id", "patients", True),
+    ("assistant_action_drafts", "care_session_id", "care_sessions", True),
+    ("assistant_executions", "owner_user_id", "users", False),
+    ("assistant_executions", "patient_id", "patients", True),
+    ("assistant_executions", "care_session_id", "care_sessions", True),
+    # AI Assistant Request Runs User Link (T013 / A03)
+    ("assistant_request_runs", "owner_user_id", "users", False),
+    ("assistant_deletion_records", "owner_user_id", "users", False),
 )
 
 # Phase G14 / S32: direct parent-patient checks for clinical_charges (kept separate from
@@ -529,6 +548,304 @@ def _child_tenant_trigger_name(table: str, child_key: str) -> str:
     return f"trg_{table}_{child_key}_parent_tenant"
 
 
+def _install_postgresql_assistant_owner_policies(connection) -> None:
+    """Install fail-closed AS RESTRICTIVE owner policies for assistant tables."""
+    if connection.dialect.name != "postgresql":
+        return
+
+    existing_tables = set(inspect(connection).get_table_names())
+    direct_owner_expr = (
+        "owner_user_id = NULLIF(current_setting('rls.user_id', true), '')::integer"
+    )
+    msg_owner_expr = (
+        "EXISTS ("
+        "SELECT 1 FROM assistant_conversations c "
+        "WHERE c.id = assistant_messages.conversation_id "
+        "AND c.tenant_id = assistant_messages.tenant_id "
+        "AND c.owner_user_id = NULLIF(current_setting('rls.user_id', true), '')::integer"
+        ")"
+    )
+    for table_name, expr in (
+        ("assistant_conversations", direct_owner_expr),
+        ("assistant_messages", msg_owner_expr),
+        ("assistant_action_drafts", direct_owner_expr),
+        ("assistant_executions", direct_owner_expr),
+        ("assistant_request_runs", direct_owner_expr),
+        ("assistant_deletion_records", direct_owner_expr),
+    ):
+        if table_name not in existing_tables:
+            continue
+        policy_name = f"{table_name}_owner_policy"
+        connection.execute(
+            text(f'DROP POLICY IF EXISTS "{policy_name}" ON "{table_name}"')
+        )
+        connection.execute(
+            text(
+                f'''CREATE POLICY "{policy_name}"
+                    ON "{table_name}"
+                    AS RESTRICTIVE
+                    FOR ALL
+                    USING ({expr})
+                    WITH CHECK ({expr})'''
+            )
+        )
+
+
+def _install_postgresql_assistant_ref_triggers(connection) -> None:
+    """Install tenant+owner reference integrity triggers for assistant drafts and executions."""
+    if connection.dialect.name != "postgresql":
+        return
+
+    existing_tables = set(inspect(connection).get_table_names())
+    if "assistant_action_drafts" in existing_tables:
+        connection.execute(
+            text(
+                """
+                DO $do$
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_proc WHERE proname = 'dentix_assert_assistant_draft_refs'
+                    ) THEN
+                        EXECUTE $create_func$
+                            CREATE FUNCTION dentix_assert_assistant_draft_refs()
+                            RETURNS trigger LANGUAGE plpgsql AS $$
+                            BEGIN
+                                IF NEW.depends_on_draft_id IS NOT NULL AND (
+                                    TG_OP = 'INSERT'
+                                    OR NEW.depends_on_draft_id IS DISTINCT FROM OLD.depends_on_draft_id
+                                    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                                    OR NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
+                                ) THEN
+                                    IF NOT EXISTS (
+                                        SELECT 1
+                                        FROM assistant_action_drafts d
+                                        WHERE d.id = NEW.depends_on_draft_id
+                                          AND d.tenant_id = NEW.tenant_id
+                                          AND d.owner_user_id = NEW.owner_user_id
+                                    ) THEN
+                                        RAISE EXCEPTION 'Draft dependency tenant/owner mismatch on %', TG_TABLE_NAME;
+                                    END IF;
+                                END IF;
+                                RETURN NEW;
+                            END;
+                            $$;
+                        $create_func$;
+                    END IF;
+                END $do$;
+                """
+            )
+        )
+        connection.execute(
+            text(
+                'DROP TRIGGER IF EXISTS "trg_assistant_action_drafts_refs_owner" '
+                'ON "assistant_action_drafts"'
+            )
+        )
+        connection.execute(
+            text(
+                '''CREATE TRIGGER "trg_assistant_action_drafts_refs_owner"
+                    BEFORE INSERT OR UPDATE OF tenant_id, owner_user_id, depends_on_draft_id
+                    ON "assistant_action_drafts"
+                    FOR EACH ROW EXECUTE FUNCTION dentix_assert_assistant_draft_refs()'''
+            )
+        )
+
+    if "assistant_executions" in existing_tables:
+        connection.execute(
+            text(
+                """
+                DO $do$
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_proc WHERE proname = 'dentix_assert_assistant_execution_refs'
+                    ) THEN
+                        EXECUTE $create_func$
+                            CREATE FUNCTION dentix_assert_assistant_execution_refs()
+                            RETURNS trigger LANGUAGE plpgsql AS $$
+                            BEGIN
+                                IF NEW.conversation_id IS NOT NULL AND (
+                                    TG_OP = 'INSERT'
+                                    OR NEW.conversation_id IS DISTINCT FROM OLD.conversation_id
+                                    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                                    OR NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
+                                ) THEN
+                                    IF NOT EXISTS (
+                                        SELECT 1
+                                        FROM assistant_conversations c
+                                        WHERE c.id = NEW.conversation_id
+                                          AND c.tenant_id = NEW.tenant_id
+                                          AND c.owner_user_id = NEW.owner_user_id
+                                    ) THEN
+                                        RAISE EXCEPTION 'Execution conversation tenant/owner mismatch on %', TG_TABLE_NAME;
+                                    END IF;
+                                END IF;
+
+                                IF NEW.draft_id IS NOT NULL AND (
+                                    TG_OP = 'INSERT'
+                                    OR NEW.draft_id IS DISTINCT FROM OLD.draft_id
+                                    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                                    OR NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
+                                    OR NEW.action_id IS DISTINCT FROM OLD.action_id
+                                    OR NEW.draft_version IS DISTINCT FROM OLD.draft_version
+                                    OR NEW.conversation_id IS DISTINCT FROM OLD.conversation_id
+                                ) THEN
+                                    IF NOT EXISTS (
+                                        SELECT 1
+                                        FROM assistant_action_drafts d
+                                        WHERE d.id = NEW.draft_id
+                                          AND d.tenant_id = NEW.tenant_id
+                                          AND d.owner_user_id = NEW.owner_user_id
+                                          AND d.action_id = NEW.action_id
+                                          AND d.version = NEW.draft_version
+                                          AND (NEW.conversation_id IS NULL OR d.conversation_id = NEW.conversation_id)
+                                    ) THEN
+                                        RAISE EXCEPTION 'Execution draft tenant/owner/identity mismatch on %', TG_TABLE_NAME;
+                                    END IF;
+                                END IF;
+                                RETURN NEW;
+                            END;
+                            $$;
+                        $create_func$;
+                    END IF;
+                END $do$;
+                """
+            )
+        )
+        connection.execute(
+            text(
+                'DROP TRIGGER IF EXISTS "trg_assistant_executions_refs_owner" '
+                'ON "assistant_executions"'
+            )
+        )
+        connection.execute(
+            text(
+                '''CREATE TRIGGER "trg_assistant_executions_refs_owner"
+                    BEFORE INSERT OR UPDATE OF tenant_id, owner_user_id, conversation_id, draft_id, action_id, draft_version
+                    ON "assistant_executions"
+                    FOR EACH ROW EXECUTE FUNCTION dentix_assert_assistant_execution_refs()'''
+            )
+        )
+
+    if "assistant_request_runs" in existing_tables:
+        connection.execute(
+            text(
+                """
+                DO $do$
+                BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_proc p
+                        JOIN pg_namespace n ON n.oid = p.pronamespace
+                        WHERE n.nspname = current_schema()
+                          AND p.proname = 'dentix_assert_assistant_request_run_refs'
+                          AND lower(pg_get_functiondef(p.oid)) NOT LIKE '%r.user_id is null or%'
+                          AND lower(pg_get_functiondef(p.oid)) LIKE '%r.user_id is not null%'
+                          AND lower(pg_get_functiondef(p.oid)) LIKE '%r.user_id = new.owner_user_id%'
+                    ) THEN
+                        EXECUTE $create_func$
+                            CREATE OR REPLACE FUNCTION dentix_assert_assistant_request_run_refs()
+                            RETURNS trigger LANGUAGE plpgsql AS $$
+                            BEGIN
+                                IF NEW.conversation_id IS NOT NULL AND (
+                                    TG_OP = 'INSERT'
+                                    OR NEW.conversation_id IS DISTINCT FROM OLD.conversation_id
+                                    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                                    OR NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
+                                ) THEN
+                                    IF NOT EXISTS (
+                                        SELECT 1
+                                        FROM assistant_conversations c
+                                        WHERE c.id = NEW.conversation_id
+                                          AND c.tenant_id = NEW.tenant_id
+                                          AND c.owner_user_id = NEW.owner_user_id
+                                    ) THEN
+                                        RAISE EXCEPTION 'Request run conversation tenant/owner mismatch on %', TG_TABLE_NAME;
+                                    END IF;
+                                END IF;
+
+                                IF NEW.ai_reservation_id IS NOT NULL AND (
+                                    TG_OP = 'INSERT'
+                                    OR NEW.ai_reservation_id IS DISTINCT FROM OLD.ai_reservation_id
+                                    OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+                                    OR NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
+                                ) THEN
+                                    IF NOT EXISTS (
+                                        SELECT 1
+                                        FROM ai_reservations r
+                                        WHERE r.reservation_id = NEW.ai_reservation_id
+                                          AND r.tenant_id = NEW.tenant_id
+                                          AND r.user_id IS NOT NULL
+                                          AND r.user_id = NEW.owner_user_id
+                                    ) THEN
+                                        RAISE EXCEPTION 'Request run AIReservation tenant/owner mismatch on %', TG_TABLE_NAME;
+                                    END IF;
+                                END IF;
+                                RETURN NEW;
+                            END;
+                            $$;
+                        $create_func$;
+                    END IF;
+                END $do$;
+                """
+            )
+        )
+        connection.execute(
+            text(
+                'DROP TRIGGER IF EXISTS "trg_assistant_request_runs_refs_owner" '
+                'ON "assistant_request_runs"'
+            )
+        )
+        connection.execute(
+            text(
+                '''CREATE TRIGGER "trg_assistant_request_runs_refs_owner"
+                    BEFORE INSERT OR UPDATE OF tenant_id, owner_user_id, conversation_id, ai_reservation_id
+                    ON "assistant_request_runs"
+                    FOR EACH ROW EXECUTE FUNCTION dentix_assert_assistant_request_run_refs()'''
+            )
+        )
+
+
+def _install_postgresql_provider_windows_isolation(connection) -> None:
+    """Enforce default-deny FORCE RLS and revoke non-system privileges on assistant_provider_windows."""
+    if connection.dialect.name != "postgresql":
+        return
+
+    exists = connection.execute(
+        text(
+            "SELECT 1 FROM pg_tables WHERE schemaname = current_schema() "
+            "AND tablename = 'assistant_provider_windows'"
+        )
+    ).scalar()
+    if not exists:
+        return
+
+    connection.execute(text('ALTER TABLE "assistant_provider_windows" ENABLE ROW LEVEL SECURITY'))
+    connection.execute(text('ALTER TABLE "assistant_provider_windows" FORCE ROW LEVEL SECURITY'))
+    _drop_postgresql_table_policies(connection, "assistant_provider_windows")
+    connection.execute(text('REVOKE ALL ON "assistant_provider_windows" FROM PUBLIC'))
+
+    non_system_grantees = list(
+        connection.execute(
+            text(
+                """
+                SELECT DISTINCT r.rolname
+                  FROM pg_class c
+                  CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+                  JOIN pg_roles r ON r.oid = a.grantee
+                 WHERE c.oid = 'assistant_provider_windows'::regclass
+                   AND a.grantee <> 0
+                   AND a.grantee <> c.relowner
+                   AND NOT r.rolsuper
+                   AND NOT r.rolbypassrls
+                """
+            )
+        ).scalars()
+    )
+    for role_name in non_system_grantees:
+        connection.execute(
+            text(f'REVOKE ALL ON "assistant_provider_windows" FROM {_quote_ident(str(role_name))}')
+        )
+
+
 def _install_postgresql_rls(connection) -> None:
     """Install the same strict RLS contract used by the historical migration."""
     if connection.dialect.name != "postgresql":
@@ -577,6 +894,11 @@ def _install_postgresql_rls(connection) -> None:
                 WITH CHECK ({notif_expr})'''
         )
     )
+
+    _install_postgresql_provider_windows_isolation(connection)
+
+    _install_postgresql_assistant_owner_policies(connection)
+    _install_postgresql_assistant_ref_triggers(connection)
 
     connection.execute(
         text(
@@ -961,6 +1283,10 @@ def _repair_postgresql_child_tenant_triggers(connection) -> None:
         connection.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
 
     existing_tables = set(inspect(connection).get_table_names())
+    if existing_tables.intersection(
+        {"assistant_action_drafts", "assistant_executions", "assistant_request_runs"}
+    ):
+        _install_postgresql_assistant_ref_triggers(connection)
     expected = {
         _child_tenant_trigger_name(table, key): (table, key, parent, allow_null)
         for table, key, parent, allow_null in CHILD_TENANT_RELATIONSHIPS
@@ -1262,6 +1588,11 @@ def _prepare_postgresql_migration_privileges(engine, migration_url: str) -> None
             )
             with cand_engine.begin() as conn:
                 actor_user = str(conn.execute(text("SELECT current_user")).scalar() or "")
+                actor_priv = conn.execute(
+                    text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = :r"),
+                    {"r": actor_user},
+                ).first()
+                actor_is_privileged = bool(actor_priv and (actor_priv[0] or actor_priv[1]))
                 logger.info(
                     "[PREFLIGHT] Synchronizing privileges from %s (user=%r) -> target_role=%r",
                     env_name,
@@ -1271,6 +1602,11 @@ def _prepare_postgresql_migration_privileges(engine, migration_url: str) -> None
                 for role_to_grant in {migration_user, target_role}:
                     if not role_to_grant:
                         continue
+                    target_priv = conn.execute(
+                        text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = :r"),
+                        {"r": role_to_grant},
+                    ).first()
+                    target_is_privileged = bool(target_priv and (target_priv[0] or target_priv[1]))
                     q_role = _quote_ident(role_to_grant)
                     for stmt in (
                         f"GRANT USAGE, CREATE ON SCHEMA public TO {q_role}",
@@ -1282,15 +1618,24 @@ def _prepare_postgresql_migration_privileges(engine, migration_url: str) -> None
                                 conn.execute(text(stmt))
                         except Exception:
                             pass
-
-                    if actor_user and actor_user != role_to_grant:
+                    if not target_is_privileged:
                         try:
                             with conn.begin_nested():
                                 conn.execute(
-                                    text(f"GRANT {_quote_ident(actor_user)} TO {q_role}")
+                                    text(f'REVOKE ALL ON "assistant_provider_windows" FROM {q_role}')
                                 )
                         except Exception:
                             pass
+
+                    if actor_user and actor_user != role_to_grant:
+                        if not (actor_is_privileged and not target_is_privileged):
+                            try:
+                                with conn.begin_nested():
+                                    conn.execute(
+                                        text(f"GRANT {_quote_ident(actor_user)} TO {q_role}")
+                                    )
+                            except Exception:
+                                pass
 
                         owned_tables = list(
                             conn.execute(
@@ -1402,6 +1747,14 @@ def _sync_postgresql_runtime_privileges(engine, migration_url: str) -> None:
                             conn.execute(text(stmt))
                     except Exception:
                         pass
+            try:
+                with conn.begin_nested():
+                    _install_postgresql_provider_windows_isolation(conn)
+            except Exception as exc:
+                logger.warning(
+                    "[PREFLIGHT] Could not enforce assistant_provider_windows isolation: %s",
+                    exc,
+                )
     except Exception as exc:
         logger.debug("[PREFLIGHT] Post-migration privilege sync skipped: %s", exc)
 
@@ -1520,6 +1873,21 @@ def run_alembic_upgrade():
                     _repair_postgresql_rls_policies(connection)
                 _sync_postgresql_runtime_privileges(engine, db_url)
 
+            missing_owner_policies = _verify_postgresql_assistant_owner_policies(engine)
+            if missing_owner_policies:
+                logger.warning(
+                    "[PREFLIGHT] Missing assistant owner RLS policies detected (%s); repairing.",
+                    len(missing_owner_policies),
+                )
+                _prepare_postgresql_migration_privileges(engine, db_url)
+                with engine.begin() as connection:
+                    set_role = os.getenv("DENTIX_MIGRATION_SET_ROLE")
+                    if set_role:
+                        connection.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
+                    _install_postgresql_assistant_owner_policies(connection)
+                    _install_postgresql_assistant_ref_triggers(connection)
+                _sync_postgresql_runtime_privileges(engine, db_url)
+
             missing_gates = _verify_postgresql_restore_write_gates(engine)
             if missing_gates:
                 logger.warning(
@@ -1561,6 +1929,49 @@ def run_alembic_upgrade():
                         "[PREFLIGHT] Child tenant triggers repair failed; %s triggers still missing: %s",
                         len(remaining_triggers),
                         remaining_triggers,
+                    )
+                    return False
+
+            system_table_failures = _verify_postgresql_system_table_isolation(engine)
+            if system_table_failures:
+                logger.warning(
+                    "[PREFLIGHT] System table isolation drift detected (%s); repairing: %s",
+                    len(system_table_failures),
+                    system_table_failures,
+                )
+                _prepare_postgresql_migration_privileges(engine, db_url)
+                with engine.begin() as connection:
+                    set_role = os.getenv("DENTIX_MIGRATION_SET_ROLE")
+                    if set_role:
+                        connection.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
+                    _install_postgresql_provider_windows_isolation(connection)
+                _sync_postgresql_runtime_privileges(engine, db_url)
+                remaining_sys_failures = _verify_postgresql_system_table_isolation(engine)
+                if remaining_sys_failures:
+                    logger.error(
+                        "[PREFLIGHT] System table isolation repair failed: %s",
+                        remaining_sys_failures,
+                    )
+                    return False
+
+            deletion_failures = _verify_postgresql_deletion_record_indefinite_contract(engine)
+            if deletion_failures:
+                logger.warning(
+                    "[PREFLIGHT] Deletion record INDEFINITE retention drift detected (%s); repairing: %s",
+                    len(deletion_failures),
+                    deletion_failures,
+                )
+                _prepare_postgresql_migration_privileges(engine, db_url)
+                with engine.begin() as connection:
+                    set_role = os.getenv("DENTIX_MIGRATION_SET_ROLE")
+                    if set_role:
+                        connection.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
+                    _repair_postgresql_deletion_record_indefinite_contract(connection)
+                remaining_del_failures = _verify_postgresql_deletion_record_indefinite_contract(engine)
+                if remaining_del_failures:
+                    logger.error(
+                        "[PREFLIGHT] Deletion record INDEFINITE retention repair failed: %s",
+                        remaining_del_failures,
                     )
                     return False
 
@@ -1620,6 +2031,49 @@ def _verify_postgresql_rls(engine, tables: Iterable[str]) -> list[str]:
     return failures
 
 
+def _verify_postgresql_assistant_owner_policies(engine) -> list[str]:
+    """Verify AS RESTRICTIVE owner policies exist on assistant tables."""
+    if engine.name != "postgresql":
+        return []
+
+    expected = (
+        ("assistant_conversations", "assistant_conversations_owner_policy"),
+        ("assistant_messages", "assistant_messages_owner_policy"),
+        ("assistant_action_drafts", "assistant_action_drafts_owner_policy"),
+        ("assistant_executions", "assistant_executions_owner_policy"),
+        ("assistant_request_runs", "assistant_request_runs_owner_policy"),
+        ("assistant_deletion_records", "assistant_deletion_records_owner_policy"),
+    )
+    failures: list[str] = []
+    with engine.connect() as connection:
+        existing_tables = set(inspect(connection).get_table_names())
+        for table, policy_name in expected:
+            if table not in existing_tables:
+                failures.append(f"{table}:table_missing")
+                continue
+            row = connection.execute(
+                text(
+                    """
+                    SELECT permissive, qual, with_check
+                    FROM pg_policies
+                    WHERE schemaname = current_schema()
+                      AND tablename = :table
+                      AND policyname = :policy
+                    """
+                ),
+                {"table": table, "policy": policy_name},
+            ).first()
+            if not row:
+                failures.append(f"{table}:{policy_name}:missing")
+            elif str(row[0]).upper() != "RESTRICTIVE":
+                failures.append(f"{table}:{policy_name}:not_restrictive:{row[0]}")
+            elif "rls.user_id" not in (row[1] or "") or "rls.user_id" not in (row[2] or ""):
+                failures.append(f"{table}:{policy_name}:missing_user_id_predicate")
+            elif "rls.bypass_rls" in (row[1] or "") or "rls.bypass_rls" in (row[2] or ""):
+                failures.append(f"{table}:{policy_name}:forbidden_bypass")
+    return failures
+
+
 def _verify_postgresql_child_tenant_triggers(engine) -> list[str]:
     if engine.name != "postgresql":
         return []
@@ -1628,6 +2082,13 @@ def _verify_postgresql_child_tenant_triggers(engine) -> list[str]:
         for table, key, _, _ in CHILD_TENANT_RELATIONSHIPS
     }
     with engine.connect() as connection:
+        existing_tables = set(inspect(connection).get_table_names())
+        if "assistant_action_drafts" in existing_tables:
+            expected.add("trg_assistant_action_drafts_refs_owner")
+        if "assistant_executions" in existing_tables:
+            expected.add("trg_assistant_executions_refs_owner")
+        if "assistant_request_runs" in existing_tables:
+            expected.add("trg_assistant_request_runs_refs_owner")
         present = set(
             connection.execute(
                 text(
@@ -1637,7 +2098,236 @@ def _verify_postgresql_child_tenant_triggers(engine) -> list[str]:
                 {"names": list(expected)},
             ).scalars()
         )
-    return sorted(expected - present)
+        failures = sorted(expected - present)
+        if "assistant_request_runs" in existing_tables:
+            func_def = connection.execute(
+                text(
+                    """
+                    SELECT pg_get_functiondef(p.oid)
+                      FROM pg_proc p
+                      JOIN pg_namespace n ON n.oid = p.pronamespace
+                     WHERE n.nspname = current_schema()
+                       AND p.proname = 'dentix_assert_assistant_request_run_refs'
+                    """
+                )
+            ).scalar()
+            if not func_def:
+                failures.append("dentix_assert_assistant_request_run_refs:missing")
+            else:
+                normalized_def = " ".join(str(func_def).lower().split())
+                if (
+                    "r.user_id is null or" in normalized_def
+                    or "r.user_id is not null" not in normalized_def
+                    or "r.user_id = new.owner_user_id" not in normalized_def
+                ):
+                    failures.append("dentix_assert_assistant_request_run_refs:stale_null_actor")
+    return failures
+
+
+def _verify_postgresql_system_table_isolation(engine) -> list[str]:
+    """Verify assistant_provider_windows cannot be accessed by non-system runtime roles."""
+    if engine.name != "postgresql":
+        return []
+
+    failures: list[str] = []
+    with engine.connect() as connection:
+        existing_tables = set(inspect(connection).get_table_names())
+        if "assistant_provider_windows" not in existing_tables:
+            return []
+
+        rls_row = connection.execute(
+            text(
+                """
+                SELECT c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner)
+                  FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = current_schema()
+                   AND c.relname = 'assistant_provider_windows'
+                """
+            )
+        ).first()
+        if not rls_row or not bool(rls_row[0]) or not bool(rls_row[1]):
+            failures.append("assistant_provider_windows:rls_not_forced")
+        table_owner = str(rls_row[2]) if rls_row else ""
+
+        policy_count = int(
+            connection.execute(
+                text(
+                    """
+                    SELECT COUNT(*)
+                      FROM pg_policies
+                     WHERE schemaname = current_schema()
+                       AND tablename = 'assistant_provider_windows'
+                    """
+                )
+            ).scalar()
+            or 0
+        )
+        if policy_count > 0:
+            failures.append(f"assistant_provider_windows:unexpected_policies:{policy_count}")
+
+        public_acl = connection.execute(
+            text(
+                """
+                SELECT 1
+                  FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                  CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+                 WHERE n.nspname = current_schema()
+                   AND c.relname = 'assistant_provider_windows'
+                   AND a.grantee = 0
+                 LIMIT 1
+                """
+            )
+        ).scalar()
+        if public_acl:
+            failures.append("assistant_provider_windows:public_privilege_granted")
+
+        non_system_roles = list(
+            connection.execute(
+                text(
+                    """
+                    SELECT DISTINCT r.rolname
+                      FROM pg_class c
+                      JOIN pg_namespace n ON n.oid = c.relnamespace
+                      CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+                      JOIN pg_roles r ON r.oid = a.grantee
+                     WHERE n.nspname = current_schema()
+                       AND c.relname = 'assistant_provider_windows'
+                       AND a.grantee <> 0
+                       AND a.grantee <> c.relowner
+                       AND NOT r.rolsuper
+                       AND NOT r.rolbypassrls
+                    """
+                )
+            ).scalars()
+        )
+        for role_name in non_system_roles:
+            failures.append(f"assistant_provider_windows:non_system_grant:{role_name}")
+
+        ref_url = str(engine.url.render_as_string(hide_password=False))
+        app_url = _normalize_db_url(os.getenv("DATABASE_URL"))
+        if app_url and _same_database_target(ref_url, app_url):
+            probe = _probe_postgresql_candidate(app_url)
+            app_user = str((probe or {}).get("current_user") or "")
+            if app_user:
+                role_flags = connection.execute(
+                    text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = :r"),
+                    {"r": app_user},
+                ).first()
+                if (
+                    role_flags
+                    and not bool(role_flags[0])
+                    and not bool(role_flags[1])
+                    and app_user != table_owner
+                ):
+                    for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                        has_priv = connection.execute(
+                            text(
+                                "SELECT has_table_privilege(:u, 'assistant_provider_windows', :p)"
+                            ),
+                            {"u": app_user, "p": priv},
+                        ).scalar()
+                        if bool(has_priv):
+                            failures.append(
+                                f"assistant_provider_windows:app_role_has_{priv.lower()}:{app_user}"
+                            )
+
+        sys_url = _normalize_db_url(os.getenv("SYSTEM_DATABASE_URL"))
+        if sys_url and _same_database_target(ref_url, sys_url):
+            probe = _probe_postgresql_candidate(sys_url)
+            sys_user = str((probe or {}).get("current_user") or "")
+            if sys_user:
+                for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                    has_priv = connection.execute(
+                        text(
+                            "SELECT has_table_privilege(:u, 'assistant_provider_windows', :p)"
+                        ),
+                        {"u": sys_user, "p": priv},
+                    ).scalar()
+                    if not bool(has_priv):
+                        failures.append(
+                            f"assistant_provider_windows:system_role_missing_{priv.lower()}:{sys_user}"
+                        )
+
+    return failures
+
+
+def _verify_postgresql_deletion_record_indefinite_contract(engine) -> list[str]:
+    """Verify assistant_deletion_records.expires_at supports NULL (INDEFINITE) retention."""
+    if engine.name != "postgresql":
+        return []
+
+    failures: list[str] = []
+    with engine.connect() as connection:
+        existing_tables = set(inspect(connection).get_table_names())
+        if "assistant_deletion_records" not in existing_tables:
+            return []
+
+        is_nullable = connection.execute(
+            text(
+                """
+                SELECT is_nullable
+                  FROM information_schema.columns
+                 WHERE table_schema = current_schema()
+                   AND table_name = 'assistant_deletion_records'
+                   AND column_name = 'expires_at'
+                """
+            )
+        ).scalar()
+        if str(is_nullable or "").upper() != "YES":
+            failures.append("assistant_deletion_records.expires_at:not_nullable")
+
+        check_def = connection.execute(
+            text(
+                """
+                SELECT pg_get_constraintdef(c.oid)
+                  FROM pg_constraint c
+                  JOIN pg_class t ON t.oid = c.conrelid
+                  JOIN pg_namespace n ON n.oid = t.relnamespace
+                 WHERE n.nspname = current_schema()
+                   AND t.relname = 'assistant_deletion_records'
+                   AND c.conname = 'ck_assistant_deletion_records_expiry_after_deleted'
+                """
+            )
+        ).scalar()
+        normalized = " ".join(str(check_def or "").lower().split())
+        if "expires_at is null" not in normalized or "expires_at > deleted_at" not in normalized:
+            failures.append("ck_assistant_deletion_records_expiry_after_deleted:disallows_null")
+
+    return failures
+
+
+def _repair_postgresql_deletion_record_indefinite_contract(connection) -> None:
+    """Align assistant_deletion_records.expires_at to nullable INDEFINITE without touching rows."""
+    if connection.dialect.name != "postgresql":
+        return
+
+    exists = connection.execute(
+        text(
+            "SELECT 1 FROM pg_tables WHERE schemaname = current_schema() "
+            "AND tablename = 'assistant_deletion_records'"
+        )
+    ).scalar()
+    if not exists:
+        return
+
+    connection.execute(
+        text('ALTER TABLE "assistant_deletion_records" ALTER COLUMN "expires_at" DROP NOT NULL')
+    )
+    connection.execute(
+        text(
+            'ALTER TABLE "assistant_deletion_records" '
+            'DROP CONSTRAINT IF EXISTS "ck_assistant_deletion_records_expiry_after_deleted"'
+        )
+    )
+    connection.execute(
+        text(
+            'ALTER TABLE "assistant_deletion_records" '
+            'ADD CONSTRAINT "ck_assistant_deletion_records_expiry_after_deleted" '
+            'CHECK (expires_at IS NULL OR expires_at > deleted_at)'
+        )
+    )
 
 
 def _verify_postgresql_child_patient_triggers(engine) -> list[str]:
@@ -1802,6 +2492,14 @@ def run_migration_health_check():
             logger.error("[PREFLIGHT] CRITICAL: RLS invariant failures: %s", rls_failures)
             return False
 
+        owner_policy_failures = _verify_postgresql_assistant_owner_policies(engine)
+        if owner_policy_failures:
+            logger.error(
+                "[PREFLIGHT] CRITICAL: assistant owner RLS policy failures: %s",
+                owner_policy_failures,
+            )
+            return False
+
         trigger_failures = _verify_postgresql_child_tenant_triggers(engine)
         if trigger_failures:
             logger.error(
@@ -1823,6 +2521,22 @@ def run_migration_health_check():
             logger.error(
                 "[PREFLIGHT] CRITICAL: restore write gates missing: %s",
                 gate_failures,
+            )
+            return False
+
+        system_table_failures = _verify_postgresql_system_table_isolation(engine)
+        if system_table_failures:
+            logger.error(
+                "[PREFLIGHT] CRITICAL: system table isolation failures: %s",
+                system_table_failures,
+            )
+            return False
+
+        deletion_failures = _verify_postgresql_deletion_record_indefinite_contract(engine)
+        if deletion_failures:
+            logger.error(
+                "[PREFLIGHT] CRITICAL: deletion record INDEFINITE contract failures: %s",
+                deletion_failures,
             )
             return False
 

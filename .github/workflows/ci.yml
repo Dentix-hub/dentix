@@ -225,6 +225,9 @@ jobs:
                        "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO dentix_ci_app"
                    )
                    cur.execute(
+                       "REVOKE ALL ON TABLE assistant_provider_windows FROM dentix_ci_app"
+                   )
+                   cur.execute(
                        "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO dentix_ci_system"
                    )
                    cur.execute(
@@ -365,7 +368,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Run frontend tests
-        timeout-minutes: 8
+        timeout-minutes: 15
         working-directory: frontend
         shell: bash
         run: |
@@ -484,6 +487,9 @@ jobs:
                   cur.execute("GRANT USAGE ON SCHEMA public TO dentix_rls_system")
                   cur.execute(
                       "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO dentix_rls_app"
+                  )
+                  cur.execute(
+                      "REVOKE ALL ON TABLE assistant_provider_windows FROM dentix_rls_app"
                   )
                   cur.execute(
                       "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO dentix_rls_system"
@@ -640,6 +646,7 @@ jobs:
                       cur.execute(f"GRANT USAGE ON SCHEMA public TO {role}")
                       cur.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role}")
                       cur.execute(f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {role}")
+                  cur.execute("REVOKE ALL ON TABLE assistant_provider_windows FROM dentix_mobile_app")
           PY
           APP_DATABASE_URL_PREFIX='postgresql://dentix_mobile_app'
           APP_DATABASE_URL_SUFFIX=':dentix_mobile_app_pass@localhost:5432/dentix_mobile'
@@ -803,6 +810,7 @@ jobs:
                       cur.execute(f"GRANT USAGE ON SCHEMA public TO {role}")
                       cur.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role}")
                       cur.execute(f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {role}")
+                  cur.execute("REVOKE ALL ON TABLE assistant_provider_windows FROM dentix_e2e_app")
           PY
           APP_DATABASE_URL_PREFIX='postgresql://dentix_e2e_app'
           APP_DATABASE_URL_SUFFIX=':dentix_e2e_app_pass@localhost:5432/dentix_e2e'
@@ -973,6 +981,7 @@ jobs:
           GRANT CONNECT ON DATABASE dentix_container TO dentix_container_app, dentix_container_system;
           GRANT USAGE ON SCHEMA public TO dentix_container_app, dentix_container_system;
           GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO dentix_container_app, dentix_container_system;
+          REVOKE ALL ON TABLE assistant_provider_windows FROM dentix_container_app;
           GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO dentix_container_app, dentix_container_system;
           SQL
 

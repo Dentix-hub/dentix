@@ -5,6 +5,7 @@ from sqlalchemy import func, select, cast, case, Date as SADate
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend import models, schemas
+from backend.core.permissions import DOCTOR_ROLES
 from backend.services.cache_service import invalidate_dashboard_cache
 from .patient import get_patient
 
@@ -324,7 +325,13 @@ async def update_treatment(
 
 # --- Payment CRUD ---
 async def create_payment(
-    db: AsyncSession, payment: schemas.PaymentCreate, tenant_id: int, doctor_id: int = None, commit: bool = True
+    db: AsyncSession,
+    payment: schemas.PaymentCreate,
+    tenant_id: int,
+    doctor_id: int = None,
+    commit: bool = True,
+    *,
+    defer_post_commit_effects: bool = False,
 ):
     """
     Create a payment record.
@@ -338,14 +345,21 @@ async def create_payment(
 
     # Auto-assign doctor_id if not provided - get from most recent treatment
     if not payment_dict.get("doctor_id") and not doctor_id:
-        # Find most recent treatment for this patient
+        # Find most recent non-deleted same-tenant treatment with an eligible doctor
         stmt = (
             select(models.Treatment)
+            .join(models.Patient, models.Treatment.patient_id == models.Patient.id)
+            .join(models.User, models.Treatment.doctor_id == models.User.id)
             .where(
                 models.Treatment.patient_id == payment.patient_id,
+                models.Treatment.is_deleted == False,  # noqa: E712
+                models.Patient.tenant_id == tenant_id,
+                models.Patient.is_deleted == False,  # noqa: E712
                 models.Treatment.doctor_id.isnot(None),
+                models.User.tenant_id == tenant_id,
+                models.User.role.in_(DOCTOR_ROLES),
             )
-            .order_by(models.Treatment.date.desc())
+            .order_by(models.Treatment.date.desc(), models.Treatment.id.desc())
         )
         result = await db.execute(stmt)
         recent_treatment = result.scalars().first()
@@ -384,8 +398,9 @@ async def create_payment(
             attribute_names=["patient"],
         )
         _ = db_payment.patient.name if db_payment.patient else None
-    invalidate_dashboard_cache(tenant_id)
-    schedule_dashboard_precompute(tenant_id)
+    if not defer_post_commit_effects:
+        invalidate_dashboard_cache(tenant_id)
+        schedule_dashboard_precompute(tenant_id)
     return db_payment
 
 

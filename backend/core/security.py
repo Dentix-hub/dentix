@@ -8,13 +8,15 @@ IMPORTANT: ENCRYPTION_KEY must be set in environment for production.
 Generate with: python -c "from cryptography.fernet import Fernet; logger.info(Fernet.generate_key().decode())"
 """
 
-from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy.types import TypeDecorator, String
-from typing import Optional
-from functools import lru_cache
-import os
 import base64
+import hashlib
 import logging
+import os
+from functools import lru_cache
+from typing import Optional, Sequence
+
+from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy.types import String, TypeDecorator
 
 logger = logging.getLogger(__name__)
 
@@ -258,6 +260,121 @@ class EncryptionManager:
     def is_configured(self) -> bool:
         """Check if encryption is properly configured."""
         return self._fernet is not None
+
+
+def _derive_key_id(key: str) -> str:
+    """Return a non-secret deterministic identifier for a Fernet key."""
+    digest = hashlib.sha256(key.encode("ascii")).hexdigest()[:12]
+    return f"fernet-v1-{digest}"
+
+
+class AssistantContentEncryption:
+    """Fail-closed envelope encryption for assistant messages and action draft parameters.
+
+    - Never falls back to an ephemeral development key when ENCRYPTION_KEY is missing.
+    - Never falls back to plaintext on encryption or decryption failure.
+    - Never logs key material or plaintext content.
+    - Supports key rotation via ENCRYPTION_PREVIOUS_KEYS (comma-separated Fernet keys).
+    """
+
+    def __init__(
+        self,
+        key: Optional[str] = None,
+        *,
+        previous_keys: Optional[Sequence[str]] = None,
+        key_id: Optional[str] = None,
+    ) -> None:
+        raw_key = (key if key is not None else os.getenv("ENCRYPTION_KEY", "")).strip()
+        if not raw_key:
+            raise KeyNotConfiguredError(
+                "ENCRYPTION_KEY must be configured for assistant content encryption."
+            )
+        if not EncryptionManager.validate_key(raw_key):
+            raise InvalidKeyError(
+                "Invalid ENCRYPTION_KEY format for assistant content encryption."
+            )
+
+        self._active_key_id = (
+            key_id or os.getenv("ENCRYPTION_KEY_ID", "").strip() or _derive_key_id(raw_key)
+        )
+        self._active_fernet = Fernet(raw_key.encode("ascii"))
+
+        if previous_keys is None:
+            raw_prev = os.getenv("ENCRYPTION_PREVIOUS_KEYS", "")
+            prev_list = [item.strip() for item in raw_prev.split(",") if item.strip()]
+        else:
+            prev_list = [str(item).strip() for item in previous_keys if str(item).strip()]
+
+        self._fernets_by_id: dict[str, Fernet] = {self._active_key_id: self._active_fernet}
+        self._ordered_fernets: list[Fernet] = [self._active_fernet]
+        for prev_key in prev_list:
+            if not EncryptionManager.validate_key(prev_key):
+                raise InvalidKeyError(
+                    "Invalid ENCRYPTION_PREVIOUS_KEYS entry for assistant content encryption."
+                )
+            prev_id = _derive_key_id(prev_key)
+            if prev_id not in self._fernets_by_id:
+                f = Fernet(prev_key.encode("ascii"))
+                self._fernets_by_id[prev_id] = f
+                self._ordered_fernets.append(f)
+
+    @property
+    def active_key_id(self) -> str:
+        return self._active_key_id
+
+    @staticmethod
+    def is_encrypted_token(value: str) -> bool:
+        """Return True iff value has the structural form of a Fernet ciphertext token."""
+        if not isinstance(value, str) or not value.startswith("gAAAAA"):
+            return False
+        try:
+            raw = base64.urlsafe_b64decode(value.encode("ascii"))
+        except Exception:
+            return False
+        return len(raw) >= 57 and raw[0] == 0x80
+
+    def encrypt(self, plaintext: str) -> tuple[str, str]:
+        """Encrypt non-empty plaintext and return (ciphertext, active_key_id)."""
+        if not isinstance(plaintext, str) or plaintext == "":
+            raise EncryptionError("Assistant content to encrypt must be a non-empty string.")
+        try:
+            token = self._active_fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")
+            return token, self._active_key_id
+        except Exception as exc:
+            raise EncryptionError("Failed to encrypt assistant content.") from exc
+
+    def decrypt(self, ciphertext: str, *, key_id: Optional[str] = None) -> str:
+        """Decrypt ciphertext strictly without plaintext fallback."""
+        if not isinstance(ciphertext, str) or not self.is_encrypted_token(ciphertext):
+            raise DecryptionError("Assistant content is not a valid encrypted token.")
+
+        candidates: list[Fernet] = []
+        if key_id and key_id in self._fernets_by_id:
+            candidates.append(self._fernets_by_id[key_id])
+        for f in self._ordered_fernets:
+            if f not in candidates:
+                candidates.append(f)
+
+        token_bytes = ciphertext.encode("ascii")
+        for f in candidates:
+            try:
+                return f.decrypt(token_bytes).decode("utf-8")
+            except InvalidToken:
+                continue
+            except Exception as exc:
+                raise DecryptionError("Failed to decrypt assistant content.") from exc
+
+        raise DecryptionError("Failed to decrypt assistant content with configured keys.")
+
+    def rotate(self, ciphertext: str, *, key_id: Optional[str] = None) -> tuple[str, str]:
+        """Re-encrypt ciphertext under the active key."""
+        plaintext = self.decrypt(ciphertext, key_id=key_id)
+        return self.encrypt(plaintext)
+
+
+def get_assistant_content_encryption() -> AssistantContentEncryption:
+    """Return a fail-closed AssistantContentEncryption bound to current env keys."""
+    return AssistantContentEncryption()
 
 
 # ============================================

@@ -257,8 +257,13 @@ async def test_authorized_doctor_can_confirm_new_patient(async_db_session, sessi
 
     service = AIService(async_db_session, doc1)
     response = await service.process_query(text="نعم")
+    # T020 stricter contract: free-text "نعم" never executes domain writer directly;
+    # returns unsaved/unapproved confirmation preview without creating the patient.
     assert response.success is True
-    assert response.tool == "create_patient"
+    assert response.tool == "response"
+    assert response.risk_level == "CONFIRMATION_REQUIRED"
+    assert (response.data or {}).get("saved") is False
+    assert (response.data or {}).get("approved") is False
 
 
 @pytest.mark.asyncio
@@ -307,8 +312,12 @@ async def test_authorized_doctor_can_confirm_visible_partial_name_and_blocks_hid
 
     service = AIService(async_db_session, doc1)
     response = await service.process_query(text="نعم")
+    # T020 stricter contract: visible partial name clears visibility check and stays unsaved preview
     assert response.success is True
-    assert response.tool == "create_appointment"
+    assert response.tool == "response"
+    assert response.risk_level == "CONFIRMATION_REQUIRED"
+    assert (response.data or {}).get("saved") is False
+    assert (response.data or {}).get("approved") is False
 
     # 2. Partial name 'Ziad' for hidden patient -> DENIED
     state_manager.update_session(

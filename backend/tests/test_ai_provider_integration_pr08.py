@@ -20,6 +20,7 @@ import random
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Dict, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -378,18 +379,18 @@ async def test_parent_linkage_confirmation_turn_consumes_zero_additional_units(
     window1 = res_w1.scalar_one_or_none()
     assert (window1.reserved_count + window1.consumed_count) == 2
 
-    # 2. Turn 2: User says "نعم" to confirm the action!
-    # Exhaustion must NOT block the deterministic confirmation turn!
+    # 2. Turn 2: User says "نعم" -> T020 stricter contract:
+    # Exhaustion still does NOT block, 0 additional units consumed, and writer executor is NEVER invoked!
     with patch.object(service.executor, "execute", new_callable=AsyncMock) as mock_exec:
         mock_exec.return_value = {"success": True, "message": "تم تسجيل المريض بنجاح"}
 
         res_confirm = await service.process_query("نعم")
         assert res_confirm.success is True
-        assert res_confirm.tool == "create_patient"
-        mock_exec.assert_called_once()
-        # Verify parent_reservation_id was passed to executor
-        _, kwargs = mock_exec.call_args
-        assert kwargs.get("parent_reservation_id") == parent_res_id
+        assert res_confirm.tool == "response"
+        assert res_confirm.risk_level == "CONFIRMATION_REQUIRED"
+        assert (res_confirm.data or {}).get("saved") is False
+        assert (res_confirm.data or {}).get("approved") is False
+        mock_exec.assert_not_called()
 
     # Verify daily quota consumption count DID NOT increase past 2!
     await async_db_session.rollback()
@@ -596,34 +597,44 @@ def test_scribe_service_commercial_gating_and_quota_sharing(monkeypatch, db_sess
     db_session.add(user)
     db_session.commit()
 
+    from backend.tests.provider_profile_test_helper import (
+        configure_synthetic_provider_env,
+        make_sync_test_double,
+    )
+    from pathlib import Path
+    import tempfile
+
     service = ScribeService()
 
     # Mock groq client completion
     mock_choice = MagicMock()
+    mock_choice.finish_reason = "stop"
     mock_choice.message.content = '{"procedures": [{"tooth_fdi": 16, "diagnosis": "Caries", "treatment": "Restoration"}]}'
     mock_completion = MagicMock(choices=[mock_choice])
 
-    with patch.object(service, "client") as mock_groq_client:
-        mock_groq_client.chat.completions.create.return_value = mock_completion
+    with tempfile.TemporaryDirectory() as tmpdir, pytest.MonkeyPatch.context() as mp:
+        configure_synthetic_provider_env(mp, Path(tmpdir))
+        provider_double = make_sync_test_double(MagicMock(return_value=mock_completion))
+        with patch.object(service, "client", provider_double):
 
-        # Call 1: Admitted (consumes 1 unit)
-        res1 = service.analyze_dictation(
-            "خلع ضرس 16", tenant_id=tenant.id, user_id=user.id, session=db_session
-        )
-        assert len(res1) == 1
-        assert res1[0]["tooth_fdi"] == 16
-
-        # Call 2: Admitted (consumes 2nd unit)
-        res2 = service.analyze_dictation(
-            "حشو عصب ضرس 24", tenant_id=tenant.id, user_id=user.id, session=db_session
-        )
-        assert len(res2) == 1
-
-        # Call 3: Daily quota exhausted! Raises AIQuotaExhaustedError
-        with pytest.raises(AIQuotaExhaustedError):
-            service.analyze_dictation(
-                "تنظيف جير", tenant_id=tenant.id, user_id=user.id, session=db_session
+            # Call 1: Admitted (consumes 1 unit)
+            res1 = service.analyze_dictation(
+                "خلع ضرس 16", tenant_id=tenant.id, user_id=user.id, session=db_session
             )
+            assert len(res1) == 1
+            assert res1[0]["tooth_fdi"] == 16
+
+            # Call 2: Admitted (consumes 2nd unit)
+            res2 = service.analyze_dictation(
+                "حشو عصب ضرس 24", tenant_id=tenant.id, user_id=user.id, session=db_session
+            )
+            assert len(res2) == 1
+
+            # Call 3: Daily quota exhausted! Raises AIQuotaExhaustedError
+            with pytest.raises(AIQuotaExhaustedError):
+                service.analyze_dictation(
+                    "تنظيف جير", tenant_id=tenant.id, user_id=user.id, session=db_session
+                )
 
 
 # ==============================================================================

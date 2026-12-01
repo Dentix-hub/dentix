@@ -63,6 +63,14 @@ async def run_confirmed_restore(db, *, tenant_id, operation_id, installation_id,
         )
         if header.get('counts') != {name: len(rows) for name, rows in data.items()}:
             raise ArchiveError('أعداد سجلات النسخة الاحتياطية غير متطابقة')
+        # T037: clinic-archive barrier. Assistant state is excluded from the
+        # payload, but live nullable references to archived patients/care
+        # sessions must be detached before business rows are replaced. This is
+        # tenant-scoped and never deletes assistant content or counters.
+        from backend.services.assistant_restore_barrier import (
+            detach_assistant_context_for_clinic_restore,
+        )
+        await detach_assistant_context_for_clinic_restore(db, tenant_id=tenant_id)
         counts, mapping = await replace_clinic_business_data(db, tenant_id=tenant_id, data=data, staff_mapping=staff, external_ids=external_ids, missing_sections=missing)
         operation.status = 'completed'
         operation.encrypted_payload = None

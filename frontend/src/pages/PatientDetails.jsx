@@ -77,6 +77,7 @@ import { buildTreatmentPrefill } from '@/features/patients/utils/buildTreatmentP
 import ClinicalWorkspaceStatusBanner from '@/features/patients/components/ClinicalWorkspaceStatusBanner';
 import PlanOverlayActiveBanner from '@/features/patients/components/PlanOverlayActiveBanner';
 import ChairsideSelectionBar from '@/features/patients/components/ChairsideSelectionBar';
+import AssistantLauncherButton from '@/features/ai/AssistantLauncherButton';
 
 const TreatmentHistory = lazy(() => import('@/features/patients/PatientTabs/TreatmentHistory'));
 const PatientFiles = lazy(() => import('@/features/patients/PatientTabs/PatientFiles'));
@@ -985,6 +986,18 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                                             <Sparkles size={16} className="shrink-0 text-amber-500" aria-hidden="true" />
                                             <span>{t('patient_details.chart.quick_tools', 'Quick Tools')}</span>
                                         </button>
+                                        {Number(id) > 0 && (
+                                            <AssistantLauncherButton
+                                                testId="patient-chart-assistant-launcher"
+                                                label={t('ai_chat.assist_here', 'Assistant')}
+                                                context={{
+                                                    kind: 'patient',
+                                                    patientId: Number(id),
+                                                    source: 'patient_chart',
+                                                    sourceRefs: [{ kind: 'patient', id: Number(id) }],
+                                                }}
+                                            />
+                                        )}
                                         <button
                                             type="button"
                                             onClick={() => setIsToothSelectModalOpen(true)}
