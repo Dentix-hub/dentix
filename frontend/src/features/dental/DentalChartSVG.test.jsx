@@ -399,10 +399,10 @@ describe('DentalChartSVG live anatomical crown and root integration', () => {
         const rowKeys = (row) => Array.from(container.querySelectorAll(
             `[data-dentition-row="${row}"] button[data-tooth-key]`,
         )).map((node) => node.dataset.toothKey);
-        expect(rowKeys('permanent-upper')).toEqual(['28', '27', '26', '25', '24', '23', '22', '21', '11', '12', '13', '14', '15', '16', '17', '18']);
-        expect(rowKeys('primary-upper')).toEqual(['65', '64', '63', '62', '61', '51', '52', '53', '54', '55']);
-        expect(rowKeys('primary-lower')).toEqual(['75', '74', '73', '72', '71', '81', '82', '83', '84', '85']);
-        expect(rowKeys('permanent-lower')).toEqual(['38', '37', '36', '35', '34', '33', '32', '31', '41', '42', '43', '44', '45', '46', '47', '48']);
+        expect(rowKeys('permanent-upper')).toEqual(['18', '17', '16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26', '27', '28']);
+        expect(rowKeys('primary-upper')).toEqual(['55', '54', '53', '52', '51', '61', '62', '63', '64', '65']);
+        expect(rowKeys('primary-lower')).toEqual(['85', '84', '83', '82', '81', '71', '72', '73', '74', '75']);
+        expect(rowKeys('permanent-lower')).toEqual(['48', '47', '46', '45', '44', '43', '42', '41', '31', '32', '33', '34', '35', '36', '37', '38']);
         expect(container.querySelectorAll('button[data-tooth-key]')).toHaveLength(52);
         fireEvent.click(container.querySelector('button[data-tooth-key="65"]'));
         fireEvent.click(container.querySelector('button[data-tooth-key="21"]'));
@@ -737,6 +737,99 @@ describe('DentalChartSVG whole-crown visual layer coordinate normalization', () 
         const firstCrown = container.querySelector('svg[data-layer="crown"][data-tooth-key="18"]');
         expect(firstCrown).toHaveAttribute('width', '50');
         expect(firstCrown).toHaveAttribute('height', '60');
+    });
+});
+
+describe('DentalChartSVG standard orientation, lower-jaw label visibility, and clinical data safety', () => {
+    it('renders adult quadrants in standard dental orientation (patient right on screen-left, patient left on screen-right)', () => {
+        const { container } = render(
+            <DentalChartSVG teethStatus={{}} onToothClick={vi.fn()} isPediatric={false} showRoots />,
+        );
+
+        const header = container.querySelector('[data-chart-orientation-header]');
+        expect(header).toBeInTheDocument();
+        const sides = Array.from(header.querySelectorAll('[data-chart-side]')).map((n) => n.dataset.chartSide);
+        expect(sides).toEqual(['patient-right', 'patient-left']);
+
+        const upperKeys = Array.from(container.querySelectorAll('[data-arch="upper"] svg[data-layer="crown"]'))
+            .map((el) => el.getAttribute('data-tooth-key'));
+        const lowerKeys = Array.from(container.querySelectorAll('[data-arch="lower"] svg[data-layer="crown"]'))
+            .map((el) => el.getAttribute('data-tooth-key'));
+
+        expect(upperKeys).toEqual(['18', '17', '16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26', '27', '28']);
+        expect(lowerKeys).toEqual(['48', '47', '46', '45', '44', '43', '42', '41', '31', '32', '33', '34', '35', '36', '37', '38']);
+    });
+
+    it('renders pediatric quadrants in standard dental orientation', () => {
+        const { container } = render(
+            <DentalChartSVG teethStatus={{}} onToothClick={vi.fn()} isPediatric showRoots />,
+        );
+
+        const upperKeys = Array.from(container.querySelectorAll('[data-arch="upper"] svg[data-layer="crown"]'))
+            .map((el) => el.getAttribute('data-tooth-key'));
+        const lowerKeys = Array.from(container.querySelectorAll('[data-arch="lower"] svg[data-layer="crown"]'))
+            .map((el) => el.getAttribute('data-tooth-key'));
+
+        expect(upperKeys).toEqual(['55', '54', '53', '52', '51', '61', '62', '63', '64', '65']);
+        expect(lowerKeys).toEqual(['85', '84', '83', '82', '81', '71', '72', '73', '74', '75']);
+    });
+
+    it.each([
+        { isPediatric: false, showRoots: true, expectedCount: 32, lowerSample: '46' },
+        { isPediatric: false, showRoots: false, expectedCount: 32, lowerSample: '36' },
+        { isPediatric: true, showRoots: true, expectedCount: 20, lowerSample: '85' },
+    ])('renders notation labels in-flow without negative bottom overflow for pediatric=$isPediatric roots=$showRoots', ({
+        isPediatric,
+        showRoots,
+        expectedCount,
+        lowerSample,
+    }) => {
+        const { container } = render(
+            <DentalChartSVG teethStatus={{}} onToothClick={vi.fn()} isPediatric={isPediatric} showRoots={showRoots} />,
+        );
+
+        const labels = container.querySelectorAll('[data-layer="notation-label"]');
+        expect(labels).toHaveLength(expectedCount);
+        labels.forEach((label) => {
+            const wrapper = label.parentElement;
+            expect(wrapper.className).not.toContain('-bottom-');
+            expect(wrapper.className).not.toContain('absolute');
+        });
+
+        const lowerLabel = container.querySelector(`[data-layer="notation-label"][data-tooth-key="${lowerSample}"]`);
+        expect(lowerLabel).toBeInTheDocument();
+        expect(lowerLabel.textContent).toBeTruthy();
+    });
+
+    it('preserves canonical FDI key binding and emitted source ids for existing patient records', () => {
+        const onToothClick = vi.fn();
+        const persistedTeethStatus = {
+            '16': { condition: 'Filled' },
+            '26': { condition: 'Crown' },
+            '36': { condition: 'RootCanal' },
+            '46': { condition: 'Decayed' },
+        };
+
+        const { container } = render(
+            <DentalChartSVG teethStatus={persistedTeethStatus} onToothClick={onToothClick} isPediatric={false} showRoots />,
+        );
+
+        expect(container.querySelector('svg[data-layer="crown"][data-tooth-key="16"] [data-layer-role="base-anatomy"] path'))
+            .toHaveAttribute('fill', '#bfdbfe');
+        expect(container.querySelector('svg[data-layer="crown"][data-tooth-key="26"] [data-layer-role="base-anatomy"] path'))
+            .toHaveAttribute('fill', '#fef08a');
+        expect(container.querySelector('svg[data-layer="crown"][data-tooth-key="36"] [data-layer-role="base-anatomy"] path'))
+            .toHaveAttribute('fill', '#e9d5ff');
+        expect(container.querySelector('svg[data-layer="crown"][data-tooth-key="46"] [data-layer-role="base-anatomy"] path'))
+            .toHaveAttribute('fill', '#fecaca');
+
+        expect(container.querySelector('[data-layer="notation-label"][data-tooth-key="16"]')).toHaveTextContent('UR6');
+        expect(container.querySelector('[data-layer="notation-label"][data-tooth-key="46"]')).toHaveTextContent('LR6');
+
+        fireEvent.click(container.querySelector('button[data-tooth-key="16"]'));
+        fireEvent.click(container.querySelector('button[data-tooth-key="46"]'));
+        expect(onToothClick).toHaveBeenNthCalledWith(1, 3);
+        expect(onToothClick).toHaveBeenNthCalledWith(2, 30);
     });
 });
 

@@ -397,11 +397,16 @@ describe('A16-M06 RTL anatomical orientation preservation', () => {
         const innerCanvas = container.querySelector('[data-notation-mode] [data-chart-scroll-viewport] > div[dir="ltr"]');
         expect(innerCanvas).toBeInTheDocument();
 
-        // Screen Left displays upper left / patient upper right (teeth 18-11 or Universal 1-8)
-        // Screen Right displays upper right / patient upper left (teeth 21-28 or Universal 9-16)
+        // Screen Left displays patient upper/lower right (18-11, 48-41)
+        // Screen Right displays patient upper/lower left (21-28, 31-38)
         const crowns = Array.from(container.querySelectorAll('svg[data-layer="crown"]'))
             .map((svg) => svg.getAttribute('data-tooth-key'));
-        expect(crowns).toHaveLength(32);
+        expect(crowns).toEqual([
+            '18', '17', '16', '15', '14', '13', '12', '11',
+            '21', '22', '23', '24', '25', '26', '27', '28',
+            '48', '47', '46', '45', '44', '43', '42', '41',
+            '31', '32', '33', '34', '35', '36', '37', '38',
+        ]);
     });
 });
 

@@ -2,6 +2,10 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- Dental chart orientation & lower-jaw labels hotfix (2026-11-30, `hotfix/dental-chart-orientation-lower-labels` on `0cba36c4`): corrected adult/primary/mixed odontogram layout to standard anatomical orientation (patient right on screen-left, patient left on screen-right) with explicit `R`/`L` bilingual headers, aligned `surfaceGeometry.js` (M/D) and `rootGeometry.js` (mandibular mesial/distal) to the midline, and moved tooth notation labels in-flow so `overflow-y-hidden` never clips lower-jaw numbers.
+  - Clinical data safety: frontend-only presentation fix; zero DB, backend, migration, or `toothUtils.js` changes—all persisted FDI keys (`11–48`, `51–85`), surfaces, and roots retain exact identity.
+  - Verification: 30 frontend test files (396 tests incl. PR #386 dark-mode test), ESLint (0 warnings), `design:guardrails` (0 new violations), and production/PWA build PASS on the hotfix branch; PR → staging CI pending.
+
 - Demo clinic QA hotfix (2026-11-28, `hotfix/demo-clinic-qa-fixes` on `3aa9827d`, 20 QA items + 6 bugs + 7 review fixes):
   - Clinical, sessions & labs: fixed care-session Confirm Skip & 422 crash (`GenericVisitWorkspace.jsx`, `PatientDetails.jsx`), `In-Chair` aliases (`schemas/clinical.py`), `prosthetics_cost`, lab workflow/silent refresh (`Labs.jsx`, `LabOrdersTab.jsx`, `LabDetailsModal.jsx`, `lab_links.py`), Advanced Entry & 1280px chart fit (`QuickTreatmentSheet.jsx`, `DentalChartSVG.jsx`), `Link:LabOrder:` masking (`formatClinicalNotes.js`), and `resolve_lab_work_type_code` (`legacy_mapping.py`).
   - Finance, billing & payroll: fixed numeric query-key & payment invalidation (`usePatientDetails.js`, `usePatientAccounts.js`, `usePayments.js`), billing dark contrast (`PatientBilling.jsx`), non-currency `MetricCard`, single-span `Money.jsx`, English `finance.*` keys, and `PayrollPage.jsx`/`SalaryPaymentDrawer.jsx` proration clarity.
