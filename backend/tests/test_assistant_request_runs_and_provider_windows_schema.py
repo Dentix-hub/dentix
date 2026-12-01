@@ -766,14 +766,18 @@ def test_user_facing_entitlements_never_leak_other_clinic_or_provider_windows(
             s1 = Session(bind=conn)
             usage_1 = AIQuotaService.get_window_usage(s1, tenant_id=1)
             serialized = str(usage_1)
+            serialized_non_ts = str(
+                {k: v for k, v in usage_1.items() if k not in ("start_utc", "end_utc")}
+            )
             assert usage_1["admitted_count"] == 3
             assert usage_1["remaining_quota"] == 7
             assert "assistant_provider_windows" not in serialized
-            assert "12345" not in serialized
-            assert "7777" not in serialized
             assert "c2-req-99" not in serialized
             assert "pw-shared" not in serialized
-            assert "88" not in serialized
+            assert "12345" not in serialized_non_ts
+            assert "7777" not in serialized_non_ts
+            assert "88" not in serialized_non_ts
+            assert not ({88, 99, 7777, 12345} & set(usage_1.values()))
             s1.close()
     finally:
         engine.dispose()
