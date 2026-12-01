@@ -4036,7 +4036,9 @@
     "status_unerupted": "غير بازغ",
     "status_retained_root": "جذر متبقي",
     "condition_suggested": "الحالة المقترحة:",
-    "confirm_condition": "تأكيد الحالة"
+    "confirm_condition": "تأكيد الحالة",
+    "patient_right": "يمين المريض (R)",
+    "patient_left": "يسار المريض (L)"
   },
   "quick_treatment_sheet": {
     "default_procedure_name": "تأكيد الإجراء السريع",

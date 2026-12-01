@@ -4056,7 +4056,9 @@
     "status_unerupted": "Unerupted",
     "status_retained_root": "Retained Root",
     "condition_suggested": "Suggested Condition:",
-    "confirm_condition": "Confirm Condition"
+    "confirm_condition": "Confirm Condition",
+    "patient_right": "Patient Right (R)",
+    "patient_left": "Patient Left (L)"
   },
   "quick_treatment_sheet": {
     "default_procedure_name": "Quick Treatment Confirmation",

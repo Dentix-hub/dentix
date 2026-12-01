@@ -59,8 +59,10 @@ const createSurfaceGeometry = (anatomy) => {
         : (isCanine ? ANTERIOR_CANINE_PATHS : ANTERIOR_INCISOR_PATHS);
     const centerCode = isPosterior ? SURFACE_CODES.OCCLUSAL : SURFACE_CODES.INCISAL;
     const innerCode = anatomy.arch === 'maxillary' ? SURFACE_CODES.PALATAL : SURFACE_CODES.LINGUAL;
-    const westCode = anatomy.side === 'right' ? SURFACE_CODES.MESIAL : SURFACE_CODES.DISTAL;
-    const eastCode = anatomy.side === 'right' ? SURFACE_CODES.DISTAL : SURFACE_CODES.MESIAL;
+    // Standard dental view: patient's right is on screen-left (midline is east),
+    // patient's left is on screen-right (midline is west). Mesial always faces midline.
+    const westCode = anatomy.side === 'right' ? SURFACE_CODES.DISTAL : SURFACE_CODES.MESIAL;
+    const eastCode = anatomy.side === 'right' ? SURFACE_CODES.MESIAL : SURFACE_CODES.DISTAL;
 
     const surfaces = isPosterior
         ? [

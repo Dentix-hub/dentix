@@ -86,18 +86,21 @@ const STATUS_STYLES = {
     Crown: { fill: '#fef08a', stroke: '#eab308' },
     RootCanal: { fill: '#e9d5ff', stroke: '#a855f7' },
 };
+// Standard dental orientation (dentist facing patient, rendered inside dir="ltr"):
+// - Screen left  = Patient's Right (FDI Q1/Q4 permanent, Q5/Q8 primary)
+// - Screen right = Patient's Left  (FDI Q2/Q3 permanent, Q6/Q7 primary)
 const ADULT_LAYOUT = Object.freeze({
-    upperLeft: Object.freeze([16, 15, 14, 13, 12, 11, 10, 9]),
-    upperRight: Object.freeze([8, 7, 6, 5, 4, 3, 2, 1]),
-    lowerLeft: Object.freeze([17, 18, 19, 20, 21, 22, 23, 24]),
-    lowerRight: Object.freeze([25, 26, 27, 28, 29, 30, 31, 32]),
+    upperScreenLeft: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]),          // FDI 18..11 (UR8..UR1)
+    upperScreenRight: Object.freeze([9, 10, 11, 12, 13, 14, 15, 16]),  // FDI 21..28 (UL1..UL8)
+    lowerScreenLeft: Object.freeze([32, 31, 30, 29, 28, 27, 26, 25]),  // FDI 48..41 (LR8..LR1)
+    lowerScreenRight: Object.freeze([24, 23, 22, 21, 20, 19, 18, 17]), // FDI 31..38 (LL1..LL8)
 });
 
 const PRIMARY_LAYOUT = Object.freeze({
-    upperLeft: Object.freeze(['J', 'I', 'H', 'G', 'F']),
-    upperRight: Object.freeze(['E', 'D', 'C', 'B', 'A']),
-    lowerLeft: Object.freeze(['K', 'L', 'M', 'N', 'O']),
-    lowerRight: Object.freeze(['P', 'Q', 'R', 'S', 'T']),
+    upperScreenLeft: Object.freeze(['A', 'B', 'C', 'D', 'E']),  // FDI 55..51 (UR E..UR A)
+    upperScreenRight: Object.freeze(['F', 'G', 'H', 'I', 'J']), // FDI 61..65 (UL A..UL E)
+    lowerScreenLeft: Object.freeze(['T', 'S', 'R', 'Q', 'P']),  // FDI 85..81 (LR E..LR A)
+    lowerScreenRight: Object.freeze(['O', 'N', 'M', 'L', 'K']), // FDI 71..75 (LL A..LL E)
 });
 
 const createLayoutEntry = (sourceId) => Object.freeze({
@@ -123,10 +126,10 @@ const createMixedRows = (toothOrder) => {
     const padLeft = (teeth) => [null, null, null, ...teeth];
     const padRight = (teeth) => [...teeth, null, null, null];
     return [
-        { id: 'permanent-upper', arch: 'upper', primary: false, left: permanent.upperLeft, right: permanent.upperRight },
-        { id: 'primary-upper', arch: 'upper', primary: true, left: padLeft(primary.upperLeft), right: padRight(primary.upperRight) },
-        { id: 'primary-lower', arch: 'lower', primary: true, left: padLeft(primary.lowerLeft), right: padRight(primary.lowerRight) },
-        { id: 'permanent-lower', arch: 'lower', primary: false, left: permanent.lowerLeft, right: permanent.lowerRight },
+        { id: 'permanent-upper', arch: 'upper', primary: false, left: permanent.upperScreenLeft, right: permanent.upperScreenRight },
+        { id: 'primary-upper', arch: 'upper', primary: true, left: padLeft(primary.upperScreenLeft), right: padRight(primary.upperScreenRight) },
+        { id: 'primary-lower', arch: 'lower', primary: true, left: padLeft(primary.lowerScreenLeft), right: padRight(primary.lowerScreenRight) },
+        { id: 'permanent-lower', arch: 'lower', primary: false, left: permanent.lowerScreenLeft, right: permanent.lowerScreenRight },
     ].map((row) => ({
         ...row,
         left: row.left.map((tooth) => tooth && included.has(tooth.toothKey) ? tooth : null),
@@ -385,7 +388,7 @@ const SVGTooth = memo(function SVGTooth({
                     {crownSvg}
                 </span>
             ) : crownSvg}
-            <span className="absolute -bottom-5 flex w-full flex-col items-center">
+            <span className="mt-1 flex w-full flex-col items-center">
                 <span
                     className="w-full whitespace-nowrap border-t border-slate-300 dark:border-slate-700 pt-1 text-center font-mono text-xs xl:text-sm font-bold leading-none text-slate-600 dark:text-slate-300"
                     data-layer="notation-label"
@@ -406,7 +409,7 @@ const SVGTooth = memo(function SVGTooth({
         }
         : undefined;
 
-    const toothClassName = `group relative flex w-[42px] min-w-[42px] xl:w-[44px] xl:min-w-[44px] 2xl:w-[50px] 2xl:min-w-[50px] shrink-0 flex-col items-center gap-1 rounded-lg focus-visible:ring-focus ${showRoots ? (arch === 'upper' ? 'min-h-[100px] xl:min-h-[104px] 2xl:min-h-[112px]' : 'min-h-[86px] xl:min-h-[90px] 2xl:min-h-[98px]') : 'min-h-[68px] xl:min-h-[72px] 2xl:min-h-[76px]'}`;
+    const toothClassName = `group relative flex w-[42px] min-w-[42px] xl:w-[44px] xl:min-w-[44px] 2xl:w-[50px] 2xl:min-w-[50px] shrink-0 flex-col items-center gap-1 rounded-lg pb-1 focus-visible:ring-focus ${showRoots ? (arch === 'upper' ? 'min-h-[100px] xl:min-h-[104px] 2xl:min-h-[112px]' : 'min-h-[86px] xl:min-h-[90px] 2xl:min-h-[98px]') : 'min-h-[68px] xl:min-h-[72px] 2xl:min-h-[76px]'}`;
 
     if (enableSurfaceSelection) {
         return (
@@ -527,7 +530,18 @@ export default memo(function DentalChartSVG({
                 role="region"
                 tabIndex={0}
             >
-                <div className={chartMinWidth + ' inline-flex flex-col'} dir="ltr">
+                <div className={chartMinWidth + ' inline-flex flex-col pt-3 pb-2'} dir="ltr">
+                    <div
+                        className="mb-3 grid grid-cols-2 items-center px-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 sm:px-2 2xl:px-4"
+                        data-chart-orientation-header
+                    >
+                        <span className="text-left" data-chart-side="patient-right">
+                            {t('dental_chart.patient_right', 'يمين المريض (R)')}
+                        </span>
+                        <span className="text-right" data-chart-side="patient-left">
+                            {t('dental_chart.patient_left', 'يسار المريض (L)')}
+                        </span>
+                    </div>
                     {isMixedDentition ? (
                         <div className="inline-flex flex-col gap-5">
                             {mixedRows.map((row) => (
@@ -547,7 +561,7 @@ export default memo(function DentalChartSVG({
                                                 className={`grid grid-cols-8 gap-0.5 px-1.5 sm:px-2 2xl:gap-1 2xl:px-4 ${row.arch === 'upper' ? 'pb-4' : 'pt-4'}`}
                                             >
                                                 {row[side].map((tooth, index) => (
-                                                    <div key={index} className="w-[42px] min-w-[42px] xl:w-[44px] xl:min-w-[44px] 2xl:w-[50px] 2xl:min-w-[50px] pb-6" data-tooth-slot={index}>
+                                                    <div key={index} className="w-[42px] min-w-[42px] xl:w-[44px] xl:min-w-[44px] 2xl:w-[50px] 2xl:min-w-[50px] pb-2" data-tooth-slot={index}>
                                                         {tooth ? renderTooth(tooth, row.arch) : null}
                                                     </div>
                                                 ))}
@@ -558,28 +572,28 @@ export default memo(function DentalChartSVG({
                             ))}
                         </div>
                     ) : (
-                    <div className="inline-flex flex-col gap-14 sm:gap-16">
-                        <div className="relative flex justify-center gap-1">
+                    <div className="inline-flex flex-col gap-8 sm:gap-10">
+                        <div className="relative flex justify-center gap-1" data-arch="upper">
                             <div className="absolute inset-y-0 start-1/2 w-0.5 bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
                             <div className="absolute inset-x-0 bottom-0 h-0.5 bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
                             <div className="flex gap-0.5 px-1.5 pb-4 sm:px-2 2xl:gap-1 2xl:px-4">
-                                {layout.upperLeft.map((tooth) => renderTooth(tooth, 'upper'))}
+                                {layout.upperScreenLeft.map((tooth) => renderTooth(tooth, 'upper'))}
                             </div>
                             <div className="w-0.5" />
                             <div className="flex gap-0.5 px-1.5 pb-4 sm:px-2 2xl:gap-1 2xl:px-4">
-                                {layout.upperRight.map((tooth) => renderTooth(tooth, 'upper'))}
+                                {layout.upperScreenRight.map((tooth) => renderTooth(tooth, 'upper'))}
                             </div>
                         </div>
 
-                        <div className="relative flex justify-center gap-1">
+                        <div className="relative flex justify-center gap-1" data-arch="lower">
                             <div className="absolute inset-y-0 start-1/2 w-0.5 bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
                             <div className="absolute inset-x-0 top-0 h-0.5 bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
-                            <div className="flex gap-0.5 px-1.5 pt-4 sm:px-2 2xl:gap-1 2xl:px-4">
-                                {layout.lowerLeft.map((tooth) => renderTooth(tooth, 'lower'))}
+                            <div className="flex gap-0.5 px-1.5 pt-4 pb-3 sm:px-2 2xl:gap-1 2xl:px-4">
+                                {layout.lowerScreenLeft.map((tooth) => renderTooth(tooth, 'lower'))}
                             </div>
                             <div className="w-0.5" />
-                            <div className="flex gap-0.5 px-1.5 pt-4 sm:px-2 2xl:gap-1 2xl:px-4">
-                                {layout.lowerRight.map((tooth) => renderTooth(tooth, 'lower'))}
+                            <div className="flex gap-0.5 px-1.5 pt-4 pb-3 sm:px-2 2xl:gap-1 2xl:px-4">
+                                {layout.lowerScreenRight.map((tooth) => renderTooth(tooth, 'lower'))}
                             </div>
                         </div>
                     </div>

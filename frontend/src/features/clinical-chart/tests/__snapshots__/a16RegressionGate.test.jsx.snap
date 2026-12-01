@@ -157,31 +157,8 @@ exports[`A16-M04 root visual regression evidence > matches snapshot for represen
 [
   {
     "apexAnchor": {
-      "x": 42,
-      "y": 43,
-    },
-    "cervicalAnchors": {
-      "left": {
-        "x": 24,
-        "y": 0,
-      },
-      "right": {
-        "x": 40.5,
-        "y": 0,
-      },
-    },
-    "displayScale": {
-      "x": 0.9,
-      "y": 0.84,
-    },
-    "path": "M24,0 C25.32,10.32 38.18,30.96 40.85,41.2 Q42,43.7 43.15,41.2 C47.42,30.96 39.18,10.32 40.5,0 Z",
-    "rootId": "mesial",
-    "toothKey": "36",
-  },
-  {
-    "apexAnchor": {
       "x": 8,
-      "y": 41,
+      "y": 43,
     },
     "cervicalAnchors": {
       "left": {
@@ -197,7 +174,30 @@ exports[`A16-M04 root visual regression evidence > matches snapshot for represen
       "x": 0.9,
       "y": 0.84,
     },
-    "path": "M9.5,0 C10.82,9.84 2.63,29.52 6.85,39.2 Q8,41.7 9.15,39.2 C11.87,29.52 24.68,9.84 26,0 Z",
+    "path": "M9.5,0 C10.82,10.32 2.58,30.96 6.85,41.2 Q8,43.7 9.15,41.2 C11.82,30.96 24.68,10.32 26,0 Z",
+    "rootId": "mesial",
+    "toothKey": "36",
+  },
+  {
+    "apexAnchor": {
+      "x": 42,
+      "y": 41,
+    },
+    "cervicalAnchors": {
+      "left": {
+        "x": 24,
+        "y": 0,
+      },
+      "right": {
+        "x": 40.5,
+        "y": 0,
+      },
+    },
+    "displayScale": {
+      "x": 0.9,
+      "y": 0.84,
+    },
+    "path": "M24,0 C25.32,9.84 38.13,29.52 40.85,39.2 Q42,41.7 43.15,39.2 C47.37,29.52 39.18,9.84 40.5,0 Z",
     "rootId": "distal",
     "toothKey": "36",
   },
@@ -310,29 +310,6 @@ exports[`A16-M04 root visual regression evidence > matches snapshot for represen
 [
   {
     "apexAnchor": {
-      "x": 4.5,
-      "y": 41,
-    },
-    "cervicalAnchors": {
-      "left": {
-        "x": 10,
-        "y": 0,
-      },
-      "right": {
-        "x": 24,
-        "y": 0,
-      },
-    },
-    "displayScale": {
-      "x": 0.88,
-      "y": 0.86,
-    },
-    "path": "M10,0 C11.12,9.84 -0.52,29.52 3.35,39.2 Q4.5,41.7 5.65,39.2 C7.32,29.52 22.88,9.84 24,0 Z",
-    "rootId": "mesial",
-    "toothKey": "85",
-  },
-  {
-    "apexAnchor": {
       "x": 45.5,
       "y": 41,
     },
@@ -351,6 +328,29 @@ exports[`A16-M04 root visual regression evidence > matches snapshot for represen
       "y": 0.86,
     },
     "path": "M26,0 C27.12,9.84 42.68,29.52 44.35,39.2 Q45.5,41.7 46.65,39.2 C50.52,29.52 38.88,9.84 40,0 Z",
+    "rootId": "mesial",
+    "toothKey": "85",
+  },
+  {
+    "apexAnchor": {
+      "x": 4.5,
+      "y": 41,
+    },
+    "cervicalAnchors": {
+      "left": {
+        "x": 10,
+        "y": 0,
+      },
+      "right": {
+        "x": 24,
+        "y": 0,
+      },
+    },
+    "displayScale": {
+      "x": 0.88,
+      "y": 0.86,
+    },
+    "path": "M10,0 C11.12,9.84 -0.52,29.52 3.35,39.2 Q4.5,41.7 5.65,39.2 C7.32,29.52 22.88,9.84 24,0 Z",
     "rootId": "distal",
     "toothKey": "85",
   },

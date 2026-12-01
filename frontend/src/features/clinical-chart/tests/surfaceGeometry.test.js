@@ -47,9 +47,16 @@ describe('surface geometry foundation', () => {
         const rightMesial = getSurfaceGeometry('11').surfaces.find((surface) => surface.surfaceCode === 'M');
         const leftMesial = getSurfaceGeometry('21').surfaces.find((surface) => surface.surfaceCode === 'M');
         const rightDistal = getSurfaceGeometry('11').surfaces.find((surface) => surface.surfaceCode === 'D');
+        const leftDistal = getSurfaceGeometry('21').surfaces.find((surface) => surface.surfaceCode === 'D');
+        const lowerRightMesial = getSurfaceGeometry('41').surfaces.find((surface) => surface.surfaceCode === 'M');
+        const lowerLeftMesial = getSurfaceGeometry('31').surfaces.find((surface) => surface.surfaceCode === 'M');
 
-        expect(rightMesial.region).toBe('west');
-        expect(leftMesial.region).toBe('east');
+        expect(rightMesial.region).toBe('east');
+        expect(rightDistal.region).toBe('west');
+        expect(leftMesial.region).toBe('west');
+        expect(leftDistal.region).toBe('east');
+        expect(lowerRightMesial.region).toBe('east');
+        expect(lowerLeftMesial.region).toBe('west');
         expect(rightMesial.path).not.toBe(rightDistal.path);
     });
 
