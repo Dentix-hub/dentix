@@ -1,4 +1,36 @@
 import { api } from './apiClient';
+import { isCapacitorNative } from './capacitorAuth';
+import { getOfflineStore } from '../pwa/offline/offlineDb';
+import {
+    MIRROR_PATIENTS_STORE,
+    MIRROR_TOOTH_STATUS_STORE,
+    MIRROR_CLINICAL_WORKSPACE_STORE,
+    MIRROR_CLINICAL_WORK_ITEMS_STORE,
+    MIRROR_CARE_SESSIONS_STORE,
+    MIRROR_CLINICAL_PLANS_STORE,
+    MIRROR_PRESCRIPTIONS_STORE,
+} from '../pwa/offline/offlineDb';
+import { getCachedRead, isReadCacheStale, toCachedResponse } from '../pwa/offline/readCache';
+import {
+    getMirrorList,
+    getMirrorRecord,
+    getMirrorPatientRecord,
+    getMirrorPatientRecords,
+    getMirrorPatientValue,
+    getMirrorDirectoryPage,
+    searchMirrorPatients,
+    queryMirrorPayments,
+} from '../pwa/offline/mirror';
+
+// Capacitor-only mirror fallback: serve the request from the local data
+// mirror when the server read failed; rethrow the original error when
+// the mirror has nothing usable (never seeded, or stale). `read` is a
+// mirror.js reader taking the offline store.
+async function mirrorFallback(error, read) {
+    const res = await read(await getOfflineStore());
+    if (!res) throw error;
+    return res;
+}
 
 export const getCareSessionMaterialSuggestions = (patientId, workItemId) =>
     api.get(`/api/v1/patients/${patientId}/clinical-work-items/${workItemId}/material-suggestions`);
@@ -9,17 +41,49 @@ export const recordCareSessionMaterials = (patientId, sessionId, data) =>
 export const addCareSessionAddendum = (patientId, sessionId, data) =>
     api.post(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/addenda`, data);
 
-export const searchPatients = (query) => api.get('/api/v1/patients/search', { params: { q: query } });
-export const getPatients = () => api.get('/api/v1/patients');
-export const getPatientDirectory = ({ q = '', cursor = null, limit = 30, scope = 'all' } = {}) =>
-    api.get('/api/v1/patients/directory', {
-        params: {
-            q: q || undefined,
-            cursor: cursor || undefined,
-            limit,
-            scope,
-        },
-    });
+export const searchPatients = async (query) => {
+    try {
+        return await api.get('/api/v1/patients/search', { params: { q: query } });
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        return mirrorFallback(error, (store) => searchMirrorPatients(store, query));
+    }
+};
+export const getPatients = async () => {
+    try {
+        return await api.get('/api/v1/patients');
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        const store = await getOfflineStore();
+        const entry = await getCachedRead(store, '/api/v1/patients');
+        if (entry && !isReadCacheStale(entry)) return toCachedResponse(entry);
+        // Second fallback: the mirror holds the same records (and the
+        // directory walk may have seeded patients the read cache never
+        // saw as a plain list).
+        return mirrorFallback(error, (mirrorStore) => getMirrorList(mirrorStore, MIRROR_PATIENTS_STORE));
+    }
+};
+export const getPatientDirectory = async ({ q = '', cursor = null, limit = 30, scope = 'all' } = {}) => {
+    const params = {
+        q: q || undefined,
+        cursor: cursor || undefined,
+        limit,
+        scope,
+    };
+    try {
+        return await api.get('/api/v1/patients/directory', { params });
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        const store = await getOfflineStore();
+        const entry = await getCachedRead(store, '/api/v1/patients/directory', params);
+        if (entry && !isReadCacheStale(entry)) return toCachedResponse(entry);
+        // Second fallback: the mirror directory page (full mirrored
+        // list, or offline search when q is set). The mirror cannot
+        // reproduce the 'today'/'mine' scopes, so those still error.
+        if (scope !== 'all') throw error;
+        return mirrorFallback(error, (mirrorStore) => getMirrorDirectoryPage(mirrorStore, { q, limit }));
+    }
+};
 export const getRecentPatientDirectory = ({ ids = [], q = '' } = {}) =>
     api.get('/api/v1/patients/directory/recent', {
         params: {
@@ -27,17 +91,52 @@ export const getRecentPatientDirectory = ({ ids = [], q = '' } = {}) =>
             q: q || undefined,
         },
     });
-export const getPatient = (id) => api.get(`/api/v1/patients/${id}`);
+export const getPatient = async (id) => {
+    try {
+        return await api.get(`/api/v1/patients/${id}`);
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        return mirrorFallback(error, (store) => getMirrorRecord(store, MIRROR_PATIENTS_STORE, id));
+    }
+};
 export const createPatient = (data) => api.post('/api/v1/patients', data);
 export const updatePatient = (id, data) => api.put(`/api/v1/patients/${id}`, data);
 export const deletePatient = (id) => api.delete(`/api/v1/patients/${id}`);
 
-export const getPatientTeeth = (patientId) => api.get(`/api/v1/patients/${patientId}/tooth_status`);
-export const getPatientClinicalWorkspace = (patientId) => api.get(`/api/v1/patients/${patientId}/clinical-workspace`);
-export const getPatientPayments = (patientId) => api.get(`/api/v1/patients/${patientId}/payments`);
+export const getPatientTeeth = async (patientId) => {
+    try {
+        return await api.get(`/api/v1/patients/${patientId}/tooth_status`);
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        return mirrorFallback(error, (store) => getMirrorPatientValue(store, MIRROR_TOOTH_STATUS_STORE, patientId));
+    }
+};
+export const getPatientClinicalWorkspace = async (patientId) => {
+    try {
+        return await api.get(`/api/v1/patients/${patientId}/clinical-workspace`);
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        return mirrorFallback(error, (store) => getMirrorPatientValue(store, MIRROR_CLINICAL_WORKSPACE_STORE, patientId));
+    }
+};
+export const getPatientPayments = async (patientId) => {
+    try {
+        return await api.get(`/api/v1/patients/${patientId}/payments`);
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        return mirrorFallback(error, (store) => queryMirrorPayments(store, { patient_id: patientId }));
+    }
+};
 export const getPatientInvoice = (patientId) => api.get(`/api/v1/patients/${patientId}/invoice`);
 
-export const getPrescriptions = (patientId) => api.get(`/api/v1/patients/${patientId}/prescriptions`);
+export const getPrescriptions = async (patientId) => {
+    try {
+        return await api.get(`/api/v1/patients/${patientId}/prescriptions`);
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        return mirrorFallback(error, (store) => getMirrorPatientRecords(store, MIRROR_PRESCRIPTIONS_STORE, patientId));
+    }
+};
 export const getPrescriptionPrint = (prescriptionId) => api.get(`/api/v1/prescriptions/${prescriptionId}/print`);
 export const createPrescription = (data) => api.post('/api/v1/prescriptions', data);
 export const deletePrescription = (id) => api.delete(`/api/v1/prescriptions/${id}`);
@@ -59,7 +158,14 @@ export const getDriveImageStatus = (filePath) => {
     return api.get(filePath.replace(/\/content$/, '/status'));
 };
 
-export const getPatientClinicalPlans = (patientId) => api.get(`/api/v1/patients/${patientId}/clinical-plans`);
+export const getPatientClinicalPlans = async (patientId) => {
+    try {
+        return await api.get(`/api/v1/patients/${patientId}/clinical-plans`);
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        return mirrorFallback(error, (store) => getMirrorPatientRecords(store, MIRROR_CLINICAL_PLANS_STORE, patientId));
+    }
+};
 export const createPatientClinicalPlan = (patientId, data) => api.post(`/api/v1/patients/${patientId}/clinical-plans`, data);
 export const getPatientClinicalPlanCandidates = (patientId, planId) =>
     api.get(`/api/v1/patients/${patientId}/clinical-plans/${planId}/candidate-work-items`);
@@ -78,8 +184,14 @@ export const removePatientClinicalPlanItem = (patientId, planId, phaseId, itemId
 export const transitionPatientClinicalPlan = (patientId, planId, data) =>
     api.post(`/api/v1/patients/${patientId}/clinical-plans/${planId}/transition`, data);
 
-export const getPatientClinicalWorkItems = (patientId, { includeCorrected = false } = {}) =>
-    api.get(`/api/v1/patients/${patientId}/clinical-work-items`, { params: { include_corrected: includeCorrected } });
+export const getPatientClinicalWorkItems = async (patientId, { includeCorrected = false } = {}) => {
+    try {
+        return await api.get(`/api/v1/patients/${patientId}/clinical-work-items`, { params: { include_corrected: includeCorrected } });
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        return mirrorFallback(error, (store) => getMirrorPatientRecords(store, MIRROR_CLINICAL_WORK_ITEMS_STORE, patientId));
+    }
+};
 export const createPatientClinicalFinding = (patientId, data, headers = {}) =>
     api.post(`/api/v1/patients/${patientId}/clinical-findings`, data, { headers });
 export const createPatientClinicalFindingsBulk = (patientId, data, headers = {}) =>
@@ -98,10 +210,22 @@ export const getActiveCareSession = (patientId) =>
     api.get(`/api/v1/patients/${patientId}/care-sessions/active`);
 export const getResumableCareSessionContext = (patientId) =>
     api.get(`/api/v1/patients/${patientId}/care-sessions/resumable`);
-export const getPatientCareSessions = (patientId, params = {}) =>
-    api.get(`/api/v1/patients/${patientId}/care-sessions`, { params });
-export const getCareSession = (patientId, sessionId) =>
-    api.get(`/api/v1/patients/${patientId}/care-sessions/${sessionId}`);
+export const getPatientCareSessions = async (patientId, params = {}) => {
+    try {
+        return await api.get(`/api/v1/patients/${patientId}/care-sessions`, { params });
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        return mirrorFallback(error, (store) => getMirrorPatientRecords(store, MIRROR_CARE_SESSIONS_STORE, patientId));
+    }
+};
+export const getCareSession = async (patientId, sessionId) => {
+    try {
+        return await api.get(`/api/v1/patients/${patientId}/care-sessions/${sessionId}`);
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        return mirrorFallback(error, (store) => getMirrorPatientRecord(store, MIRROR_CARE_SESSIONS_STORE, patientId, sessionId));
+    }
+};
 export const startCareSession = (patientId, data) =>
     api.post(`/api/v1/patients/${patientId}/care-sessions`, data);
 export const finishCareSession = (patientId, sessionId, data) =>

@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { getPatientInvoice } from '../api';
+import { isCapacitorNative } from '../api/capacitorAuth';
+import { CONNECTION_STATES, useConnectivityStore } from '../pwa/connectivity/connectivityStore';
+import OfflineBlockedNotice from '../pwa/offline/OfflineBlockedNotice';
 
 const CURRENCY_LABELS = { EGP: 'ج.م' };
 
@@ -16,6 +19,11 @@ export default function PrintInvoice() {
     const { id } = useParams();
     const [invoice, setInvoice] = useState(null);
     const [error, setError] = useState(null);
+    // Printing needs the live server record — while offline the page
+    // would spin forever on "Loading...". Say so instead.
+    const connState = useConnectivityStore((s) => s.state);
+    const offlineBlocked = isCapacitorNative()
+        && (connState === CONNECTION_STATES.OFFLINE || connState === CONNECTION_STATES.DEGRADED);
 
     useEffect(() => {
         let cancelled = false;
@@ -40,8 +48,26 @@ export default function PrintInvoice() {
         return () => { cancelled = true; };
     }, [id]);
 
-    if (error) return <div className="p-8 text-center text-red-600 font-cairo" dir="rtl">{error}</div>;
-    if (!invoice) return <div>Loading...</div>;
+    if (error) {
+        if (offlineBlocked) {
+            return (
+                <div className="p-8 font-cairo" dir="rtl">
+                    <OfflineBlockedNotice message="الطباعة تحتاج إلى اتصال بالإنترنت وبيانات حديثة من الخادم — جرّب مجددًا بعد عودة الاتصال." />
+                </div>
+            );
+        }
+        return <div className="p-8 text-center text-red-600 font-cairo" dir="rtl">{error}</div>;
+    }
+    if (!invoice) {
+        if (offlineBlocked) {
+            return (
+                <div className="p-8 font-cairo" dir="rtl">
+                    <OfflineBlockedNotice message="الطباعة تحتاج إلى اتصال بالإنترنت وبيانات حديثة من الخادم — جرّب مجددًا بعد عودة الاتصال." />
+                </div>
+            );
+        }
+        return <div>Loading...</div>;
+    }
 
     const currencyLabel = CURRENCY_LABELS[invoice.currency] || invoice.currency;
     const { totals } = invoice;

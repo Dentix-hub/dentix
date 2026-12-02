@@ -2,8 +2,10 @@ import { useState, useEffect } from 'react';
 import logger from '@/utils/logger';
 import { X, FlaskConical, Search } from 'lucide-react';
 import { getLabOrders } from '../api';
+import { CachedDataNote } from '@/pwa/offline';
 const GlobalLabOrdersModal = ({ isOpen, onClose, initialStatus = '', title = '' }) => {
     const [orders, setOrders] = useState([]);
+    const [ordersMeta, setOrdersMeta] = useState({ fromCache: false, cachedAt: null });
     const [loading, setLoading] = useState(false);
     const [statusFilter, setStatusFilter] = useState(initialStatus);
     const [searchQuery, setSearchQuery] = useState('');
@@ -18,6 +20,8 @@ const GlobalLabOrdersModal = ({ isOpen, onClose, initialStatus = '', title = '' 
         try {
             const res = await getLabOrders({ status: status || undefined });
             setOrders(res.data);
+            // Offline mirror: remember whether this list came from the device.
+            setOrdersMeta({ fromCache: res._offlineCached === true, cachedAt: res._cachedAt ?? null });
         } catch (error) {
             logger.error("Failed to load global orders", error);
         } finally {
@@ -52,6 +56,10 @@ const GlobalLabOrdersModal = ({ isOpen, onClose, initialStatus = '', title = '' 
                     <button type="button" onClick={onClose} className="p-2 text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700 rounded-full transition-colors">
                         <X size={20} />
                     </button>
+                </div>
+                {/* Offline mirror: the orders below came from the device, not the server. */}
+                <div className="px-4 pt-3">
+                    <CachedDataNote fromCache={ordersMeta.fromCache} cachedAt={ordersMeta.cachedAt} />
                 </div>
                 {/* Filters */}
                 <div className="p-4 border-b border-border flex gap-4 bg-white dark:bg-slate-900">

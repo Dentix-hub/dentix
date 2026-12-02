@@ -10,6 +10,7 @@ import ChartQuickActionLauncher from '@/features/clinical-chart/components/Chart
 import QuickTreatmentSheet from '@/features/clinical-chart/components/QuickTreatmentSheet';
 import { adaptWorkspaceSnapshotToRenderer } from '@/features/clinical-chart/adapters/workspaceSnapshotAdapter';
 import PatientInfoCard from '@/features/patients/PatientInfoCard';
+import { CachedDataNote } from '@/pwa/offline';
 import { useProcedures } from '@/shared/context/ProceduresContext';
 import PrescriptionModal from '@/shared/ui/modals/PrescriptionModal';
 import PaymentModal from '@/shared/ui/modals/PaymentModal';
@@ -895,6 +896,9 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                 onPrescription={() => setIsRxModalOpen(true)}
                 onNewAppointment={handleNewAppointment}
             />
+
+            {/* Offline mirror: this patient's data came from the device, not the server. */}
+            <CachedDataNote data={patient} />
 
             {isStaleIdentityRefresh && (
                 <div

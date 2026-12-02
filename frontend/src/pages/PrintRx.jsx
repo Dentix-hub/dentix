@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react';
 import logger from '@/utils/logger';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getPrescriptionPrint } from '../api';
+import { isCapacitorNative } from '../api/capacitorAuth';
+import { CONNECTION_STATES, useConnectivityStore } from '../pwa/connectivity/connectivityStore';
+import OfflineBlockedNotice from '../pwa/offline/OfflineBlockedNotice';
 import { Stethoscope, MapPin, Phone } from 'lucide-react';
 
 export default function PrintRx() {
@@ -11,6 +14,11 @@ export default function PrintRx() {
     const navigate = useNavigate();
     const [data, setData] = useState(null);
     const [error, setError] = useState(null);
+    // Printing needs the live server record — while offline the page
+    // would spin forever on "Loading...". Say so instead.
+    const connState = useConnectivityStore((s) => s.state);
+    const offlineBlocked = isCapacitorNative()
+        && (connState === CONNECTION_STATES.OFFLINE || connState === CONNECTION_STATES.DEGRADED);
 
     useEffect(() => {
         let cancelled = false;
@@ -29,8 +37,26 @@ export default function PrintRx() {
         return () => { cancelled = true; };
     }, [id]);
 
-    if (error) return <div className="p-10 text-center text-red-600">{error}</div>;
-    if (!data) return <div className="p-10 text-center text-slate-500">Loading Prescription Data...</div>;
+    if (error) {
+        if (offlineBlocked) {
+            return (
+                <div className="p-10" dir="rtl">
+                    <OfflineBlockedNotice message="الطباعة تحتاج إلى اتصال بالإنترنت وبيانات حديثة من الخادم — جرّب مجددًا بعد عودة الاتصال." />
+                </div>
+            );
+        }
+        return <div className="p-10 text-center text-red-600">{error}</div>;
+    }
+    if (!data) {
+        if (offlineBlocked) {
+            return (
+                <div className="p-10" dir="rtl">
+                    <OfflineBlockedNotice message="الطباعة تحتاج إلى اتصال بالإنترنت وبيانات حديثة من الخادم — جرّب مجددًا بعد عودة الاتصال." />
+                </div>
+            );
+        }
+        return <div className="p-10 text-center text-slate-500">Loading Prescription Data...</div>;
+    }
 
     const { prescription, patient, clinic } = data;
     const medications = JSON.parse(prescription.medications || '[]');

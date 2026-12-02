@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import { coldStartRetry, coldStartRetryDelay } from '@/pwa/offline/retryPolicy';
 
 export const queryClient = new QueryClient({
     defaultOptions: {
@@ -6,7 +7,14 @@ export const queryClient = new QueryClient({
             staleTime: 30 * 1000,
             gcTime: 5 * 60 * 1000,
             refetchOnWindowFocus: false,
-            retry: 1,
+            // Cold-start-aware retry (was a flat `retry: 1`): a waking HF
+            // Space can outlast one 90s request, so transient failures
+            // (network/timeout/5xx) get up to 3 attempts in the Capacitor
+            // app and 1 on the web; 4xx never retries. This lives here —
+            // not on individual hooks — so a QueryClient that sets its
+            // own `retry` (e.g. `retry: false` in tests) still wins.
+            retry: coldStartRetry,
+            retryDelay: coldStartRetryDelay,
             refetchOnReconnect: false,
         },
         mutations: {

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/auth/useAuth';
 import { ConfirmDialog, toast } from '@/shared/ui';
 import { useDeletePatient, usePatientDirectory, useRecentPatients } from '@/hooks/usePatients';
+import { evaluateConnectivity } from '@/pwa/connectivity/useConnectivity';
 import { forgetRecentPatientId, getRecentPatientIds } from '@/features/patients/recentPatients';
 import PatientTable from '@/features/patients/PatientTable';
 import PatientFilters from '@/features/patients/PatientFilters';
@@ -14,7 +15,7 @@ import PatientModal from '@/features/patients/modals/PatientModal.jsx';
 const VALID_SCOPES = new Set(['all', 'today', 'recent', 'mine']);
 
 export default function Patients() {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const { user } = useAuth();
     const [searchParams, setSearchParams] = useSearchParams();
     const initialQuery = searchParams.get('q') || '';
@@ -84,6 +85,34 @@ export default function Patients() {
     const activeIsError = scope === 'recent' ? recent.isError : directory.isError;
     const activeRefetch = scope === 'recent' ? recent.refetch : directory.refetch;
 
+    // Stale-data note (Capacitor offline fallback): when the server read
+    // failed and this list came from the on-device read cache, say so —
+    // a cached list must never be presented as live data.
+    const cachedPage = scope === 'recent'
+        ? null
+        : directory.data?.pages?.find((page) => page.fromCache);
+    const isOfflineCached = Boolean(cachedPage);
+    const cachedAtLabel = useMemo(() => {
+        if (!cachedPage?.cachedAt) return '';
+        try {
+            return new Date(cachedPage.cachedAt).toLocaleString(
+                (i18n.language || 'ar').startsWith('ar') ? 'ar-EG' : 'en-GB',
+                { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' },
+            );
+        } catch {
+            return '';
+        }
+    }, [cachedPage?.cachedAt, i18n.language]);
+
+    // Retry does a real retry: re-probe the backend (which flips the
+    // connectivity state and revalidates active queries on recovery) and
+    // refetch the list. Previously the list retry only refetched while
+    // the app could still be stuck on DEGRADED.
+    const handleRetry = useCallback(() => {
+        evaluateConnectivity();
+        activeRefetch();
+    }, [activeRefetch]);
+
     const requestArchive = useCallback((id, name) => {
         if (!archiveInFlight.current) setPatientToArchive({ id, name });
     }, []);
@@ -121,13 +150,19 @@ export default function Patients() {
                     isDoctor={isDoctor}
                 />
 
+                {isOfflineCached && (
+                    <p className="mx-4 mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                        {t('offline.cached_list_note', { time: cachedAtLabel ? ` — ${cachedAtLabel}` : '' })}
+                    </p>
+                )}
+
                 <PatientTable
                     patients={patients}
                     isLoading={activeIsLoading}
                     isError={activeIsError}
                     searchQuery={debouncedSearch}
                     scope={scope}
-                    onRetry={activeRefetch}
+                    onRetry={handleRetry}
                     onArchive={requestArchive}
                     onAdd={() => setIsModalOpen(true)}
                     hasNextPage={scope !== 'recent' && directory.hasNextPage}

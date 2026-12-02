@@ -76,6 +76,10 @@ import { useUIStore } from '@/store/ui.store';
 import ImpersonationBar from '@/components/common/ImpersonationBar';
 import { InstallPrompt } from '@/components/InstallPrompt';
 import NetworkStatusBanner from '@/shared/ui/NetworkStatusBanner';
+import { PendingSyncBadge } from '@/pwa/offline';
+import { initOfflineSync, warmReadCache } from '@/pwa/offline';
+import { onConnectionRecovered } from '@/pwa/connectivity/useConnectivity';
+import { api } from '@/api/apiClient';
 import { BUILD_INFO } from '@/config/buildInfo';
 
 function AppRoutes() {
@@ -87,6 +91,27 @@ function AppRoutes() {
     useEffect(() => {
         logger.log(`[DENTIX] Build: ${BUILD_INFO.shaShort || 'unknown'} env=${BUILD_INFO.environment || 'unknown'} at=${BUILD_INFO.builtAt || 'n/a'}`);
     }, []);
+
+    // Offline-first (Capacitor only; no-op on web): flush the outbox on
+    // verified recovery (onConnectionRecovered) and once at boot when
+    // already ONLINE. initOfflineSync is idempotent.
+    useEffect(() => {
+        const stop = initOfflineSync({ api });
+        return () => stop?.();
+    }, []);
+
+    // Pre-warm the offline read cache (Capacitor only; no-op on web):
+    // fetch the three daily lists once the user is signed in so the
+    // Patients/Appointments/Dashboard screens have cached data to show
+    // when the server is later slow or unreachable — otherwise the
+    // first-ever load has no fallback at all. Re-warmed on verified
+    // recovery; warmReadCache itself throttles repeat attempts.
+    useEffect(() => {
+        if (!isAuthenticated || isBooting) return undefined;
+        warmReadCache();
+        const unsubscribe = onConnectionRecovered(() => warmReadCache());
+        return unsubscribe;
+    }, [isAuthenticated, isBooting]);
 
     useEffect(() => {
         if (!isBooting) {
@@ -127,6 +152,7 @@ function AppRoutes() {
                 <ImpersonationBar />
                 <BackgroundWrapper />
                 <NetworkStatusBanner />
+                <PendingSyncBadge />
                 <Suspense fallback={<LoadingSpinner />}>
                     <Routes>
                         <Route path="/" element={<Login isDarkMode={darkMode} toggleDarkMode={toggleDarkMode} />} />
@@ -152,6 +178,7 @@ function AppRoutes() {
                 <ImpersonationBar />
                 <BackgroundWrapper />
                 <NetworkStatusBanner />
+                <PendingSyncBadge />
                 <Suspense fallback={<LoadingSpinner />}>
                     <Routes>
                         <Route path="/login" element={<Navigate to={postLoginTarget} replace />} />

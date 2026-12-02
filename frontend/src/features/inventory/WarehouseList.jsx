@@ -7,6 +7,8 @@ import { toast } from '@/shared/ui';
 import AddWarehouseModal from './components/AddWarehouseModal';
 import WarehouseDetailsModal from './components/WarehouseDetailsModal';
 import { useTranslation } from 'react-i18next';
+import { CachedDataNote } from '@/pwa/offline';
+import PendingChip from '@/pwa/offline/PendingChip';
 const WarehouseList = () => {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
@@ -38,6 +40,8 @@ const WarehouseList = () => {
     if (isLoading) return <LoadingSpinner />;
     return (
         <div className="space-y-6 animate-in fade-in duration-300">
+            {/* Offline mirror: the list below came from the device, not the server. */}
+            <CachedDataNote data={warehouses} />
             {/* Header Actions */}
             <div className="flex justify-end">
                 <button
@@ -69,6 +73,8 @@ const WarehouseList = () => {
                                     </div>
                                     <div>
                                         <h3 className="font-bold text-lg text-slate-800">{wh.name}</h3>
+                                        {/* Offline mirror: a record saved on the device but not yet synced. */}
+                                        <PendingChip record={wh} />
                                         {wh.location && (
                                             <div className="flex items-center gap-1 text-sm text-slate-500 mt-1">
                                                 <MapPin size={14} />

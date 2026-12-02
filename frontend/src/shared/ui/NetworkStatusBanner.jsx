@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { CloudOff, ServerCrash, Loader2, RefreshCw } from 'lucide-react';
 import { toast } from '@/shared/ui/ToastProvider';
 import { OFFLINE_WRITE_BLOCKED_EVENT } from '@/api/apiClient';
+import { isCapacitorNative } from '@/api/capacitorAuth';
+import OfflineStatusBar from '@/pwa/offline/OfflineStatusBar';
 import {
     CONNECTION_STATES,
     useConnectivityStore,
@@ -50,6 +52,25 @@ export default function NetworkStatusBanner() {
         window.addEventListener(OFFLINE_WRITE_BLOCKED_EVENT, onBlocked);
         return () => window.removeEventListener(OFFLINE_WRITE_BLOCKED_EVENT, onBlocked);
     }, [t]);
+
+    useEffect(() => {
+        // A write was queued offline (Capacitor only): tell the user it is
+        // saved on the device, NOT on the server yet. The PendingSyncBadge
+        // shows the count; this toast is the immediate feedback.
+        const onQueued = (event) => toast.success(t('offline.queued', {
+            label: event?.detail?.item?.label || '',
+            defaultValue: `تم الحفظ على جهازك وسيتم إرساله عند عودة الاتصال${event?.detail?.item?.label ? ` — ${event.detail.item.label}` : ''}`,
+        }));
+        window.addEventListener('dentix:offline-queued', onQueued);
+        return () => window.removeEventListener('dentix:offline-queued', onQueued);
+    }, [t]);
+
+    // Phase D — the native app has ONE coherent status area: the
+    // persistent OfflineStatusBar (connectivity + last sync + pending
+    // count, tap to open the sync panel). It replaces this banner's
+    // visuals in Capacitor mode; the toast listeners above still run,
+    // and the plain web keeps the old banner exactly as before.
+    if (isCapacitorNative()) return <OfflineStatusBar />;
 
     if (state === CONNECTION_STATES.ONLINE) return null;
 

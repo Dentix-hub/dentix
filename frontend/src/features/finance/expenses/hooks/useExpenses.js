@@ -4,6 +4,7 @@ import { getExpenses, createExpense, deleteExpense } from '@/api/billing';
 import { getFinanceSummary } from '@/api/financials';
 import { financeKeys } from '../../queryKeys';
 import { getPresetDates } from '../../utils/datePresets';
+import { getCachedMeta } from '@/pwa/offline';
 
 /**
  * Hook for managing Expenses V2 data, server search, category filters, and targeted invalidation.
@@ -118,11 +119,18 @@ export function useExpenses(pageSize = 25) {
         onSuccess: invalidateExpenseTruth,
     });
 
+    // Offline mirror: when the list came from the on-device mirror the
+    // screen must say so (CachedDataNote). The flags ride on the served
+    // items array itself (the queryFn returns { items, total, ... }).
+    const { fromCache, cachedAt } = getCachedMeta(expensesQuery.data?.items);
+
     return {
         items,
         totalItems,
         manualExpensesTotal,
         labExpensesTotal,
+        fromCache,
+        cachedAt,
         totalDeductions,
         search,
         category,

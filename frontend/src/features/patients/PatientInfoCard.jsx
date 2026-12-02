@@ -3,6 +3,7 @@ import { Edit2, FileText, Hash, Plus, User as UserIcon, Phone, MapPin } from 'lu
 import { useTranslation } from 'react-i18next';
 import { getPriceList } from '@/api';
 import MedicalAlertBadge from './components/MedicalAlertBadge';
+import PendingChip from '@/pwa/offline/PendingChip';
 
 const PriceListBadge = ({ priceListId, t }) => {
     const [name, setName] = useState(null);
@@ -68,6 +69,8 @@ const PatientInfoCard = ({ patient, onEdit, onPrescription, onNewAppointment }) 
                         {patient.name}
                     </h2>
                     <MedicalAlertBadge alert={patient.medical_alert} />
+                    {/* Offline mirror: a record saved on the device but not yet synced. */}
+                    <PendingChip record={patient} />
                     <PriceListBadge priceListId={patient.default_price_list_id} t={t} />
                 </div>
 

@@ -106,4 +106,41 @@ describe('connectivity controller', () => {
 
         unsubscribe();
     });
+
+    it('re-probes on its own while DEGRADED instead of staying stuck', async () => {
+        // A single failed probe must not leave the app on DEGRADED until
+        // the user taps retry: the controller retries by itself so a
+        // waking backend is noticed and the lists refetch automatically.
+        render(<HookProbe />);
+        probeMocks.probeBackend.mockResolvedValue(false);
+        await act(async () => {
+            useConnectivityStore.setState({ state: CONNECTION_STATES.DEGRADED });
+        });
+
+        try {
+            vi.useFakeTimers();
+            const callsBefore = probeMocks.probeBackend.mock.calls.length;
+            await act(async () => {
+                await evaluateConnectivity();
+            });
+            expect(useConnectivityStore.getState().state).toBe(CONNECTION_STATES.DEGRADED);
+            expect(probeMocks.probeBackend.mock.calls.length).toBe(callsBefore + 1);
+
+            // The scheduled retry fires without any user action…
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(20000);
+            });
+            expect(probeMocks.probeBackend.mock.calls.length).toBe(callsBefore + 2);
+            expect(useConnectivityStore.getState().state).toBe(CONNECTION_STATES.DEGRADED);
+
+            // …and a later success recovers to ONLINE and revalidates.
+            probeMocks.probeBackend.mockResolvedValue(true);
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(20000);
+            });
+            expect(useConnectivityStore.getState().state).toBe(CONNECTION_STATES.ONLINE);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

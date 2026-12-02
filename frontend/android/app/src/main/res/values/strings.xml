@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Dentix</string>
+    <string name="title_activity_main">Dentix</string>
+    <string name="package_name">app.dentix.web</string>
+    <string name="custom_url_scheme">app.dentix.web</string>
+</resources>

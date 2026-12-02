@@ -10,6 +10,7 @@ import {
 import { logout as apiLogout } from '@/utils';
 import { logger } from '@/utils/logger';
 import { queryClient } from '@/lib/queryClient';
+import { isCapacitorNative, storeCapacitorTokens, clearCapacitorTokens, restoreCapacitorTokens } from '@/api/capacitorAuth';
 import AuthContext from './useAuth';
 import { useTenantStore } from '@/store/tenant.store';
 import { useAuthStore } from '@/store/auth.store';
@@ -21,11 +22,21 @@ export default function AuthProvider({ children }) {
     const setLoading = useAuthStore((state) => state.setLoading);
     const clearAuth = useAuthStore((state) => state.clearAuth);
 
-    const clearLocalSession = useCallback(() => {
+    // Drops the in-memory session (user, cached queries, tenant). Stored
+    // Capacitor tokens are cleared too — UNLESS options.clearTokens is
+    // false. That exception is the session-persistence fix: a transient
+    // boot/login failure (network error, timeout, 5xx, HF cold start)
+    // must NOT delete the stored 7-day refresh token, or the next launch
+    // can never recover the session. Only a definitive auth rejection
+    // (401/403) or an explicit logout clears the stored tokens.
+    const clearLocalSession = useCallback(({ clearTokens = true } = {}) => {
         // Purge any PHI cached for print flows before the session ends.
         sessionStorage.removeItem('print_rx_data');
         queryClient.clear();
         clearAuth();
+        if (clearTokens) {
+            clearCapacitorTokens();
+        }
         useTenantStore.getState().clearTenant();
     }, [clearAuth]);
 
@@ -45,6 +56,14 @@ export default function AuthProvider({ children }) {
             logger.log('[AUTH] Starting initialization...');
 
             try {
+                // Capacitor mode: tokens live in native Preferences and are
+                // only visible to the synchronous getters after restore.
+                // Without this await the hint below reads an empty cache
+                // and boot looks anonymous even with a valid stored
+                // session. Web is untouched (restore is a localStorage
+                // read there and is equally harmless).
+                await restoreCapacitorTokens();
+
                 // access_token and refresh_token are httpOnly and therefore cannot
                 // be inspected from JavaScript. A short-lived readable hint mirrors
                 // the refresh lifetime and prevents genuine anonymous starts from
@@ -66,14 +85,26 @@ export default function AuthProvider({ children }) {
                 logger.log(`[AUTH] Boot successful (${Math.round(performance.now() - startTime)}ms)`);
             } catch (err) {
                 const status = err?.response?.status;
-                if (status === 401) {
-                    // A definitive auth rejection means the readable hint is stale.
-                    // Network/timeout/5xx failures intentionally keep the hint so a
-                    // later PWA start can retry the still-possibly-valid session.
+                // Definitive auth rejection (401/403): the stored session
+                // is really dead — clear the hint AND the stored tokens.
+                // Anything else (no response = network error/timeout/HF
+                // cold start, 5xx, or a transient fetchTenant failure
+                // after a successful session check) keeps the stored
+                // tokens: the user is signed out for this launch only
+                // and the next launch can still refresh. The old code
+                // called clearLocalSession() unconditionally here, so
+                // one slow cold start permanently deleted a valid
+                // 7-day refresh token — the "login required every time"
+                // bug. (The old comment claimed transient failures
+                // "intentionally keep the hint", but the hint is
+                // token-derived in Capacitor mode, so wiping the tokens
+                // wiped the hint with them.)
+                const definitiveAuthRejection = status === 401 || status === 403;
+                if (definitiveAuthRejection) {
                     clearSessionCookieHint();
                 }
                 logger.info('[AUTH] No active session found (Unauthenticated start)', err);
-                clearLocalSession();
+                clearLocalSession({ clearTokens: definitiveAuthRejection });
             } finally {
                 // Do not use a second, independent 5s timer here. Axios already has
                 // bounded request timeouts, and forcing isAuthLoading=false while a
@@ -95,6 +126,13 @@ export default function AuthProvider({ children }) {
                 return res.data; // Return early, don't set user
             }
 
+            // Capacitor app: persist the Bearer tokens from the login
+            // response body — cookie auth cannot work cross-origin here
+            // (see src/api/capacitorAuth.js). Web is untouched.
+            if (isCapacitorNative()) {
+                storeCapacitorTokens(res.data.access_token, res.data.refresh_token);
+            }
+
             setLoading(true);
             const { user } = res.data;
 
@@ -108,7 +146,13 @@ export default function AuthProvider({ children }) {
 
             return res.data;
         } catch (err) {
-            clearLocalSession();
+            // Same rule as boot: only a definitive auth rejection clears
+            // the stored tokens. A transient failure of
+            // finishAuthentication (tenant fetch) after the tokens were
+            // just stored must NOT wipe them, or the login this user
+            // just completed is lost.
+            const status = err?.response?.status;
+            clearLocalSession({ clearTokens: status === 401 || status === 403 });
             throw err;
         }
     };
@@ -125,6 +169,12 @@ export default function AuthProvider({ children }) {
             setLoading(true);
             const { user } = res.data;
 
+            // Capacitor app: persist the Bearer tokens from the 2FA
+            // response body (same reason as in login() above).
+            if (isCapacitorNative()) {
+                storeCapacitorTokens(res.data.access_token, res.data.refresh_token);
+            }
+
             const userData = {
                 id: user.id,
                 username: user.name || user.email,
@@ -134,7 +184,11 @@ export default function AuthProvider({ children }) {
             await finishAuthentication(userData);
             return res.data;
         } catch (err) {
-            clearLocalSession();
+            // Same rule as boot/login: only a definitive auth rejection
+            // clears the stored tokens; a transient fetchTenant failure
+            // after the tokens were just stored must NOT wipe them.
+            const status = err?.response?.status;
+            clearLocalSession({ clearTokens: status === 401 || status === 403 });
             throw err;
         }
     };
@@ -148,6 +202,7 @@ export default function AuthProvider({ children }) {
             // Never let a stale readable hint make the next PWA boot look signed in
             // after the user explicitly requested logout.
             clearSessionCookieHint();
+            clearCapacitorTokens();
             clearLocalSession();
         }
     };

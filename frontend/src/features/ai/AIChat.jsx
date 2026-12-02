@@ -12,6 +12,7 @@ import { useTextToSpeech } from '@/hooks/useTextToSpeech';
 import { formatAIResponse } from '@/utils/aiResponseFormatter';
 import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
+import { isOfflineUnavailable } from '@/pwa/offline/saveFeedback';
 export default function AIChat() {
     const { t } = useTranslation();
     const { entitlements } = useTenantStore();
@@ -61,6 +62,16 @@ export default function AIChat() {
         }
         setInput('');
         setMessages(prev => [...prev, { role: 'user', content: messageText }]);
+        // AI calls can never run offline — say so in the chat instead of
+        // sending a request that spins until it times out.
+        if (isOfflineUnavailable()) {
+            setMessages(prev => [...prev, {
+                role: 'assistant',
+                content: t('offline.ai_needs_internet', { defaultValue: 'المساعد الذكي يحتاج إلى اتصال بالإنترنت — جرّب مجددًا بعد عودة الاتصال.' }),
+                type: 'error',
+            }]);
+            return;
+        }
         setIsLoading(true);
         try {
             const conversationContext = messages.slice(-10).map(m => ({
@@ -87,9 +98,14 @@ export default function AIChat() {
             logger.error('AI Query Error:', err);
             const detail = err.response?.data?.detail;
             const isCommercialDenied = err.response?.status === 403 || err.response?.status === 429;
+            // A network failure while offline is not a server error — the
+            // assistant simply cannot run without a connection.
+            const content = isOfflineUnavailable()
+                ? t('offline.ai_needs_internet', { defaultValue: 'المساعد الذكي يحتاج إلى اتصال بالإنترنت — جرّب مجددًا بعد عودة الاتصال.' })
+                : (typeof detail === 'string' ? detail : t('ai_chat.chat.connection_error'));
             setMessages(prev => [...prev, {
                 role: 'assistant',
-                content: typeof detail === 'string' ? detail : t('ai_chat.chat.connection_error'),
+                content,
                 type: 'error'
             }]);
             if (isCommercialDenied) {

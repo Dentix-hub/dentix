@@ -1,6 +1,25 @@
 import { api } from './apiClient';
+import { isCapacitorNative } from './capacitorAuth';
+import { getOfflineStore, MIRROR_TREATMENTS_STORE } from '../pwa/offline/offlineDb';
+import { getMirrorPatientRecords } from '../pwa/offline/mirror';
 
-export const getPatientTreatments = (patientId) => api.get(`/api/v1/patients/${patientId}/treatments`);
+// Capacitor-only mirror fallback: serve the request from the local data
+// mirror when the server read failed; rethrow the original error when
+// the mirror has nothing usable (never seeded, or stale).
+async function mirrorFallback(error, read) {
+    const res = await read(await getOfflineStore());
+    if (!res) throw error;
+    return res;
+}
+
+export const getPatientTreatments = async (patientId) => {
+    try {
+        return await api.get(`/api/v1/patients/${patientId}/treatments`);
+    } catch (error) {
+        if (!isCapacitorNative()) throw error;
+        return mirrorFallback(error, (store) => getMirrorPatientRecords(store, MIRROR_TREATMENTS_STORE, patientId));
+    }
+};
 export const createTreatment = (data) => api.post('/api/v1/treatments', data);
 export const updateTreatment = (id, data) => api.put(`/api/v1/treatments/${id}`, data);
 export const deleteTreatment = (id) => api.delete(`/api/v1/treatments/${id}`);

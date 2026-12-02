@@ -21,6 +21,8 @@ import Money from '../components/Money';
 import ExportCsvButton from '../components/ExportCsvButton';
 import AddExpenseDrawer from '../expenses/components/AddExpenseDrawer';
 import DeleteExpenseModal from '../expenses/components/DeleteExpenseModal';
+import { CachedDataNote } from '@/pwa/offline';
+import PendingChip from '@/pwa/offline/PendingChip';
 
 /**
  * Expenses V2 Management Page (§13 MASTER_SPEC).
@@ -44,6 +46,8 @@ export default function ExpensesPage() {
         pageSize,
         isLoading,
         isError,
+        fromCache,
+        cachedAt,
         refetch,
         updateSearch,
         updateCategory,
@@ -96,6 +100,8 @@ export default function ExpensesPage() {
                     <span className="font-bold text-text-primary block">
                         {row.item_name}
                     </span>
+                    {/* Offline mirror: a record saved on the device but not yet synced. */}
+                    <PendingChip record={row} />
                     {row.notes && (
                         <span className="text-[11px] text-text-secondary truncate max-w-xs block">
                             {row.notes}
@@ -178,6 +184,8 @@ export default function ExpensesPage() {
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-primary/5 text-primary">
                             {row.category || 'Other'}
                         </span>
+                        {/* Offline mirror: a record saved on the device but not yet synced. */}
+                        <PendingChip record={row} />
                         <span className="text-[11px] font-mono text-text-secondary">
                             {row.date ? new Date(row.date).toLocaleDateString('ar-EG') : '—'}
                         </span>
@@ -244,6 +252,9 @@ export default function ExpensesPage() {
                     {t('finance.expenses.view_activity', 'عرض سجل المعاملات')}
                 </Link>
             </div>
+
+            {/* Offline mirror: the list below came from the device, not the server. */}
+            <CachedDataNote fromCache={fromCache} cachedAt={cachedAt} />
 
             <div className="space-y-3">
                 <div className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
