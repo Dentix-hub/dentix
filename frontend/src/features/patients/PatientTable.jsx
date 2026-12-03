@@ -5,6 +5,7 @@ import { Archive, CalendarPlus, ExternalLink, Phone, RefreshCw, SearchX, UserRou
 import { Button, SkeletonBox } from '@/shared/ui';
 import { useAuth } from '@/auth/useAuth';
 import MedicalAlertBadge from './components/MedicalAlertBadge';
+import PendingChip from '@/pwa/offline/PendingChip';
 
 function whatsappHref(phone) {
     if (!phone) return null;
@@ -34,6 +35,8 @@ function PatientIdentity({ patient }) {
                         {patient.name}
                     </Link>
                     <MedicalAlertBadge alert={patient.medical_alert} />
+                    {/* Offline mirror: a record saved on the device but not yet synced. */}
+                    <PendingChip record={patient} />
                 </div>
                 <span className="text-xs text-text-muted" dir="ltr">#{patient.file_number || patient.id}</span>
             </div>

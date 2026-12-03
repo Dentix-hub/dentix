@@ -2,6 +2,16 @@ import { useCallback, useContext } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { invalidatePatientClinicalQueries } from '../utils/invalidatePatientClinicalQueries';
 import { toast } from '@/shared/ui';
+import {
+    describeSaveResult,
+    isOfflineUnavailable,
+    toastSaveError,
+    toastSaveResult,
+} from '@/pwa/offline/saveFeedback';
+// H6 (PR #391): a patient created offline has the temp id
+// `offline:<queueId>` — parseInt turns it into NaN (sent as null).
+// Keep the temp id as-is for chained writes; only real ids are ints.
+import { isTempId } from '@/pwa/offline/queueable';
 import { fdiToPalmer, getTodayStr } from '@/utils/toothUtils';
 import {
     updatePatient,
@@ -36,6 +46,13 @@ export function usePatientRecordActions({
     const handleFileUpload = useCallback(async (event) => {
         const file = event.target?.files?.[0];
         if (!file) return;
+        // File uploads can never be queued offline — say so plainly
+        // instead of letting the request fail into a generic error.
+        if (isOfflineUnavailable()) {
+            toast.error(t('offline.upload_needs_internet', { defaultValue: 'رفع الملفات يحتاج إلى اتصال بالإنترنت — جرّب مجددًا بعد عودة الاتصال.' }));
+            if (event.target) event.target.value = '';
+            return;
+        }
         try {
             await uploadAttachment(id, file);
             refetchAttachments();
@@ -53,7 +70,7 @@ export function usePatientRecordActions({
                 displayMessage = message.trim();
             }
 
-            toast.error(displayMessage);
+            toastSaveError(toast, t, error, displayMessage);
         } finally {
             if (event.target) {
                 event.target.value = '';
@@ -74,10 +91,13 @@ export function usePatientRecordActions({
 
     const handleSavePatient = useCallback(async (updatedData) => {
         try {
-            await updatePatient(id, updatedData);
+            const res = await updatePatient(id, updatedData);
             setIsEditPatientOpen(false);
             refetchPatient();
-            toast.success(t('patients.update_success'));
+            // A queued write is announced by the banner's "saved on your
+            // device" toast — never show a second toast claiming the
+            // change reached the server.
+            toastSaveResult(toast, t, res, t('patients.update_success'));
         } catch (error) {
             const detail = error.response?.data?.detail;
             const message = typeof detail === 'string'
@@ -85,7 +105,7 @@ export function usePatientRecordActions({
                 : (Array.isArray(detail)
                     ? detail.map((item) => item.msg || item).join(', ')
                     : (error.message || t('common.error')));
-            toast.error(`${t('common.error')}: ${message}`);
+            toastSaveError(toast, t, error, `${t('common.error')}: ${message}`);
         }
     }, [id, refetchPatient, setIsEditPatientOpen, t]);
 
@@ -95,11 +115,11 @@ export function usePatientRecordActions({
 
     const handleSavePayment = useCallback(async (data) => {
         try {
-            await createPaymentMutate({ ...data, patient_id: parseInt(id, 10) });
+            const res = await createPaymentMutate({ ...data, patient_id: isTempId(id) ? id : parseInt(id, 10) });
             setIsPaymentModalOpen(false);
-            toast.success(t('finance.pay_success', 'تم الدفع بنجاح'));
+            toastSaveResult(toast, t, res, t('finance.pay_success', 'تم الدفع بنجاح'));
         } catch (error) {
-            toast.error(error.response?.data?.detail || t('patient_details.alerts.payment_save_fail'));
+            toastSaveError(toast, t, error, error.response?.data?.detail || t('patient_details.alerts.payment_save_fail'));
         }
     }, [id, createPaymentMutate, setIsPaymentModalOpen, t]);
 
@@ -160,43 +180,44 @@ export function usePatientRecordActions({
     const handleDeleteTreatment = useCallback(async (treatmentId) => {
         if (!window.confirm(t('patient_details.alerts.delete_treatment_confirm'))) return;
         try {
-            await deleteTreatment(treatmentId);
+            const res = await deleteTreatment(treatmentId);
             await Promise.all([refetchHistory(), refetchWorkspace()]);
             invalidatePatientClinicalQueries(queryClient, id);
-            toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
+            toastSaveResult(toast, t, res, t('common.delete_success', 'تم الحذف بنجاح'));
         } catch (error) {
-            toast.error(error.response?.data?.detail || t('patient_details.alerts.delete_treatment_fail'));
+            toastSaveError(toast, t, error, error.response?.data?.detail || t('patient_details.alerts.delete_treatment_fail'));
         }
     }, [refetchHistory, refetchWorkspace, t, queryClient, id]);
 
     const handleRemoveWorkItemOrTreatment = useCallback(async (item) => {
         try {
             if (item.sourceType === 'treatment' || (!item.sourceType && item.treatment_id)) {
-                await deleteTreatment(item.id);
+                const res = await deleteTreatment(item.id);
                 await Promise.all([refetchHistory(), refetchWorkspace()]);
                 invalidatePatientClinicalQueries(queryClient, id);
-                toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
+                toastSaveResult(toast, t, res, t('common.delete_success', 'تم الحذف بنجاح'));
             } else {
                 const workItemId = item.id;
+                let res = null;
                 if (workItemId && !String(workItemId).startsWith('ve-')) {
-                    await updatePatientClinicalWorkItem(id, workItemId, { status: 'cancelled' });
+                    res = await updatePatientClinicalWorkItem(id, workItemId, { status: 'cancelled' });
                 }
                 await refetchWorkspace();
                 invalidatePatientClinicalQueries(queryClient, id);
-                toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
+                toastSaveResult(toast, t, res, t('common.delete_success', 'تم الحذف بنجاح'));
             }
         } catch (error) {
-            toast.error(error.response?.data?.detail || t('patient_details.alerts.delete_treatment_fail', 'Failed to remove item'));
+            toastSaveError(toast, t, error, error.response?.data?.detail || t('patient_details.alerts.delete_treatment_fail', 'Failed to remove item'));
         }
     }, [id, refetchHistory, refetchWorkspace, t, queryClient]);
 
     const handleDeletePayment = useCallback(async (paymentId) => {
         if (!window.confirm(t('patient_details.alerts.delete_payment_confirm'))) return;
         try {
-            await deletePaymentMutate({ paymentId, patientId: parseInt(id, 10) });
-            toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
+            const res = await deletePaymentMutate({ paymentId, patientId: isTempId(id) ? id : parseInt(id, 10) });
+            toastSaveResult(toast, t, res, t('common.delete_success', 'تم الحذف بنجاح'));
         } catch (error) {
-            toast.error(error.response?.data?.detail || t('patient_details.alerts.delete_payment_fail'));
+            toastSaveError(toast, t, error, error.response?.data?.detail || t('patient_details.alerts.delete_payment_fail'));
         }
     }, [id, deletePaymentMutate, t]);
 
@@ -207,16 +228,28 @@ export function usePatientRecordActions({
     const handlePrintRx = useCallback(async ({ drugs, notes }) => {
         try {
             const payload = {
-                patient_id: parseInt(id, 10),
+                patient_id: isTempId(id) ? id : parseInt(id, 10),
                 medications: JSON.stringify(drugs || []),
                 notes: notes || '',
             };
             const res = await createPrescription(payload);
             // Print route carries the real prescription id; no PHI in sessionStorage.
             setIsRxModalOpen(false);
-            window.open(`/print/rx/${res.data?.id}`, '_blank');
+            // A queued prescription has no server id yet — printing needs
+            // the live server record, so say so instead of opening a
+            // print page for an id that does not exist.
+            if (describeSaveResult(res).queued) {
+                toast.error(t('offline.print_needs_internet', { defaultValue: 'الطباعة تحتاج إلى اتصال بالإنترنت وبيانات حديثة من الخادم — جرّب مجددًا بعد عودة الاتصال.' }));
+                return;
+            }
+            const prescriptionId = res.data?.id;
+            if (!prescriptionId) {
+                toast.error(t('patient_details.alerts.rx_fail'));
+                return;
+            }
+            window.open(`/print/rx/${prescriptionId}`, '_blank');
         } catch (error) {
-            toast.error(error.response?.data?.detail || t('patient_details.alerts.rx_fail'));
+            toastSaveError(toast, t, error, error.response?.data?.detail || t('patient_details.alerts.rx_fail'));
         }
     }, [id, setIsRxModalOpen, t]);
 

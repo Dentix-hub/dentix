@@ -44,6 +44,10 @@ import {
     useCancelNextVisitRequest
 } from '@/hooks/useAppointments';
 import NextVisitQueue from '@/features/appointments/components/NextVisitQueue';
+import { CachedDataNote } from '@/pwa/offline';
+import PendingChip from '@/pwa/offline/PendingChip';
+import { describeSaveResult, dismissLoadingToast, queuedTempId, toastSaveError } from '@/pwa/offline/saveFeedback';
+import { isTempId } from '@/pwa/offline/queueable';
 import { usePatients, useCreatePatient } from '@/hooks/usePatients';
 import { getTodayDateTimeStr } from '@/utils/toothUtils';
 import { getDateInTimeZone, selectAppointmentsForBusinessDate } from '@/utils/dateTime';
@@ -193,13 +197,20 @@ export default function Appointments() {
                 doctor_id: editModal.doctor_id ? parseInt(editModal.doctor_id, 10) : null,
                 notes: editModal.notes || ''
             };
-            await updateMutation.mutateAsync({ id: editModal.appt.id, data: payload });
-            toast.success(t('appointments.messages.update_success'), { id: toastId });
+            const editRes = await updateMutation.mutateAsync({ id: editModal.appt.id, data: payload });
+            // Queued (offline) writes are announced by the banner's
+            // "saved on your device" toast — never show a second toast
+            // claiming the change reached the server.
+            if (describeSaveResult(editRes).queued) {
+                dismissLoadingToast(toast, toastId);
+            } else {
+                toast.success(t('appointments.messages.update_success'), { id: toastId });
+            }
             setEditModal({ open: false, appt: null, date_time: '', duration_minutes: 30, doctor_id: '', notes: '' });
             refetchAppointments();
         } catch (err) {
             const errorMsg = err.response?.data?.detail || t('appointments.messages.update_error');
-            toast.error(errorMsg, { id: toastId });
+            toastSaveError(toast, t, err, errorMsg, { id: toastId });
         }
     };
 
@@ -219,13 +230,20 @@ export default function Appointments() {
                 status: 'Postponed',
                 ...(postponeModal.date_time ? { date_time: postponeModal.date_time.substring(0, 19) } : {})
             };
-            await updateMutation.mutateAsync({ id: postponeModal.appt.id, data: payload });
-            toast.success(t('appointments.messages.update_success'), { id: toastId });
+            const postponeRes = await updateMutation.mutateAsync({ id: postponeModal.appt.id, data: payload });
+            // Queued (offline) writes are announced by the banner's
+            // "saved on your device" toast — never show a second toast
+            // claiming the change reached the server.
+            if (describeSaveResult(postponeRes).queued) {
+                dismissLoadingToast(toast, toastId);
+            } else {
+                toast.success(t('appointments.messages.update_success'), { id: toastId });
+            }
             setPostponeModal({ open: false, appt: null, date_time: '' });
             refetchAppointments();
         } catch (err) {
             const errorMsg = err.response?.data?.detail || t('appointments.messages.update_error');
-            toast.error(errorMsg, { id: toastId });
+            toastSaveError(toast, t, err, errorMsg, { id: toastId });
         }
     };
 
@@ -248,13 +266,17 @@ export default function Appointments() {
     const handleDismissRequest = useCallback(async (request) => {
         const toastId = toast.loading(t('common.processing', 'Processing...'));
         try {
-            await cancelRequestMutation.mutateAsync({
+            const dismissRes = await cancelRequestMutation.mutateAsync({
                 requestId: request.id,
                 data: { reason: 'Dismissed from reception triage' }
             });
-            toast.success(t('appointments.request_dismissed', 'Next-visit request dismissed'), { id: toastId });
-        } catch {
-            toast.error(t('common.error_occurred', 'Failed to dismiss request'), { id: toastId });
+            if (describeSaveResult(dismissRes).queued) {
+                dismissLoadingToast(toast, toastId);
+            } else {
+                toast.success(t('appointments.request_dismissed', 'Next-visit request dismissed'), { id: toastId });
+            }
+        } catch (err) {
+            toastSaveError(toast, t, err, t('common.error_occurred', 'Failed to dismiss request'), { id: toastId });
         }
     }, [cancelRequestMutation, t]);
 
@@ -265,8 +287,9 @@ export default function Appointments() {
         }
         const toastId = toast.loading(t('appointments.messages.booking'));
         try {
+            let createRes = null;
             if (activeRequestId) {
-                await scheduleRequestMutation.mutateAsync({
+                createRes = await scheduleRequestMutation.mutateAsync({
                     requestId: activeRequestId,
                     data: {
                         date_time: newAppt.date_time,
@@ -279,11 +302,15 @@ export default function Appointments() {
             } else {
                 const payload = {
                     ...newAppt,
-                    patient_id: parseInt(newAppt.patient_id, 10),
+                    // A patient created while offline has a temp id
+                    // (`offline:<queueId>`), not a number — keep it so the
+                    // outbox dependency machinery can rewrite it to the
+                    // real id when the patient create confirms.
+                    patient_id: isTempId(newAppt.patient_id) ? newAppt.patient_id : parseInt(newAppt.patient_id, 10),
                     doctor_id: newAppt.doctor_id ? parseInt(newAppt.doctor_id, 10) : null,
                     price_list_id: newAppt.price_list_id ? parseInt(newAppt.price_list_id, 10) : null
                 };
-                await createAppointment(payload);
+                createRes = await createAppointment(payload);
             }
             setIsModalOpen(false);
             setActiveRequestId(null);
@@ -295,9 +322,16 @@ export default function Appointments() {
                 duration_minutes: 30
             });
             refetchAppointments();
-            toast.success(t('appointments.messages.booking_success'), { id: toastId });
-        } catch {
-            toast.error(t('appointments.messages.booking_error'), { id: toastId });
+            // Queued (offline) writes are announced by the banner's
+            // "saved on your device" toast — never show a second toast
+            // claiming the change reached the server.
+            if (describeSaveResult(createRes).queued) {
+                dismissLoadingToast(toast, toastId);
+            } else {
+                toast.success(t('appointments.messages.booking_success'), { id: toastId });
+            }
+        } catch (err) {
+            toastSaveError(toast, t, err, t('appointments.messages.booking_error'), { id: toastId });
         }
     }, [activeRequestId, newAppt, refetchAppointments, scheduleRequestMutation, t, user]);
 
@@ -305,12 +339,16 @@ export default function Appointments() {
         const toastId = toast.loading(t('appointments.messages.updating'));
         try {
             const formattedDate = newDateTime.substring(0, 19);
-            await updateMutation.mutateAsync({ id, data: { date_time: formattedDate } });
-            toast.success(t('appointments.messages.update_success'), { id: toastId });
+            const dropRes = await updateMutation.mutateAsync({ id, data: { date_time: formattedDate } });
+            if (describeSaveResult(dropRes).queued) {
+                dismissLoadingToast(toast, toastId);
+            } else {
+                toast.success(t('appointments.messages.update_success'), { id: toastId });
+            }
             refetchAppointments();
         } catch (err) {
             const errorMsg = err.response?.data?.detail || t('appointments.messages.update_error');
-            toast.error(errorMsg, { id: toastId });
+            toastSaveError(toast, t, err, errorMsg, { id: toastId });
             refetchAppointments();
         }
     };
@@ -333,37 +371,52 @@ export default function Appointments() {
         const toastId = toast.loading(t('patients.messages.creating', 'Creating patient...'));
         try {
             const res = await createPatientMutation.mutateAsync(quickPatient);
-            const newPatientId = res.data.id;
-            setNewAppt(prev => ({ ...prev, patient_id: newPatientId.toString() }));
+            // A queued create has no server id — chain off the temp id
+            // instead; the appointment create below keeps it verbatim so
+            // the outbox rewrites it when the patient confirms.
+            const newPatientId = res?.data?.id ?? queuedTempId(res);
+            setNewAppt(prev => ({ ...prev, patient_id: newPatientId != null ? newPatientId.toString() : '' }));
             setIsQuickAddOpen(false);
             refetchPatients();
-            toast.success(t('patients.messages.create_success', 'Patient created successfully'), { id: toastId });
+            if (describeSaveResult(res).queued) {
+                dismissLoadingToast(toast, toastId);
+            } else {
+                toast.success(t('patients.messages.create_success', 'Patient created successfully'), { id: toastId });
+            }
         } catch (error) {
             const errorMsg = error.response?.data?.detail || t('patients.messages.create_error', 'Failed to create patient');
-            toast.error(errorMsg, { id: toastId });
+            toastSaveError(toast, t, error, errorMsg, { id: toastId });
         }
     };
 
     const handleStatus = useCallback(async (id, status) => {
         const toastId = toast.loading(t('appointments.messages.updating'));
         try {
-            await updateAppointmentStatus(id, status);
+            const statusRes = await updateAppointmentStatus(id, status);
             refetchAppointments();
-            toast.success(t('appointments.messages.update_success'), { id: toastId });
-        } catch {
-            toast.error(t('appointments.messages.update_error'), { id: toastId });
+            if (describeSaveResult(statusRes).queued) {
+                dismissLoadingToast(toast, toastId);
+            } else {
+                toast.success(t('appointments.messages.update_success'), { id: toastId });
+            }
+        } catch (err) {
+            toastSaveError(toast, t, err, t('appointments.messages.update_error'), { id: toastId });
         }
     }, [refetchAppointments, t]);
 
     const handleDeleteConfirm = useCallback(async (id) => {
         const toastId = toast.loading(t('appointments.messages.deleting'));
         try {
-            await deleteAppointment(id);
+            const deleteRes = await deleteAppointment(id);
             refetchAppointments();
-            toast.success(t('appointments.messages.delete_success'), { id: toastId });
+            if (describeSaveResult(deleteRes).queued) {
+                dismissLoadingToast(toast, toastId);
+            } else {
+                toast.success(t('appointments.messages.delete_success'), { id: toastId });
+            }
             setConfirmDelete({ open: false, id: null });
-        } catch {
-            toast.error(t('appointments.messages.delete_error'), { id: toastId });
+        } catch (err) {
+            toastSaveError(toast, t, err, t('appointments.messages.delete_error'), { id: toastId });
         }
     }, [refetchAppointments, t]);
 
@@ -398,8 +451,13 @@ export default function Appointments() {
         const activeAppt = appointments.find(a => a.id === appointmentId);
         if (activeAppt && activeAppt.status !== targetColumnId && columns.find(c => c.id === targetColumnId)) {
             try {
-                await updateStatusMutation.mutateAsync({ id: appointmentId, status: targetColumnId });
-                toast.success(t('appointments.messages.update_success'));
+                const dragRes = await updateStatusMutation.mutateAsync({ id: appointmentId, status: targetColumnId });
+                // Queued (offline) writes are announced by the banner's
+                // "saved on your device" toast — never show a second toast
+                // claiming the change reached the server.
+                if (!describeSaveResult(dragRes).queued) {
+                    toast.success(t('appointments.messages.update_success'));
+                }
             } catch {
                 // Hook/API handling remains authoritative for mutation errors.
             }
@@ -487,6 +545,9 @@ export default function Appointments() {
                     />
                 ))}
             </div>
+
+            {/* Offline mirror: the list below came from the device, not the server. */}
+            <CachedDataNote data={appointments} />
 
             <NextVisitQueue
                 requests={nextVisitRequests}
@@ -861,6 +922,8 @@ function AppointmentList({
                                 </div>
                                 <div className="min-w-0 flex-1">
                                     <h3 className="truncate text-sm font-bold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</h3>
+                                    {/* Offline mirror: a record saved on the device but not yet synced. */}
+                                    <PendingChip record={appt} />
                                     <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary">
                                         <Clock size={14} className="shrink-0 text-primary" aria-hidden="true" />
                                         <span dir="ltr" className="min-w-0 truncate">{formatAppointmentDateTime(appt.date_time)}</span>
@@ -940,6 +1003,8 @@ function AppointmentList({
                                                     {patient?.name?.charAt(0) || '?'}
                                                 </div>
                                                 <span className="max-w-48 truncate font-bold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</span>
+                                                {/* Offline mirror: a record saved on the device but not yet synced. */}
+                                                <PendingChip record={appt} />
                                             </div>
                                         </td>
                                         <td className="p-4">
@@ -1108,6 +1173,8 @@ const AppointmentCard = ({
                     <h4 className="truncate text-sm font-bold tracking-tight text-slate-800 dark:text-slate-100" dir="auto">
                         {patient?.name || t('common.unknown', 'Unknown')}
                     </h4>
+                    {/* Offline mirror: a record saved on the device but not yet synced. */}
+                    <PendingChip record={appt} />
                     <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">#{appt.id}</p>
                 </div>
                 {!isOverlay && (

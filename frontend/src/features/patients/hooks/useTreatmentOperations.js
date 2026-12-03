@@ -7,6 +7,7 @@ import { createTreatment, updateTreatment, updateToothStatus, createLabOrder } f
 import { palmerToFdi } from '@/utils/toothUtils';
 import { formatApiError } from '@/utils/formatApiError';
 import { toast } from '@/shared/ui';
+import { describeSaveResult, queuedTempId, toastSaveError, toastSaveResult } from '@/pwa/offline/saveFeedback';
 
 export const useTreatmentOperations = ({
     patientId,
@@ -90,7 +91,10 @@ export const useTreatmentOperations = ({
                     await refetchClinicalData();
                 }
                 if (!skipToast) {
-                    toast.success(t('patient_details.alerts.treatment_save_success'));
+                    // A queued write is announced by the banner's "saved
+                    // on your device" toast — never show a second toast
+                    // claiming the change reached the server.
+                    toastSaveResult(toast, t, statusRes, t('patient_details.alerts.treatment_save_success'));
                 }
                 return statusRes?.data || statusRes || {
                     tooth_number: fdiToothNumber,
@@ -121,15 +125,20 @@ export const useTreatmentOperations = ({
 
             // 1. Save Treatment
             let savedTreatment = null;
+            let saveRes = null;
             if (editingTreatmentId) {
-                const res = await updateTreatment(editingTreatmentId, payload);
-                savedTreatment = res?.data || res || { id: editingTreatmentId, ...payload };
+                saveRes = await updateTreatment(editingTreatmentId, payload);
+                savedTreatment = saveRes?.data || saveRes || { id: editingTreatmentId, ...payload };
             } else {
-                const res = await createTreatment(payload);
-                savedTreatment = res?.data || res;
+                saveRes = await createTreatment(payload);
+                savedTreatment = saveRes?.data || saveRes;
             }
 
-            const targetTreatmentId = savedTreatment?.id || editingTreatmentId;
+            // A queued create has no server id — chain the linked lab
+            // order off the temp id instead; the outbox dependency
+            // machinery rewrites it to the real id when the treatment
+            // confirms (see queueable.js collectTempQueueIds).
+            const targetTreatmentId = savedTreatment?.id ?? queuedTempId(saveRes) ?? editingTreatmentId;
 
             // 2. Create linked lab order if specified (D2, D3)
             let labOrderError = null;
@@ -211,7 +220,12 @@ export const useTreatmentOperations = ({
                     if (labOrderExisting) {
                         toast.info(t('patient_details.alerts.lab_order_already_exists'));
                     }
-                    toast.success(t('patient_details.alerts.treatment_save_success'));
+                    // A queued write is announced by the banner's "saved
+                    // on your device" toast — never show a second toast
+                    // claiming the change reached the server.
+                    if (!describeSaveResult(saveRes).queued) {
+                        toast.success(t('patient_details.alerts.treatment_save_success'));
+                    }
                 }
             }
             return savedTreatment;
@@ -245,7 +259,7 @@ export const useTreatmentOperations = ({
             }
 
             const finalMsg = formatApiError(err, t('patient_details.alerts.treatment_save_fail'));
-            toast.error(finalMsg);
+            toastSaveError(toast, t, err, finalMsg);
             err.alreadyNotified = true;
             throw err;
         }

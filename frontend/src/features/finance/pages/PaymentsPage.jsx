@@ -14,6 +14,8 @@ import DataTable from '../components/DataTable';
 import Money from '../components/Money';
 import PaymentDetailDrawer from '../payments/components/PaymentDetailDrawer';
 import RecordPaymentModal from '../payments/components/RecordPaymentModal';
+import { CachedDataNote } from '@/pwa/offline';
+import PendingChip from '@/pwa/offline/PendingChip';
 
 /**
  * Payments V2 Page (§12 MASTER_SPEC).
@@ -38,6 +40,8 @@ export default function PaymentsPage() {
         hasIdentifierFilters,
         isLoading,
         isError,
+        fromCache,
+        cachedAt,
         refetch,
         updateSearch,
         updateDateRange,
@@ -77,7 +81,11 @@ export default function PaymentsPage() {
             sortable: false,
             width: '100px',
             cell: (row) => (
-                <span className="font-mono font-bold text-text-primary">#{row.id}</span>
+                <span className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono font-bold text-text-primary">#{row.id}</span>
+                    {/* Offline mirror: a record saved on the device but not yet synced. */}
+                    <PendingChip record={row} />
+                </span>
             ),
         },
         {
@@ -177,6 +185,8 @@ export default function PaymentsPage() {
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                     <span className="font-mono text-xs font-bold text-text-secondary">#{row.id}</span>
+                    {/* Offline mirror: a record saved on the device but not yet synced. */}
+                    <PendingChip record={row} />
                     <span className="rounded bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                         {t('finance.payments.detail_badge', 'تحصيل نقدي')}
                     </span>
@@ -227,6 +237,9 @@ export default function PaymentsPage() {
                     </button>
                 )}
             </div>
+
+            {/* Offline mirror: the list below came from the device, not the server. */}
+            <CachedDataNote fromCache={fromCache} cachedAt={cachedAt} />
 
             <FilterBar
                 searchValue={search}

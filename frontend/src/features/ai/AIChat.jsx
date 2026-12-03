@@ -444,6 +444,7 @@ function parseEditedDraftParameters(editedValues, originalParameters) {
     return nextParams;
 }
 
+import { isOfflineUnavailable } from '@/pwa/offline/saveFeedback';
 export default function AIChat() {
     const { t, i18n } = useTranslation();
     // Use the provider's cache (the app shares the singleton through it), so a
@@ -745,6 +746,16 @@ export default function AIChat() {
         isChatPendingRef.current = true;
         setInput('');
         setMessages(prev => [...prev, { role: 'user', content: messageText }]);
+        // AI calls can never run offline — say so in the chat instead of
+        // sending a request that spins until it times out.
+        if (isOfflineUnavailable()) {
+            setMessages(prev => [...prev, {
+                role: 'assistant',
+                content: t('offline.ai_needs_internet', { defaultValue: 'المساعد الذكي يحتاج إلى اتصال بالإنترنت — جرّب مجددًا بعد عودة الاتصال.' }),
+                type: 'error',
+            }]);
+            return;
+        }
         setIsLoading(true);
         try {
             let conversationId = conversationIdRef.current;
@@ -855,10 +866,14 @@ export default function AIChat() {
             }
             setMessages(prev => [...prev, {
                 role: 'assistant',
-                content: visibleAssistantErrorMessage(err, t),
+                // A network failure while offline is not a server error — the
+                // assistant simply cannot run without a connection.
+                content: isOfflineUnavailable()
+                    ? t('offline.ai_needs_internet', { defaultValue: 'المساعد الذكي يحتاج إلى اتصال بالإنترنت — جرّب مجددًا بعد عودة الاتصال.' })
+                    : visibleAssistantErrorMessage(err, t),
                 // Clinic quota and temporary provider capacity are safe,
                 // recoverable outcomes, not connection failures.
-                type: isProviderCapacityError(err) || isCommercialDenial(err) || isRolloutControlError(err) ? 'warning' : 'error'
+                type: isProviderCapacityError(err) || isCommercialDenial(err) || isRolloutControlError(err) ? 'warning' : 'error',
             }]);
             if (err?.response?.status === 403 || err?.response?.status === 429) {
                 useTenantStore.getState().fetchTenant();

@@ -31,6 +31,7 @@ import TrackSessionModal from '@/features/inventory/components/TrackSessionModal
 import { EnhancedMaterialConsumption } from '@/features/inventory/components/EnhancedMaterialConsumption';
 import MaterialConsumptionPanel from '@/features/inventory/MaterialConsumptionPanel';
 import { resolveProcedureSelection } from '@/features/patients/utils/resolveProcedureSelection';
+import { toastSaveError, toastSaveResult } from '@/pwa/offline/saveFeedback';
 import { buildTreatmentPayload } from '@/features/patients/utils/buildTreatmentPayload';
 import { resolveEffectiveProcedureChartBehavior } from '@/features/clinical-chart/domain/procedureChartAppearance';
 import { palmerToFdi, fdiToPalmer } from '@/utils/toothUtils';
@@ -659,12 +660,15 @@ export default function QuickTreatmentSheet({
         }
         setIsSubmittingPayment(true);
         try {
-            await createLabPayment(linkedLabOrder.laboratory_id, {
+            const paymentRes = await createLabPayment(linkedLabOrder.laboratory_id, {
                 lab_order_id: linkedLabOrder.id,
                 amount: amt,
                 notes: paymentNotes || undefined,
             });
-            toast.success(t('quick_treatment_sheet.payment_success', 'تم تسجيل الدفعة بنجاح'));
+            // A queued write is announced by the banner's "saved on your
+            // device" toast — never show a second toast claiming the
+            // payment reached the server.
+            toastSaveResult(toast, t, paymentRes, t('quick_treatment_sheet.payment_success', 'تم تسجيل الدفعة بنجاح'));
             setIsRecordingPayment(false);
             setPaymentAmount('');
             setPaymentNotes('');
@@ -686,7 +690,7 @@ export default function QuickTreatmentSheet({
             const detail = err.response?.data?.detail;
             const msg = typeof detail === 'string' ? detail : t('labs.details.payments.messages.add_fail', 'فشل تسجيل الدفعة');
             setPaymentError(msg);
-            toast.error(msg);
+            toastSaveError(toast, t, err, msg);
         } finally {
             setIsSubmittingPayment(false);
         }

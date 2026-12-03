@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { getPayments, createPayment, deletePayment } from '@/api/billing';
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '../../queryKeys';
+import { getCachedMeta } from '@/pwa/offline';
 
 const positiveIntParam = (value) => {
     if (!value) return null;
@@ -69,6 +70,11 @@ export function usePayments(pageSize = 20) {
     const rawData = paymentsQuery.data || [];
     const hasNextPage = rawData.length > pageSize;
     const items = hasNextPage ? rawData.slice(0, pageSize) : rawData;
+
+    // Offline mirror: when the list came from the on-device mirror the
+    // screen must say so (CachedDataNote) instead of presenting old
+    // data as live. The flags ride on the served array itself.
+    const { fromCache, cachedAt } = getCachedMeta(paymentsQuery.data);
 
     const updateParams = (updater, { resetPage = true, replace = false } = {}) => {
         const params = new URLSearchParams(searchParams);
@@ -166,6 +172,8 @@ export function usePayments(pageSize = 20) {
         hasIdentifierFilters: Boolean(patientId || fileNumber || paymentId || doctorId),
         isLoading: paymentsQuery.isLoading,
         isError: paymentsQuery.isError,
+        fromCache,
+        cachedAt,
         refetch: paymentsQuery.refetch,
         updateSearch,
         updateDateRange,
