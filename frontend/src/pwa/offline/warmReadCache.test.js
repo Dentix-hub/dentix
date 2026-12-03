@@ -248,12 +248,86 @@ describe('warmReadCache — PR #391 M3 role/entitlement filtering', () => {
     it('warms everything when entitlements are not loaded yet (fail-open prefetch)', async () => {
         const { useAuthStore } = await import('../../store/auth.store');
         const { useTenantStore } = await import('../../store/tenant.store');
-        useAuthStore.getState().setUser({ id: 2, role: 'doctor', tenant_id: 7 });
+        // Admin has no role exclusions, so the fail-open intent of
+        // this test is preserved (a doctor would skip expenses and
+        // inventory — see the role tests below).
+        useAuthStore.getState().setUser({ id: 2, role: 'admin', tenant_id: 7 });
         useTenantStore.setState({ features: {} });
         await warmReadCache();
         expect(mocks.getPatients).toHaveBeenCalledTimes(1);
         expect(mocks.getPayments).toHaveBeenCalledTimes(1);
         expect(mocks.getMaterials).toHaveBeenCalledTimes(1);
         expect(mocks.getLabOrders).toHaveBeenCalledTimes(1);
+    });
+
+    it('receptionist warms no expenses, inventory, labs or clinical data', async () => {
+        const { useAuthStore } = await import('../../store/auth.store');
+        const { useTenantStore } = await import('../../store/tenant.store');
+        const { collectionsToWarm } = await import('./warmReadCache');
+        useAuthStore.getState().setUser({ id: 3, role: 'receptionist', tenant_id: 7 });
+        useTenantStore.setState({
+            features: { PATIENTS: true, APPOINTMENTS: true, BILLING: true, INVENTORY: true, LABORATORIES: true },
+        });
+        expect(collectionsToWarm().map((c) => c.key)).toEqual([
+            'patients', 'patients-directory', 'appointments', 'dashboard-stats', 'payments', 'next-visit-requests',
+        ]);
+        const soon = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
+        mocks.getAppointments.mockResolvedValueOnce({ data: [{ id: 1, patient_id: 10, date_time: soon }] });
+        await warmReadCache();
+        expect(mocks.getPatients).toHaveBeenCalledTimes(1);
+        expect(mocks.getAppointments).toHaveBeenCalledTimes(1);
+        expect(mocks.getPayments).toHaveBeenCalledTimes(1);
+        expect(mocks.getExpenses).not.toHaveBeenCalled();
+        expect(mocks.getMaterials).not.toHaveBeenCalled();
+        expect(mocks.getStockSummary).not.toHaveBeenCalled();
+        expect(mocks.getLabOrders).not.toHaveBeenCalled();
+        expect(mocks.getLaboratories).not.toHaveBeenCalled();
+        expect(mocks.getPatientTreatments).not.toHaveBeenCalled();
+        expect(mocks.getPrescriptions).not.toHaveBeenCalled();
+    });
+
+    it('accountant warms no clinical data or inventory', async () => {
+        const { useAuthStore } = await import('../../store/auth.store');
+        const { useTenantStore } = await import('../../store/tenant.store');
+        const { collectionsToWarm } = await import('./warmReadCache');
+        useAuthStore.getState().setUser({ id: 4, role: 'accountant', tenant_id: 7 });
+        useTenantStore.setState({
+            features: { PATIENTS: true, APPOINTMENTS: true, BILLING: true, INVENTORY: true, LABORATORIES: true },
+        });
+        expect(collectionsToWarm().map((c) => c.key)).toEqual([
+            'patients', 'patients-directory', 'appointments', 'dashboard-stats', 'payments', 'expenses',
+            'lab-orders', 'laboratories', 'next-visit-requests',
+        ]);
+        const soon = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
+        mocks.getAppointments.mockResolvedValueOnce({ data: [{ id: 1, patient_id: 10, date_time: soon }] });
+        await warmReadCache();
+        expect(mocks.getPayments).toHaveBeenCalledTimes(1);
+        expect(mocks.getExpenses).toHaveBeenCalledTimes(1);
+        expect(mocks.getMaterials).not.toHaveBeenCalled();
+        expect(mocks.getStockSummary).not.toHaveBeenCalled();
+        expect(mocks.getPatientTreatments).not.toHaveBeenCalled();
+        expect(mocks.getPrescriptions).not.toHaveBeenCalled();
+    });
+
+    it('doctor warms no expenses or inventory, but does warm labs and clinical data', async () => {
+        const { useAuthStore } = await import('../../store/auth.store');
+        const { useTenantStore } = await import('../../store/tenant.store');
+        const { collectionsToWarm } = await import('./warmReadCache');
+        useAuthStore.getState().setUser({ id: 2, role: 'doctor', tenant_id: 7 });
+        useTenantStore.setState({
+            features: { PATIENTS: true, APPOINTMENTS: true, BILLING: true, INVENTORY: true, LABORATORIES: true },
+        });
+        expect(collectionsToWarm().map((c) => c.key)).toEqual([
+            'patients', 'patients-directory', 'appointments', 'dashboard-stats', 'payments',
+            'lab-orders', 'laboratories', 'next-visit-requests',
+        ]);
+        const soon = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
+        mocks.getAppointments.mockResolvedValueOnce({ data: [{ id: 1, patient_id: 10, date_time: soon }] });
+        await warmReadCache();
+        expect(mocks.getExpenses).not.toHaveBeenCalled();
+        expect(mocks.getMaterials).not.toHaveBeenCalled();
+        expect(mocks.getPayments).toHaveBeenCalledTimes(1);
+        expect(mocks.getLabOrders).toHaveBeenCalledTimes(1);
+        expect(mocks.getPatientTreatments).toHaveBeenCalledWith(10);
     });
 });

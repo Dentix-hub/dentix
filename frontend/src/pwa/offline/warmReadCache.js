@@ -120,21 +120,51 @@ const GLOBAL_COLLECTIONS = [
     { key: 'next-visit-requests', label: 'طلبات الزيارة التالية', feature: 'APPOINTMENTS', run: () => getReceptionNextVisitRequests({ status: 'all' }) },
 ];
 
+// M3 follow-up — role-based exclusions ON TOP of feature
+// entitlements. Warming is only a prefetch (the server enforces RBAC
+// per GET), but firing requests a role can never use wastes a cold HF
+// Space wake-up and spams 403s:
+//   receptionist — no expenses, inventory, labs, or per-patient
+//     clinical data (front-desk work: patients, appointments,
+//     payments, next-visit requests).
+//   accountant — no clinical data and no inventory (finance work:
+//     payments, expenses, dashboard stats).
+//   doctor — no expenses and no inventory (clinical work).
+// Any other role (admin, manager, nurse, assistant, …) and an unknown
+// or not-yet-loaded role fail open: no role exclusion, only the
+// feature filter below applies.
+const ROLE_EXCLUDED_COLLECTION_KEYS = {
+    receptionist: new Set(['expenses', 'materials', 'stock', 'categories', 'warehouses', 'lab-orders', 'laboratories']),
+    accountant: new Set(['materials', 'stock', 'categories', 'warehouses']),
+    doctor: new Set(['expenses', 'materials', 'stock', 'categories', 'warehouses']),
+};
+
+/** Per-patient clinical warm-up is clinical data: receptionists and accountants never need it. */
+export function mayWarmPatientClinical(role = useAuthStore.getState().user?.role) {
+    return role !== 'receptionist' && role !== 'accountant';
+}
+
 /**
  * M3 (PR #391) — the collections this session may warm. SUPER_ADMIN is
  * skipped entirely: a super admin has no clinic data, so warming would
  * fire ~248 requests that can only 403 or return cross-tenant data.
  * Otherwise collections are filtered by the tenant's entitlement
- * features; when features are not loaded yet (empty map) everything
- * warms — the server still enforces RBAC per GET, warming is only a
- * prefetch, so fail-open here is safe and preserves boot behaviour.
+ * features AND by the user's role (see ROLE_EXCLUDED_COLLECTION_KEYS);
+ * when features are not loaded yet (empty map) everything the role
+ * allows warms — the server still enforces RBAC per GET, warming is
+ * only a prefetch, so fail-open here is safe and preserves boot
+ * behaviour.
  */
 export function collectionsToWarm() {
     const role = useAuthStore.getState().user?.role;
     if (role === 'super_admin') return [];
+    const excluded = ROLE_EXCLUDED_COLLECTION_KEYS[role] || null;
     const features = useTenantStore.getState().features || {};
-    if (Object.keys(features).length === 0) return GLOBAL_COLLECTIONS;
-    return GLOBAL_COLLECTIONS.filter((collection) => !collection.feature || features[collection.feature] === true);
+    if (Object.keys(features).length === 0) {
+        return excluded ? GLOBAL_COLLECTIONS.filter((collection) => !excluded.has(collection.key)) : GLOBAL_COLLECTIONS;
+    }
+    return GLOBAL_COLLECTIONS.filter((collection) => (!collection.feature || features[collection.feature] === true)
+        && !(excluded && excluded.has(collection.key)));
 }
 
 /** Fetch one collection, reporting syncing → done/failed. Never throws. */
@@ -219,11 +249,13 @@ export async function warmReadCache({ force = false, onCollection = null } = {})
             }
             // Per-patient clinical for patients with an appointment in
             // the next 7 days (bounded; chunked so the burst stays small).
+            // M3 follow-up: receptionists and accountants never warm
+            // clinical data (see mayWarmPatientClinical).
             const appointments = resultByKey.get('appointments')?.status === 'fulfilled'
                 ? resultByKey.get('appointments').value?.data
                 : null;
             const patientIds = upcomingPatientIds(appointments);
-            if (patientIds.length > 0) {
+            if (patientIds.length > 0 && mayWarmPatientClinical()) {
                 onCollection?.('patient-clinical', { status: 'syncing', label: 'البيانات السريرية للمرضى القادمين' });
                 for (let i = 0; i < patientIds.length; i += PATIENT_CHUNK_SIZE) {
                     const chunk = patientIds.slice(i, i + PATIENT_CHUNK_SIZE);

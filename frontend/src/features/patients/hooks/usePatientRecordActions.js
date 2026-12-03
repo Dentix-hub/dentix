@@ -8,6 +8,10 @@ import {
     toastSaveError,
     toastSaveResult,
 } from '@/pwa/offline/saveFeedback';
+// H6 (PR #391): a patient created offline has the temp id
+// `offline:<queueId>` — parseInt turns it into NaN (sent as null).
+// Keep the temp id as-is for chained writes; only real ids are ints.
+import { isTempId } from '@/pwa/offline/queueable';
 import { fdiToPalmer, getTodayStr } from '@/utils/toothUtils';
 import {
     updatePatient,
@@ -111,7 +115,7 @@ export function usePatientRecordActions({
 
     const handleSavePayment = useCallback(async (data) => {
         try {
-            const res = await createPaymentMutate({ ...data, patient_id: parseInt(id, 10) });
+            const res = await createPaymentMutate({ ...data, patient_id: isTempId(id) ? id : parseInt(id, 10) });
             setIsPaymentModalOpen(false);
             toastSaveResult(toast, t, res, t('finance.pay_success', 'تم الدفع بنجاح'));
         } catch (error) {
@@ -210,7 +214,7 @@ export function usePatientRecordActions({
     const handleDeletePayment = useCallback(async (paymentId) => {
         if (!window.confirm(t('patient_details.alerts.delete_payment_confirm'))) return;
         try {
-            const res = await deletePaymentMutate({ paymentId, patientId: parseInt(id, 10) });
+            const res = await deletePaymentMutate({ paymentId, patientId: isTempId(id) ? id : parseInt(id, 10) });
             toastSaveResult(toast, t, res, t('common.delete_success', 'تم الحذف بنجاح'));
         } catch (error) {
             toastSaveError(toast, t, error, error.response?.data?.detail || t('patient_details.alerts.delete_payment_fail'));
@@ -224,7 +228,7 @@ export function usePatientRecordActions({
     const handlePrintRx = useCallback(async ({ drugs, notes }) => {
         try {
             const payload = {
-                patient_id: parseInt(id, 10),
+                patient_id: isTempId(id) ? id : parseInt(id, 10),
                 medications: JSON.stringify(drugs || []),
                 notes: notes || '',
             };

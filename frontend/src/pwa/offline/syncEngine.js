@@ -60,27 +60,38 @@
 // stamp is checked against the active session (see sessionScope.js).
 // A mismatch is NEVER replayed — it is marked FAILED with a clear
 // message (replaying another clinic's write with this user's token
-// would be a cross-tenant write injection). Legacy items (no stamp)
-// are stamped with the current identity on first flush.
+// would be a cross-tenant write injection). The check is FAIL-CLOSED:
+// an unstamped item, or no recorded session identity, is a mismatch
+// too — there is no "legacy" adoption that stamps-and-replays an
+// item under the current user.
 //
-// IDEMPOTENCY (PR #391 H4): every replay sends
-// `Idempotency-Key: <item id>`. The backend allows the header
-// (CORS allow_headers includes it; backend/core/idempotency.py) and
-// the payments endpoint + clinical/admin routes honour it, so a replay
-// whose 2xx response was lost cannot double-apply a payment, salary
-// or stock move. The backend answers a detected duplicate with
+// IDEMPOTENCY (PR #391 H4 — verified against the backend, 2026-12-03):
+// every replay sends `Idempotency-Key: <item id>`. The backend allows
+// the header (CORS allow_headers includes it) but ONLY
+// `POST /api/v1/payments` actually honours it
+// (backend/routers/payments.py `@idempotent(expire=120)` — the key
+// lives in the server cache for 120 seconds only). NO other
+// financial/inventory route has `@idempotent` at all (expenses,
+// accounting salaries, laboratory payments, inventory receive/consume,
+// clinical-charge invoicing), so a lost 2xx on one of those could
+// still double-apply — which is why those routes are NOT queueable
+// offline at all (see NON_QUEUEABLE_PATTERNS 'non-idempotent-financial'
+// in queueable.js). The backend answers a detected duplicate with
 // 409 "Duplicate request detected" — that is a CONFIRMATION here, not
 // a conflict: the server already applied the operation, so the item is
 // dropped as confirmed. (The key is namespaced per tenant server-side
 // and expires — see idempotency.py — so a genuinely new item, with a
 // new id, is never blocked by an old key.)
+// FOLLOW-UP (later slice, needs a backend change): extend
+// `@idempotent` to the other financial/inventory POST routes (and a
+// longer expiry than 120s) so they can be queued offline safely.
 
 import { isCapacitorNative } from '../../api/capacitorAuth';
 import { emitQueueChanged, setSyncState, SYNC_STATES } from './offlineStatus';
 import { resolveDependentsAfterConfirm } from './queueable';
 import { confirmPendingMirrorWrite } from './mirror';
 import { classifyConflict, fetchServerVersion } from './conflictReview';
-import { checkOutboxItemIdentity, getOfflineIdentity } from './sessionScope';
+import { checkOutboxItemIdentity } from './sessionScope';
 
 const BASE_BACKOFF_MS = 5000;
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
@@ -204,8 +215,9 @@ async function runFlush({ api, store, reportState, onProgress }) {
                 // C1 — identity gate: never replay another tenant/user's
                 // write with the current session's token. A mismatch is
                 // marked FAILED (visible in the sync panel, never
-                // silently dropped); a legacy item (no stamp) is
-                // stamped with the current identity and replayed.
+                // silently dropped). The check is fail-closed: an
+                // unstamped item, or no recorded session identity, is
+                // a mismatch too — never adopted and replayed.
                 const identityCheck = checkOutboxItemIdentity(fresh);
                 if (identityCheck === 'mismatch') {
                     const message = 'هذا التغيير يخص مستخدمًا أو عيادة أخرى — لن تتم مزامنته في هذه الجلسة';
@@ -219,13 +231,6 @@ async function runFlush({ api, store, reportState, onProgress }) {
                     emitQueueChanged('failed', { ...fresh, lastError: message });
                     reportProgress();
                     continue;
-                }
-                if (identityCheck === 'legacy') {
-                    const identity = getOfflineIdentity();
-                    await store.updateOutbox(fresh.id, {
-                        tenantId: identity?.tenantId ?? null,
-                        userId: identity?.userId ?? null,
-                    });
                 }
                 // Phase B — dependencies: never send a write that still
                 // references a temp id (see the header comment).

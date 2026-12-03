@@ -364,22 +364,56 @@ describe('isMirrorStale — TTL', () => {
 });
 
 describe('PR #391 M1 — reconcile full collections on pull (server deletes)', () => {
-    it('removes records absent from the server response', async () => {
+    it('removes records absent from the server response (full list)', async () => {
         const store = await freshStore();
+        // Appointments are a genuinely full list — unlike /patients,
+        // /payments and /expenses, whose backend GETs default to
+        // limit=100 and must never delete-reconcile (see below).
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/appointments' }, [
+            { id: 1, patient_id: 1 },
+            { id: 2, patient_id: 2 },
+            { id: 3, patient_id: 3 },
+        ]);
+        expect((await getMirrorList(store, MIRROR_APPOINTMENTS_STORE)).data).toHaveLength(3);
+        // Appointment 2 was deleted on the server; the pull no longer lists it.
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/appointments' }, [
+            { id: 1, patient_id: 1 },
+            { id: 3, patient_id: 3 },
+        ]);
+        const list = await getMirrorList(store, MIRROR_APPOINTMENTS_STORE);
+        expect(list.data.map((p) => p.id).sort()).toEqual([1, 3]);
+        expect(await store.getMirror(MIRROR_APPOINTMENTS_STORE, '2')).toBeNull();
+    });
+
+    it('never delete-reconciles GET /api/v1/patients (default limit=100)', async () => {
+        const store = await freshStore();
+        // The directory walk fetched patient 101 into the same store;
+        // an unfiltered /patients pull only carries the first page.
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/patients/directory' }, [
+            { id: 1, name: 'A' },
+            { id: 2, name: 'B' },
+            { id: 101, name: 'Older' },
+        ]);
+        expect(await store.getMirror(MIRROR_PATIENTS_STORE, '101')).not.toBeNull();
         await mirrorGetResponse(store, { method: 'get', url: '/api/v1/patients' }, [
             { id: 1, name: 'A' },
             { id: 2, name: 'B' },
-            { id: 3, name: 'C' },
         ]);
-        expect((await getMirrorList(store, MIRROR_PATIENTS_STORE)).data).toHaveLength(3);
-        // Patient 2 was deleted on the server; the pull no longer lists them.
-        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/patients' }, [
-            { id: 1, name: 'A' },
-            { id: 3, name: 'C' },
+        // Patient 101 was NOT deleted on the server — they were just
+        // past the first page. The mirror must keep them.
+        expect(await store.getMirror(MIRROR_PATIENTS_STORE, '101')).not.toBeNull();
+    });
+
+    it('never delete-reconciles GET /api/v1/payments or /api/v1/expenses (default limit=100)', async () => {
+        const store = await freshStore();
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/payments' }, [
+            { id: 1, patient_id: 1, amount: 10 },
+            { id: 99, patient_id: 9, amount: 90 },
         ]);
-        const list = await getMirrorList(store, MIRROR_PATIENTS_STORE);
-        expect(list.data.map((p) => p.id).sort()).toEqual([1, 3]);
-        expect(await store.getMirror(MIRROR_PATIENTS_STORE, '2')).toBeNull();
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/payments' }, [
+            { id: 1, patient_id: 1, amount: 10 },
+        ]);
+        expect(await store.getMirror(MIRROR_PAYMENTS_STORE, '99')).not.toBeNull();
     });
 
     it('never reconciles away a pending local write', async () => {

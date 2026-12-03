@@ -53,16 +53,20 @@ export default function AuthProvider({ children }) {
         // incomplete tenant state immediately after login.
         useTenantStore.getState().clearTenant();
         await useTenantStore.getState().fetchTenant();
-        setUser(userData);
-        // C1 (PR #391): scope the offline data to this session. On a
-        // different user/tenant signing in, the previous account's
-        // offline data (outbox + read cache + mirror) is wiped first —
-        // it could never sync under the new account, and keeping
-        // another clinic's PHI on a shared device is the worse
-        // failure. Same identity: no wipe, the cache is reused. Web
-        // is unaffected (wipeOfflineData only touches the Capacitor
-        // offline store, and rotation is a no-op there — but the call
-        // is still gated on native below to keep web byte-for-byte).
+        // C1 (PR #391): scope the offline data to this session BEFORE
+        // setUser flips isAuthenticated to true. setUser first would
+        // mount the authenticated screens and trigger warmReadCache()
+        // and OfflineStatusBar while the previous account's IndexedDB
+        // wipe is still running — the new session could read the old
+        // account's data. On a different user/tenant signing in, the
+        // previous account's offline data (outbox + read cache +
+        // mirror) is wiped first — it could never sync under the new
+        // account, and keeping another clinic's PHI on a shared device
+        // is the worse failure. Same identity: no wipe, the cache is
+        // reused. Web is unaffected (wipeOfflineData only touches the
+        // Capacitor offline store, and rotation is a no-op there — but
+        // the call is still gated on native below to keep web
+        // byte-for-byte).
         if (isCapacitorNative()) {
             try {
                 const tenantId = useTenantStore.getState().tenant?.id ?? userData?.tenant_id ?? null;
@@ -75,6 +79,7 @@ export default function AuthProvider({ children }) {
                 // identity rotation must never break login
             }
         }
+        setUser(userData);
     }, [setUser]);
 
     useEffect(() => {
@@ -229,7 +234,13 @@ export default function AuthProvider({ children }) {
             // Never let a stale readable hint make the next PWA boot look signed in
             // after the user explicitly requested logout.
             clearSessionCookieHint();
-            clearCapacitorTokens();
+            // M4 (PR #391): await the native token removal explicitly
+            // before clearing the session — the old fire-and-forget
+            // call raced the reload/redirect and could leave the
+            // tokens behind. clearLocalSession is called with
+            // clearTokens: false so the tokens are not cleared a
+            // second time (unawaited) inside it.
+            await clearCapacitorTokens();
             // C1 (PR #391): explicit logout wipes the device's offline
             // data (queued writes, cached lists, mirror) and forgets
             // the session identity, so the next user on this device
@@ -243,7 +254,7 @@ export default function AuthProvider({ children }) {
                 }
                 clearOfflineIdentity();
             }
-            clearLocalSession();
+            clearLocalSession({ clearTokens: false });
         }
     };
 

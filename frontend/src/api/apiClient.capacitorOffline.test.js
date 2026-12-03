@@ -160,15 +160,22 @@ describe('offline queueing in Capacitor mode — Phase B full write queue', () =
         expect(items.every((i) => i.entityKind)).toBe(true);
     });
 
-    it('queues a salary payment with its payload preserved in params', async () => {
-        await api.post('/api/v1/accounting/salaries', null, {
+    it('rejects a salary payment while offline (non-idempotent-financial, never queued)', async () => {
+        // PR #391 H4 follow-up: POST /api/v1/accounting/salaries has
+        // NO backend @idempotent protection (verified 2026-12-03 — only
+        // POST /api/v1/payments does), so a lost 2xx on replay would
+        // double-pay the salary. It must happen live, never queued.
+        // Params preservation for queueable writes is covered by the
+        // serialiseParams tests in queueable.test.js.
+        await expect(api.post('/api/v1/accounting/salaries', null, {
             params: { user_id: 2, month: '2026-12', amount: 5000, is_partial: false },
+        })).rejects.toMatchObject({
+            isOfflineWriteBlock: true,
+            code: 'OFFLINE_WRITE_BLOCKED',
         });
 
         const store = await getOfflineStore();
-        const [item] = await store.listOutbox();
-        expect(item.params).toEqual({ user_id: 2, month: '2026-12', amount: 5000, is_partial: false });
-        expect(item.bodyKind).toBe('empty');
+        expect(await store.listOutbox()).toHaveLength(0);
     });
 
     it.each([

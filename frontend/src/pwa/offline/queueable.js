@@ -150,12 +150,25 @@ export function isAuthExempt(url = '') {
  *   admin-security     — admin / security-sensitive routes that must
  *                        happen live, in front of an admin, never as a
  *                        surprise replay under a possibly different
- *                        session: admin impersonation, tenant admin,
- *                        user registration, and user update/delete.
- *                        (PR #391 H4 — verified: these were queueable
- *                        before this fix; see LABEL_RULES — the rules
- *                        below still label them for the live path, but
+ *                        session: ALL of /api/v1/admin/ and ALL of
+ *                        /api/v1/users/ except PUT /api/v1/users/me
+ *                        (the user's own profile edit). (PR #391 H4 —
+ *                        verified: these were queueable before this
+ *                        fix; see LABEL_RULES — the rules below still
+ *                        label them for the live path, but
  *                        classifyWrite() now denies them offline.)
+ *   non-idempotent-financial — financial/inventory POSTs the backend
+ *                        does NOT protect with @idempotent, so a lost
+ *                        2xx on replay could double-apply them:
+ *                        POST /api/v1/expenses,
+ *                        POST /api/v1/accounting/salaries,
+ *                        POST /api/v1/laboratories/{id}/payments,
+ *                        POST /api/v1/inventory/receive,
+ *                        POST /api/v1/inventory/consume,
+ *                        POST /api/v1/clinical-charges/{id}/invoice.
+ *                        Verified 2026-12-03: only POST /api/v1/payments
+ *                        has @idempotent (expire=120). These must happen
+ *                        live, never queued. (PR #391 H4.)
  *   push-registration  — device push/FCM token registration: the token
  *                        is device- and time-specific; replaying a stale
  *                        registration is meaningless (and push is not
@@ -170,6 +183,11 @@ export const NON_QUEUEABLE_PATTERNS = [
     { test: (url) => url.includes('/api/v1/admin/tenants/') && url.includes('/purge-deleted-patients'), reason: 'destructive-admin' },
     { test: (url) => url.includes('/impersonate'), reason: 'admin-security' },
     { test: (url) => url.includes('/api/v1/admin/tenants/'), reason: 'admin-security' },
+    // PR #391 H4 (follow-up): block ALL admin routes, not just the
+    // tenant ones above — placed after the more specific entries so
+    // their reasons (ai-request, preview-only, destructive-admin)
+    // keep winning for those routes.
+    { test: (url) => url.includes('/api/v1/admin/'), reason: 'admin-security' },
     { test: (url, method) => method === 'POST' && /\/api\/v1\/users\/register\/?$/.test(url), reason: 'admin-security' },
     {
         test: (url, method) => (method === 'PUT' || method === 'DELETE')
@@ -179,6 +197,33 @@ export const NON_QUEUEABLE_PATTERNS = [
     },
     { test: (url) => url.includes('/push/subscriptions'), reason: 'push-registration' },
     { test: (url) => url.includes('/api/v1/users/me/fcm-token'), reason: 'push-registration' },
+    // PR #391 H4 (follow-up): block ALL user routes except the user's
+    // own profile edit (PUT /api/v1/users/me) — including
+    // PATCH /api/v1/users/* and nested /users/*/* routes. Placed
+    // after the fcm-token entry so push registration keeps its own
+    // reason.
+    {
+        test: (url, method) => url.includes('/api/v1/users/')
+            && !(method === 'PUT' && /\/api\/v1\/users\/me\/?$/.test(url)),
+        reason: 'admin-security',
+    },
+    // PR #391 H4 (follow-up): financial/inventory POSTs with NO
+    // backend @idempotent protection (verified 2026-12-03 — only
+    // POST /api/v1/payments has @idempotent, expire=120). A replay
+    // whose 2xx was lost would double-apply them, so they must
+    // happen live, never queued.
+    {
+        test: (url, method) => method === 'POST'
+            && (
+                /^\/api\/v1\/expenses\/?$/.test(url)
+                || /^\/api\/v1\/accounting\/salaries\/?$/.test(url)
+                || /^\/api\/v1\/laboratories\/[^/]+\/payments\/?$/.test(url)
+                || /^\/api\/v1\/inventory\/receive\/?$/.test(url)
+                || /^\/api\/v1\/inventory\/consume\/?$/.test(url)
+                || /^\/api\/v1\/clinical-charges\/[^/]+\/invoice\/?$/.test(url)
+            ),
+        reason: 'non-idempotent-financial',
+    },
 ];
 
 /** Reason code for the first deny-list entry matching (method, url), or null. */
@@ -671,8 +716,9 @@ export function patientIdForItem(url = '', body = null) {
  *   tenantId / userId — the active session's identity when the item was
  *               queued (PR #391 C1). The sync engine refuses to replay
  *               an item whose stamp does not match the active session;
- *               see sessionScope.js. Null on items queued before
- *               stamping existed (legacy — stamped on first flush).
+ *               see sessionScope.js. Null when no identity was recorded
+ *               at queue time — such items are refused at flush
+ *               (fail-closed 'mismatch'), never adopted.
  *   mirrorBefore — set later by applyQueuedWriteToMirror (the mirror
  *               snapshot before this write, for exact revert on
  *               discard/collapse); undefined until applied.

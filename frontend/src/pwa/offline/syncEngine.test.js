@@ -28,9 +28,27 @@ function makeItem(overrides = {}) {
         retryCount: 0,
         lastError: null,
         failedAt: null,
+        // C1: items are stamped with the session identity, as
+        // buildOutboxItem does in production. The flush refuses any
+        // item whose stamp does not match the active session
+        // (fail-closed) — so every flush test records the matching
+        // identity first (see the top-level beforeEach below). The
+        // C1 identity-gate describe sets its own identity per test.
+        tenantId: 7,
+        userId: 2,
         ...overrides,
     };
 }
+
+// Every flush in this file runs under a recorded session identity
+// (tenant 7, user 2) matching the makeItem stamp — otherwise the
+// fail-closed identity gate would refuse every fixture item.
+beforeEach(async () => {
+    const { resetOfflineIdentityForTests, setOfflineIdentity } = await import('./sessionScope');
+    resetOfflineIdentityForTests();
+    window.localStorage.clear();
+    setOfflineIdentity(7, 2);
+});
 
 function httpError(status, detail) {
     const error = new Error(`Request failed with status code ${status}`);
@@ -424,14 +442,19 @@ describe('flushOutbox — PR #391 C1 identity gate', () => {
         expect(item.lastError).toMatch(/مستخدمًا أو عيادة أخرى/);
     });
 
-    it('stamps a legacy (unstamped) item with the current identity and replays it', async () => {
-        const { setOfflineIdentity, getOfflineIdentity } = await import('./sessionScope');
+    it('refuses an unstamped item (fail-closed) instead of adopting it', async () => {
+        const { setOfflineIdentity } = await import('./sessionScope');
         setOfflineIdentity(7, 2);
-        await store.enqueueOutbox(makeItem({ id: 'q-legacy', createdAt: 1000, label: 'legacy' }));
+        await store.enqueueOutbox(makeItem({
+            id: 'q-legacy', createdAt: 1000, label: 'legacy',
+            tenantId: null, userId: null,
+        }));
         const result = await flushOutbox({ api, store });
-        expect(result).toMatchObject({ attempted: 1, confirmed: 1, failed: 0 });
-        expect(api.request).toHaveBeenCalledTimes(1);
-        expect(getOfflineIdentity()).toEqual({ tenantId: 7, userId: 2 });
+        expect(result).toMatchObject({ attempted: 0, confirmed: 0, failed: 1 });
+        expect(api.request).not.toHaveBeenCalled();
+        const [item] = await store.listOutbox();
+        expect(item.status).toBe('failed');
+        expect(item.lastError).toMatch(/مستخدمًا أو عيادة أخرى/);
     });
 });
 

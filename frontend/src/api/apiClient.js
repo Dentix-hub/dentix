@@ -384,9 +384,14 @@ api.interceptors.response.use(
                     // and nothing updated it on retry — so the retry
                     // 401d again and purgeSessionAndRedirect wiped the
                     // fresh tokens. processQueue resolves with the new
-                    // access token; attach it here (web/cookie mode
-                    // resolves undefined and keeps cookie behaviour).
-                    if (newToken) {
+                    // access token; attach it here — Capacitor ONLY.
+                    // The backend also returns access_token in JSON for
+                    // the plain web (login.py refresh), so a bare
+                    // `if (newToken)` would leak an Authorization:
+                    // Bearer header onto web retries and change web
+                    // behaviour on concurrent requests after a 401.
+                    // Web/cookie mode keeps cookie behaviour.
+                    if (isCapacitorNative() && newToken) {
                         originalRequest.headers = originalRequest.headers || {};
                         originalRequest.headers.Authorization = `Bearer ${newToken}`;
                     }

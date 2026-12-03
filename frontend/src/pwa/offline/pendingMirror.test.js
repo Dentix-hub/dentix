@@ -29,12 +29,28 @@ async function seed(store, url, data) {
 async function queueOffline(store, config, id) {
     const item = buildOutboxItem(config, { id, createdAt: 1000 });
     expect(item).not.toBeNull();
+    return queueOfflineItem(store, item);
+}
+
+async function queueOfflineItem(store, item) {
     const saved = await store.enqueueOutbox(item);
     const applied = await applyQueuedWriteToMirror(store, saved);
     if (applied && applied.mirrorBefore !== undefined) {
         return store.updateOutbox(saved.id, { mirrorBefore: applied.mirrorBefore });
     }
     return saved;
+}
+
+/**
+ * Enqueue a literal item, bypassing classifyWrite. Used only for the
+ * stock test below: POST /inventory/receive and /consume are no longer
+ * queueable (PR #391 H4 follow-up — no backend @idempotent), but
+ * applyQueuedWriteToMirror still handles them if one ever reaches the
+ * mirror, so the stock arithmetic stays covered here. Queueability
+ * itself is asserted in queueable.test.js.
+ */
+async function queueOfflineRaw(store, item) {
+    return queueOfflineItem(store, item);
 }
 
 describe('applyQueuedWriteToMirror — creates appear immediately, marked pending', () => {
@@ -155,11 +171,26 @@ describe('applyQueuedWriteToMirror — tooth status, stock, sessions, plans', ()
     it('stock receive/consume adjust total_quantity (floored at zero)', async () => {
         const store = await makeStore();
         await seed(store, '/api/v1/inventory/stock', [{ material_id: 3, material_name: 'Composite', total_quantity: 10, batches_count: 2 }]);
-        await queueOffline(store, { method: 'post', url: '/api/v1/inventory/receive', data: { material_id: 3, warehouse_id: 1, quantity: 5, batch: { batch_number: 'B1' } } }, 'q-recv-1');
+        // Raw items (see queueOfflineRaw): receive/consume are no
+        // longer queueable, but the mirror arithmetic is still live
+        // code and stays covered.
+        await queueOfflineRaw(store, {
+            id: 'q-recv-1', createdAt: 1000, method: 'POST', url: '/api/v1/inventory/receive',
+            headers: {}, body: { material_id: 3, warehouse_id: 1, quantity: 5, batch: { batch_number: 'B1' } }, bodyKind: 'json',
+            label: 'receive', entityKind: 'stock', entityId: null,
+            status: 'pending', retryCount: 0, lastError: null, failedAt: null,
+            tempId: null, dependsOn: [], tenantId: 7, userId: 2,
+        });
         let record = await store.getMirror(MIRROR_STOCK_STORE, '3');
         expect(record.data).toMatchObject({ total_quantity: 15, batches_count: 3, _pending: true });
 
-        await queueOffline(store, { method: 'post', url: '/api/v1/inventory/consume', data: [{ material_id: 3, quantity: 20 }] }, 'q-cons-1');
+        await queueOfflineRaw(store, {
+            id: 'q-cons-1', createdAt: 1000, method: 'POST', url: '/api/v1/inventory/consume',
+            headers: {}, body: [{ material_id: 3, quantity: 20 }], bodyKind: 'json',
+            label: 'consume', entityKind: 'stock', entityId: null,
+            status: 'pending', retryCount: 0, lastError: null, failedAt: null,
+            tempId: null, dependsOn: [], tenantId: 7, userId: 2,
+        });
         record = await store.getMirror(MIRROR_STOCK_STORE, '3');
         expect(record.data.total_quantity).toBe(0);
     });

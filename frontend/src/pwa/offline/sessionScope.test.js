@@ -63,12 +63,21 @@ describe('checkOutboxItemIdentity', () => {
         expect(checkOutboxItemIdentity(makeItem({ tenantId: 7, userId: 2 }), { tenantId: 7, userId: 3 })).toBe('mismatch');
     });
 
-    it('classifies an unstamped item as legacy', () => {
-        expect(checkOutboxItemIdentity(makeItem({}), { tenantId: 7, userId: 2 })).toBe('legacy');
+    it('refuses an unstamped item (fail-closed) instead of adopting it', () => {
+        expect(checkOutboxItemIdentity(makeItem({}), { tenantId: 7, userId: 2 })).toBe('mismatch');
     });
 
-    it('an unstamped item is ok when no identity is recorded at all', () => {
-        expect(checkOutboxItemIdentity(makeItem({}), null)).toBe('legacy');
+    it('refuses everything when no identity is recorded at all', () => {
+        expect(checkOutboxItemIdentity(makeItem({ tenantId: 7, userId: 2 }), null)).toBe('mismatch');
+        expect(checkOutboxItemIdentity(makeItem({}), null)).toBe('mismatch');
+    });
+
+    it('refuses a stamped item when the session has no tenant (super_admin)', () => {
+        expect(checkOutboxItemIdentity(makeItem({ tenantId: 7, userId: 2 }), { tenantId: null, userId: 2 })).toBe('mismatch');
+    });
+
+    it('refuses a stamped item when the session user is missing', () => {
+        expect(checkOutboxItemIdentity(makeItem({ tenantId: 7, userId: 2 }), { tenantId: 7, userId: null })).toBe('mismatch');
     });
 });
 

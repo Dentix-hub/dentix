@@ -13,11 +13,12 @@
 //      userId active when it was queued (see buildOutboxItem in
 //      queueable.js). The sync engine refuses to replay an item whose
 //      stamp does not match the active session (see syncEngine.js).
-//      Items queued before this fix carry no stamp ("legacy"): they are
-//      stamped with the current identity on first flush — a single-user
-//      device upgrade assumption, documented here, not a silent
-//      cross-user replay (a stamped item can only ever replay under
-//      the identity it was stamped with).
+//      FAIL-CLOSED: an item with no stamp, or a session with no
+//      recorded identity, can never be proven to belong to this
+//      session, so it is refused ('mismatch'), never adopted —
+//      there is no "legacy" adoption path. This feature has not
+//      launched, so no pre-stamping items exist in the wild to
+//      migrate; refusing them is the safe default.
 //   2. IDENTITY-CHANGE WIPE — when a different user/tenant signs in
 //      (finishAuthentication in AuthProvider), ALL offline data
 //      (outbox + readCache + every mirror store) is wiped BEFORE the
@@ -114,23 +115,26 @@ function sameId(a, b) {
 }
 
 /**
- * Classify an outbox item against the active identity.
- *   'ok'       — the item's stamp matches the active session (or both
- *                the item and the session are unidentified).
- *   'mismatch' — the item belongs to a different tenant/user: it must
- *                NEVER be replayed under this session.
- *   'legacy'   — the item carries no stamp (queued before stamping
- *                existed): the sync engine stamps it with the current
- *                identity on first flush and then replays it.
+ * Classify an outbox item against the active identity. FAIL-CLOSED:
+ *   'ok'       — the item's stamp matches the active session exactly
+ *                (both tenantId and userId, compared as strings).
+ *   'mismatch' — anything else: a different tenant/user, an unstamped
+ *                item (tenantId/userId null), no recorded session
+ *                identity at all, or a session whose tenantId is null
+ *                (e.g. super_admin — no tenant to match against).
+ *                A 'mismatch' item must NEVER be replayed under this
+ *                session; the sync engine marks it FAILED instead.
+ * There is no 'legacy' adoption: an item that cannot be proven to
+ * belong to this session is refused, not stamped-and-replayed.
  */
 export function checkOutboxItemIdentity(item, identity = getOfflineIdentity()) {
     const itemTenant = item?.tenantId ?? null;
     const itemUser = item?.userId ?? null;
-    if (itemTenant === null && itemUser === null) return 'legacy';
-    if (!identity) return 'ok';
-    const tenantOk = itemTenant === null || identity.tenantId === null || sameId(itemTenant, identity.tenantId);
-    const userOk = itemUser === null || identity.userId === null || sameId(itemUser, identity.userId);
-    return tenantOk && userOk ? 'ok' : 'mismatch';
+    if (!identity) return 'mismatch';
+    if (itemTenant === null || itemUser === null) return 'mismatch';
+    return sameId(itemTenant, identity.tenantId) && sameId(itemUser, identity.userId)
+        ? 'ok'
+        : 'mismatch';
 }
 
 /**

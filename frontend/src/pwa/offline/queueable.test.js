@@ -163,6 +163,15 @@ describe('classifyWrite — Phase B deny-list (deliberately unqueueable)', () =>
         ['/api/v1/settings/drive/backups/abc/preview', 'backup-restore'],
         ['/api/v1/admin/subscriptions/payments/preview', 'preview-only'],
         ['/api/v1/admin/tenants/9/purge-deleted-patients', 'destructive-admin'],
+        ['/api/v1/admin/subscriptions/plans', 'admin-security'],
+        ['/api/v1/admin/subscriptions/payments', 'admin-security'],
+        ['/api/v1/admin/system/config', 'admin-security'],
+        ['/api/v1/expenses', 'non-idempotent-financial'],
+        ['/api/v1/accounting/salaries', 'non-idempotent-financial'],
+        ['/api/v1/laboratories/2/payments', 'non-idempotent-financial'],
+        ['/api/v1/inventory/receive', 'non-idempotent-financial'],
+        ['/api/v1/inventory/consume', 'non-idempotent-financial'],
+        ['/api/v1/clinical-charges/8/invoice', 'non-idempotent-financial'],
         ['/push/subscriptions', 'push-registration'],
         ['/push/subscriptions/refresh', 'push-registration'],
         ['/push/subscriptions/123', 'push-registration'],
@@ -176,18 +185,26 @@ describe('classifyWrite — Phase B deny-list (deliberately unqueueable)', () =>
         expect(buildOutboxItem({ method: 'post', url, data: { a: 1 } })).toBeNull();
     });
 
-    it('still queues the admin/user writes that look similar but are safe', () => {
-        // Subscription payment records are plain JSON writes — only the
-        // purge/preview/push/backup routes above are denied. User
-        // registration and admin edits/deletes of other users are NOT
-        // here: PR #391 H4 denies them (admin-security) — see the H4
-        // describe below, which asserts they are never queued.
+    it('denies PATCH /users/* and nested /users/*/* (admin-security)', () => {
+        // PR #391 H4 follow-up: ALL /api/v1/users/ routes are denied
+        // except PUT /api/v1/users/me — including PATCH and nested
+        // sub-routes.
         for (const [method, url] of [
-            ['post', '/api/v1/admin/subscriptions/payments'],
-            ['delete', '/api/v1/admin/subscriptions/payments/2'],
+            ['patch', '/api/v1/users/9'],
+            ['patch', '/api/v1/users/9/settings'],
+            ['post', '/api/v1/users/9/roles'],
+            ['delete', '/api/v1/users/9/sessions/1'],
         ]) {
-            expect(classifyWrite({ method, url, data: { a: 1 } }).queueable).toBe(true);
+            expect(classifyWrite({ method, url, data: { a: 1 } }).queueable).toBe(false);
+            expect(classifyWrite({ method, url, data: { a: 1 } }).reason).toBe('admin-security');
+            expect(nonQueueableReason(url, method.toUpperCase())).toBe('admin-security');
         }
+    });
+
+    it('still queues the user’s own profile edit (PUT /users/me) and nothing else under /users/', () => {
+        expect(classifyWrite({ method: 'PUT', url: '/api/v1/users/me', data: { name: 'x' } }).queueable).toBe(true);
+        // PATCH /users/me is NOT the exempt PUT — it is denied too.
+        expect(classifyWrite({ method: 'PATCH', url: '/api/v1/users/me', data: { name: 'x' } }).queueable).toBe(false);
     });
 });
 
@@ -206,7 +223,9 @@ describe('classifyWrite — full mutation coverage (Phase B audit)', () => {
         ['delete', '/api/v1/attachments/9', null],
         ['post', '/api/v1/payments', { patient_id: 4, amount: 100 }],
         ['delete', '/api/v1/payments/7', null],
-        ['post', '/api/v1/expenses', { item_name: 'x' }],
+        // PR #391 H4 follow-up: POST /api/v1/expenses is NOT queueable
+        // (non-idempotent-financial — no backend @idempotent); only
+        // the DELETE below stays queueable.
         ['delete', '/api/v1/expenses/7', null],
         ['post', '/api/v1/prescriptions', { patient_id: 4 }],
         ['delete', '/api/v1/prescriptions/7', null],
@@ -264,8 +283,9 @@ describe('classifyWrite — full mutation coverage (Phase B audit)', () => {
         ['post', '/api/v1/inventory/materials', { name: 'm' }],
         ['put', '/api/v1/inventory/materials/3', { name: 'm2' }],
         ['delete', '/api/v1/inventory/materials/3', null],
-        ['post', '/api/v1/inventory/receive', { material_id: 3, quantity: 5 }],
-        ['post', '/api/v1/inventory/consume', [{ material_id: 3, quantity: 1 }]],
+        // PR #391 H4 follow-up: POST /inventory/receive and
+        // POST /inventory/consume are NOT queueable
+        // (non-idempotent-financial — no backend @idempotent).
         ['post', '/api/v1/inventory/sessions', { warehouse_id: 1 }],
         ['post', '/api/v1/inventory/sessions/2/close', { notes: 'x' }],
         ['post', '/api/v1/inventory/weights', { procedure_id: 1, material_id: 3, weight: 2 }],
@@ -279,13 +299,17 @@ describe('classifyWrite — full mutation coverage (Phase B audit)', () => {
         ['post', '/api/v1/lab-orders', { patient_id: 4, laboratory_id: 2 }],
         ['put', '/api/v1/lab-orders/5', { status: 'sent' }],
         ['delete', '/api/v1/lab-orders/5', null],
-        ['post', '/api/v1/laboratories/2/payments', { amount: 100 }],
+        // PR #391 H4 follow-up: POST /laboratories/{id}/payments and
+        // POST /clinical-charges/{id}/invoice are NOT queueable
+        // (non-idempotent-financial — no backend @idempotent); the
+        // allocate POST and the allocation DELETE below stay queueable.
         ['post', '/api/v1/laboratories/2/payments/6/allocate', { lab_order_id: 5 }],
         ['delete', '/api/v1/laboratories/2/payments/6/allocation', null],
-        ['post', '/api/v1/clinical-charges/8/invoice', {}],
         ['post', '/api/v1/clinical-charges/8/void', { reason: 'x' }],
         ['patch', '/api/v1/accounting/staff-compensation/2', { commission_percent: 10 }],
-        ['post', '/api/v1/accounting/salaries', null],
+        // PR #391 H4 follow-up: POST /accounting/salaries is NOT
+        // queueable (non-idempotent-financial); only the DELETE below
+        // stays queueable.
         ['delete', '/api/v1/accounting/salaries/4', null],
         ['post', '/api/v1/price-lists', { name: 'p' }],
         ['put', '/api/v1/price-lists/2', { name: 'p2' }],
@@ -320,11 +344,9 @@ describe('classifyWrite — full mutation coverage (Phase B audit)', () => {
         ['post', '/api/v1/workflow-templates', { name: 'w' }],
         ['put', '/api/v1/workflow-templates/abc', { name: 'w2' }],
         ['patch', '/api/v1/workflow-templates/2/status', { status: 'active' }],
-        ['post', '/api/v1/admin/subscriptions/plans', { name: 'p' }],
-        ['put', '/api/v1/admin/subscriptions/plans/2', { name: 'p2' }],
-        ['delete', '/api/v1/admin/subscriptions/plans/2', null],
-        ['post', '/api/v1/admin/subscriptions/payments', { amount: 1 }],
-        ['delete', '/api/v1/admin/subscriptions/payments/2', null],
+        // PR #391 H4 follow-up: ALL /api/v1/admin/ routes are NOT
+        // queueable (admin-security) — admin subscription plans and
+        // payments moved to the deny-list describe above.
     ];
     it.each(queueableMutations)('queues %s %s', (method, url, data) => {
         const result = classifyWrite({ method, url, data });
@@ -507,9 +529,14 @@ describe('PR #391 H4 — admin/security routes are never queued', () => {
         ['POST', '/api/v1/admin/tenants/5/impersonate'],
         ['POST', '/api/v1/admin/tenants/5/suspend'],
         ['POST', '/api/v1/admin/tenants/5/plan'],
+        ['POST', '/api/v1/admin/subscriptions/plans'],
+        ['PUT', '/api/v1/admin/subscriptions/plans/2'],
+        ['DELETE', '/api/v1/admin/subscriptions/payments/2'],
+        ['POST', '/api/v1/admin/system/config'],
         ['POST', '/api/v1/users/register'],
         ['PUT', '/api/v1/users/9'],
         ['DELETE', '/api/v1/users/9'],
+        ['PATCH', '/api/v1/users/9'],
     ])('denies %s %s with admin-security', (method, url) => {
         const result = classifyWrite({ method, url, data: {} });
         expect(result.queueable).toBe(false);
@@ -519,6 +546,40 @@ describe('PR #391 H4 — admin/security routes are never queued', () => {
 
     it('still queues the user’s own profile edit (PUT /users/me)', () => {
         expect(classifyWrite({ method: 'PUT', url: '/api/v1/users/me', data: { name: 'x' } }).queueable).toBe(true);
+    });
+});
+
+describe('PR #391 H4 follow-up — non-idempotent financial/inventory POSTs are never queued', () => {
+    // Verified 2026-12-03: only POST /api/v1/payments has backend
+    // @idempotent (expire=120). These POSTs have none, so a replay
+    // whose 2xx was lost would double-apply them.
+    it.each([
+        ['POST', '/api/v1/expenses'],
+        ['POST', '/api/v1/accounting/salaries'],
+        ['POST', '/api/v1/laboratories/2/payments'],
+        ['POST', '/api/v1/inventory/receive'],
+        ['POST', '/api/v1/inventory/consume'],
+        ['POST', '/api/v1/clinical-charges/8/invoice'],
+    ])('denies %s %s with non-idempotent-financial', (method, url) => {
+        const result = classifyWrite({ method, url, data: {} });
+        expect(result.queueable).toBe(false);
+        expect(result.reason).toBe('non-idempotent-financial');
+        expect(nonQueueableReason(url, method)).toBe('non-idempotent-financial');
+        expect(buildOutboxItem({ method, url, data: {} })).toBeNull();
+    });
+
+    it('still queues the idempotent-adjacent writes (DELETEs and the protected payment POST)', () => {
+        // DELETE is idempotent by nature; POST /payments is protected
+        // by backend @idempotent(expire=120).
+        for (const [method, url] of [
+            ['post', '/api/v1/payments'],
+            ['delete', '/api/v1/expenses/7'],
+            ['delete', '/api/v1/accounting/salaries/4'],
+            ['delete', '/api/v1/laboratories/2/payments/6/allocation'],
+            ['post', '/api/v1/laboratories/2/payments/6/allocate'],
+        ]) {
+            expect(classifyWrite({ method, url, data: {} }).queueable).toBe(true);
+        }
     });
 });
 
@@ -535,7 +596,7 @@ describe('PR #391 C1 — outbox items are stamped with the session identity', ()
         window.localStorage.clear();
     });
 
-    it('stamps nulls when no identity was ever recorded (legacy)', async () => {
+    it('stamps nulls when no identity was ever recorded', async () => {
         const { resetOfflineIdentityForTests } = await import('./sessionScope');
         resetOfflineIdentityForTests();
         window.localStorage.clear();

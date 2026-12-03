@@ -116,6 +116,11 @@ function makeItem(overrides = {}) {
         retryCount: 0,
         lastError: null,
         failedAt: null,
+        // C1 fail-closed identity gate: fixtures are stamped with the
+        // session identity recorded in the beforeEach below, as
+        // buildOutboxItem does in production.
+        tenantId: 7,
+        userId: 2,
         ...overrides,
     };
 }
@@ -136,6 +141,13 @@ describe('runFullSync — flush-then-pull cycle', () => {
         vi.clearAllMocks();
         mocks.native = true;
         mocks.sessionHint = true;
+        // C1 fail-closed identity gate: the flush refuses items whose
+        // stamp does not match the recorded session identity, so
+        // record tenant 7 / user 2 (the makeItem stamp) first.
+        const { resetOfflineIdentityForTests, setOfflineIdentity } = await import('./sessionScope');
+        resetOfflineIdentityForTests();
+        window.localStorage.clear();
+        setOfflineIdentity(7, 2);
         resetOfflineStoreForTests();
         resetSyncStatusForTests();
         resetSyncCoordinatorForTests();

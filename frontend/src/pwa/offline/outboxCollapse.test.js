@@ -19,6 +19,17 @@ async function enqueue(store, config, id) {
     return store.enqueueOutbox(item);
 }
 
+/**
+ * Enqueue a literal item, bypassing classifyWrite. Used only for routes
+ * that are no longer queueable (PR #391 H4 follow-up: POST
+ * /accounting/salaries has no backend @idempotent) — the resolver must
+ * still handle such an item if one is already in the store, and this
+ * test is about the resolver, not about queueability.
+ */
+async function enqueueRaw(store, item) {
+    return store.enqueueOutbox(item);
+}
+
 describe('collapseEnqueue — create → update merges into one network call', () => {
     it('merges a PUT of a still-queued create into the create body', async () => {
         const store = await makeStore();
@@ -109,7 +120,17 @@ describe('resolveDependentsAfterConfirm — temp ids become real server ids', ()
         const create = await enqueue(store, { method: 'post', url: '/api/v1/patients', data: { name: 'Ahmed' } }, 'q-dep-1');
         await enqueue(store, { method: 'post', url: '/api/v1/payments', data: { patient_id: 'offline:q-dep-1', amount: 100 } }, 'q-dep-2');
         await enqueue(store, { method: 'post', url: '/api/v1/patients/offline:q-dep-1/care-sessions', data: { notes: 'x' } }, 'q-dep-3');
-        await enqueue(store, { method: 'post', url: '/api/v1/accounting/salaries', data: null, params: { user_id: 2, month: '2026-12', amount: 1 } }, 'q-dep-4');
+        // The unrelated salary item is enqueued raw: POST
+        // /accounting/salaries is no longer queueable (H4 follow-up),
+        // but the resolver must leave an unrelated stored item alone.
+        await enqueueRaw(store, {
+            id: 'q-dep-4', createdAt: 1000, method: 'POST', url: '/api/v1/accounting/salaries',
+            headers: {}, body: null, bodyKind: 'empty',
+            params: { user_id: 2, month: '2026-12', amount: 1 },
+            label: 'salary', entityKind: 'salary', entityId: null,
+            status: 'pending', retryCount: 0, lastError: null, failedAt: null,
+            tempId: null, dependsOn: [], tenantId: 7, userId: 2,
+        });
 
         const result = await resolveDependentsAfterConfirm(store, create, { id: 42, name: 'Ahmed' });
         expect(result).toEqual({ resolved: 2, serverId: '42' });

@@ -257,6 +257,16 @@ async function readMirrorMeta(store, storeName, patientId) {
  * sync marker is written even for an empty list so reads can tell
  * "fetched and empty" from "never fetched". Never throws.
  */
+// Global lists whose backend GET defaults to limit=100 (verified in
+// backend/routers/patients.py:120, payments.py:98, expenses.py:48) —
+// an unfiltered pull is only the first page, so delete-reconciliation
+// must never run on them (see the M1 comment inside mirrorGetResponse).
+const NO_DELETE_RECONCILE_PATTERNS = [
+    /^\/api\/v1\/patients$/,
+    /^\/api\/v1\/payments$/,
+    /^\/api\/v1\/expenses$/,
+];
+
 export async function mirrorGetResponse(store, config, data) {
     if (!store) return false;
     if (config?.method && config.method !== 'get') return false;
@@ -357,11 +367,22 @@ export async function mirrorGetResponse(store, config, data) {
         // per-patient list scoped to that patient). A filtered or
         // paginated response must never delete records outside its
         // filter. Pending local writes are never reconciled away.
+        // M1 follow-up: GET /api/v1/patients, /payments and /expenses
+        // default to limit=100 server-side, so an unfiltered pull is
+        // only the FIRST page — reconciling it would delete patients
+        // #101+ (fetched separately by the directory walk) and
+        // payments/expenses older than the latest 100. Delete-
+        // reconciliation is restricted to genuinely full lists:
+        // perPatientList collections, appointments, next-visit-requests,
+        // materials, stock, categories, warehouses, laboratories and
+        // lab-orders.
         try {
             const path = (config?.url || '').split('?')[0];
             const params = config?.params || {};
             const isSubsetRoute = /\/search$/.test(path) || /\/directory$/.test(path);
+            const isDefaultLimitPaginated = NO_DELETE_RECONCILE_PATTERNS.some((re) => re.test(path));
             const reconcileEligible = !isSubsetRoute
+                && !isDefaultLimitPaginated
                 && Object.keys(params).length === 0
                 && (route.kind === 'perPatientList' || (route.kind === 'list' && route.patientId === null));
             if (reconcileEligible) {
