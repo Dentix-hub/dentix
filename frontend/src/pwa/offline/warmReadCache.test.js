@@ -199,3 +199,61 @@ describe('warmReadCache', () => {
         expect(mocks.getPrescriptions).not.toHaveBeenCalled();
     });
 });
+
+describe('warmReadCache — PR #391 M3 role/entitlement filtering', () => {
+    // NOTE: this describe is top-level, so the first describe's beforeEach does
+    // NOT run here — repeat the shared setup (clear mocks, reset the 5-minute
+    // throttle, force the connection ONLINE) or stale call counts leak in.
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        mocks.native = true;
+        resetWarmReadCacheForTests();
+        useConnectivityStore.getState().resetForTests();
+        useConnectivityStore.getState().setState(CONNECTION_STATES.ONLINE);
+        const { useAuthStore } = await import('../../store/auth.store');
+        const { useTenantStore } = await import('../../store/tenant.store');
+        useAuthStore.getState().clearAuth();
+        useTenantStore.setState({ features: {}, tenant: null, entitlements: null });
+    });
+
+    it('skips entirely for SUPER_ADMIN (no clinic data to warm)', async () => {
+        const { useAuthStore } = await import('../../store/auth.store');
+        const { collectionsToWarm } = await import('./warmReadCache');
+        useAuthStore.getState().setUser({ id: 1, role: 'super_admin', tenant_id: null });
+        expect(collectionsToWarm()).toEqual([]);
+        await expect(warmReadCache()).resolves.toBe(false);
+        expect(mocks.getPatients).not.toHaveBeenCalled();
+        expect(mocks.getAppointments).not.toHaveBeenCalled();
+    });
+
+    it('warms only the collections the session is entitled to', async () => {
+        const { useAuthStore } = await import('../../store/auth.store');
+        const { useTenantStore } = await import('../../store/tenant.store');
+        useAuthStore.getState().setUser({ id: 2, role: 'doctor', tenant_id: 7 });
+        useTenantStore.setState({
+            features: { PATIENTS: true, APPOINTMENTS: true, BILLING: false, INVENTORY: false, LABORATORIES: false },
+        });
+        await warmReadCache();
+        expect(mocks.getPatients).toHaveBeenCalledTimes(1);
+        expect(mocks.getAppointments).toHaveBeenCalledTimes(1);
+        expect(mocks.getDashboardStats).toHaveBeenCalledTimes(1);
+        expect(mocks.getPayments).not.toHaveBeenCalled();
+        expect(mocks.getExpenses).not.toHaveBeenCalled();
+        expect(mocks.getMaterials).not.toHaveBeenCalled();
+        expect(mocks.getStockSummary).not.toHaveBeenCalled();
+        expect(mocks.getLabOrders).not.toHaveBeenCalled();
+        expect(mocks.getLaboratories).not.toHaveBeenCalled();
+    });
+
+    it('warms everything when entitlements are not loaded yet (fail-open prefetch)', async () => {
+        const { useAuthStore } = await import('../../store/auth.store');
+        const { useTenantStore } = await import('../../store/tenant.store');
+        useAuthStore.getState().setUser({ id: 2, role: 'doctor', tenant_id: 7 });
+        useTenantStore.setState({ features: {} });
+        await warmReadCache();
+        expect(mocks.getPatients).toHaveBeenCalledTimes(1);
+        expect(mocks.getPayments).toHaveBeenCalledTimes(1);
+        expect(mocks.getMaterials).toHaveBeenCalledTimes(1);
+        expect(mocks.getLabOrders).toHaveBeenCalledTimes(1);
+    });
+});

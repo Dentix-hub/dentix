@@ -207,6 +207,21 @@ api.interceptors.request.use(config => {
         }
     }
 
+    // M4 (PR #391): the impersonation token is checked BEFORE the
+    // Capacitor Bearer token — an active impersonation session must win
+    // over the admin's own token (the old order attached the Bearer
+    // token first and the impersonation guard `!Authorization` then
+    // never fired). Each block only attaches when no Authorization is
+    // set yet, so the two never stack.
+    const impersonationToken = typeof window !== 'undefined' && window.sessionStorage
+        ? window.sessionStorage.getItem('dentix_impersonation_token') || window.sessionStorage.getItem('admin_token')
+        : null;
+
+    if (impersonationToken && impersonationToken !== 'impersonating' && !config.headers?.Authorization) {
+        config.headers = config.headers || {};
+        config.headers['Authorization'] = `Bearer ${impersonationToken}`;
+    }
+
     // Capacitor native app: cookie auth cannot work here. The auth cookies
     // are SameSite=Lax, so a capacitor://localhost page never sends them
     // back to the API on XHR, and the CSRF cookie cannot be read via
@@ -223,16 +238,6 @@ api.interceptors.request.use(config => {
             config.headers = config.headers || {};
             config.headers.Authorization = `Bearer ${bearerToken}`;
         }
-    }
-
-    // Attach temporary Impersonation Bearer token when active
-    const impersonationToken = typeof window !== 'undefined' && window.sessionStorage
-        ? window.sessionStorage.getItem('dentix_impersonation_token') || window.sessionStorage.getItem('admin_token')
-        : null;
-
-    if (impersonationToken && impersonationToken !== 'impersonating' && !config.headers?.Authorization) {
-        config.headers = config.headers || {};
-        config.headers['Authorization'] = `Bearer ${impersonationToken}`;
     }
 
     return config;
@@ -279,7 +284,10 @@ export async function purgeSessionAndRedirect(reason = 'session_expired', { redi
     await clearInMemorySession();
 
     clearSessionCookieHint();
-    clearCapacitorTokens();
+    // M4 (PR #391): await the native token removal before redirecting —
+    // the old fire-and-forget call could lose the race with the reload
+    // (the tombstone covers it, but awaiting is the correct order).
+    await clearCapacitorTokens();
 
     if (redirect && typeof window !== 'undefined' && window.location) {
         window.location.replace(`/login?reason=${encodeURIComponent(reason)}`);
@@ -369,8 +377,19 @@ api.interceptors.response.use(
                 originalRequest._retry = true;
                 return new Promise(function (resolve, reject) {
                     failedQueue.push({ resolve, reject });
-                }).then(() => {
-                    // Cookie will be sent automatically, just retry
+                }).then((newToken) => {
+                    // C2 (PR #391): the retried request must carry the
+                    // FRESH token. The request interceptor attached the
+                    // (now expired) token when this request first ran,
+                    // and nothing updated it on retry — so the retry
+                    // 401d again and purgeSessionAndRedirect wiped the
+                    // fresh tokens. processQueue resolves with the new
+                    // access token; attach it here (web/cookie mode
+                    // resolves undefined and keeps cookie behaviour).
+                    if (newToken) {
+                        originalRequest.headers = originalRequest.headers || {};
+                        originalRequest.headers.Authorization = `Bearer ${newToken}`;
+                    }
                     return api(originalRequest);
                 }).catch(err => {
                     return Promise.reject(err);
@@ -432,6 +451,13 @@ api.interceptors.response.use(
                 }
 
                 processQueue(null, response.data.access_token);
+                // C2 (PR #391): same fix as the queued-request path —
+                // the retried request must carry the FRESH token, not
+                // the expired one the interceptor attached originally.
+                if (isCapacitorNative() && response.data?.access_token) {
+                    originalRequest.headers = originalRequest.headers || {};
+                    originalRequest.headers.Authorization = `Bearer ${response.data.access_token}`;
+                }
                 return api(originalRequest);
             } catch (err) {
                 processQueue(err, null);

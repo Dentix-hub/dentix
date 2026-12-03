@@ -24,10 +24,11 @@
 //   they chain a second write off a queued create (e.g. a payment for
 //   a patient created offline). The queue detects temp ids in the URL,
 //   body and params of later writes and records `dependsOn` (the
-//   creating item's queue id). The sync engine resolves the dependency
-//   at flush time: when the prerequisite create confirms, every
-//   dependent item has its temp references rewritten to the real server
-//   id (see resolveDependentsAfterConfirm). A dependent is NEVER sent
+//   queue ids of the still-queued creates it references, as an array).
+//   The sync engine resolves the dependencies at flush time: when a
+//   prerequisite create confirms, every dependent item has its temp
+//   references rewritten to the real server id (see
+//   resolveDependentsAfterConfirm). A dependent is NEVER sent
 //   while its prerequisite is still queued, and NEVER sent referencing
 //   a temp id — if the prerequisite is gone without a server id (it
 //   failed, or the user discarded it) the dependent is marked FAILED
@@ -88,6 +89,7 @@
 //   no server id until sync.
 import { newOutboxId } from './offlineDb';
 import { revertPendingMirrorWrite, removePendingMirrorForQueue } from './mirror';
+import { getOfflineIdentity } from './sessionScope';
 
 export const OFFLINE_QUEUED_EVENT = 'dentix:offline-queued';
 export const OFFLINE_QUEUE_CHANGED_EVENT = 'dentix:offline-queue-changed';
@@ -145,6 +147,15 @@ export function isAuthExempt(url = '') {
  *   destructive-admin  — irreversible bulk admin actions (purge deleted
  *                        patients): replaying one later could destroy
  *                        records deleted after the queueing.
+ *   admin-security     — admin / security-sensitive routes that must
+ *                        happen live, in front of an admin, never as a
+ *                        surprise replay under a possibly different
+ *                        session: admin impersonation, tenant admin,
+ *                        user registration, and user update/delete.
+ *                        (PR #391 H4 — verified: these were queueable
+ *                        before this fix; see LABEL_RULES — the rules
+ *                        below still label them for the live path, but
+ *                        classifyWrite() now denies them offline.)
  *   push-registration  — device push/FCM token registration: the token
  *                        is device- and time-specific; replaying a stale
  *                        registration is meaningless (and push is not
@@ -157,6 +168,15 @@ export const NON_QUEUEABLE_PATTERNS = [
     { test: (url) => url.includes('/api/v1/settings/drive/'), reason: 'backup-restore' },
     { test: (url) => url.includes('/api/v1/admin/subscriptions/payments/preview'), reason: 'preview-only' },
     { test: (url) => url.includes('/api/v1/admin/tenants/') && url.includes('/purge-deleted-patients'), reason: 'destructive-admin' },
+    { test: (url) => url.includes('/impersonate'), reason: 'admin-security' },
+    { test: (url) => url.includes('/api/v1/admin/tenants/'), reason: 'admin-security' },
+    { test: (url, method) => method === 'POST' && /\/api\/v1\/users\/register\/?$/.test(url), reason: 'admin-security' },
+    {
+        test: (url, method) => (method === 'PUT' || method === 'DELETE')
+            && /^\/api\/v1\/users\/[^/]+\/?$/.test(url)
+            && !/\/api\/v1\/users\/me\/?$/.test(url),
+        reason: 'admin-security',
+    },
     { test: (url) => url.includes('/push/subscriptions'), reason: 'push-registration' },
     { test: (url) => url.includes('/api/v1/users/me/fcm-token'), reason: 'push-registration' },
 ];
@@ -255,8 +275,8 @@ export function serialiseParams(params) {
  * Returns { queueable: boolean, reason: string|null, body, bodyKind, params }.
  * reason codes: 'not-a-write' | 'auth-exempt' | 'ai-request' |
  * 'backup-restore' | 'preview-only' | 'destructive-admin' |
- * 'push-registration' | 'formdata-with-files' | 'unserialisable-body' |
- * 'unserialisable-params' | null (queueable).
+ * 'admin-security' | 'push-registration' | 'formdata-with-files' |
+ * 'unserialisable-body' | 'unserialisable-params' | null (queueable).
  */
 export function classifyWrite(config = {}) {
     const method = (config.method || 'get').toUpperCase();
@@ -310,6 +330,25 @@ export function tempQueueIdFromUrl(url = '') {
 }
 
 /**
+ * The queue id of a temp id that addresses an entity EXACTLY — i.e.
+ * the temp id is the LAST path segment — or null. PR #391 H3: the old
+ * collapse code used tempQueueIdFromUrl (the FIRST offline:<id> in the
+ * path), so a PUT/DELETE on a SUB-resource of an offline-created
+ * entity (`/patients/offline:q1/care-sessions/...`) collapsed into (or
+ * deleted) the parent create. Only a URL that IS the created entity
+ * (`/patients/offline:q1`, no sub-segments after it) may collapse or
+ * merge against its create; sub-resource writes stay dependent items
+ * and are rewritten to the real id when the create confirms.
+ */
+export function tempQueueIdForExactEntity(url = '') {
+    const path = (url || '').split('?')[0].split('#')[0];
+    const parts = path.split('/').filter(Boolean);
+    const last = parts.length ? parts[parts.length - 1] : null;
+    if (!last) return null;
+    return tempQueueIdOf(decodeURIComponent(last));
+}
+
+/**
  * Collect every queue id referenced by temp ids anywhere inside a value
  * (URL string, body object/array, params). Used to detect dependencies:
  * a write that mentions another queued create's temp id depends on it.
@@ -321,8 +360,13 @@ export function collectTempQueueIds(value, out = new Set()) {
             const queueId = tempQueueIdOf(value);
             if (queueId) out.add(queueId);
         } else {
-            const fromUrl = tempQueueIdFromUrl(value);
-            if (fromUrl) out.add(fromUrl);
+            // H6 (PR #391): a URL can carry MORE than one temp id
+            // (…/offline:q1/care-sessions/offline:q2) — collect every
+            // occurrence, not just the first, or the second dependency
+            // is silently dropped.
+            for (const match of value.matchAll(/(?:^|\/)offline:([^/?#]+)/g)) {
+                if (match[1]) out.add(match[1]);
+            }
         }
         return out;
     }
@@ -618,9 +662,17 @@ export function patientIdForItem(url = '', body = null) {
  *               payments, carry their payload in params, not the body).
  *   tempId    — `offline:<queueId>` for creates; the local id screens
  *               use until sync confirms the real server id.
- *   dependsOn — queue id of a still-queued create this write references
- *               (temp id in URL, body or params); null when independent.
+ *   dependsOn — queue ids of still-queued creates this write
+ *               references (temp ids in URL, body or params), as an
+ *               ARRAY (PR #391 H6: a single id dropped a second temp-id
+ *               dependency); [] when independent. A write is never sent
+ *               while any of its prerequisites is still queued.
  *   patientId — patient scope when the URL or body carries one.
+ *   tenantId / userId — the active session's identity when the item was
+ *               queued (PR #391 C1). The sync engine refuses to replay
+ *               an item whose stamp does not match the active session;
+ *               see sessionScope.js. Null on items queued before
+ *               stamping existed (legacy — stamped on first flush).
  *   mirrorBefore — set later by applyQueuedWriteToMirror (the mirror
  *               snapshot before this write, for exact revert on
  *               discard/collapse); undefined until applied.
@@ -636,13 +688,22 @@ export function buildOutboxItem(config, { id, createdAt = Date.now() } = {}) {
     delete headers.Authorization;
     delete headers.authorization;
     const tempId = createsEntity && method === 'POST' ? tempIdFor(itemId) : null;
-    // Dependencies: every temp id this write mentions, except its own.
+    // Dependencies: EVERY temp id this write mentions, except its own.
+    // An array, not a single id (PR #391 H6): a write chaining two
+    // offline creates (e.g. a payment for a patient created offline
+    // that also references a queued lab order) used to record only the
+    // first dependency and could replay while the second prerequisite
+    // was still queued.
     const referenced = new Set([
         ...collectTempQueueIds(url),
         ...collectTempQueueIds(classification.body),
         ...collectTempQueueIds(classification.params),
     ]);
-    const dependsOn = [...referenced].find((queueId) => queueId !== itemId) ?? null;
+    referenced.delete(itemId);
+    const dependsOn = [...referenced];
+    // C1 — stamp the active session identity on the item so the sync
+    // engine can refuse a cross-tenant/user replay later.
+    const identity = getOfflineIdentity();
     return {
         id: itemId,
         createdAt,
@@ -658,6 +719,8 @@ export function buildOutboxItem(config, { id, createdAt = Date.now() } = {}) {
         patientId: patientIdForItem(url, classification.body),
         tempId,
         dependsOn,
+        tenantId: identity?.tenantId ?? null,
+        userId: identity?.userId ?? null,
         mirrorBefore: undefined,
         status: 'pending',
         retryCount: 0,
@@ -747,8 +810,16 @@ export async function collapseEnqueue(store, item) {
     const items = await store.listOutbox();
     const byId = new Map(items.map((entry) => [entry.id, entry]));
 
-    const urlTempQueueId = tempQueueIdFromUrl(item.url);
-    if (urlTempQueueId) {
+    // H3 — collapse/merge ONLY when the URL addresses the created
+    // entity itself (temp id is the last path segment) and the kinds
+    // match. A sub-resource write (…/offline:q1/care-sessions/…) must
+    // NOT touch the parent create. Exception: when the last segment IS
+    // this item's own queue id, the temp id names the entity this write
+    // itself addresses (the parent create it depends on sits earlier in
+    // the path) — it is not a queued create to merge into, so fall
+    // through to the dependency check below.
+    const urlTempQueueId = tempQueueIdForExactEntity(item.url);
+    if (urlTempQueueId && urlTempQueueId !== item.id) {
         const create = byId.get(urlTempQueueId);
         if (!create) {
             if (item.method === 'DELETE') {
@@ -757,9 +828,15 @@ export async function collapseEnqueue(store, item) {
             }
             return { action: 'orphaned', item, missingQueueId: urlTempQueueId };
         }
+        if (item.entityKind && create.entityKind && item.entityKind !== create.entityKind) {
+            // Same temp id, different entity kind: never merge or
+            // collapse across kinds — queue it and let the flush fail
+            // loudly instead of deleting/merging the wrong record.
+            return { action: 'enqueue', item };
+        }
         if (item.method === 'DELETE') {
             const removed = [create];
-            const dependents = items.filter((entry) => entry.dependsOn === create.id);
+            const dependents = items.filter((entry) => (entry.dependsOn || []).includes(create.id));
             for (const dependent of dependents) {
                 await store.removeOutbox(dependent.id);
                 await removePendingMirrorForQueue(store, dependent.id);
@@ -788,8 +865,9 @@ export async function collapseEnqueue(store, item) {
         return { action: 'enqueue', item };
     }
 
-    if (item.dependsOn && !byId.has(item.dependsOn)) {
-        return { action: 'orphaned', item, missingQueueId: item.dependsOn };
+    const missingDependency = (item.dependsOn || []).find((queueId) => !byId.has(queueId));
+    if (missingDependency) {
+        return { action: 'orphaned', item, missingQueueId: missingDependency };
     }
     return { action: 'enqueue', item };
 }
@@ -813,12 +891,13 @@ export async function resolveDependentsAfterConfirm(store, confirmedItem, server
         const items = await store.listOutbox();
         let resolved = 0;
         for (const item of items) {
-            if (item.dependsOn !== confirmedItem.id) continue;
+            if (!(item.dependsOn || []).includes(confirmedItem.id)) continue;
+            const remaining = (item.dependsOn || []).filter((queueId) => queueId !== confirmedItem.id);
             await store.updateOutbox(item.id, {
                 url: rewriteTempReferences(item.url, tempId, realId),
                 body: rewriteTempReferences(item.body, tempId, realId),
                 params: rewriteTempReferences(item.params ?? null, tempId, realId),
-                dependsOn: null,
+                dependsOn: remaining,
             });
             resolved += 1;
         }

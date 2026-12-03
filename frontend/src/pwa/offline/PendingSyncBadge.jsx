@@ -37,6 +37,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw, X, Trash2, Clock, GitCompareArrows } from 'lucide-react';
 import { isCapacitorNative } from '@/api/capacitorAuth';
+import { useAuthStore } from '@/store/auth.store';
 import { api } from '@/api/apiClient';
 import { useOfflineSyncStatus, retrySyncNow } from './useOfflineSync';
 import { getOfflineStore } from './offlineDb';
@@ -45,6 +46,10 @@ import { retryConflictedItem, keepServerVersion, summariseRecord } from './confl
 
 export default function PendingSyncBadge() {
     const { t } = useTranslation();
+    // C1 (PR #391): the sync panel (queued items, outbox content) is
+    // authenticated-only — it must never render before login, where it
+    // would expose a previous user's queued work on a shared device.
+    const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
     const { syncState, lastSyncAt, progress, pull, authBlocked } = useOfflineSyncStatus();
     const [open, setOpen] = useState(false);
     const [items, setItems] = useState([]);
@@ -72,6 +77,7 @@ export default function PendingSyncBadge() {
     }, []);
 
     if (!isCapacitorNative()) return null;
+    if (!isAuthenticated) return null;
     if (!open) return null;
 
     const retry = async () => {

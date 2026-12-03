@@ -194,6 +194,35 @@ export function isMirrorStale(cachedAt, now = Date.now()) {
     return now - cachedAt > MIRROR_TTL_MS;
 }
 
+/**
+ * C3 (PR #391) — should a failed read fall back to cached/mirrored
+ * data? Fall back ONLY on network/unreachable/server-5xx/timeout
+ * errors (no response at all, or a 5xx). A 4xx means the server
+ * answered and refused — 401 expired session, 403 forbidden, 404
+ * deleted/not-found — and serving cached PHI as if the request had
+ * succeeded hides the refusal (and can show data the user no longer
+ * has access to). Callers rethrow 4xx immediately. Used by the
+ * mirrorFallback helpers in api/patients.js, billing.js,
+ * appointments.js, inventory.js, labs.js and treatments.js.
+ */
+export function isTransientReadError(error) {
+    const status = error?.response?.status;
+    if (status === undefined || status === null) return true;
+    return status >= 500;
+}
+
+/**
+ * H6 (PR #391) — id equality that survives temp ids. `Number(x)` turns
+ * a temp id (`offline:<queueId>`) into NaN, and NaN === NaN is false,
+ * so payments/lab orders of an offline-created patient vanished from
+ * patient-filtered mirror reads. String comparison keeps `7` == `'7'`
+ * and `'offline:q1'` == `'offline:q1'`; null/undefined never match.
+ */
+export function sameMirrorId(a, b) {
+    if (a === null || a === undefined || b === null || b === undefined) return false;
+    return String(a) === String(b);
+}
+
 function patientValueKey(patientId) {
     return `patient:${patientId}`;
 }
@@ -318,6 +347,36 @@ export async function mirrorGetResponse(store, config, data) {
         }
         if (upserts.length > 0) {
             await store.putMirrorMany(route.store, upserts);
+        }
+        // M1 (PR #391) — reconcile full collections on pull: a record
+        // the server deleted must not linger in the mirror forever (the
+        // old code only upserted). Only for UNFILTERED full-list GETs:
+        // no query params at all, not a subset route (/search,
+        // /directory — a page of a bigger collection), and only when
+        // the route's scope is unambiguous (a global list, or a
+        // per-patient list scoped to that patient). A filtered or
+        // paginated response must never delete records outside its
+        // filter. Pending local writes are never reconciled away.
+        try {
+            const path = (config?.url || '').split('?')[0];
+            const params = config?.params || {};
+            const isSubsetRoute = /\/search$/.test(path) || /\/directory$/.test(path);
+            const reconcileEligible = !isSubsetRoute
+                && Object.keys(params).length === 0
+                && (route.kind === 'perPatientList' || (route.kind === 'list' && route.patientId === null));
+            if (reconcileEligible) {
+                const freshKeys = new Set(records.map((record) => record.key));
+                const existingRecords = route.kind === 'perPatientList'
+                    ? await store.listMirrorByPatient(route.store, route.patientId)
+                    : await store.listMirror(route.store);
+                for (const existingRecord of existingRecords || []) {
+                    if (freshKeys.has(existingRecord.key)) continue;
+                    if (existingRecord.data && typeof existingRecord.data === 'object' && existingRecord.data._pending === true) continue;
+                    await store.deleteMirror(route.store, existingRecord.key);
+                }
+            }
+        } catch {
+            // reconciliation must never fail a good response
         }
         await writeMirrorMeta(store, route.store, recordPatientId, now);
         return true;
@@ -517,10 +576,10 @@ export async function queryMirrorPayments(store, params = {}) {
     const needle = normaliseSearchText(params.search);
     const needleDigits = digitsOnly(needle);
     let items = (records || []).map((record) => record.data).filter(Boolean);
-    if (params.patient_id != null) items = items.filter((p) => Number(p.patient_id) === Number(params.patient_id));
-    if (params.file_number != null) items = items.filter((p) => Number(p.patient_file_number ?? p.patient_id) === Number(params.file_number));
-    if (params.payment_id != null) items = items.filter((p) => Number(p.id) === Number(params.payment_id));
-    if (params.doctor_id != null) items = items.filter((p) => Number(p.doctor_id) === Number(params.doctor_id));
+    if (params.patient_id != null) items = items.filter((p) => sameMirrorId(p.patient_id, params.patient_id));
+    if (params.file_number != null) items = items.filter((p) => sameMirrorId(p.patient_file_number ?? p.patient_id, params.file_number));
+    if (params.payment_id != null) items = items.filter((p) => sameMirrorId(p.id, params.payment_id));
+    if (params.doctor_id != null) items = items.filter((p) => sameMirrorId(p.doctor_id, params.doctor_id));
     if (params.start_date) items = items.filter((p) => { const d = dateOf(p); return d && d >= params.start_date; });
     if (params.end_date) items = items.filter((p) => { const d = dateOf(p); return d && d <= params.end_date; });
     if (needle) {
@@ -569,8 +628,8 @@ export async function queryMirrorLabOrders(store, params = {}) {
         return null;
     }
     let items = (records || []).map((record) => record.data).filter(Boolean);
-    if (params.patient_id != null) items = items.filter((o) => Number(o.patient_id) === Number(params.patient_id));
-    if (params.laboratory_id != null) items = items.filter((o) => Number(o.laboratory_id) === Number(params.laboratory_id));
+    if (params.patient_id != null) items = items.filter((o) => sameMirrorId(o.patient_id, params.patient_id));
+    if (params.laboratory_id != null) items = items.filter((o) => sameMirrorId(o.laboratory_id, params.laboratory_id));
     if (params.status) items = items.filter((o) => String(o.status || '').toLowerCase() === String(params.status).toLowerCase());
     items.sort((a, b) => {
         const av = a.order_date ?? a.created_at ?? '';
@@ -1190,6 +1249,12 @@ export async function applyQueuedWriteToMirror(store, item) {
                 });
                 if (records.length === 0) return { applied: false, mirrorBefore: undefined };
                 await store.putMirrorMany(target.store, records);
+                // H6 (PR #391): a create must write its mirrorMeta
+                // marker too — readMirrorList is meta-gated, so without
+                // it the treatments/prescriptions/sessions of an
+                // offline-created patient read back as null (never
+                // fetched) even though the records were just written.
+                await writeMirrorMeta(store, target.store, target.patientId ?? null, now);
                 return { applied: true, mirrorBefore: null };
             }
             case 'update': {

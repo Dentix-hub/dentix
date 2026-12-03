@@ -55,12 +55,32 @@
 // in the request interceptor does not re-queue or re-reject the replay
 // if connectivity flips mid-flush. The Authorization header is NOT
 // stored in the queue; the interceptor re-attaches the CURRENT token.
+//
+// IDENTITY (PR #391 C1): before replaying an item, its tenantId/userId
+// stamp is checked against the active session (see sessionScope.js).
+// A mismatch is NEVER replayed — it is marked FAILED with a clear
+// message (replaying another clinic's write with this user's token
+// would be a cross-tenant write injection). Legacy items (no stamp)
+// are stamped with the current identity on first flush.
+//
+// IDEMPOTENCY (PR #391 H4): every replay sends
+// `Idempotency-Key: <item id>`. The backend allows the header
+// (CORS allow_headers includes it; backend/core/idempotency.py) and
+// the payments endpoint + clinical/admin routes honour it, so a replay
+// whose 2xx response was lost cannot double-apply a payment, salary
+// or stock move. The backend answers a detected duplicate with
+// 409 "Duplicate request detected" — that is a CONFIRMATION here, not
+// a conflict: the server already applied the operation, so the item is
+// dropped as confirmed. (The key is namespaced per tenant server-side
+// and expires — see idempotency.py — so a genuinely new item, with a
+// new id, is never blocked by an old key.)
 
 import { isCapacitorNative } from '../../api/capacitorAuth';
 import { emitQueueChanged, setSyncState, SYNC_STATES } from './offlineStatus';
 import { resolveDependentsAfterConfirm } from './queueable';
 import { confirmPendingMirrorWrite } from './mirror';
 import { classifyConflict, fetchServerVersion } from './conflictReview';
+import { checkOutboxItemIdentity, getOfflineIdentity } from './sessionScope';
 
 const BASE_BACKOFF_MS = 5000;
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
@@ -98,6 +118,17 @@ function errorMessage(error) {
         return text || `HTTP ${error.response.status}`;
     }
     return error?.message || 'Network error';
+}
+
+/**
+ * The backend's idempotency guard answered "this Idempotency-Key was
+ * already applied" — the operation IS on the server, so the item is
+ * confirmed, not failed. See the header comment (H4).
+ */
+function isDuplicateReplayError(error) {
+    if (error?.response?.status !== 409) return false;
+    const detail = error.response.data?.detail;
+    return typeof detail === 'string' && detail.includes('Duplicate request detected');
 }
 
 let flushInFlight = null;
@@ -170,29 +201,65 @@ async function runFlush({ api, store, reportState, onProgress }) {
                 // resolveDependentsAfterConfirm).
                 const fresh = (await store.getOutbox(item.id)) ?? item;
                 if (fresh.status !== 'pending' && fresh.status !== 'failed') continue;
+                // C1 — identity gate: never replay another tenant/user's
+                // write with the current session's token. A mismatch is
+                // marked FAILED (visible in the sync panel, never
+                // silently dropped); a legacy item (no stamp) is
+                // stamped with the current identity and replayed.
+                const identityCheck = checkOutboxItemIdentity(fresh);
+                if (identityCheck === 'mismatch') {
+                    const message = 'هذا التغيير يخص مستخدمًا أو عيادة أخرى — لن تتم مزامنته في هذه الجلسة';
+                    await store.updateOutbox(fresh.id, {
+                        status: 'failed',
+                        lastError: message,
+                        retryCount: (fresh.retryCount || 0) + 1,
+                        failedAt: Date.now(),
+                    });
+                    result.failed += 1;
+                    emitQueueChanged('failed', { ...fresh, lastError: message });
+                    reportProgress();
+                    continue;
+                }
+                if (identityCheck === 'legacy') {
+                    const identity = getOfflineIdentity();
+                    await store.updateOutbox(fresh.id, {
+                        tenantId: identity?.tenantId ?? null,
+                        userId: identity?.userId ?? null,
+                    });
+                }
                 // Phase B — dependencies: never send a write that still
                 // references a temp id (see the header comment).
-                if (fresh.dependsOn) {
-                    const prerequisite = await store.getOutbox(fresh.dependsOn);
-                    if (prerequisite) {
-                        if (prerequisite.status === 'failed') {
-                            const message = `تعذّرت مزامنة العنصر المرتبط (${prerequisite.label || 'تغيير سابق'}) — أصلحه أو تجاهله أولاً`;
-                            await store.updateOutbox(fresh.id, {
-                                status: 'failed',
-                                lastError: message,
-                                retryCount: (fresh.retryCount || 0) + 1,
-                                failedAt: Date.now(),
-                            });
-                            result.failed += 1;
-                            emitQueueChanged('failed', { ...fresh, lastError: message });
-                            reportProgress();
-                            continue;
-                        }
-                        // Prerequisite still pending: defer, do not attempt.
-                        result.deferred += 1;
-                        reportProgress();
-                        continue;
+                // dependsOn is an ARRAY (PR #391 H6) — every prerequisite
+                // must be resolved before this item is sent.
+                const pendingPrerequisites = [];
+                let failedPrerequisite = null;
+                let missingPrerequisite = null;
+                for (const prerequisiteId of fresh.dependsOn || []) {
+                    const prerequisite = await store.getOutbox(prerequisiteId);
+                    if (!prerequisite) {
+                        missingPrerequisite = prerequisiteId;
+                        break;
                     }
+                    if (prerequisite.status === 'failed') {
+                        failedPrerequisite = prerequisite;
+                        break;
+                    }
+                    pendingPrerequisites.push(prerequisite);
+                }
+                if (failedPrerequisite) {
+                    const message = `تعذّرت مزامنة العنصر المرتبط (${failedPrerequisite.label || 'تغيير سابق'}) — أصلحه أو تجاهله أولاً`;
+                    await store.updateOutbox(fresh.id, {
+                        status: 'failed',
+                        lastError: message,
+                        retryCount: (fresh.retryCount || 0) + 1,
+                        failedAt: Date.now(),
+                    });
+                    result.failed += 1;
+                    emitQueueChanged('failed', { ...fresh, lastError: message });
+                    reportProgress();
+                    continue;
+                }
+                if (missingPrerequisite) {
                     // Prerequisite gone without a resolved server id
                     // (discarded, or its confirm carried no usable id):
                     // fail loudly instead of sending a bogus id.
@@ -208,6 +275,12 @@ async function runFlush({ api, store, reportState, onProgress }) {
                     reportProgress();
                     continue;
                 }
+                if (pendingPrerequisites.length > 0) {
+                    // Prerequisite still pending: defer, do not attempt.
+                    result.deferred += 1;
+                    reportProgress();
+                    continue;
+                }
                 result.attempted += 1;
                 try {
                     const replayResponse = await api.request({
@@ -215,7 +288,16 @@ async function runFlush({ api, store, reportState, onProgress }) {
                         url: fresh.url,
                         data: replayBody(fresh),
                         params: fresh.params ?? undefined,
-                        headers: { ...(fresh.headers || {}) },
+                        headers: {
+                            ...(fresh.headers || {}),
+                            // H4 — replay under a stable idempotency key
+                            // so a lost 2xx cannot double-apply a
+                            // payment/salary/stock move. Never overwrite
+                            // a key the item already carries.
+                            ...(!((fresh.headers || {})['Idempotency-Key'] || (fresh.headers || {})['idempotency-key'])
+                                ? { 'Idempotency-Key': fresh.id }
+                                : {}),
+                        },
                         _allowOffline: true,
                         _offlineReplay: true,
                     });
@@ -248,6 +330,26 @@ async function runFlush({ api, store, reportState, onProgress }) {
                         result.stopped = 'auth';
                         reportProgress();
                         break;
+                    }
+                    if (isDuplicateReplayError(error)) {
+                        // H4 — the server already applied this operation
+                        // under this Idempotency-Key (a replay whose 2xx
+                        // was lost): drop the item as confirmed, not
+                        // FAILED. Dependents cannot be rewritten without
+                        // a server id in the 409 body, so they fail
+                        // loudly at their turn (documented behaviour
+                        // for id-less confirms); the mirror is repaired
+                        // by the next GET.
+                        await store.removeOutbox(fresh.id);
+                        result.confirmed += 1;
+                        try {
+                            await confirmPendingMirrorWrite(store, fresh, error?.response?.data);
+                        } catch {
+                            // the next GET refresh repairs the mirror view
+                        }
+                        emitQueueChanged('confirmed', fresh);
+                        reportProgress();
+                        continue;
                     }
                     const message = errorMessage(error);
                     // Phase C — conflict capture: a 409/422 is a conflict

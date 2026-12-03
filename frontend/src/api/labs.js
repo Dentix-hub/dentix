@@ -4,12 +4,16 @@ import {
     getOfflineStore,
     MIRROR_LABORATORIES_STORE,
 } from '../pwa/offline/offlineDb';
-import { getMirrorList, queryMirrorLabOrders } from '../pwa/offline/mirror';
+import { getMirrorList, isTransientReadError, queryMirrorLabOrders } from '../pwa/offline/mirror';
 
 // Capacitor-only mirror fallback: serve the request from the local data
 // mirror when the server read failed; rethrow the original error when
 // the mirror has nothing usable (never seeded, or stale).
 async function mirrorFallback(error, read) {
+    // C3 (PR #391): fall back to cached/mirrored data ONLY on
+    // network/unreachable/5xx errors. A 4xx (401/403/404) is the server
+    // refusing — rethrow it, never serve cached PHI as if success.
+    if (!isTransientReadError(error)) throw error;
     const res = await read(await getOfflineStore());
     if (!res) throw error;
     return res;

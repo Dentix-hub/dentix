@@ -33,6 +33,8 @@
 //     mirrored the first time their detail page is opened online
 //     (write-through), so the mirror grows with real use.
 import { isCapacitorNative } from '../../api/capacitorAuth';
+import { useAuthStore } from '../../store/auth.store';
+import { useTenantStore } from '../../store/tenant.store';
 import { getConnectionState, CONNECTION_STATES } from '../connectivity/connectivityStore';
 import {
     getPatients,
@@ -98,21 +100,42 @@ async function warmPatientClinical(patientId) {
 // its own status through `onCollection` (key, { status, label, error })
 // so the sync UI can show per-collection pull progress. The labels are
 // Arabic (the app's primary language); the badge renders them as-is.
+// `feature` is the tenant capability key gating the collection (M3,
+// PR #391): collections whose feature the session is not entitled to
+// are not warmed at all. Entries without a feature (dashboard stats)
+// warm for every role.
 const GLOBAL_COLLECTIONS = [
-    { key: 'patients', label: 'المرضى', run: () => getPatients() },
-    { key: 'patients-directory', label: 'دليل المرضى', run: () => getPatientDirectory({ q: '', cursor: null, limit: 30, scope: 'all' }) },
-    { key: 'appointments', label: 'المواعيد', run: () => getAppointments() },
+    { key: 'patients', label: 'المرضى', feature: 'PATIENTS', run: () => getPatients() },
+    { key: 'patients-directory', label: 'دليل المرضى', feature: 'PATIENTS', run: () => getPatientDirectory({ q: '', cursor: null, limit: 30, scope: 'all' }) },
+    { key: 'appointments', label: 'المواعيد', feature: 'APPOINTMENTS', run: () => getAppointments() },
     { key: 'dashboard-stats', label: 'إحصاءات لوحة التحكم', run: () => getDashboardStats() },
-    { key: 'payments', label: 'المدفوعات', run: () => getPayments() },
-    { key: 'expenses', label: 'المصروفات', run: () => getExpenses() },
-    { key: 'materials', label: 'الخامات', run: () => getMaterials() },
-    { key: 'stock', label: 'المخزون', run: () => getStockSummary() },
-    { key: 'categories', label: 'التصنيفات', run: () => getCategories() },
-    { key: 'warehouses', label: 'المخازن', run: () => getWarehouses() },
-    { key: 'lab-orders', label: 'طلبات المعمل', run: () => getLabOrders() },
-    { key: 'laboratories', label: 'المعامل', run: () => getLaboratories() },
-    { key: 'next-visit-requests', label: 'طلبات الزيارة التالية', run: () => getReceptionNextVisitRequests({ status: 'all' }) },
+    { key: 'payments', label: 'المدفوعات', feature: 'BILLING', run: () => getPayments() },
+    { key: 'expenses', label: 'المصروفات', feature: 'BILLING', run: () => getExpenses() },
+    { key: 'materials', label: 'الخامات', feature: 'INVENTORY', run: () => getMaterials() },
+    { key: 'stock', label: 'المخزون', feature: 'INVENTORY', run: () => getStockSummary() },
+    { key: 'categories', label: 'التصنيفات', feature: 'INVENTORY', run: () => getCategories() },
+    { key: 'warehouses', label: 'المخازن', feature: 'INVENTORY', run: () => getWarehouses() },
+    { key: 'lab-orders', label: 'طلبات المعمل', feature: 'LABORATORIES', run: () => getLabOrders() },
+    { key: 'laboratories', label: 'المعامل', feature: 'LABORATORIES', run: () => getLaboratories() },
+    { key: 'next-visit-requests', label: 'طلبات الزيارة التالية', feature: 'APPOINTMENTS', run: () => getReceptionNextVisitRequests({ status: 'all' }) },
 ];
+
+/**
+ * M3 (PR #391) — the collections this session may warm. SUPER_ADMIN is
+ * skipped entirely: a super admin has no clinic data, so warming would
+ * fire ~248 requests that can only 403 or return cross-tenant data.
+ * Otherwise collections are filtered by the tenant's entitlement
+ * features; when features are not loaded yet (empty map) everything
+ * warms — the server still enforces RBAC per GET, warming is only a
+ * prefetch, so fail-open here is safe and preserves boot behaviour.
+ */
+export function collectionsToWarm() {
+    const role = useAuthStore.getState().user?.role;
+    if (role === 'super_admin') return [];
+    const features = useTenantStore.getState().features || {};
+    if (Object.keys(features).length === 0) return GLOBAL_COLLECTIONS;
+    return GLOBAL_COLLECTIONS.filter((collection) => !collection.feature || features[collection.feature] === true);
+}
 
 /** Fetch one collection, reporting syncing → done/failed. Never throws. */
 async function runCollection(collection, onCollection) {
@@ -173,18 +196,22 @@ export async function warmReadCache({ force = false, onCollection = null } = {})
     lastAttemptAt = Date.now();
     inFlight = (async () => {
         try {
+            // M3: only the collections this session is entitled to.
+            const collections = collectionsToWarm();
+            if (collections.length === 0) return false;
             // Global collections first (one GET each, allSettled so one
             // failing list never blocks the rest). The response
             // interceptor writes each success into the read cache and
             // the mirror.
             const results = await Promise.all(
-                GLOBAL_COLLECTIONS.map((collection) => runCollection(collection, onCollection)),
+                collections.map((collection) => runCollection(collection, onCollection)),
             );
+            const resultByKey = new Map(collections.map((collection, index) => [collection.key, results[index]]));
             // Directory walk (needs the first page's cursor chain).
-            if (results[1]?.status === 'fulfilled') {
+            if (resultByKey.get('patients-directory')?.status === 'fulfilled') {
                 onCollection?.('directory-pages', { status: 'syncing', label: 'صفحات دليل المرضى' });
                 try {
-                    await warmDirectoryPages(results[1]);
+                    await warmDirectoryPages(resultByKey.get('patients-directory'));
                     onCollection?.('directory-pages', { status: 'done', label: 'صفحات دليل المرضى' });
                 } catch {
                     onCollection?.('directory-pages', { status: 'failed', label: 'صفحات دليل المرضى' });
@@ -192,8 +219,8 @@ export async function warmReadCache({ force = false, onCollection = null } = {})
             }
             // Per-patient clinical for patients with an appointment in
             // the next 7 days (bounded; chunked so the burst stays small).
-            const appointments = results[2]?.status === 'fulfilled'
-                ? results[2].value?.data
+            const appointments = resultByKey.get('appointments')?.status === 'fulfilled'
+                ? resultByKey.get('appointments').value?.data
                 : null;
             const patientIds = upcomingPatientIds(appointments);
             if (patientIds.length > 0) {

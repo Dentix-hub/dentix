@@ -32,7 +32,11 @@ export async function probeBackend({ timeoutMs = PROBE_TIMEOUT_MS } = {}) {
             // needed for this public probe (also drops the CORS
             // allow-credentials requirement for the native origin).
             withCredentials: !isCapacitorNative(),
-            headers: { 'X-Dentix-Connectivity-Probe': '1' },
+            // H2 (PR #391): NO custom header. The old
+            // X-Dentix-Connectivity-Probe header is not in the backend's
+            // CORS allow_headers (backend/main.py), so the preflight
+            // failed and the app sat in DEGRADED forever. A plain GET
+            // needs no preflight and no backend change.
         });
         return response.status === 200;
     } catch {

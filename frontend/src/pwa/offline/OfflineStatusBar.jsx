@@ -24,6 +24,7 @@ import {
     CloudUpload,
     AlertTriangle,
 } from 'lucide-react';
+import { useAuthStore } from '@/store/auth.store';
 import {
     CONNECTION_STATES,
     useConnectivityStore,
@@ -40,6 +41,11 @@ const BAR_STYLES = {
 
 export default function OfflineStatusBar() {
     const { t } = useTranslation();
+    // C1 (PR #391): the bar (pending counts + tap-to-open sync panel)
+    // is authenticated-only. Before login there is no session whose
+    // queue this could show, and the counts would leak another user's
+    // pending work on a shared device.
+    const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
     const state = useConnectivityStore((s) => s.state);
     const {
         syncState,
@@ -52,6 +58,7 @@ export default function OfflineStatusBar() {
 
     const total = pending + failed;
     const syncing = syncState === 'syncing';
+    if (!isAuthenticated) return null;
     const visible = state !== CONNECTION_STATES.ONLINE
         || total > 0
         || syncing
@@ -119,7 +126,10 @@ export default function OfflineStatusBar() {
         <div
             role="status"
             data-testid="offline-status-bar"
-            className={`fixed top-[max(0.5rem,env(safe-area-inset-top))] start-4 end-4 md:start-auto md:w-96 z-system
+            // H1 (PR #391): docked at the BOTTOM, never the top — the
+            // old fixed top bar covered the nav menu button on web and
+            // Android alike.
+            className={`fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] start-4 end-4 md:start-auto md:w-96 z-system
                         flex items-center gap-3 rounded-xl px-4 py-3 shadow-lg ${container}`}
         >
             <Icon

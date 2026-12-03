@@ -550,6 +550,17 @@
     "quick_add_desc": "Enter the basic details to register this patient immediately.",
     "years_short": "y"
   },
+  "print": {
+    "invoice_forbidden": "You do not have permission to view this financial invoice",
+    "invoice_load_failed": "Could not load the invoice",
+    "rx_load_failed": "Could not load the prescription data",
+    "offline_notice": "Printing needs an internet connection and fresh data from the server — try again once you are back online.",
+    "loading": "Loading print data…",
+    "preview_done": "Preview finished — the print dialog will open automatically.",
+    "reprint": "Print again",
+    "close_window": "Close window",
+    "back_to_patient": "Back to patient"
+  },
   "patientDetails": {
     "treatment_history": {
       "title": "Visits & Treatments History",

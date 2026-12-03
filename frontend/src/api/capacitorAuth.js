@@ -84,6 +84,25 @@
 // native clients, and it is acceptable for this trial. Production
 // hardening would move them to encrypted secure storage.
 // Tokens are never logged.
+//
+// PRE-PRODUCTION FOLLOW-UP (PR #391 C4): move tokens to Keystore-backed
+// encrypted storage (e.g. @capacitor/secure-storage-plugin or an
+// EncryptedSharedPreferences bridge) before any store release, and keep
+// android:allowBackup="false" (see AndroidManifest.xml) so Auto Backup
+// / adb backup can never extract plaintext tokens or the IndexedDB
+// mirror. This PR deliberately does NOT invent a keystore
+// implementation — it only closes the backup hole and records the
+// follow-up here.
+//
+// KNOWN LIMITATION (PR #391 M2, documented not fixed): reopening the
+// app while offline still kicks the user to the login screen, because
+// there is no offline session snapshot — the app cannot prove who the
+// user is without reaching the server, and the refresh token alone is
+// not trusted as an offline identity. A snapshot is only safe if it is
+// tenant/user-scoped, short-lived, and wiped on logout; building that
+// (and its expiry/rotation rules) is a separate slice, not part of this
+// PR. Until then, offline use requires the app to have been opened
+// online at least once per session.
 
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';

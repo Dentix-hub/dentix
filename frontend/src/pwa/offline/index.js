@@ -29,6 +29,7 @@ export {
     tempIdFor,
     isTempId,
     tempQueueIdFromUrl,
+    tempQueueIdForExactEntity,
     patientIdFromUrl,
     patientIdForItem,
     TEMP_ID_PREFIX,
@@ -93,8 +94,20 @@ export {
     confirmPendingMirrorWrite,
     revertPendingMirrorWrite,
     removePendingMirrorForQueue,
+    isTransientReadError,
+    sameMirrorId,
     MIRROR_TTL_MS,
 } from './mirror';
+export {
+    getOfflineIdentity,
+    setOfflineIdentity,
+    clearOfflineIdentity,
+    resetOfflineIdentityForTests,
+    checkOutboxItemIdentity,
+    wipeOfflineData,
+    rotateOfflineIdentityIfChanged,
+    OFFLINE_IDENTITY_KEY,
+} from './sessionScope';
 export { default as CachedDataNote } from './CachedDataNote';
 export { default as PendingChip } from './PendingChip';
 export { default as OfflineStatusBar } from './OfflineStatusBar';
@@ -113,6 +126,6 @@ export {
 } from './saveFeedback';
 export { getCachedMeta } from './cachedMeta';
 export { coldStartRetry, coldStartRetryDelay } from './retryPolicy';
-export { warmReadCache, resetWarmReadCacheForTests } from './warmReadCache';
+export { warmReadCache, resetWarmReadCacheForTests, collectionsToWarm } from './warmReadCache';
 export { initOfflineSync, retrySyncNow, useOfflineSyncStatus } from './useOfflineSync';
 export { default as PendingSyncBadge } from './PendingSyncBadge';

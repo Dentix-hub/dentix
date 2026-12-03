@@ -362,3 +362,106 @@ describe('isMirrorStale — TTL', () => {
         expect(isMirrorStale(0)).toBe(true);
     });
 });
+
+describe('PR #391 M1 — reconcile full collections on pull (server deletes)', () => {
+    it('removes records absent from the server response', async () => {
+        const store = await freshStore();
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/patients' }, [
+            { id: 1, name: 'A' },
+            { id: 2, name: 'B' },
+            { id: 3, name: 'C' },
+        ]);
+        expect((await getMirrorList(store, MIRROR_PATIENTS_STORE)).data).toHaveLength(3);
+        // Patient 2 was deleted on the server; the pull no longer lists them.
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/patients' }, [
+            { id: 1, name: 'A' },
+            { id: 3, name: 'C' },
+        ]);
+        const list = await getMirrorList(store, MIRROR_PATIENTS_STORE);
+        expect(list.data.map((p) => p.id).sort()).toEqual([1, 3]);
+        expect(await store.getMirror(MIRROR_PATIENTS_STORE, '2')).toBeNull();
+    });
+
+    it('never reconciles away a pending local write', async () => {
+        const store = await freshStore();
+        const { buildOutboxItem } = await import('./queueable');
+        const { applyQueuedWriteToMirror } = await import('./mirror');
+        const item = buildOutboxItem({ method: 'post', url: '/api/v1/patients', data: { name: 'Offline' } }, { id: 'q-m1-1' });
+        await store.enqueueOutbox(item);
+        await applyQueuedWriteToMirror(store, item);
+        // The server has never seen this patient — a pull must not delete the pending record.
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/patients' }, [{ id: 1, name: 'A' }]);
+        const record = await store.getMirror(MIRROR_PATIENTS_STORE, 'offline:q-m1-1');
+        expect(record).not.toBeNull();
+        expect(record.data._pending).toBe(true);
+    });
+
+    it('does not reconcile filtered or paginated responses', async () => {
+        const store = await freshStore();
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/payments' }, [
+            { id: 1, patient_id: 1, amount: 10 },
+            { id: 2, patient_id: 2, amount: 20 },
+        ]);
+        // A filtered pull (patient 1 only) must not delete patient 2's payment.
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/payments', params: { patient_id: 1 } }, [
+            { id: 1, patient_id: 1, amount: 10 },
+        ]);
+        expect(await store.getMirror(MIRROR_PAYMENTS_STORE, '2')).not.toBeNull();
+    });
+});
+
+describe('PR #391 H6 — temp ids survive mirror reads', () => {
+    it('queryMirrorPayments finds payments of an offline-created patient (string ids, no NaN)', async () => {
+        const store = await freshStore();
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/payments' }, [
+            { id: 'offline:q-pay-1', patient_id: 'offline:q-p1', amount: 100 },
+            { id: 5, patient_id: 42, amount: 200 },
+        ]);
+        const temp = await queryMirrorPayments(store, { patient_id: 'offline:q-p1' });
+        expect(temp.data).toHaveLength(1);
+        expect(temp.data[0].id).toBe('offline:q-pay-1');
+        const real = await queryMirrorPayments(store, { patient_id: 42 });
+        expect(real.data).toHaveLength(1);
+        expect(real.data[0].id).toBe(5);
+    });
+
+    it('queryMirrorLabOrders finds lab orders of an offline-created patient', async () => {
+        const store = await freshStore();
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/lab-orders' }, [
+            { id: 'offline:q-lab-1', patient_id: 'offline:q-p1', status: 'pending' },
+        ]);
+        const found = await queryMirrorLabOrders(store, { patient_id: 'offline:q-p1' });
+        expect(found.data).toHaveLength(1);
+    });
+
+    it('a queued create writes its mirrorMeta so per-patient reads find it', async () => {
+        const store = await freshStore();
+        const { buildOutboxItem } = await import('./queueable');
+        const { applyQueuedWriteToMirror } = await import('./mirror');
+        // A treatment created offline for an offline-created patient.
+        const item = buildOutboxItem(
+            { method: 'post', url: '/api/v1/treatments', data: { patient_id: 'offline:q-p9', procedure: 'filling' } },
+            { id: 'q-h6-1' },
+        );
+        await store.enqueueOutbox(item);
+        const applied = await applyQueuedWriteToMirror(store, item);
+        expect(applied.applied).toBe(true);
+        const treatments = await getMirrorPatientRecords(store, MIRROR_TREATMENTS_STORE, 'offline:q-p9');
+        expect(treatments).not.toBeNull();
+        expect(treatments.data).toHaveLength(1);
+        expect(treatments.data[0]._pending).toBe(true);
+    });
+});
+
+describe('PR #391 C3 — isTransientReadError', () => {
+    it('falls back only on network/5xx errors, never on 4xx', async () => {
+        const { isTransientReadError } = await import('./mirror');
+        expect(isTransientReadError(new Error('Network Error'))).toBe(true);
+        expect(isTransientReadError({ response: { status: 500 } })).toBe(true);
+        expect(isTransientReadError({ response: { status: 502 } })).toBe(true);
+        expect(isTransientReadError({ response: { status: 401 } })).toBe(false);
+        expect(isTransientReadError({ response: { status: 403 } })).toBe(false);
+        expect(isTransientReadError({ response: { status: 404 } })).toBe(false);
+        expect(isTransientReadError({ response: { status: 422 } })).toBe(false);
+    });
+});

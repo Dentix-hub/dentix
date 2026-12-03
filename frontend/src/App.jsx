@@ -152,7 +152,9 @@ function AppRoutes() {
                 <ImpersonationBar />
                 <BackgroundWrapper />
                 <NetworkStatusBanner />
-                <PendingSyncBadge />
+                {/* C1 (PR #391): no PendingSyncBadge before login — the
+                    sync panel would expose a previous user's queued
+                    work on a shared device. */}
                 <Suspense fallback={<LoadingSpinner />}>
                     <Routes>
                         <Route path="/" element={<Login isDarkMode={darkMode} toggleDarkMode={toggleDarkMode} />} />

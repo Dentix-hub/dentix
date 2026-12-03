@@ -43,8 +43,12 @@ function setConnection(state) {
 }
 
 describe('OfflineStatusBar', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         vi.clearAllMocks();
+        // C1 (PR #391): the bar is authenticated-only — tests render it
+        // as a signed-in user unless the test says otherwise.
+        const { useAuthStore } = await import('@/store/auth.store');
+        useAuthStore.getState().setUser({ id: 2, role: 'admin', tenant_id: 7 });
         mocks.status = {
             syncState: 'idle',
             lastSyncAt: Date.now(),
@@ -141,5 +145,14 @@ describe('OfflineStatusBar', () => {
 
         expect(screen.getByText('translated:connectivity.recovering')).toBeInTheDocument();
         expect(screen.queryByText('translated:connectivity.retry')).not.toBeInTheDocument();
+    });
+
+    it('PR #391 C1 — renders nothing before login, even with pending items', async () => {
+        const { useAuthStore } = await import('@/store/auth.store');
+        useAuthStore.getState().clearAuth();
+        mocks.status.pending = 2;
+        setConnection(CONNECTION_STATES.OFFLINE);
+        const { container } = render(<OfflineStatusBar />);
+        expect(container).toBeEmptyDOMElement();
     });
 });

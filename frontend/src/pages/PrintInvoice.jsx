@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { getPatientInvoice } from '../api';
 import { isCapacitorNative } from '../api/capacitorAuth';
 import { CONNECTION_STATES, useConnectivityStore } from '../pwa/connectivity/connectivityStore';
 import OfflineBlockedNotice from '../pwa/offline/OfflineBlockedNotice';
+
+// L1 (PR #391): screen-only strings (errors, loading, offline notice)
+// go through the `print` locale keys. The printed document body below
+// stays Arabic with dir="rtl" ON PURPOSE: it is the clinic's printed
+// invoice for Egyptian patients, not UI chrome — translating the
+// printed output is a product decision for Eslam, not a review fix.
 
 const CURRENCY_LABELS = { EGP: 'ج.م' };
 
@@ -16,6 +23,7 @@ function formatMoney(value) {
 }
 
 export default function PrintInvoice() {
+    const { t } = useTranslation();
     const { id } = useParams();
     const [invoice, setInvoice] = useState(null);
     const [error, setError] = useState(null);
@@ -38,21 +46,21 @@ export default function PrintInvoice() {
                 if (!cancelled) {
                     setError(
                         err?.response?.status === 403
-                            ? 'لا تملك صلاحية عرض الفاتورة المالية'
-                            : 'تعذر تحميل الفاتورة'
+                            ? t('print.invoice_forbidden')
+                            : t('print.invoice_load_failed')
                     );
                 }
             }
         }
         fetchData();
         return () => { cancelled = true; };
-    }, [id]);
+    }, [id, t]);
 
     if (error) {
         if (offlineBlocked) {
             return (
                 <div className="p-8 font-cairo" dir="rtl">
-                    <OfflineBlockedNotice message="الطباعة تحتاج إلى اتصال بالإنترنت وبيانات حديثة من الخادم — جرّب مجددًا بعد عودة الاتصال." />
+                    <OfflineBlockedNotice message={t('print.offline_notice')} />
                 </div>
             );
         }
@@ -62,11 +70,11 @@ export default function PrintInvoice() {
         if (offlineBlocked) {
             return (
                 <div className="p-8 font-cairo" dir="rtl">
-                    <OfflineBlockedNotice message="الطباعة تحتاج إلى اتصال بالإنترنت وبيانات حديثة من الخادم — جرّب مجددًا بعد عودة الاتصال." />
+                    <OfflineBlockedNotice message={t('print.offline_notice')} />
                 </div>
             );
         }
-        return <div>Loading...</div>;
+        return <div>{t('print.loading')}</div>;
     }
 
     const currencyLabel = CURRENCY_LABELS[invoice.currency] || invoice.currency;

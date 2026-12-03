@@ -74,6 +74,10 @@ describe('PendingSyncBadge — Phase C NEEDS-REVIEW UI', () => {
 
     beforeEach(async () => {
         vi.clearAllMocks();
+        // C1 (PR #391): the panel is authenticated-only — tests render
+        // it as a signed-in user unless the test says otherwise.
+        const { useAuthStore } = await import('@/store/auth.store');
+        useAuthStore.getState().setUser({ id: 2, role: 'admin', tenant_id: 7 });
         // Phase D: discarding asks for confirmation first.
         vi.spyOn(window, 'confirm').mockReturnValue(true);
         mocks.retrySyncNow.mockResolvedValue({ confirmed: 1 });
@@ -226,5 +230,14 @@ describe('PendingSyncBadge — Phase C NEEDS-REVIEW UI', () => {
         await screen.findByText(/translated:offline\.no_pending/);
         expect(await store.countOutbox()).toBe(0);
         expect(await store.listMirror(MIRROR_PATIENTS_STORE)).toEqual([]);
+    });
+
+    it('PR #391 C1 — opens nothing before login, even with queued items', async () => {
+        const { useAuthStore } = await import('@/store/auth.store');
+        useAuthStore.getState().clearAuth();
+        await store.enqueueOutbox(makeConflictItem({}));
+        render(<PendingSyncBadge />);
+        window.dispatchEvent(new CustomEvent('dentix:open-sync-panel'));
+        expect(screen.queryByText(/translated:offline\.pending_title/)).not.toBeInTheDocument();
     });
 });

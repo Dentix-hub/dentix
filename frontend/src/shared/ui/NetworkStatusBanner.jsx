@@ -85,7 +85,10 @@ export default function NetworkStatusBanner() {
         <div
             role="status"
             data-testid="network-status-banner"
-            className={`fixed top-[max(0.5rem,env(safe-area-inset-top))] start-4 end-4 md:start-auto md:w-96 z-system
+            // H1 (PR #391): docked at the BOTTOM, never the top — the
+            // old fixed top banner covered the nav menu button (4
+            // Playwright failures) on web and Android alike.
+            className={`fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] start-4 end-4 md:start-auto md:w-96 z-system
                         flex items-center gap-3 rounded-xl px-4 py-3 shadow-lg
                         ${styles.container}`}
         >

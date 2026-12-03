@@ -11,6 +11,12 @@ import { logout as apiLogout } from '@/utils';
 import { logger } from '@/utils/logger';
 import { queryClient } from '@/lib/queryClient';
 import { isCapacitorNative, storeCapacitorTokens, clearCapacitorTokens, restoreCapacitorTokens } from '@/api/capacitorAuth';
+import { getOfflineStore } from '@/pwa/offline/offlineDb';
+import {
+    rotateOfflineIdentityIfChanged,
+    wipeOfflineData,
+    clearOfflineIdentity,
+} from '@/pwa/offline/sessionScope';
 import AuthContext from './useAuth';
 import { useTenantStore } from '@/store/tenant.store';
 import { useAuthStore } from '@/store/auth.store';
@@ -48,6 +54,27 @@ export default function AuthProvider({ children }) {
         useTenantStore.getState().clearTenant();
         await useTenantStore.getState().fetchTenant();
         setUser(userData);
+        // C1 (PR #391): scope the offline data to this session. On a
+        // different user/tenant signing in, the previous account's
+        // offline data (outbox + read cache + mirror) is wiped first —
+        // it could never sync under the new account, and keeping
+        // another clinic's PHI on a shared device is the worse
+        // failure. Same identity: no wipe, the cache is reused. Web
+        // is unaffected (wipeOfflineData only touches the Capacitor
+        // offline store, and rotation is a no-op there — but the call
+        // is still gated on native below to keep web byte-for-byte).
+        if (isCapacitorNative()) {
+            try {
+                const tenantId = useTenantStore.getState().tenant?.id ?? userData?.tenant_id ?? null;
+                await rotateOfflineIdentityIfChanged(
+                    await getOfflineStore(),
+                    tenantId,
+                    userData?.id ?? null,
+                );
+            } catch {
+                // identity rotation must never break login
+            }
+        }
     }, [setUser]);
 
     useEffect(() => {
@@ -203,6 +230,19 @@ export default function AuthProvider({ children }) {
             // after the user explicitly requested logout.
             clearSessionCookieHint();
             clearCapacitorTokens();
+            // C1 (PR #391): explicit logout wipes the device's offline
+            // data (queued writes, cached lists, mirror) and forgets
+            // the session identity, so the next user on this device
+            // starts clean. Best-effort — logout must never fail
+            // because the wipe did.
+            if (isCapacitorNative()) {
+                try {
+                    await wipeOfflineData(await getOfflineStore());
+                } catch {
+                    // ignore — logout proceeds
+                }
+                clearOfflineIdentity();
+            }
             clearLocalSession();
         }
     };

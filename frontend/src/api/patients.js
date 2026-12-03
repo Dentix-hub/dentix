@@ -20,6 +20,7 @@ import {
     getMirrorDirectoryPage,
     searchMirrorPatients,
     queryMirrorPayments,
+    isTransientReadError,
 } from '../pwa/offline/mirror';
 
 // Capacitor-only mirror fallback: serve the request from the local data
@@ -27,6 +28,10 @@ import {
 // the mirror has nothing usable (never seeded, or stale). `read` is a
 // mirror.js reader taking the offline store.
 async function mirrorFallback(error, read) {
+    // C3 (PR #391): fall back to cached/mirrored data ONLY on
+    // network/unreachable/5xx errors. A 4xx (401/403/404) is the server
+    // refusing — rethrow it, never serve cached PHI as if success.
+    if (!isTransientReadError(error)) throw error;
     const res = await read(await getOfflineStore());
     if (!res) throw error;
     return res;
@@ -54,13 +59,18 @@ export const getPatients = async () => {
         return await api.get('/api/v1/patients');
     } catch (error) {
         if (!isCapacitorNative()) throw error;
+        // H5 (PR #391): the mirror takes priority over the read cache
+        // for this list — offline edits update the mirror only, so the
+        // read cache (checked first before this fix) served pre-edit
+        // data for up to 24h. The read cache stays as second fallback.
+        // C3: a 4xx rethrows immediately, never serves cached data.
+        if (!isTransientReadError(error)) throw error;
         const store = await getOfflineStore();
+        const mirrored = await getMirrorList(store, MIRROR_PATIENTS_STORE);
+        if (mirrored) return mirrored;
         const entry = await getCachedRead(store, '/api/v1/patients');
         if (entry && !isReadCacheStale(entry)) return toCachedResponse(entry);
-        // Second fallback: the mirror holds the same records (and the
-        // directory walk may have seeded patients the read cache never
-        // saw as a plain list).
-        return mirrorFallback(error, (mirrorStore) => getMirrorList(mirrorStore, MIRROR_PATIENTS_STORE));
+        throw error;
     }
 };
 export const getPatientDirectory = async ({ q = '', cursor = null, limit = 30, scope = 'all' } = {}) => {
@@ -74,14 +84,18 @@ export const getPatientDirectory = async ({ q = '', cursor = null, limit = 30, s
         return await api.get('/api/v1/patients/directory', { params });
     } catch (error) {
         if (!isCapacitorNative()) throw error;
+        if (!isTransientReadError(error)) throw error;
         const store = await getOfflineStore();
+        // H5: mirror first (fresher — includes offline edits), read
+        // cache second. The mirror cannot reproduce the 'today'/'mine'
+        // scopes, so those use the (scoped) read cache only.
+        if (scope === 'all') {
+            const mirrored = await getMirrorDirectoryPage(store, { q, limit });
+            if (mirrored) return mirrored;
+        }
         const entry = await getCachedRead(store, '/api/v1/patients/directory', params);
         if (entry && !isReadCacheStale(entry)) return toCachedResponse(entry);
-        // Second fallback: the mirror directory page (full mirrored
-        // list, or offline search when q is set). The mirror cannot
-        // reproduce the 'today'/'mine' scopes, so those still error.
-        if (scope !== 'all') throw error;
-        return mirrorFallback(error, (mirrorStore) => getMirrorDirectoryPage(mirrorStore, { q, limit }));
+        throw error;
     }
 };
 export const getRecentPatientDirectory = ({ ids = [], q = '' } = {}) =>

@@ -47,7 +47,7 @@ describe('collapseEnqueue — create → update merges into one network call', (
         const update = buildOutboxItem({ method: 'put', url: '/api/v1/patients/offline:q-merge-3', data: 'raw-text' }, { id: 'q-merge-4' });
         const outcome = await collapseEnqueue(store, update);
         expect(outcome.action).toBe('enqueue');
-        expect(update.dependsOn).toBe('q-merge-3');
+        expect(update.dependsOn).toEqual(['q-merge-3']);
     });
 });
 
@@ -90,7 +90,7 @@ describe('collapseEnqueue — create → delete collapses to nothing', () => {
     it('a dependent create whose prerequisite is gone is orphaned', async () => {
         const store = await makeStore();
         const payment = buildOutboxItem({ method: 'post', url: '/api/v1/payments', data: { patient_id: 'offline:q-gone', amount: 100 } }, { id: 'q-col-6' });
-        expect(payment.dependsOn).toBe('q-gone');
+        expect(payment.dependsOn).toEqual(['q-gone']);
         const outcome = await collapseEnqueue(store, payment);
         expect(outcome.action).toBe('orphaned');
         expect(await store.countOutbox()).toBe(0);
@@ -116,14 +116,14 @@ describe('resolveDependentsAfterConfirm — temp ids become real server ids', ()
         const items = await store.listOutbox();
         const payment = items.find((i) => i.id === 'q-dep-2');
         expect(payment.body).toEqual({ patient_id: 42, amount: 100 });
-        expect(payment.dependsOn).toBeNull();
+        expect(payment.dependsOn).toEqual([]);
         const session = items.find((i) => i.id === 'q-dep-3');
         expect(session.url).toBe('/api/v1/patients/42/care-sessions');
-        expect(session.dependsOn).toBeNull();
+        expect(session.dependsOn).toEqual([]);
         // The unrelated salary item is untouched (its params survive as-is).
         const salary = items.find((i) => i.id === 'q-dep-4');
         expect(salary.params).toEqual({ user_id: 2, month: '2026-12', amount: 1 });
-        expect(salary.dependsOn).toBeNull();
+        expect(salary.dependsOn).toEqual([]);
     });
 
     it('rewrites nothing when the confirm carries no usable server id', async () => {
@@ -134,7 +134,7 @@ describe('resolveDependentsAfterConfirm — temp ids become real server ids', ()
         expect(result).toEqual({ resolved: 0, serverId: null });
         const [payment] = (await store.listOutbox()).filter((i) => i.id === 'q-dep-6');
         expect(payment.body.patient_id).toBe('offline:q-dep-5');
-        expect(payment.dependsOn).toBe('q-dep-5');
+        expect(payment.dependsOn).toEqual(['q-dep-5']);
     });
 });
 
@@ -192,7 +192,57 @@ describe('discardOutboxItem — user-initiated discard reverts the mirror', () =
         const storeB = await createOfflineStore({ backend });
         const items = await storeB.listOutbox();
         expect(items.map((i) => i.id)).toEqual(['q-restart-1', 'q-restart-2']);
-        expect(items[1].dependsOn).toBe('q-restart-1');
+        expect(items[1].dependsOn).toEqual(['q-restart-1']);
         expect(items[0].tempId).toBe('offline:q-restart-1');
+    });
+});
+
+describe('PR #391 H3 — sub-resource writes must NOT collapse the parent create', () => {
+    it('a PUT on /patients/offline:q1/care-sessions/... stays a dependent item', async () => {
+        const store = await makeStore();
+        await enqueue(store, { method: 'post', url: '/api/v1/patients', data: { name: 'Ahmed' } }, 'q-h3-1');
+        const sub = buildOutboxItem(
+            { method: 'put', url: '/api/v1/patients/offline:q-h3-1/care-sessions/offline:q-h3-2', data: { notes: 'x' } },
+            { id: 'q-h3-2' },
+        );
+        const outcome = await collapseEnqueue(store, sub);
+        expect(outcome.action).toBe('enqueue');
+        expect(await store.countOutbox()).toBe(1);
+        expect((await store.listOutbox())[0].id).toBe('q-h3-1');
+    });
+
+    it('a DELETE on a care session of an offline-created patient does NOT delete the patient create', async () => {
+        const store = await makeStore();
+        const create = await enqueue(store, { method: 'post', url: '/api/v1/patients', data: { name: 'Ahmed' } }, 'q-h3-3');
+        await applyQueuedWriteToMirror(store, create);
+        const del = buildOutboxItem(
+            { method: 'delete', url: '/api/v1/patients/offline:q-h3-3/care-sessions/9', data: null },
+            { id: 'q-h3-4' },
+        );
+        const outcome = await collapseEnqueue(store, del);
+        expect(outcome.action).toBe('enqueue');
+        expect(await store.countOutbox()).toBe(1);
+        expect(await store.getMirror(MIRROR_PATIENTS_STORE, 'offline:q-h3-3')).not.toBeNull();
+    });
+
+    it('a DELETE of the created entity itself still collapses it', async () => {
+        const store = await makeStore();
+        await enqueue(store, { method: 'post', url: '/api/v1/patients', data: { name: 'Ahmed' } }, 'q-h3-5');
+        const del = buildOutboxItem({ method: 'delete', url: '/api/v1/patients/offline:q-h3-5', data: null }, { id: 'q-h3-6' });
+        expect((await collapseEnqueue(store, del)).action).toBe('collapsed');
+        expect(await store.countOutbox()).toBe(0);
+    });
+
+    it('a write with two prerequisites is orphaned when EITHER is missing', async () => {
+        const store = await makeStore();
+        await enqueue(store, { method: 'post', url: '/api/v1/patients', data: { name: 'Ahmed' } }, 'q-h3-7');
+        const payment = buildOutboxItem(
+            { method: 'post', url: '/api/v1/payments', data: { patient_id: 'offline:q-h3-7', lab_order_id: 'offline:q-gone' } },
+            { id: 'q-h3-8' },
+        );
+        expect(payment.dependsOn.sort()).toEqual(['q-gone', 'q-h3-7']);
+        const outcome = await collapseEnqueue(store, payment);
+        expect(outcome.action).toBe('orphaned');
+        expect(outcome.missingQueueId).toBe('q-gone');
     });
 });

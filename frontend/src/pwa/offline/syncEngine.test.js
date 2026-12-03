@@ -207,11 +207,11 @@ describe('flushOutbox — Phase B dependencies, params and mirror confirmation',
         api.request
             .mockRejectedValueOnce(httpError(409, 'patient already exists'))
             .mockResolvedValue({ status: 200, data: {} });
-        await store.enqueueOutbox(makeItem({ id: 'q-prereq', createdAt: 1000, label: 'patient create', tempId: 'offline:q-prereq', dependsOn: null }));
+        await store.enqueueOutbox(makeItem({ id: 'q-prereq', createdAt: 1000, label: 'patient create', tempId: 'offline:q-prereq', dependsOn: [] }));
         await store.enqueueOutbox(makeItem({
             id: 'q-dependent', createdAt: 2000, label: 'payment', url: '/api/v1/payments',
             body: { patient_id: 'offline:q-prereq', amount: 100 },
-            dependsOn: 'q-prereq',
+            dependsOn: ['q-prereq'],
         }));
 
         const result = await flushOutbox({ api, store });
@@ -229,7 +229,7 @@ describe('flushOutbox — Phase B dependencies, params and mirror confirmation',
         await store.enqueueOutbox(makeItem({
             id: 'q-orphan', createdAt: 1000, label: 'payment', url: '/api/v1/payments',
             body: { patient_id: 'offline:q-missing', amount: 100 },
-            dependsOn: 'q-missing',
+            dependsOn: ['q-missing'],
         }));
         const result = await flushOutbox({ api, store });
         expect(result).toMatchObject({ attempted: 0, confirmed: 0, failed: 1 });
@@ -246,11 +246,11 @@ describe('flushOutbox — Phase B dependencies, params and mirror confirmation',
             if (config.url === '/api/v1/patients') return { status: 201, data: { id: 42, name: 'Ahmed' } };
             return { status: 201, data: { id: 7 } };
         });
-        await store.enqueueOutbox(makeItem({ id: 'q-p', createdAt: 1000, label: 'patient', url: '/api/v1/patients', body: { name: 'Ahmed' }, tempId: 'offline:q-p', dependsOn: null }));
+        await store.enqueueOutbox(makeItem({ id: 'q-p', createdAt: 1000, label: 'patient', url: '/api/v1/patients', body: { name: 'Ahmed' }, tempId: 'offline:q-p', dependsOn: [] }));
         await store.enqueueOutbox(makeItem({
             id: 'q-pay', createdAt: 2000, label: 'payment', url: '/api/v1/payments',
             body: { patient_id: 'offline:q-p', amount: 100 },
-            dependsOn: 'q-p',
+            dependsOn: ['q-p'],
         }));
 
         const result = await flushOutbox({ api, store });
@@ -394,5 +394,128 @@ describe('flushOutbox — Phase C conflict capture (NEEDS-REVIEW)', () => {
         // The flush confirmed the item but must not have touched the
         // state machine — the coordinator owns those transitions.
         expect(getSyncStatus().syncState).toBe('idle');
+    });
+});
+
+describe('flushOutbox — PR #391 C1 identity gate', () => {
+    let store;
+    let api;
+
+    beforeEach(async () => {
+        const { resetOfflineIdentityForTests } = await import('./sessionScope');
+        resetOfflineIdentityForTests();
+        window.localStorage.clear();
+        store = await createOfflineStore({ backend: new MemoryOfflineBackend() });
+        api = { request: vi.fn().mockResolvedValue({ status: 200, data: {} }) };
+    });
+
+    it('never replays an item stamped for a different tenant/user', async () => {
+        const { setOfflineIdentity } = await import('./sessionScope');
+        setOfflineIdentity(7, 2);
+        await store.enqueueOutbox(makeItem({
+            id: 'q-foreign', createdAt: 1000, label: 'foreign payment',
+            url: '/api/v1/payments', tenantId: 8, userId: 2,
+        }));
+        const result = await flushOutbox({ api, store });
+        expect(result).toMatchObject({ attempted: 0, confirmed: 0, failed: 1 });
+        expect(api.request).not.toHaveBeenCalled();
+        const [item] = await store.listOutbox();
+        expect(item.status).toBe('failed');
+        expect(item.lastError).toMatch(/مستخدمًا أو عيادة أخرى/);
+    });
+
+    it('stamps a legacy (unstamped) item with the current identity and replays it', async () => {
+        const { setOfflineIdentity, getOfflineIdentity } = await import('./sessionScope');
+        setOfflineIdentity(7, 2);
+        await store.enqueueOutbox(makeItem({ id: 'q-legacy', createdAt: 1000, label: 'legacy' }));
+        const result = await flushOutbox({ api, store });
+        expect(result).toMatchObject({ attempted: 1, confirmed: 1, failed: 0 });
+        expect(api.request).toHaveBeenCalledTimes(1);
+        expect(getOfflineIdentity()).toEqual({ tenantId: 7, userId: 2 });
+    });
+});
+
+describe('flushOutbox — PR #391 H4 idempotency', () => {
+    let store;
+    let api;
+
+    beforeEach(async () => {
+        store = await createOfflineStore({ backend: new MemoryOfflineBackend() });
+        api = { request: vi.fn() };
+    });
+
+    it('sends Idempotency-Key: <item id> on every replay', async () => {
+        api.request.mockResolvedValue({ status: 200, data: {} });
+        await store.enqueueOutbox(makeItem({ id: 'q-pay-1', createdAt: 1000, url: '/api/v1/payments', label: 'payment' }));
+        await flushOutbox({ api, store });
+        expect(api.request).toHaveBeenCalledWith(expect.objectContaining({
+            headers: expect.objectContaining({ 'Idempotency-Key': 'q-pay-1' }),
+        }));
+    });
+
+    it('treats a 409 "Duplicate request detected" as confirmed, not failed', async () => {
+        api.request.mockRejectedValue(httpError(409, 'Duplicate request detected. An operation with this Idempotency-Key is already being processed or completed.'));
+        await store.enqueueOutbox(makeItem({ id: 'q-pay-2', createdAt: 1000, url: '/api/v1/payments', label: 'payment' }));
+        const result = await flushOutbox({ api, store });
+        expect(result).toMatchObject({ attempted: 1, confirmed: 1, failed: 0 });
+        expect(await store.countOutbox()).toBe(0);
+    });
+
+    it('still treats a real 409 conflict as FAILED + NEEDS-REVIEW', async () => {
+        api.request.mockRejectedValue(httpError(409, 'patient already exists'));
+        await store.enqueueOutbox(makeItem({ id: 'q-pay-3', createdAt: 1000, url: '/api/v1/payments', label: 'payment' }));
+        const result = await flushOutbox({ api, store });
+        expect(result).toMatchObject({ attempted: 1, confirmed: 0, failed: 1 });
+        const [item] = await store.listOutbox();
+        expect(item.status).toBe('failed');
+        expect(item.needsReview).toBe(true);
+    });
+});
+
+describe('flushOutbox — PR #391 H6 multiple prerequisites', () => {
+    let store;
+    let api;
+
+    beforeEach(async () => {
+        store = await createOfflineStore({ backend: new MemoryOfflineBackend() });
+        api = { request: vi.fn() };
+    });
+
+    it('sends a dependent only after BOTH prerequisites confirm', async () => {
+        api.request.mockImplementation(async (config) => {
+            if (config.url === '/api/v1/patients') return { status: 201, data: { id: 42 } };
+            if (config.url === '/api/v1/lab-orders') return { status: 201, data: { id: 77 } };
+            return { status: 201, data: { id: 9 } };
+        });
+        await store.enqueueOutbox(makeItem({ id: 'q-mp-1', createdAt: 1000, label: 'patient', url: '/api/v1/patients', body: { name: 'A' }, tempId: 'offline:q-mp-1', dependsOn: [] }));
+        await store.enqueueOutbox(makeItem({ id: 'q-mp-2', createdAt: 2000, label: 'lab order', url: '/api/v1/lab-orders', body: { patient_id: 'offline:q-mp-1' }, tempId: 'offline:q-mp-2', dependsOn: ['q-mp-1'] }));
+        await store.enqueueOutbox(makeItem({
+            id: 'q-mp-3', createdAt: 3000, label: 'payment', url: '/api/v1/payments',
+            body: { patient_id: 'offline:q-mp-1', lab_order_id: 'offline:q-mp-2', amount: 50 },
+            dependsOn: ['q-mp-1', 'q-mp-2'],
+        }));
+
+        const result = await flushOutbox({ api, store });
+        expect(result).toMatchObject({ attempted: 3, confirmed: 3, failed: 0, deferred: 0 });
+        const paymentCall = api.request.mock.calls.find(([c]) => c.url === '/api/v1/payments');
+        expect(paymentCall[0].data).toEqual({ patient_id: 42, lab_order_id: 77, amount: 50 });
+        expect(await store.countOutbox()).toBe(0);
+    });
+
+    it('fails a dependent when ANY prerequisite fails', async () => {
+        api.request
+            .mockRejectedValueOnce(httpError(409, 'patient already exists'))
+            .mockResolvedValue({ status: 200, data: {} });
+        await store.enqueueOutbox(makeItem({ id: 'q-mf-1', createdAt: 1000, label: 'patient', url: '/api/v1/patients', body: { name: 'A' }, tempId: 'offline:q-mf-1', dependsOn: [] }));
+        await store.enqueueOutbox(makeItem({ id: 'q-mf-2', createdAt: 2000, label: 'lab order', url: '/api/v1/lab-orders', body: {}, tempId: 'offline:q-mf-2', dependsOn: [] }));
+        await store.enqueueOutbox(makeItem({
+            id: 'q-mf-3', createdAt: 3000, label: 'payment', url: '/api/v1/payments',
+            body: { patient_id: 'offline:q-mf-1', lab_order_id: 'offline:q-mf-2', amount: 50 },
+            dependsOn: ['q-mf-1', 'q-mf-2'],
+        }));
+        const result = await flushOutbox({ api, store });
+        expect(result.failed).toBe(2);
+        // Only the two prerequisites were attempted; the dependent never left the device.
+        expect(api.request).toHaveBeenCalledTimes(2);
     });
 });

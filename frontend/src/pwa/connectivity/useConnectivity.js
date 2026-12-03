@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { queryClient } from '@/lib/queryClient';
+import { isCapacitorNative } from '@/api/capacitorAuth';
 import {
     CONNECTION_STATES,
     useConnectivityStore,
@@ -38,6 +39,10 @@ function clearRetryTimer() {
 }
 
 function scheduleRetry() {
+    // H1 (PR #391): the 20s retry loop is Capacitor-only. On the plain
+    // web the boot probe / retry loop ran too, and the fixed banner it
+    // drove covered the nav menu button (4 Playwright failures).
+    if (!isCapacitorNative()) return;
     if (retryTimer !== null) return;
     retryTimer = setTimeout(() => {
         retryTimer = null;
@@ -102,11 +107,14 @@ function startController() {
     if (controllerStarted || typeof window === 'undefined') return;
     controllerStarted = true;
 
+    // H1 (PR #391): the boot probe is Capacitor-only. On the plain web
+    // the app must not probe on mount — probe on the online event /
+    // visibility change / manual retry instead, as before.
     // Probe once at boot so the banner state is truthful from the start
     // instead of assuming ONLINE until the first visibility change or
     // manual retry. Fire-and-forget: a slow cold-start probe must never
     // block boot, and evaluate() schedules its own retries on failure.
-    evaluate().catch(() => {});
+    if (isCapacitorNative()) evaluate().catch(() => {});
 
     window.addEventListener('offline', () => transition(CONNECTION_STATES.OFFLINE));
     window.addEventListener('online', () => {

@@ -177,12 +177,12 @@ describe('classifyWrite — Phase B deny-list (deliberately unqueueable)', () =>
     });
 
     it('still queues the admin/user writes that look similar but are safe', () => {
-        // register/update/delete users and subscription records are plain
-        // JSON writes — only the purge/preview/push/backup routes above
-        // are denied.
+        // Subscription payment records are plain JSON writes — only the
+        // purge/preview/push/backup routes above are denied. User
+        // registration and admin edits/deletes of other users are NOT
+        // here: PR #391 H4 denies them (admin-security) — see the H4
+        // describe below, which asserts they are never queued.
         for (const [method, url] of [
-            ['post', '/api/v1/users/register'],
-            ['put', '/api/v1/users/2'],
             ['post', '/api/v1/admin/subscriptions/payments'],
             ['delete', '/api/v1/admin/subscriptions/payments/2'],
         ]) {
@@ -311,9 +311,9 @@ describe('classifyWrite — full mutation coverage (Phase B audit)', () => {
         ['post', '/api/v1/onboarding/events', { event_key: 'seen' }],
         ['put', '/api/v1/settings/tenant', { name: 'c' }],
         ['put', '/api/v1/users/me', { full_name: 'x' }],
-        ['post', '/api/v1/users/register', { username: 'u' }],
-        ['put', '/api/v1/users/2', { full_name: 'x' }],
-        ['delete', '/api/v1/users/2', null],
+        // PR #391 H4: POST /users/register and PUT/DELETE /users/{id}
+        // are admin-security writes and are NEVER queued — they live in
+        // the H4 deny describe below, not in this queueable list.
         ['post', '/api/v1/support/feedback', { message: 'hi' }],
         ['put', '/api/v1/support/messages/2/status?status=resolved', null],
         ['delete', '/api/v1/support/messages/2', null],
@@ -383,7 +383,7 @@ describe('temp ids and dependencies', () => {
         );
         expect(item.tempId).toBe('offline:q-create-1');
         expect(item.entityId).toBe('offline:q-create-1');
-        expect(item.dependsOn).toBeNull();
+        expect(item.dependsOn).toEqual([]);
         expect(isTempId(item.tempId)).toBe(true);
         expect(tempIdFor('q-create-1')).toBe('offline:q-create-1');
     });
@@ -394,7 +394,7 @@ describe('temp ids and dependencies', () => {
             url: '/api/v1/payments',
             data: { patient_id: 'offline:q-create-1', amount: 100 },
         });
-        expect(item.dependsOn).toBe('q-create-1');
+        expect(item.dependsOn).toEqual(['q-create-1']);
         expect(item.tempId).toBeTruthy();
         expect(item.patientId).toBe('offline:q-create-1');
     });
@@ -405,7 +405,7 @@ describe('temp ids and dependencies', () => {
             url: '/api/v1/patients/offline:q-create-1',
             data: { phone: '010' },
         });
-        expect(item.dependsOn).toBe('q-create-1');
+        expect(item.dependsOn).toEqual(['q-create-1']);
         expect(tempQueueIdFromUrl('/api/v1/patients/offline:q-create-1')).toBe('q-create-1');
         expect(tempQueueIdFromUrl('/api/v1/patients/42')).toBeNull();
     });
@@ -414,7 +414,7 @@ describe('temp ids and dependencies', () => {
         const item = buildOutboxItem({ method: 'put', url: '/api/v1/patients/42', data: { phone: '010' } });
         expect(item.tempId).toBeNull();
         expect(item.entityId).toBe('42');
-        expect(item.dependsOn).toBeNull();
+        expect(item.dependsOn).toEqual([]);
     });
 
     it('collects temp queue ids from nested bodies', () => {
@@ -460,5 +460,87 @@ describe('temp ids and dependencies', () => {
         expect(response.data.collapsed).toBe(false);
         const collapsed = createQueuedResponse(item, { method: 'delete' }, { collapsed: true });
         expect(collapsed.data.collapsed).toBe(true);
+    });
+});
+
+describe('PR #391 H6 — dependsOn is an array (a second temp-id dependency is kept)', () => {
+    it('records every temp id a write references, not just the first', () => {
+        const item = buildOutboxItem({
+            method: 'post',
+            url: '/api/v1/payments',
+            data: { patient_id: 'offline:q-p1', lab_order_id: 'offline:q-lab1', amount: 100 },
+        });
+        expect(item.dependsOn.sort()).toEqual(['q-lab1', 'q-p1']);
+    });
+
+    it('records dependencies from URL and body together', () => {
+        const item = buildOutboxItem({
+            method: 'post',
+            url: '/api/v1/patients/offline:q-p1/care-sessions',
+            data: { template_id: 'offline:q-t1' },
+        });
+        expect(item.dependsOn.sort()).toEqual(['q-p1', 'q-t1']);
+    });
+
+    it('records no dependency on its own temp id', () => {
+        const item = buildOutboxItem(
+            { method: 'post', url: '/api/v1/patients', data: { name: 'A' } },
+            { id: 'q-self', createdAt: 1000 },
+        );
+        expect(item.dependsOn).toEqual([]);
+    });
+});
+
+describe('PR #391 H3 — tempQueueIdForExactEntity', () => {
+    it('returns the id only when the temp id is the last path segment', async () => {
+        const { tempQueueIdForExactEntity } = await import('./queueable');
+        expect(tempQueueIdForExactEntity('/api/v1/patients/offline:q1')).toBe('q1');
+        expect(tempQueueIdForExactEntity('/api/v1/patients/offline:q1/care-sessions')).toBeNull();
+        expect(tempQueueIdForExactEntity('/api/v1/patients/offline:q1/care-sessions/5')).toBeNull();
+        expect(tempQueueIdForExactEntity('/api/v1/patients/42')).toBeNull();
+        expect(tempQueueIdForExactEntity('/api/v1/patients/offline:q1?x=1')).toBe('q1');
+    });
+});
+
+describe('PR #391 H4 — admin/security routes are never queued', () => {
+    it.each([
+        ['POST', '/api/v1/admin/tenants/5/impersonate'],
+        ['POST', '/api/v1/admin/tenants/5/suspend'],
+        ['POST', '/api/v1/admin/tenants/5/plan'],
+        ['POST', '/api/v1/users/register'],
+        ['PUT', '/api/v1/users/9'],
+        ['DELETE', '/api/v1/users/9'],
+    ])('denies %s %s with admin-security', (method, url) => {
+        const result = classifyWrite({ method, url, data: {} });
+        expect(result.queueable).toBe(false);
+        expect(result.reason).toBe('admin-security');
+        expect(nonQueueableReason(url, method)).toBe('admin-security');
+    });
+
+    it('still queues the user’s own profile edit (PUT /users/me)', () => {
+        expect(classifyWrite({ method: 'PUT', url: '/api/v1/users/me', data: { name: 'x' } }).queueable).toBe(true);
+    });
+});
+
+describe('PR #391 C1 — outbox items are stamped with the session identity', () => {
+    it('stamps tenantId/userId from the recorded offline identity', async () => {
+        const { setOfflineIdentity, resetOfflineIdentityForTests } = await import('./sessionScope');
+        resetOfflineIdentityForTests();
+        window.localStorage.clear();
+        setOfflineIdentity(7, 2);
+        const item = buildOutboxItem({ method: 'post', url: '/api/v1/patients', data: { name: 'A' } }, { id: 'q-id-1' });
+        expect(item.tenantId).toBe(7);
+        expect(item.userId).toBe(2);
+        resetOfflineIdentityForTests();
+        window.localStorage.clear();
+    });
+
+    it('stamps nulls when no identity was ever recorded (legacy)', async () => {
+        const { resetOfflineIdentityForTests } = await import('./sessionScope');
+        resetOfflineIdentityForTests();
+        window.localStorage.clear();
+        const item = buildOutboxItem({ method: 'post', url: '/api/v1/patients', data: { name: 'A' } }, { id: 'q-id-2' });
+        expect(item.tenantId).toBeNull();
+        expect(item.userId).toBeNull();
     });
 });

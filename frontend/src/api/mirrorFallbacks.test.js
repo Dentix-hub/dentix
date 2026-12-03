@@ -201,3 +201,77 @@ describe('mirror fallbacks with an empty mirror', () => {
         await expect(getMaterials()).rejects.toBe(networkError);
     });
 });
+
+describe('PR #391 C3 — 4xx errors never serve cached/mirrored data', () => {
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        mocks.native = true;
+        resetOfflineStoreForTests();
+        await seed();
+    });
+
+    function httpError(status) {
+        const error = new Error(`Request failed with status code ${status}`);
+        error.response = { status, data: { detail: 'refused' } };
+        return error;
+    }
+
+    it.each([401, 403, 404, 422])('rethrows a %s instead of serving the mirror (patients)', async (status) => {
+        mocks.apiGet.mockRejectedValue(httpError(status));
+        await expect(getPatient(1)).rejects.toMatchObject({ response: { status } });
+    });
+
+    it.each([401, 403, 404])('rethrows a %s instead of serving the mirror (appointments, payments, labs, inventory, treatments)', async (status) => {
+        mocks.apiGet.mockRejectedValue(httpError(status));
+        await expect(getAppointments()).rejects.toMatchObject({ response: { status } });
+        await expect(getPayments()).rejects.toMatchObject({ response: { status } });
+        await expect(getLabOrders()).rejects.toMatchObject({ response: { status } });
+        await expect(getMaterials()).rejects.toMatchObject({ response: { status } });
+        await expect(getPatientTreatments(1)).rejects.toMatchObject({ response: { status } });
+    });
+
+    it('still serves the mirror on a 500 and on a network error', async () => {
+        mocks.apiGet.mockRejectedValue(httpError(500));
+        expect((await getPatient(1)).data).toMatchObject({ id: 1, name: 'أحمد محمد' });
+        mocks.apiGet.mockRejectedValue(networkError);
+        expect((await getAppointments()).data).toHaveLength(1);
+    });
+});
+
+describe('PR #391 H5 — the mirror wins over the read cache for lists', () => {
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        mocks.native = true;
+        mocks.apiGet.mockRejectedValue(networkError);
+        resetOfflineStoreForTests();
+    });
+
+    it('getPatients returns the mirror version (with the offline edit), not the stale read cache', async () => {
+        const { getPatients } = await import('./patients');
+        const { storeGetResponse } = await import('../pwa/offline/readCache');
+        const store = await getOfflineStore();
+        // Read cache: the list as fetched yesterday (pre-edit name).
+        await storeGetResponse(store, { url: '/api/v1/patients' }, [
+            { id: 1, name: 'Old Name', phone: '010' },
+        ]);
+        // Mirror: the same list AFTER an offline edit renamed the patient.
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/patients' }, [
+            { id: 1, name: 'New Name', phone: '010' },
+        ]);
+        const res = await getPatients();
+        expect(res.data.map((p) => p.name)).toEqual(['New Name']);
+    });
+
+    it('getAppointments returns the mirror version over the stale read cache', async () => {
+        const { storeGetResponse } = await import('../pwa/offline/readCache');
+        const store = await getOfflineStore();
+        await storeGetResponse(store, { url: '/api/v1/appointments' }, [
+            { id: 1, patient_id: 1, date_time: '2026-12-03T10:00:00', status: 'Scheduled' },
+        ]);
+        await mirrorGetResponse(store, { method: 'get', url: '/api/v1/appointments' }, [
+            { id: 1, patient_id: 1, date_time: '2026-12-03T10:00:00', status: 'Completed' },
+        ]);
+        const res = await getAppointments();
+        expect(res.data.map((a) => a.status)).toEqual(['Completed']);
+    });
+});
