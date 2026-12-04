@@ -61,6 +61,7 @@ import {
     safeVisibleDetail,
     visibleAssistantErrorMessage,
 } from './safeAssistantErrors';
+import { isOfflineUnavailable } from '@/pwa/offline/saveFeedback';
 
 const NUMERIC_PARAM_FIELDS = new Set(['age', 'cost', 'paid_amount', 'duration', 'doctor_id', 'price_list_id', 'work_item_id']);
 const SERVER_OWNED_DRAFT_PARAM_FIELDS = new Set([
@@ -444,7 +445,6 @@ function parseEditedDraftParameters(editedValues, originalParameters) {
     return nextParams;
 }
 
-import { isOfflineUnavailable } from '@/pwa/offline/saveFeedback';
 export default function AIChat() {
     const { t, i18n } = useTranslation();
     // Use the provider's cache (the app shares the singleton through it), so a
@@ -743,11 +743,11 @@ export default function AIChat() {
         }
         const seq = ++sendSeqRef.current;
         const guard = captureGuard();
-        isChatPendingRef.current = true;
-        setInput('');
-        setMessages(prev => [...prev, { role: 'user', content: messageText }]);
         // AI calls can never run offline — say so in the chat instead of
-        // sending a request that spins until it times out.
+        // sending a request that spins until it times out. This check must
+        // run before isChatPendingRef is set: returning after setting it
+        // would leave the flag true forever (the try/finally below never
+        // runs) and freeze the assistant even after the internet returns.
         if (isOfflineUnavailable()) {
             setMessages(prev => [...prev, {
                 role: 'assistant',
@@ -756,6 +756,9 @@ export default function AIChat() {
             }]);
             return;
         }
+        isChatPendingRef.current = true;
+        setInput('');
+        setMessages(prev => [...prev, { role: 'user', content: messageText }]);
         setIsLoading(true);
         try {
             let conversationId = conversationIdRef.current;
