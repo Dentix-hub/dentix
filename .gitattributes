@@ -21,3 +21,6 @@ frontend/public/icons/icon-192-maskable.png -filter -diff -merge -text
 frontend/public/icons/icon-512-maskable.png -filter -diff -merge -text
 frontend/public/icons/apple-touch-icon-180.png -filter -diff -merge -text
 frontend/public/marketing/fonts/*.woff2 -filter -diff -merge -text
+
+frontend/android/app/src/main/res/*.png -filter -diff -merge -text
+frontend/android/app/src/main/res/*/*.png -filter -diff -merge -text
