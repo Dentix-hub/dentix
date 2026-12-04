@@ -111,7 +111,7 @@ h2 {
 }
 html[dir="rtl"] h2 {
   line-height: 1.65;
-  letter-spacing: -.035em;
+  letter-spacing: 0;
 }
 .section-lead {
   font-size: 17px;
@@ -260,7 +260,7 @@ html[dir="rtl"] .btn svg,html[dir="rtl"] .text-link svg,html[dir="rtl"] .feature
 }
 html[dir="rtl"] .hero-title {
   line-height: 1.5;
-  letter-spacing: -.04em;
+  letter-spacing: 0;
   font-size: clamp(42px,4.4vw,64px);
 }
 .hero-description {
@@ -1424,7 +1424,7 @@ html[dir="rtl"] .prose-section h2 {
   position: absolute;
   top: -12px;
   inset-inline-end: 20px;
-  background: var(--color-primary);
+  background: var(--color-primary-dark);
   color: #fff;
   font-size: 11px;
   font-weight: 700;
