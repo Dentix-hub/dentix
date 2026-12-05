@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f8fbfe">
   <title>Dentix — Contact Support &amp; Sales</title>
   <meta name="description" content="Contact Dentix dental clinic management software via support email smartsentalclinicapp@gmail.com or official WhatsApp at +201010285288.">
   <link rel="canonical" href="https://www.dentixs.app/en/contact">
@@ -22,7 +23,7 @@
   <meta name="twitter:image" content="https://www.dentixs.app/logo.webp">
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png">
-
+  <link rel="preload" href="/marketing/fonts/cairo-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/marketing/marketing.css">
   <script type="application/ld+json">
 {
@@ -62,90 +63,126 @@
 }
   </script>
 </head>
-<body>
+<body class="has-sticky-bar">
   <a class="skip-link" href="#main">Skip to content</a>
 
   <header class="site-header">
     <div class="container">
       <nav class="navbar" aria-label="Main navigation">
-        <a class="brand-wrapper" href="/en" aria-label="Dentix">
+        <a class="brand-wrapper" href="/en" aria-label="Dentix" translate="no">
           <img class="site-logo" src="/logo.webp" width="550" height="231" alt="Dentix — Smart Dental System">
         </a>
         <ul class="nav-links">
           <li><a href="/en">Home</a></li>
           <li><a href="/en/about">About</a></li>
+          <li><a href="/en/dental-clinic-management-software">Guides</a></li>
           <li><a href="/en/plans">Plans</a></li>
-          <li><a href="/en/contact">Contact</a></li>
+          <li><a href="/en/contact" aria-current="page">Contact</a></li>
         </ul>
         <div class="nav-actions">
-          <a class="btn-lang" href="/ar/contact" hreflang="ar" aria-label="التبديل إلى صفحة التواصل باللغة العربية">العربية</a>
+          <a class="btn-lang" href="/ar/contact" hreflang="ar" lang="ar" aria-label="التبديل إلى صفحة التواصل باللغة العربية">العربية</a>
           <a class="nav-login" href="/login">Log in</a>
           <a class="btn btn-primary" href="/register">Create Clinic Account</a>
+          <details class="nav-drawer">
+            <summary class="nav-menu-btn" aria-label="Open menu">
+              <svg class="ico icon-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+              <svg class="ico icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </summary>
+            <div class="nav-drawer-panel">
+              <a href="/en">Home</a>
+              <a href="/en/about">About Dentix</a>
+              <a href="/en/dental-clinic-management-software">Clinic Guides</a>
+              <a href="/en/plans">Plans</a>
+              <a href="/en/contact" aria-current="page">Contact</a>
+              <a href="/en/terms">Terms of Service</a>
+              <a href="/en/privacy">Privacy Policy</a>
+              <div class="nav-drawer-divider" aria-hidden="true"></div>
+              <a href="/login">Log in</a>
+              <a class="btn btn-primary" href="/register">Create Clinic Account</a>
+            </div>
+          </details>
         </div>
       </nav>
     </div>
   </header>
 
-  <main id="main" class="legal-main">
-    <div class="container legal-container">
-      <nav class="breadcrumbs" aria-label="Breadcrumbs">
-        <a href="/en">Home</a>
-        <span aria-hidden="true">&rsaquo;</span>
-        <span aria-current="page">Contact &amp; Support</span>
-      </nav>
+  <main id="main" class="page-main">
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumbs" aria-label="Breadcrumbs">
+          <a href="/en">Home</a>
+          <span class="crumb-sep" aria-hidden="true">&rsaquo;</span>
+          <span aria-current="page">Contact &amp; Support</span>
+        </nav>
+        <div class="hero-inner">
+          <div class="page-kicker">Support &amp; Onboarding</div>
+          <h1 class="page-title">Contact Dentix Support &amp; Sales</h1>
+          <p class="page-lead">The Dentix team is available through our official channels to support clinic onboarding, assist with subscription setup, and answer technical product questions.</p>
 
 
-      <header class="legal-header">
-        <h1 class="legal-title">Contact Dentix Support & Sales</h1>
-        <p class="legal-meta">We are here to answer your questions and provide technical assistance for your dental practice.</p>
-        <p class="legal-intro">The Dentix team is available through our official channels to support clinic onboarding, assist with plan activations, and answer technical product questions.</p>
-      </header>
+        </div>
+      </div>
+    </section>
+
+    <div class="page-body">
+      <div class="container content-stack">
 
       <div class="contact-grid">
         <div class="contact-card">
-          <div class="contact-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
-          </div>
-          <h3>Support Email</h3>
-          <p>Send us your technical inquiries or practice requirements for direct assistance.</p>
-          <a class="btn btn-secondary" href="mailto:smartsentalclinicapp@gmail.com">smartsentalclinicapp@gmail.com</a>
+          <div class="contact-icon contact-icon-wa" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></div>
+          <h2>Official WhatsApp Chat</h2>
+          <p>Contact our support and onboarding team directly on WhatsApp for quick answers about clinic activation or renewals.</p>
+          <a class="btn btn-lg btn-primary" href="https://wa.me/201010285288" target="_blank" rel="noopener"><bdi dir="ltr">+201010285288</bdi> <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
         </div>
 
         <div class="contact-card">
-          <div class="contact-icon" aria-hidden="true" style="color: #16a34a; background: #dcfce7;">
-            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-          </div>
-          <h3>Official WhatsApp Chat</h3>
-          <p>Contact our team on WhatsApp with product and subscription questions.</p>
-          <a class="btn btn-primary" href="https://wa.me/201010285288" target="_blank" rel="noopener">+201010285288</a>
+          <div class="contact-icon contact-icon-mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></div>
+          <h2>Support Email</h2>
+          <p>Send us your technical inquiries or practice requirements for direct assistance via official email.</p>
+          <a class="btn btn-lg btn-secondary" href="mailto:smartsentalclinicapp@gmail.com">smartsentalclinicapp@gmail.com</a>
         </div>
       </div>
 
-      <article class="legal-article">
-        <section class="prose-section">
-          <h2>Official Channels for Dental Clinics</h2>
-          <p>For product and subscription inquiries, please use the approved official channels above (official support email and WhatsApp number). All clinic onboarding requests, plan renewals, and technical inquiries are handled directly through these verified points of contact.</p>
-        </section>
+      <div class="prose-card">
+        <div class="prose-grid">
+          <section class="prose-section">
+            <h2>Official Channels for Dental Clinics</h2>
+            <p>For product and subscription inquiries, please use the approved official channels above (official support email and WhatsApp number). All clinic onboarding requests, plan renewals, and technical inquiries are handled directly through these verified points of contact.</p>
+          </section>
 
-        <section class="prose-section">
-          <h2>Subscription Activation & Assistance</h2>
-          <p>Under our approved practice policy, clinic subscriptions and renewals are arranged directly through system administration and support. If you have registered a clinic and wish to activate or adjust your tier, message our team with your clinic name for confirmation.</p>
-          <div class="prose-alert">
-            We prioritize data confidentiality and clinical security. Dentix representatives will never ask for your private account passwords.
-          </div>
-        </section>
-      </article>
+          <section class="prose-section">
+            <h2>Subscription Activation & Assistance</h2>
+            <p>Under our approved practice policy, clinic subscriptions and renewals are arranged directly through system administration and support. If you have registered a clinic and wish to activate or adjust your subscription, message our team with your clinic name or review <a href="/en/plans">Subscription Plans</a>.</p>
+          </section>
+        </div>
 
+        <div class="prose-alert">
+          We prioritize data confidentiality and clinical security. Dentix representatives will never ask for your private account passwords.
+        </div>
+      </div>
+
+      <section class="cta-band" aria-label="Get started with Dentix">
+        <div class="cta-copy">
+          <h2>Ready to bring clarity to your clinic?</h2>
+          <p>Create your clinic account in minutes, or message us directly on WhatsApp with any question.</p>
+        </div>
+        <div class="cta-actions">
+          <a class="btn btn-lg btn-white" href="/register">Create Clinic Account <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+          <a class="btn btn-lg btn-dark-whatsapp" href="https://wa.me/201010285288" target="_blank" rel="noopener"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg> Chat on WhatsApp</a>
+          <a class="btn btn-lg btn-dark-outline" href="/en/plans">Subscription Plans</a>
+        </div>
+      </section>
+      </div>
     </div>
   </main>
 
   <footer class="site-footer">
     <div class="container">
       <div class="footer-top">
-        <a class="brand-wrapper" href="/en" aria-label="Dentix">
+        <a class="brand-wrapper" href="/en" aria-label="Dentix" translate="no">
           <img class="site-logo" src="/logo.webp" width="550" height="231" alt="Dentix — Smart Dental System">
         </a>
-        <nav aria-label="Footer navigation">
+        <nav class="footer-nav" aria-label="Footer navigation">
           <a href="/en">Home</a>
           <a href="/en/about">About</a>
           <a href="/en/plans">Plans</a>
@@ -160,9 +197,14 @@
         </nav>
       </div>
       <div class="footer-bottom">
-        <p>&copy; 2026 Dentix. All rights reserved.</p>
+        <p>&copy; 2026 <span translate="no">Dentix</span>. All rights reserved.</p>
       </div>
     </div>
   </footer>
+
+  <aside class="mobile-sticky-bar" aria-label="Quick actions">
+    <a class="btn btn-primary" href="/register">Create Clinic Account</a>
+    <a class="btn btn-wa-soft" href="https://wa.me/201010285288" target="_blank" rel="noopener"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span>WhatsApp</span></a>
+  </aside>
 </body>
 </html>

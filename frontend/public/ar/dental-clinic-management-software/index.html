@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f8fbfe">
   <title>Dentix — برنامج إدارة عيادات الأسنان: دليلك لتنظيم العمل السريري والإداري</title>
   <meta name="description" content="دليل شامل حول برنامج إدارة عيادات الأسنان Dentix: تنظيم ملفات المرضى، جدول المواعيد، مخطط الأسنان السريري، وحسابات العيادة بدقة وكفاءة.">
   <link rel="canonical" href="https://www.dentixs.app/ar/dental-clinic-management-software">
@@ -53,47 +54,80 @@
 }
   </script>
 </head>
-<body>
+<body class="has-sticky-bar">
   <a class="skip-link" href="#main">انتقل للمحتوى</a>
 
   <header class="site-header">
     <div class="container">
       <nav class="navbar" aria-label="التنقل الرئيسي">
-        <a class="brand-wrapper" href="/ar" aria-label="Dentix">
+        <a class="brand-wrapper" href="/ar" aria-label="Dentix" translate="no">
           <img class="site-logo" src="/logo.webp" width="550" height="231" alt="Dentix — Smart Dental System">
         </a>
         <ul class="nav-links">
           <li><a href="/ar">الرئيسية</a></li>
           <li><a href="/ar/about">عن Dentix</a></li>
+          <li><a href="/ar/dental-clinic-management-software" aria-current="page">الأدلة</a></li>
           <li><a href="/ar/plans">خيارات الاشتراك</a></li>
           <li><a href="/ar/contact">تواصل معنا</a></li>
         </ul>
         <div class="nav-actions">
-          <a class="btn-lang" href="/en/dental-clinic-management-software" hreflang="en" aria-label="Switch to English Dental Clinic Management Software guide">English</a>
+          <a class="btn-lang" href="/en/dental-clinic-management-software" hreflang="en" lang="en" aria-label="Switch to English Dental Clinic Management Software guide">English</a>
           <a class="nav-login" href="/login">تسجيل الدخول</a>
           <a class="btn btn-primary" href="/register">إنشاء حساب عيادة</a>
+          <details class="nav-drawer">
+            <summary class="nav-menu-btn" aria-label="فتح القائمة">
+              <svg class="ico icon-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+              <svg class="ico icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </summary>
+            <div class="nav-drawer-panel">
+              <a href="/ar">الرئيسية</a>
+              <a href="/ar/about">عن Dentix</a>
+              <a href="/ar/dental-clinic-management-software" aria-current="page">أدلة تشغيل العيادة</a>
+              <a href="/ar/plans">خيارات الاشتراك</a>
+              <a href="/ar/contact">تواصل معنا</a>
+              <a href="/ar/terms">الشروط والأحكام</a>
+              <a href="/ar/privacy">سياسة الخصوصية</a>
+              <div class="nav-drawer-divider" aria-hidden="true"></div>
+              <a href="/login">تسجيل الدخول</a>
+              <a class="btn btn-primary" href="/register">إنشاء حساب عيادة</a>
+            </div>
+          </details>
         </div>
       </nav>
     </div>
   </header>
 
-  <main id="main" class="legal-main">
-    <div class="container legal-container">
-      <nav class="breadcrumbs" aria-label="مسار التنقل">
-        <a href="/ar">الرئيسية</a>
-        <span aria-hidden="true">&rsaquo;</span>
-        <span aria-current="page">إدارة عيادات الأسنان</span>
+  <main id="main" class="page-main">
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumbs" aria-label="مسار التنقل">
+          <a href="/ar">الرئيسية</a>
+          <span class="crumb-sep" aria-hidden="true">&rsaquo;</span>
+          <span aria-current="page">إدارة عيادات الأسنان</span>
+        </nav>
+        <div class="hero-inner">
+          <div class="page-kicker">دليل تشغيل العيادة</div>
+          <h1 class="page-title">برنامج إدارة عيادات الأسنان: دليلك لتنظيم العمل السريري والإداري</h1>
+          <p class="page-lead">تتطلب عيادة الأسنان الحديثة تنظيماً دقيقاً يربط بين موظف الاستقبال، المساعد، وطبيب الأسنان في غرفة الكشف. يقدم Dentix حلاً سحابياً شاملاً يُنهي فوضى السجلات الورقية ويوحد إدارة العيادة بالكامل.</p>
+
+
+        </div>
+      </div>
+    </section>
+
+    <div class="page-body">
+      <div class="container content-stack">
+
+      <nav class="toc-box" aria-label="محتويات الدليل">
+        <span class="toc-label">محاور الدليل:</span>
+        <a class="toc-pill" href="#s1">تحديات الإدارة الورقية</a>
+        <a class="toc-pill" href="#s2">أركان النظام الأربعة</a>
+        <a class="toc-pill" href="#s3">لوحة المعلومات</a>
+        <a class="toc-pill" href="#s4">خطوات التحول الرقمي</a>
       </nav>
 
-
-      <header class="legal-header">
-        <h1 class="legal-title">برنامج إدارة عيادات الأسنان: دليلك لتنظيم العمل السريري والإداري</h1>
-        <p class="legal-meta">كيف يساعد التحول الرقمي في تنظيم ملفات المرضى، جدول المواعيد، الفحص السريري، وحسابات عيادة الأسنان.</p>
-        <p class="legal-intro">تتطلب عيادة الأسنان الحديثة تنظيماً دقيقاً يربط بين موظف الاستقبال، المساعد، وطبيب الأسنان في غرفة الكشف. يقدم Dentix حلاً سحابياً شاملاً يُنهي فوضى السجلات الورقية ويوحد إدارة العيادة بالكامل.</p>
-      </header>
-
-      <article class="legal-article">
-        <section class="prose-section">
+      <div class="prose-card">
+        <section id="s1" class="prose-section">
           <h2>تحديات الإدارة الورقية في عيادة الأسنان</h2>
           <p>تعتمد العديد من عيادات الأسنان على الدفاتر الورقية أو ملفات Excel المتفرقة، مما يؤدي إلى عقبات يومية تؤثر على جودة الرعاية السريرية وربحية العيادة:</p>
           <ul class="prose-list">
@@ -104,52 +138,102 @@
           </ul>
         </section>
 
-        <section class="prose-section">
+        <section id="s2" class="prose-section">
           <h2>أركان برنامج إدارة العيادة السحابي الناجح</h2>
           <p>يقوم نظام Dentix على أربعة أركان أساسية تغطي كافة جوانب عمل العيادة:</p>
-          <ol class="prose-list" style="padding-inline-start: 24px; margin: 12px 0;">
-            <li style="margin-bottom: 12px;"><strong>إدارة المرضى والسجل الطبي:</strong> ملف إلكتروني متكامل يحتوي على التاريخ المرضي، التنبيهات الصحية (مثل السكري أو ضغط الدم)، وصور الأشعة والمرفقات السريرية.</li>
-            <li style="margin-bottom: 12px;"><strong>جدول المواعيد وقائمة الانتظار:</strong> متابعة مواعيد اليوم لحظة بلحظة، وتحديث حالة المريض من وصوله وحتى خروجه.</li>
-            <li style="margin-bottom: 12px;"><strong>مخطط الأسنان السريري وجلسات العلاج:</strong> تسجيل كل إجراء على السن وسطحه بدقة، مع توثيق تفاصيل حشوات الجذور والتركيبات.</li>
-            <li style="margin-bottom: 12px;"><strong>الإدارة المالية الدقيقة:</strong> إصدار فواتير وسندات سداد فورية، وتتبع حسابات المعامل والمصروفات التشغيلية.</li>
+          <ol class="workflow-steps">
+            <li class="step-card">
+              <span class="step-badge">01</span>
+              <h3>إدارة المرضى والسجل الطبي</h3>
+              <p>ملف إلكتروني متكامل يحتوي على التاريخ المرضي، التنبيهات الصحية (مثل السكري أو ضغط الدم)، وصور الأشعة والمرفقات السريرية.</p>
+            </li>
+            <li class="step-card">
+              <span class="step-badge">02</span>
+              <h3>جدول المواعيد وقائمة الانتظار</h3>
+              <p>متابعة مواعيد اليوم لحظة بلحظة، وتحديث حالة المريض من وصوله وحتى خروجه.</p>
+            </li>
+            <li class="step-card">
+              <span class="step-badge">03</span>
+              <h3>مخطط الأسنان وجلسات العلاج</h3>
+              <p>تسجيل كل إجراء على السن وسطحه بدقة، مع توثيق تفاصيل حشوات الجذور والتركيبات.</p>
+            </li>
+            <li class="step-card">
+              <span class="step-badge">04</span>
+              <h3>الإدارة المالية الدقيقة</h3>
+              <p>إصدار فواتير وسندات سداد فورية، وتتبع حسابات المعامل والمصروفات التشغيلية.</p>
+            </li>
           </ol>
         </section>
 
-        <figure class="content-figure">
-          <img src="/marketing/screens/dashboard-ar.webp" width="1440" height="1000" alt="لوحة معلومات وإحصائيات عيادة الأسنان في Dentix" loading="lazy">
-          <figcaption>لوحة معلومات Dentix — شاشة حقيقية توضح إحصائيات المواعيد، الإيرادات، وحركة العيادة اليومية (بيانات توضيحية افتراضية).</figcaption>
-        </figure>
+        <section id="s3" class="prose-section">
+          <h2>متابعة أداء العيادة من لوحة التحكم</h2>
 
-        <section class="prose-section">
+      <figure class="guide-figure">
+        <div class="chrome-bar" aria-hidden="true">
+          <span class="chrome-dots"><span></span><span></span><span></span></span>
+          <span class="chrome-url" translate="no">dentixs.app</span>
+          <span class="chrome-brand" translate="no">Dentix</span>
+        </div>
+        <img src="/marketing/screens/dashboard-ar.webp" width="1440" height="620" alt="لوحة معلومات وإحصائيات عيادة الأسنان في Dentix" loading="lazy" decoding="async">
+        <figcaption>لوحة معلومات Dentix — شاشة حقيقية توضح إحصائيات المواعيد، الإيرادات، وحركة العيادة اليومية (بيانات توضيحية افتراضية).</figcaption>
+      </figure>
+        </section>
+
+        <section id="s4" class="prose-section">
           <h2>خطوات التحول الرقمي في عيادتك</h2>
           <p>لا يتطلب التحول الرقمي مع Dentix سوى خطوات بسيطة ومباشرة:</p>
           <ul class="prose-list">
-            <li><strong>الخطوة الأولى:</strong> إنشاء حساب عيادتك عبر <a href="/register" style="color: var(--color-primary-dark); font-weight: 700;">صفحة التسجيل</a>.</li>
+            <li><strong>الخطوة الأولى:</strong> إنشاء حساب عيادتك عبر <a href="/register">صفحة التسجيل</a>.</li>
             <li><strong>الخطوة الثانية:</strong> إعداد قائمة أسعار الخدمات والإجراءات السريرية المتبعة في عيادتك.</li>
             <li><strong>الخطوة الثالثة:</strong> إضافة موظفي العيادة وتحديد صلاحية كل مستخدم (طبيب، استقبال، إدارة).</li>
             <li><strong>الخطوة الرابعة:</strong> البدء في تسجيل المرضى والمواعيد مباشرة من أي متصفح إنترنت.</li>
           </ul>
+          <p>اكتشف كيف يساعدك Dentix في تنظيم عيادتك عبر استعراض <a href="/ar/plans">خيارات الاشتراك</a>، أو راجع <a href="/ar/dental-patient-records">دليل إدارة ملفات المرضى إلكترونياً</a> لمعرفة تفاصيل التوثيق السريري ومخطط الأسنان.</p>
         </section>
+      </div>
 
-        <section class="prose-section">
-          <h2>ابدأ بتطوير إدارة عيادتك اليوم</h2>
-          <p>اكتشف كيف يساعدك Dentix في تنظيم عيادتك عبر استعراض <a href="/ar/plans" style="color: var(--color-primary-dark); font-weight: 700;">خيارات الاشتراك</a>، أو راجع <a href="/ar/dental-patient-records" style="color: var(--color-primary-dark); font-weight: 700;">دليل إدارة ملفات المرضى إلكترونياً</a> لمعرفة تفاصيل التوثيق السريري ومخطط الأسنان.</p>
-        </section>
-      </article>
+      <section class="related-section" aria-label="أدلة مرتبطة">
+        <h2>تعرّف أكثر على تشغيل العيادة مع Dentix</h2>
+        <div class="related-grid">
 
+          <a class="related-card" href="/ar/dental-patient-records">
+            <h3>ملفات المرضى ومخطط الأسنان</h3>
+            <p>التاريخ الطبي، التنبيهات الدوائية، وتوثيق الأسنان وسطوح العلاج بدقة.</p>
+            <span class="related-link">استعراض التوثيق <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
+          <a class="related-card" href="/ar/appointments-finance">
+            <h3>المواعيد والحسابات والمعامل</h3>
+            <p>تنظيم جدول الحجوزات، سندات القبض، ومتابعة تكاليف المعامل.</p>
+            <span class="related-link">عرض التفاصيل <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
+        </div>
+      </section>
+
+      <section class="cta-band" aria-label="ابدأ مع Dentix">
+        <div class="cta-copy">
+          <h2>جاهز لتنظيم عيادتك بشكل عملي؟</h2>
+          <p>أنشئ حساب عيادتك خلال دقائق، أو تواصل معنا مباشرة عبر واتساب للإجابة عن أي سؤال.</p>
+        </div>
+        <div class="cta-actions">
+          <a class="btn btn-lg btn-white" href="/register">إنشاء حساب عيادة <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+          <a class="btn btn-lg btn-dark-whatsapp" href="https://wa.me/201010285288" target="_blank" rel="noopener"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg> تواصل عبر واتساب</a>
+          <a class="btn btn-lg btn-dark-outline" href="/ar/plans">خيارات الاشتراك</a>
+        </div>
+      </section>
+      </div>
     </div>
   </main>
 
   <footer class="site-footer">
     <div class="container">
       <div class="footer-top">
-        <a class="brand-wrapper" href="/ar" aria-label="Dentix">
+        <a class="brand-wrapper" href="/ar" aria-label="Dentix" translate="no">
           <img class="site-logo" src="/logo.webp" width="550" height="231" alt="Dentix — Smart Dental System">
         </a>
-        <nav aria-label="روابط التذييل">
+        <nav class="footer-nav" aria-label="روابط التذييل">
           <a href="/ar">الرئيسية</a>
           <a href="/ar/about">عن Dentix</a>
-          <a href="/ar/plans">الباقات</a>
+          <a href="/ar/plans">خيارات الاشتراك</a>
           <a href="/ar/contact">تواصل معنا</a>
           <a href="/ar/dental-clinic-management-software">إدارة العيادات</a>
           <a href="/ar/dental-patient-records">ملفات المرضى</a>
@@ -161,9 +245,14 @@
         </nav>
       </div>
       <div class="footer-bottom">
-        <p>&copy; 2026 Dentix. جميع الحقوق محفوظة.</p>
+        <p>&copy; 2026 <span translate="no">Dentix</span>. جميع الحقوق محفوظة.</p>
       </div>
     </div>
   </footer>
+
+  <aside class="mobile-sticky-bar" aria-label="إجراءات سريعة">
+    <a class="btn btn-primary" href="/register">إنشاء حساب عيادة</a>
+    <a class="btn btn-wa-soft" href="https://wa.me/201010285288" target="_blank" rel="noopener"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span>واتساب</span></a>
+  </aside>
 </body>
 </html>
