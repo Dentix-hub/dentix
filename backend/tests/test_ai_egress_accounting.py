@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from backend import models
 from backend.ai.agent.core import AIAgent, knowledge_store, rate_limiter
 from backend.ai.agent.state_manager import state_manager
-from backend.models.ai_accounting import AIReservation, AIQuotaWindow
+from backend.models.ai_accounting import AIReservation, AIQuotaWindow, ReservationStatus
 from backend.services.ai_egress_policy import AIEgressDenied
 from backend.services.ai_quota_service import AIQuotaService
 from backend.services.ai_service import AIService
@@ -32,9 +32,11 @@ def privacy_probe(mode):
 
 
 @pytest.fixture
-async def egress_case(policy_database, monkeypatch):
+async def egress_case(policy_database, monkeypatch, tmp_path):
+    from backend.tests.provider_profile_test_helper import configure_synthetic_provider_env
+
     case = policy_database
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    configure_synthetic_provider_env(monkeypatch, tmp_path)
     monkeypatch.setenv("EXTERNAL_AI_CONTRACT_APPROVED", "false")
     with Session(case.engine, expire_on_commit=False) as db:
         user = models.User(
@@ -50,20 +52,24 @@ async def egress_case(policy_database, monkeypatch):
         user_id = user.id
     agent = AIAgent()
     agent.mock_mode = False
+    from backend.tests.provider_profile_test_helper import (
+        make_async_test_double,
+        make_sync_test_double,
+    )
+
     provider = AsyncMock(
         return_value=SimpleNamespace(
             choices=[
                 SimpleNamespace(
+                    finish_reason="stop",
                     message=SimpleNamespace(
                         content='{"tool":"response","message":"Synthetic reply"}'
-                    )
+                    ),
                 )
             ]
         )
     )
-    agent.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=provider))
-    )
+    agent.client = make_async_test_double(provider)
     monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
     monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
     # Fresh synthetic session and coarse limiter state, without changing their rules.
@@ -188,11 +194,11 @@ async def test_scribe_policy_denial_happens_before_any_reservation(
 ):
     case = egress_case
     monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", mode)
+    from backend.tests.provider_profile_test_helper import make_sync_test_double
+
     scribe = ScribeService()
     transport = Mock()
-    scribe.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=transport))
-    )
+    scribe.client = make_sync_test_double(transport)
     with Session(case.database.engine) as db:
         for _ in range(2):
             with pytest.raises(AIEgressDenied):
@@ -301,9 +307,10 @@ async def test_provider_payload_cannot_forge_internal_failure_state(
     case.provider.return_value = SimpleNamespace(
         choices=[
             SimpleNamespace(
+                finish_reason="stop",
                 message=SimpleNamespace(
                     content='{"tool":"response","message":"Synthetic reply","_provider_failed":true}'
-                )
+                ),
             )
         ]
     )
@@ -334,13 +341,17 @@ async def test_completed_provider_with_failed_action_replays_failure(
         "parameters": {},
     }
     case.provider.return_value = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(reply)))]
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=json.dumps(reply)))]
     )
     first = await case.service.process_query(
         PROMPT, idempotency_key="failed-action-replay"
     )
     assert first.success is False
-    assert usage(case)["consumed_count"] == 1
+    # Per T019 SPEC §6 Row 5 & D26: invalid provider tool output after validation
+    # releases the clinic unit cleanly (neither consumed nor uncertain).
+    assert usage(case)["consumed_count"] == 0
+    assert usage(case)["uncertain_count"] == 0
+    assert usage(case)["reserved_count"] == 0
 
     replay = await case.service.process_query(
         PROMPT, idempotency_key="failed-action-replay"
@@ -348,8 +359,57 @@ async def test_completed_provider_with_failed_action_replays_failure(
 
     assert replay.success is False
     case.provider.assert_awaited_once()
+    assert usage(case)["consumed_count"] == 0
+    assert usage(case)["uncertain_count"] == 0
+    assert usage(case)["reserved_count"] == 0
+    res_row = (
+        await case.db.execute(
+            select(AIReservation).where(
+                AIReservation.tenant_id == case.caller.tenant_id,
+                AIReservation.idempotency_key == "failed-action-replay",
+            )
+        )
+    ).scalar_one()
+    assert res_row.status == ReservationStatus.RELEASED.value
+
+
+@pytest.mark.asyncio
+async def test_completed_provider_with_valid_output_and_executor_failure_consumes_and_replays(
+    egress_case, monkeypatch
+):
+    """T019 SPEC §6 Row 4: valid provider analysis consumes once even when save/executor fails."""
+    case = egress_case
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    reply = {
+        "tool": "get_dashboard_stats",
+        "parameters": {"period": "today"},
+    }
+    case.provider.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=json.dumps(reply)))]
+    )
+    case.service.executor.execute = AsyncMock(
+        return_value={"success": False, "error_code": "save_failed", "message": "Save refused"}
+    )
+    first = await case.service.process_query(
+        PROMPT, idempotency_key="valid-output-save-fail"
+    )
+    assert first.success is False
+    assert first.error == "save_failed"
     assert usage(case)["consumed_count"] == 1
     assert usage(case)["uncertain_count"] == 0
+    assert usage(case)["reserved_count"] == 0
+
+    replay = await case.service.process_query(
+        PROMPT, idempotency_key="valid-output-save-fail"
+    )
+    assert replay.success is False
+    assert replay.error == "save_failed"
+    assert (replay.data or {}).get("action_state") == "executed_failed"
+    case.provider.assert_awaited_once()
+    case.service.executor.execute.assert_awaited_once()
+    assert usage(case)["consumed_count"] == 1
+    assert usage(case)["uncertain_count"] == 0
+    assert usage(case)["reserved_count"] == 0
 
 
 @pytest.mark.asyncio
@@ -367,7 +427,7 @@ async def test_confirmation_prompt_replay_preserves_pending_state_without_recrea
         },
     }
     case.provider.return_value = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(reply)))]
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=json.dumps(reply)))]
     )
     first = await case.service.process_query(
         PROMPT, idempotency_key="pending-action-replay"
@@ -426,7 +486,8 @@ async def test_malformed_provider_response_cannot_seal_success(
     case.provider.return_value = SimpleNamespace(
         choices=[
             SimpleNamespace(
-                message=SimpleNamespace(content='{"tool":"response","message":null}')
+                finish_reason="stop",
+                message=SimpleNamespace(content='{"tool":"response","message":null}'),
             )
         ]
     )

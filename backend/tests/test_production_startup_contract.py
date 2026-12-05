@@ -28,6 +28,7 @@ def test_container_smoke_separates_schema_owner_from_runtime_roles():
     assert "-m backend.scripts.preflight_migrations" in workflow
     assert workflow.index(owner_preflight) < workflow.index(runtime_start)
     assert "GRANT CREATE ON SCHEMA public TO dentix_container_app" not in workflow
+    assert "REVOKE ALL ON TABLE assistant_provider_windows FROM dentix_container_app" in workflow
 
 
 def test_preflight_database_url_prefers_migration_and_owner_urls(monkeypatch):

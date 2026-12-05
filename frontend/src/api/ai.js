@@ -10,3 +10,36 @@ export const sendAIQuery = (text, options = {}) => {
     }, { skipUnwrap: true });
 };
 export const getAITools = () => api.get('/api/v1/ai/tools');
+
+export const getActionDraft = (actionId) =>
+    api.get(`/api/v1/ai/actions/${encodeURIComponent(actionId)}`);
+
+export const patchActionDraft = (actionId, payload) =>
+    api.patch(`/api/v1/ai/actions/${encodeURIComponent(actionId)}`, payload);
+
+export const confirmActionDraft = (actionId, payload) =>
+    api.post(`/api/v1/ai/actions/${encodeURIComponent(actionId)}/confirm`, payload);
+
+export const cancelActionDraft = (actionId, payload = {}) =>
+    api.post(`/api/v1/ai/actions/${encodeURIComponent(actionId)}/cancel`, payload);
+
+// T030 — owner-scoped conversation endpoints (T015/T020). These use the
+// standard response envelope, which apiClient unwraps to `response.data`.
+export const listConversations = ({ kind, patientId, limit = 50, offset = 0 } = {}) => {
+    const params = { limit, offset };
+    if (kind) params.kind = kind;
+    if (patientId != null) params.patient_id = patientId;
+    return api.get('/api/v1/ai/conversations', { params });
+};
+
+export const createConversation = (payload) =>
+    api.post('/api/v1/ai/conversations', payload);
+
+export const getConversation = (conversationId) =>
+    api.get(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}`);
+
+export const sendConversationMessage = (conversationId, payload) =>
+    api.post(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}/send`, payload);
+
+export const deleteConversation = (conversationId) =>
+    api.delete(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}`);

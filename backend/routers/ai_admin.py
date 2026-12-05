@@ -41,7 +41,13 @@ async def get_ai_logs(
     current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
 ):
     """Get paginated AI logs."""
-    tenant_id = None  # Force Global View
+    if current_user.role != Role.SUPER_ADMIN.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this resource",
+        )
+
+    tenant_id = None  # Force Global View for Super Admin
 
     filters = {
         "tool": tool,

@@ -1,5 +1,5 @@
 import os
-from typing import Literal
+from typing import Literal, Optional
 
 API_V1_STR = "/api/v1"
 APP_VERSION = "2026.8.0"
@@ -108,6 +108,39 @@ def get_backup_missed_run_grace_seconds() -> int:
     )
 
 
+def is_assistant_retention_scheduler_enabled() -> bool:
+    """Control automated assistant retention scheduling. Default False (T036).
+
+    The retention worker itself stays independently invocable; this flag only
+    gates the automatic, disabled-by-default scheduler/outbox producer, mirroring
+    the existing backup-scheduler contract. It never enables live conversation
+    persistence or tombstone purging.
+    """
+    val = os.getenv("ASSISTANT_RETENTION_SCHEDULER_ENABLED", "false").lower().strip()
+    return val in {"true", "1", "yes"}
+
+
+def get_assistant_retention_batch_size() -> int:
+    """Maximum rows removed/redacted per retention batch (bounded, T036)."""
+    return _bounded_int_setting("ASSISTANT_RETENTION_BATCH_SIZE", 100, 1, 1000)
+
+
+def get_assistant_legacy_cutover_version() -> Literal["legacy", "durable-v1"]:
+    """Transitional cutover version for the legacy ``/ai/query`` compatibility path (T038).
+
+    ``legacy`` (the default) keeps the existing supported envelope and preview-only
+    behaviour unchanged. ``durable-v1`` ends any pending command staged by the
+    legacy in-memory state manager with an explicit expiry status so a fresh
+    preparation and a fresh, server-bound confirmation are required. This is a
+    local cutover *preparation* switch only: no live transition, activation,
+    history rewrite, backfill or quota reset is performed by setting it.
+    """
+    value = os.getenv("ASSISTANT_LEGACY_CUTOVER_VERSION", "legacy").strip().lower()
+    if value not in {"legacy", "durable-v1"}:
+        return "legacy"
+    return value  # type: ignore[return-value]
+
+
 def get_external_ai_phi_mode() -> Literal["deny", "deidentified", "contracted"]:
     """Control external AI transmission policy: deny, deidentified, contracted. Default deny."""
     mode = os.getenv("EXTERNAL_AI_PHI_MODE", "deny").lower().strip()
@@ -136,16 +169,37 @@ def get_rag_mode() -> Literal["off", "isolated"]:
 
 def is_ai_read_only() -> bool:
     """Check if AI is in Read-Only mode. Defaults to False."""
-    return os.getenv("AI_READ_ONLY", "false").lower() == "true"
+    return os.getenv("AI_READ_ONLY", "false").strip().lower() in {"true", "1", "yes"}
 
 
 def is_ai_disabled() -> bool:
     """Kill Switch: Globally disable AI features."""
-    return os.getenv("AI_GLOBAL_DISABLE", "false").lower() == "true"
+    return os.getenv("AI_GLOBAL_DISABLE", "false").strip().lower() in {"true", "1", "yes"}
+
+
+def is_assistant_rollout_require_flag() -> bool:
+    """When True, missing assistant rollout FeatureFlag rows fail closed (T039)."""
+    return os.getenv("ASSISTANT_ROLLOUT_REQUIRE_FLAG", "false").strip().lower() in {
+        "true",
+        "1",
+        "yes",
+    }
 
 
 def is_clinical_treatment_plans_enabled() -> bool:
     """Control clinical treatment plans feature globally via env var. Default False."""
     val = os.getenv("CLINICAL_TREATMENT_PLANS_ENABLED", "false").lower().strip()
     return val in {"true", "1", "yes"}
+
+
+def get_ai_provider_profile_path() -> Optional[str]:
+    """Return configured external AI provider verification profile JSON path."""
+    val = os.getenv("AI_PROVIDER_PROFILE_PATH", "").strip()
+    return val or None
+
+
+def get_ai_provider_profile_sha256() -> Optional[str]:
+    """Return expected SHA-256 digest for AI_PROVIDER_PROFILE_PATH."""
+    val = os.getenv("AI_PROVIDER_PROFILE_SHA256", "").strip().lower()
+    return val or None
 

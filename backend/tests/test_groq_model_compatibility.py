@@ -14,6 +14,7 @@ from backend.ai.agent.router import SmartModelRouter
 from backend.ai.analytics.service import AIAnalyticsService
 from backend.services.ai_service import AIService
 from backend.services.scribe_service import ScribeService
+from backend.tests.provider_profile_test_helper import configure_synthetic_provider_env
 
 
 @pytest.fixture(autouse=True)
@@ -78,14 +79,21 @@ async def test_direct_analysis_uses_shared_fast_selection(monkeypatch, override,
     (None, "openai/gpt-oss-120b"),
     ("enterprise-complex", "enterprise-complex"),
 ])
-def test_scribe_uses_shared_complex_selection(monkeypatch, override, expected):
+def test_scribe_uses_shared_complex_selection(monkeypatch, tmp_path, override, expected):
+    configure_synthetic_provider_env(
+        monkeypatch,
+        tmp_path,
+        allowlist=("openai/gpt-oss-20b", "openai/gpt-oss-120b", "enterprise-complex"),
+    )
     if override:
         monkeypatch.setenv("GROQ_COMPLEX_MODEL", override)
     service = ScribeService()
     provider = Mock(return_value=SimpleNamespace(choices=[
-        SimpleNamespace(message=SimpleNamespace(content='{"procedures": []}')),
+        SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"procedures": []}')),
     ]))
-    service.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=provider)))
+    from backend.tests.provider_profile_test_helper import make_sync_test_double
+
+    service.client = make_sync_test_double(provider)
 
     assert service.analyze_dictation("Synthetic technical test; no clinical content") == []
     assert provider.call_count == 1
@@ -94,11 +102,10 @@ def test_scribe_uses_shared_complex_selection(monkeypatch, override, expected):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("recorded_cost,expected", [(0, 0.0003), (2.5, 2.5)])
+@pytest.mark.parametrize("recorded_cost,expected", [(None, None), (0, 0.0), (2.5, 2.5)])
 async def test_model_change_preserves_existing_cost_estimate_and_recorded_cost(recorded_cost, expected):
-    # Existing fallback: four requests, each estimated at 500 input + 500 output
-    # tokens using legacy $0.05/$0.10 per million = 4 * 0.000075 = $0.0003.
-    # An existing recorded sum of $2.50 must take precedence unchanged.
+    # T020 supersedes synthetic per-request cost fallback on zero/missing recorded cost:
+    # unknown/null stays None, recorded 0 stays 0.0, and recorded $2.50 stays $2.50.
     results = [Mock(), Mock(), Mock(), Mock(), Mock(), Mock()]
     for item, value in zip(results[:3], [4, 4, recorded_cost]):
         item.scalar.return_value = value

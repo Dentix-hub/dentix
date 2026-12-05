@@ -90,14 +90,17 @@ class AILearningService:
                     "impact": "User Experience"
                 })
 
-            # 3. Analyze Low Confidence (Ambiguity)
+            # 3. Analyze Low Confidence (Ambiguity) — ignore rows without measured confidence
             stmt_low_conf = (
                 select(
                     models.AILog.tool,
                     func.count(models.AILog.id).label("total"),
                     func.sum(case((models.AILog.confidence < 0.6, 1), else_=0)).label("low_conf_count"),
                 )
-                .filter(models.AILog.timestamp >= start_time)
+                .filter(
+                    models.AILog.timestamp >= start_time,
+                    models.AILog.confidence.isnot(None),
+                )
             )
 
             if self.tenant_id:
@@ -132,7 +135,7 @@ class AILearningService:
             return suggestions
 
         except Exception as e:
-            logger.error(f"Error generating AI suggestions: {e}", exc_info=True)
+            logger.error("Error generating AI suggestions (%s)", type(e).__name__)
             return [{
                 "type": "ERROR",
                 "tool": "System",

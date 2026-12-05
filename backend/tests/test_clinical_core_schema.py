@@ -635,7 +635,11 @@ def test_alembic_single_head_is_f4a5b6c7d8e9():
 
     heads = script_dir.get_heads()
     assert len(heads) == 1, f"Expected exactly 1 Alembic head revision, found {heads}"
-    assert heads[0] == "3b4c5d6e7f8a", f"Expected head revision 3b4c5d6e7f8a, got {heads[0]}"
+    assert heads[0] == "7f8a9b0c1d2e", f"Expected head revision 7f8a9b0c1d2e, got {heads[0]}"
+    assert script_dir.get_revision("7f8a9b0c1d2e").down_revision == "6e7f8a9b0c1d"
+    assert script_dir.get_revision("6e7f8a9b0c1d").down_revision == "5d6e7f8a9b0c"
+    assert script_dir.get_revision("5d6e7f8a9b0c").down_revision == "4c5d6e7f8a9b"
+    assert script_dir.get_revision("4c5d6e7f8a9b").down_revision == "3b4c5d6e7f8a"
     assert script_dir.get_revision("3b4c5d6e7f8a").down_revision == "2a3b4c5d6e7f"
     assert script_dir.get_revision("1f2e3d4c5b6a").down_revision == "f5b6c7d8e9f0"
     assert script_dir.get_revision("f5b6c7d8e9f0").down_revision == "e4a5b6c7d8e9"
@@ -714,6 +718,7 @@ def test_alembic_migration_upgrade_and_downgrade_sqlite(monkeypatch):
             with engine.begin() as conn:
                 conn.execute(sa.text("CREATE TABLE tenants (id INTEGER PRIMARY KEY, google_refresh_token VARCHAR)"))
                 conn.execute(sa.text("CREATE TABLE users (id INTEGER PRIMARY KEY, email VARCHAR NOT NULL)"))
+                conn.execute(sa.text("CREATE TABLE patients (id INTEGER PRIMARY KEY, tenant_id INTEGER)"))
                 conn.execute(sa.text("CREATE TABLE attachments (id INTEGER PRIMARY KEY, tenant_id INTEGER)"))
                 conn.execute(sa.text("CREATE TABLE treatments (id INTEGER PRIMARY KEY, tenant_id INTEGER)"))
                 conn.execute(sa.text("CREATE TABLE user_sessions (id INTEGER PRIMARY KEY, user_id INTEGER, token_hash VARCHAR, ip_address VARCHAR, user_agent VARCHAR, device_info VARCHAR, last_active_at DATETIME, expires_at DATETIME, is_active BOOLEAN, created_at DATETIME)"))

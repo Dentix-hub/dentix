@@ -13,6 +13,13 @@ from backend.utils.patient_search_normalization import (
     normalize_patient_name_for_search,
 )
 from backend.ai.errors import AIValidationError, AINotFoundError, AIExecutionError
+from backend.ai.read_provenance import (
+    STATE_AMBIGUOUS,
+    STATE_OK,
+    build_provenance,
+    money_envelope,
+    text_envelope,
+)
 
 
 class PatientToolAdapter:
@@ -36,6 +43,10 @@ class PatientToolAdapter:
             if (db is not None and user is not None and service.tenant_id is not None)
             else None
         )
+
+    def _may_see_receivables(self) -> bool:
+        role = getattr(self.user, "role", "guest") if self.user else "guest"
+        return has_permission(role, Permission.RECEIVABLE_READ)
 
     async def get_patient_file(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Tool: get_patient_file"""
@@ -74,6 +85,12 @@ class PatientToolAdapter:
                     "message": f"تم العثور على {len(patients)} مريض بهذا الاسم",
                     "patients": [{"id": p.id, "name": p.name} for p in patients],
                     "multiple": True,
+                    "provenance": build_provenance(
+                        "get_patient_file",
+                        status=STATE_AMBIGUOUS,
+                        source_refs=[{"kind": "patient", "id": p.id} for p in patients],
+                    ),
+                    "display": {"summary": {"state": STATE_AMBIGUOUS, "value": None}},
                 }
             p = patients[0]
             stmt_t = (
@@ -98,10 +115,27 @@ class PatientToolAdapter:
                     "message": f"تم العثور على {result['count']} مريض بهذا الاسم",
                     "patients": result["patients"],
                     "multiple": True,
+                    "provenance": build_provenance("get_patient_file", status=STATE_AMBIGUOUS),
+                    "display": {"summary": {"state": STATE_AMBIGUOUS, "value": None}},
                 }
 
             p = result["patient"]
             treatments = result["treatments"]
+
+        may_see_finance = self._may_see_receivables()
+        # A doctor has PATIENT_READ but not RECEIVABLE_READ: the per-row `cost`
+        # is removed from the raw rows as well as redacted in `display`, so no
+        # price leaks through raw data, provider text, history or restoration.
+        def _treatment_row(t):
+            row = {
+                "id": t.id,
+                "procedure": t.procedure,
+                "diagnosis": t.diagnosis,
+                "date": str(t.date),
+            }
+            if may_see_finance:
+                row["cost"] = t.cost
+            return row
 
         return {
             "success": True,
@@ -111,19 +145,22 @@ class PatientToolAdapter:
                 "name": p.name,
                 "phone": str(p.phone),
                 "age": p.age,
-                "medical_history": str(p.medical_history),
+                "medical_history": str(p.medical_history) if p.medical_history is not None else None,
                 "created_at": str(p.created_at) if p.created_at else None,
             },
-            "recent_treatments": [
-                {
-                    "id": t.id,
-                    "procedure": t.procedure,
-                    "diagnosis": t.diagnosis,
-                    "cost": t.cost,
-                    "date": str(t.date),
-                }
-                for t in treatments
-            ],
+            "recent_treatments": [_treatment_row(t) for t in treatments],
+            "provenance": build_provenance(
+                "get_patient_file",
+                status=STATE_OK,
+                source_refs=[{"kind": "patient", "id": p.id}],
+            ),
+            "display": {
+                "name": text_envelope(p.name, authorized=True),
+                "medical_history": text_envelope(p.medical_history, authorized=True),
+                "treatment_costs": [
+                    money_envelope(t.cost, authorized=may_see_finance) for t in treatments
+                ],
+            },
         }
 
     async def search_patients(self, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -191,9 +228,13 @@ class PatientToolAdapter:
                     "success": True,
                     "multiple": True,
                     "message": "يوجد أكثر من مريض بهذا الاسم، برجاء التحديد.",
-                    "patients": [
-                        {"id": p.id, "name": p.name} for p in patients
-                    ],
+                    "patients": [{"id": p.id, "name": p.name} for p in patients],
+                    "provenance": build_provenance(
+                        "summarize_patient",
+                        status=STATE_AMBIGUOUS,
+                        source_refs=[{"kind": "patient", "id": p.id} for p in patients],
+                    ),
+                    "display": {"summary": {"state": STATE_AMBIGUOUS, "value": None}},
                 }
 
             patient = patients[0]
@@ -257,6 +298,17 @@ class PatientToolAdapter:
                 "message": f"بيانات ملخص المريض {patient.name}",
                 "summary_data": summary_data,
                 "patient_name": patient.name,
+                "provenance": build_provenance(
+                    "summarize_patient",
+                    status=STATE_OK,
+                    source_refs=[{"kind": "patient", "id": patient.id}],
+                    policy="RECEIVABLE_READ" if can_view_receivables else "PATIENT_READ",
+                ),
+                "display": {
+                    "name": text_envelope(patient.name, authorized=True),
+                    "history": text_envelope(patient.medical_history, authorized=True),
+                    "total_due": money_envelope(summary_data.get("total_due"), authorized=can_view_receivables),
+                },
             }
         else:
             user_role = getattr(self.user, "role", "guest") if self.user else "guest"
@@ -285,6 +337,18 @@ class PatientToolAdapter:
                 "message": f"بيانات ملخص المريض {result['patient'].name}",
                 "summary_data": result["summary_data"],
                 "patient_name": result["patient"].name,
+                "provenance": build_provenance(
+                    "summarize_patient",
+                    status=STATE_OK,
+                    source_refs=[{"kind": "patient", "id": result["patient"].id}],
+                    policy="RECEIVABLE_READ" if can_view_receivables else "PATIENT_READ",
+                ),
+                "display": {
+                    "name": text_envelope(result["patient"].name, authorized=True),
+                    "total_due": money_envelope(
+                        result["summary_data"].get("total_due"), authorized=can_view_receivables
+                    ),
+                },
             }
 
     async def create_patient(self, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -350,4 +414,21 @@ class PatientToolAdapter:
             "message": f"💳 المرضى المدينين: {len(patients)} مريض\n💰 إجمالي المستحق: {total_outstanding:,.0f} جنيه{detail_msg}",
             "total_outstanding": total_outstanding,
             "patients": patients[:20],
+            "provenance": build_provenance(
+                "get_patients_with_balance",
+                # Truthful source: this is PatientService's Python bilateral
+                # (treatments - payments) aggregate, not FinanceSummaryService's
+                # authoritative current-patient-debt definition.
+                source="patient_service:bilateral_balance_aggregate",
+                definition_version="patient-balance-read-v1",
+                period={"scope": "all_time_as_of_now"},
+                detail={"aggregation": "treatments_minus_payments", "authoritative_finance_v2": False},
+                source_refs=[{"kind": "patient", "id": p["id"]} for p in patients[:20] if isinstance(p.get("id"), int)],
+            ),
+            "display": {
+                "total_outstanding": money_envelope(total_outstanding),
+                "balances": [
+                    money_envelope(p.get("balance")) for p in patients[:20]
+                ],
+            },
         }

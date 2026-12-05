@@ -92,7 +92,7 @@ def log_admin_action(
             performed_by_id=admin_user.id if admin_user else None,
             performed_by_username=admin_user.username if admin_user else "system",
             details=details,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )
 
         if old_value:

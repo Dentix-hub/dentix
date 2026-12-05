@@ -58,20 +58,21 @@ class TestConfirmationLayer(unittest.IsolatedAsyncioTestCase):
             "data": {"id": 1},
         }
 
-        # 3. Process Confirmation
+        # 3. Process Confirmation (T020 stricter contract: free-text 'Yes' never runs domain writer)
         response = await self.service._detect_confirmation("Yes, confirm please", [])
 
         # 4. Assertions
         self.assertIsNotNone(response)
         self.assertTrue(response.success)
-        self.assertEqual(response.tool, "create_patient")
-        self.service.executor.execute.assert_called_with(
-            "create_patient", {"name": "Test Patient"}
-        )
+        self.assertEqual(response.tool, "response")
+        self.assertEqual(response.risk_level, "CONFIRMATION_REQUIRED")
+        self.assertIs(response.data.get("saved"), False)
+        self.assertIs(response.data.get("approved"), False)
+        self.service.executor.execute.assert_not_called()
 
-        # 5. Verify Pending Cleared
+        # 5. Pending action remains staged (neither executed nor cancelled by free-text)
         session = state_manager.get_session(1, 999)
-        self.assertIsNone(session.pending_confirmation)
+        self.assertIsNotNone(session.pending_confirmation)
 
     async def test_detect_confirmation_no(self):
         """Verify 'No' clears pending action without execution."""

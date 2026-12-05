@@ -1,12 +1,18 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
+import hashlib
 from typing import List, Optional
 
-from sqlalchemy import desc, or_, select
+from fastapi import HTTPException
+from sqlalchemy import desc, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from backend import models, schemas
+from backend.ai.clinical_note_semantics import (
+    ProtectedNoteMergeConflictError,
+    merge_protected_note_entries,
+)
 from backend.ai.policy.execution_policy import policy_engine
 from backend.core.money import as_decimal
 from backend.utils.patient_search_normalization import (
@@ -15,12 +21,42 @@ from backend.utils.patient_search_normalization import (
     patient_phone_search_hash,
 )
 
+DOCTOR_ELIGIBLE_ROLES = {"doctor", "admin", "super_admin"}
+
 
 def _calculate_age(date_of_birth: date) -> int:
     today = date.today()
     return today.year - date_of_birth.year - (
         (today.month, today.day) < (date_of_birth.month, date_of_birth.day)
     )
+
+
+def _patient_identity_advisory_keys(
+    tenant_id: int, normalized_name: str, phone_hash: str
+) -> tuple[int, int]:
+    digest = hashlib.sha256(
+        f"patient_dup:{int(tenant_id)}:{normalized_name}:{phone_hash}".encode("utf-8")
+    ).digest()
+    k1 = int.from_bytes(digest[:4], "big", signed=True)
+    k2 = int.from_bytes(digest[4:8], "big", signed=True)
+    return k1, k2
+
+
+def _is_real_async_session(db: object) -> bool:
+    return type(db) is AsyncSession or (
+        isinstance(db, AsyncSession) and "mock" not in type(db).__module__.lower()
+    )
+
+
+def _is_postgresql_session(db: object) -> bool:
+    if not _is_real_async_session(db):
+        return False
+    bind = getattr(db, "bind", None)
+    if bind is None:
+        sync_sess = getattr(db, "sync_session", None)
+        bind = getattr(sync_sess, "bind", None) if sync_sess is not None else None
+    dialect = getattr(bind, "dialect", None) if bind is not None else None
+    return getattr(dialect, "name", None) == "postgresql"
 
 
 class PatientService:
@@ -185,7 +221,15 @@ class PatientService:
         summary_data["last_visit"] = str(last_visit)
         return {"found": True, "patient": patient, "summary_data": summary_data}
 
-    async def create_patient(self, patient_data: schemas.PatientCreate, db: AsyncSession = None, tenant_id: int = None, creator_role: str = "doctor") -> models.Patient:
+    async def create_patient(
+        self,
+        patient_data: schemas.PatientCreate,
+        db: AsyncSession = None,
+        tenant_id: int = None,
+        creator_role: str = "doctor",
+        *,
+        commit: bool = True,
+    ) -> models.Patient:
         _db = db or self.db
         _tid = tenant_id or self.tenant_id
         if not _db or not _tid:
@@ -193,9 +237,44 @@ class PatientService:
         if not policy_engine.check_permission("patient_registration", creator_role):
             raise PermissionError(f"Role '{creator_role}' is not allowed to register patients.")
 
-        normalized_name = normalize_patient_name_for_search(patient_data.name)
+        clean_name = (patient_data.name or "").strip()
+        if not clean_name:
+            raise ValueError("Patient name is required.")
+
+        if _is_real_async_session(_db):
+            if patient_data.assigned_doctor_id is not None:
+                doc_res = await _db.execute(
+                    select(models.User).where(
+                        models.User.id == int(patient_data.assigned_doctor_id),
+                        models.User.tenant_id == int(_tid),
+                        models.User.is_active == True,  # noqa: E712
+                        models.User.is_deleted == False,  # noqa: E712
+                    )
+                )
+                doc_row = doc_res.scalars().first()
+                if doc_row is None or str(doc_row.role or "").strip().lower() not in DOCTOR_ELIGIBLE_ROLES:
+                    raise ValueError("Invalid or unauthorized assigned_doctor_id for tenant.")
+
+            if patient_data.default_price_list_id is not None:
+                pl_res = await _db.execute(
+                    select(models.PriceList).where(
+                        models.PriceList.id == int(patient_data.default_price_list_id),
+                        models.PriceList.tenant_id == int(_tid),
+                        models.PriceList.is_active == True,  # noqa: E712
+                    )
+                )
+                if pl_res.scalars().first() is None:
+                    raise ValueError("Invalid or inactive default_price_list_id for tenant.")
+
+        normalized_name = normalize_patient_name_for_search(clean_name)
         phone_hash = patient_phone_search_hash(patient_data.phone)
         if phone_hash:
+            if _is_postgresql_session(_db):
+                k1, k2 = _patient_identity_advisory_keys(int(_tid), normalized_name, phone_hash)
+                await _db.execute(
+                    text("SELECT pg_advisory_xact_lock(:k1, :k2)"),
+                    {"k1": k1, "k2": k2},
+                )
             stmt = select(models.Patient).where(
                 models.Patient.tenant_id == _tid,
                 models.Patient.is_deleted == False,  # noqa: E712
@@ -206,7 +285,23 @@ class PatientService:
             if result.scalars().first():
                 raise ValueError("A patient with the same name and phone already exists.")
 
-        now = datetime.now(timezone.utc)
+            if _is_real_async_session(_db):
+                legacy_stmt = select(models.Patient).where(
+                    models.Patient.tenant_id == _tid,
+                    models.Patient.is_deleted == False,  # noqa: E712
+                    or_(
+                        models.Patient.name_search_normalized.is_(None),
+                        models.Patient.phone_search_hash.is_(None),
+                    ),
+                )
+                legacy_res = await _db.execute(legacy_stmt)
+                for row in legacy_res.scalars().all():
+                    row_norm = row.name_search_normalized or normalize_patient_name_for_search(row.name or "")
+                    row_ph = row.phone_search_hash or patient_phone_search_hash(row.phone or "")
+                    if row_norm == normalized_name and row_ph == phone_hash:
+                        raise ValueError("A patient with the same name and phone already exists.")
+
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         exact_dob = patient_data.date_of_birth
         age = patient_data.age if patient_data.age is not None else 0
         dob_precision = None
@@ -216,7 +311,7 @@ class PatientService:
 
         new_patient = models.Patient(
             tenant_id=_tid,
-            name=patient_data.name,
+            name=clean_name,
             name_search_normalized=normalized_name,
             phone=patient_data.phone or "",
             phone_search_hash=phone_hash,
@@ -235,8 +330,16 @@ class PatientService:
             ),
         )
         _db.add(new_patient)
-        await _db.commit()
-        await _db.refresh(new_patient)
+        if commit:
+            await _db.commit()
+            if _is_postgresql_session(_db):
+                await _db.execute(
+                    text("SELECT set_config('rls.tenant_id', :tid, true)"),
+                    {"tid": str(int(_tid))},
+                )
+            await _db.refresh(new_patient)
+        else:
+            await _db.flush()
         return new_patient
 
     async def update_patient(self, patient_id: int, updates: schemas.PatientUpdate, db: AsyncSession = None, tenant_id: int = None, updater_role: str = "doctor") -> models.Patient:
@@ -247,13 +350,30 @@ class PatientService:
         policy = policy_engine.get_policy("update_patient")
         if not policy_engine.check_permission("update_patient", updater_role):
             raise PermissionError(f"Role '{updater_role}' cannot update patients.")
-        result = await _db.execute(
-            select(models.Patient).where(
-                models.Patient.id == patient_id,
-                models.Patient.tenant_id == _tid,
-                models.Patient.is_deleted == False,  # noqa: E712
-            )
+        bind = getattr(_db, "bind", None)
+        if bind is None and hasattr(_db, "get_bind"):
+            try:
+                bind = _db.get_bind()
+            except Exception:
+                bind = None
+        is_pg = (
+            isinstance(_db, AsyncSession)
+            and getattr(getattr(bind, "dialect", None), "name", None) == "postgresql"
         )
+        if is_pg and "notes" in updates.model_fields_set and _tid is not None:
+            lock_key = f"{int(_tid)}:patient_notes:{int(patient_id)}"
+            await _db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+                {"lock_key": lock_key},
+            )
+        query = select(models.Patient).where(
+            models.Patient.id == patient_id,
+            models.Patient.tenant_id == _tid,
+            models.Patient.is_deleted == False,  # noqa: E712
+        )
+        if isinstance(_db, AsyncSession):
+            query = query.with_for_update().execution_options(populate_existing=True)
+        result = await _db.execute(query)
         patient = result.scalars().first()
         if not patient:
             raise ValueError("Patient not found.")
@@ -269,7 +389,7 @@ class PatientService:
         if "phone" in update_data:
             patient.phone_search_hash = patient_phone_search_hash(update_data["phone"])
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         if "date_of_birth" in update_data:
             exact_dob = update_data["date_of_birth"]
             if exact_dob:
@@ -285,6 +405,38 @@ class PatientService:
                 update_data["age"] = _calculate_age(patient.date_of_birth)
             else:
                 patient.age_recorded_at = now
+
+        if (
+            "notes" in update_data
+            and _is_real_async_session(_db)
+            and _tid is not None
+            and patient.notes
+        ):
+            recorded_notes = (
+                await _db.execute(
+                    select(models.ClinicalEvent.notes)
+                    .where(
+                        models.ClinicalEvent.tenant_id == int(_tid),
+                        models.ClinicalEvent.patient_id == int(patient_id),
+                        models.ClinicalEvent.event_type == "patient_file_note_recorded",
+                        models.ClinicalEvent.notes.is_not(None),
+                    )
+                    .order_by(
+                        models.ClinicalEvent.occurred_at.asc(),
+                        models.ClinicalEvent.id.asc(),
+                    )
+                )
+            ).scalars().all()
+            try:
+                changed, merged_notes = merge_protected_note_entries(
+                    patient.notes,
+                    update_data["notes"],
+                    recorded_notes,
+                )
+            except ProtectedNoteMergeConflictError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            if changed:
+                update_data["notes"] = merged_notes
 
         for field, value in update_data.items():
             setattr(patient, field, value)

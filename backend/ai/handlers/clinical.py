@@ -11,6 +11,14 @@ from ...services.clinical_service import ClinicalService
 from ...services.scribe_service import ScribeService
 from ...services.patient_service import PatientService
 from backend.services.visibility_service import get_visibility_service
+from backend.core.permissions import Permission, has_permission
+from ..read_provenance import (
+    STATE_AMBIGUOUS,
+    STATE_OK,
+    build_provenance,
+    money_envelope,
+    text_envelope,
+)
 from backend.utils.patient_search_normalization import (
     escaped_like_pattern,
     normalize_patient_name_for_search,
@@ -38,9 +46,32 @@ class ClinicalHandler(BaseHandler):
             patient_ids = await visibility_service.get_visible_patient_ids()
 
         treatments = await self.clinical.get_recent_treatments(patient_ids=patient_ids)
+        role = getattr(self.user, "role", "guest")
+        can_view_finance = has_permission(role, Permission.RECEIVABLE_READ)
+        if not can_view_finance:
+            # Protected roles must not receive raw per-row clinical costs even
+            # before the read projection boundary (provider text / egress).
+            treatments = [
+                {k: v for k, v in t.items() if k != "cost"} if isinstance(t, dict) else t
+                for t in (treatments or [])
+            ]
         return {
             "message": f"آخر العلاجات: {len(treatments)} علاج",
             "treatments": treatments,
+            "provenance": build_provenance(
+                "get_recent_treatments",
+                status=STATE_OK,
+                source_refs=[{"kind": "treatment", "id": t["id"]} for t in treatments if isinstance(t.get("id"), int)],
+            ),
+            "display": {
+                "items": [
+                    {
+                        "procedure": text_envelope(t.get("procedure"), authorized=True),
+                        "cost": money_envelope(t.get("cost"), authorized=can_view_finance),
+                    }
+                    for t in treatments
+                ]
+            },
         }
 
     @risk_level(RiskLevel.SAFE)
@@ -53,163 +84,109 @@ class ClinicalHandler(BaseHandler):
             patient_ids = await visibility_service.get_visible_patient_ids()
 
         orders = await self.clinical.get_lab_orders(status, patient_ids=patient_ids)
-        return {"message": f"طلبات المعمل: {len(orders)} طلب", "orders": orders}
+        role = getattr(self.user, "role", "guest")
+        can_view_finance = has_permission(role, Permission.RECEIVABLE_READ)
+        if not can_view_finance:
+            orders = [
+                {k: v for k, v in o.items() if k != "cost"} if isinstance(o, dict) else o
+                for o in (orders or [])
+            ]
+        return {
+            "message": f"طلبات المعمل: {len(orders)} طلب",
+            "orders": orders,
+            "provenance": build_provenance(
+                "get_lab_orders",
+                status=STATE_OK,
+                period={"scope": "status", "status": status},
+            ),
+            "display": {
+                "items": [
+                    {
+                        "work_type": text_envelope(o.get("work_type"), authorized=True),
+                        "status": text_envelope(o.get("status"), authorized=True),
+                        "cost": money_envelope(o.get("cost"), authorized=can_view_finance),
+                    }
+                    for o in orders
+                ]
+            },
+        }
 
     @risk_level(RiskLevel.WRITE)
     async def record_medical_note(self, params: Dict) -> Dict:
-        """Record note from voice."""
+        """Record note from voice or text (T009 truthful outcomes)."""
         patient_name = params.get("patient_name", "")
-        # ... implementation ...
         spoken_note = params.get("content") or params.get("spoken_note", "")
         note_type = params.get("note_type", "general")
 
         if not spoken_note:
-            return {"error": "missing_note", "message": "الملاحظة فارغة"}
+            return {
+                "success": False,
+                "error": "missing_note",
+                "error_code": "missing_note",
+                "message": "الملاحظة فارغة",
+                "status": "failed",
+                "saved": False,
+            }
 
-        patient = (
-            await self._find_single_patient(patient_name) if patient_name else None
-        )
+        patient = await self._find_single_patient(patient_name) if patient_name else None
 
         if isinstance(patient, dict):  # Returned specific error or list
-            return patient
+            merged = dict(patient)
+            merged["success"] = False
+            merged["saved"] = False
+            merged["status"] = "unsaved_draft"
+            return merged
 
         if patient:
             await self.clinical.record_medical_note(patient, spoken_note, note_type)
             return {
+                "success": True,
                 "message": f"✅ تم تسجيل الملاحظة لـ {patient.name}",
                 "action": "note_recorded",
+                "status": "saved",
+                "saved": True,
                 "patient_name": patient.name,
             }
 
         if patient_name:
             return {
+                "success": False,
                 "error": "not_found",
-                "message": f"لم يتم العثور على مريض باسم '{patient_name}'",
+                "error_code": "patient_not_found",
+                "message": f"لم يتم العثور على مريض باسم '{patient_name}'. لم يتم حفظ الملاحظة.",
+                "action": "unsaved_draft",
+                "status": "unsaved_draft",
+                "saved": False,
                 "requires_patient": True,
             }
 
         return {
-            "message": f"📝 ملاحظة (غير مرتبطة):\n{spoken_note}",
-            "action": "note_pending",
+            "success": False,
+            "error": "patient_required",
+            "error_code": "patient_required",
+            "message": f"📝 مسودة ملاحظة غير محفوظة (غير مرتبطة بمريض):\n{spoken_note}\n\n⚠️ لم يتم حفظ الملاحظة لعدم تحديد مريض. يرجى تحديد اسم المريض لحفظها في ملفه الطبي.",
+            "action": "draft_created",
+            "status": "unsaved_draft",
+            "saved": False,
             "requires_patient": True,
         }
 
     @risk_level(RiskLevel.CRITICAL)
     async def update_tooth_status(self, params: Dict) -> Dict:
-        """Update tooth status."""
-        patient_name = params.get("patient_name", "")
-        tooth_number = params.get("tooth_number")
-
-        if not tooth_number:
-            return {"error": "missing_tooth", "message": "رقم السن مطلوب"}
-
-        patient = await self._find_single_patient(patient_name)
-        if isinstance(patient, dict):
-            return patient  # Error/List
-        if not patient:
-            return {"error": "not_found", "message": "المريض غير موجود"}
-
-        try:
-            result = await self.clinical.update_tooth_status(
-                patient,
-                tooth_number,
-                params.get("condition", "Healthy"),
-                params.get("notes", ""),
-            )
-            return {
-                "message": f"✅ تم تحديث السن {result['fdi']} لـ {result['patient']}",
-                "action": "tooth_updated",
-                **result,
-            }
-        except ValueError as e:
-            return {"error": "invalid_tooth", "message": str(e)}
+        """Refuse direct unconfirmed tooth status writes; confirmed action draft review is mandatory."""
+        return {
+            "error": "confirmation_required",
+            "confirmation_required": True,
+            "message": "تحديث حالة السن يتطلب مراجعة مسودة الإجراء وتأكيدها صراحةً قبل التنفيذ.",
+        }
 
     @risk_level(RiskLevel.CRITICAL)
     async def add_treatment_voice(self, params: Dict) -> Dict:
-        """Add treatment from voice."""
-        patient_name = params.get("patient_name", "")
-        procedure = params.get("procedure", "")
-        cost = float(params.get("cost", 0) or 0)
-
-        # Handle paid amount
-        paid_amount = params.get("paid_amount")
-        if paid_amount:
-            try:
-                paid_amount = float(paid_amount)
-            except (ValueError, TypeError):
-                paid_amount = 0
-
-        if not procedure:
-            return {"error": "missing_procedure", "message": "الإجراء مطلوب"}
-
-        patient = await self._find_single_patient(patient_name)
-        if isinstance(patient, dict):
-            return patient
-
-        if not patient:
-            # Check if it was a price check
-            if cost <= 0:
-                # Redirect logic (simplified)
-                return {
-                    "message": f"سعر {procedure}: (تحتاج لتوجيه لسجل المالية)",
-                    "action": "redirect_finance",
-                }
-
-            return {
-                "message": f"⚠️ لم يتم تحديد المريض للإجراء: {procedure}",
-                "requires_patient": True,
-            }
-
-        # Create Treatment
-        treatment = await self.clinical.add_treatment(
-            patient,
-            procedure,
-            cost,
-            params.get("tooth_number"),
-            params.get("diagnosis"),
-            params.get("notes"),
-        )
-
-        response_msg = f"✅ تم إضافة العلاج: {procedure}"
-        if treatment.cost > 0:
-            response_msg += f" ({treatment.cost})"
-        else:
-            response_msg += " (سيتم تحديد التكلفة لاحقاً)"
-
-        if params.get("diagnosis"):
-            response_msg += f"\n🔍 التشخيص: {params.get('diagnosis')}"
-
-        # Add Payment if provided
-        if paid_amount and paid_amount > 0:
-            try:
-                # Use BillingService for standard payment processing
-                from ...services.billing_service import BillingService
-                from ...schemas.billing import PaymentCreate
-
-                billing_service = BillingService(self.db, self.tenant_id)
-                payment_data = PaymentCreate(
-                    patient_id=patient.id,
-                    amount=paid_amount,
-                    notes=f"دفعة تلقائية مع علاج: {procedure} [AI]",
-                )
-                await billing_service.create_payment(payment_data, doctor_id=self.user.id)
-                response_msg += f"\n💰 تم تسجيل دفعة: {paid_amount}"
-            except Exception as e:
-                response_msg += f"\n⚠️ فشل تسجيل الدفعة: {str(e)}"
-
-        tooth_input = params.get("tooth_number")
-        if tooth_input:
-            fdi = self.clinical._parse_tooth_number(tooth_input)
-            tooth_display = f"FDI {fdi}" if fdi else tooth_input
-            response_msg += f"\n🦷 السن: {tooth_display}"
-
+        """Refuse direct unconfirmed treatment writes; confirmed action draft review is mandatory."""
         return {
-            "message": response_msg,
-            "action": "treatment_added",
-            "treatment_id": treatment.id,
-            "files_updated": ["treatments", "payments"]
-            if paid_amount
-            else ["treatments"],
+            "error": "confirmation_required",
+            "confirmation_required": True,
+            "message": "إضافة العلاج تتطلب مراجعة مسودة الإجراء وتأكيدها صراحةً قبل التنفيذ.",
         }
 
     @risk_level(RiskLevel.SAFE)
@@ -240,6 +217,20 @@ class ClinicalHandler(BaseHandler):
                 "data": procedures,
                 "patient": patient_info,
                 "action": "scribe_analyzed",
+                # Dictation analysis is a draft aid, never a real clinic report.
+                "provenance": build_provenance(
+                    "parse_medical_dictation",
+                    source="scribe:dictation_analysis",
+                    status=STATE_AMBIGUOUS,
+                    detail={"interpretation": "draft_only_not_a_clinical_report"},
+                ),
+                "display": {
+                    "analysis": {
+                        "state": STATE_AMBIGUOUS,
+                        "value": None,
+                        "note": "تحليل أولي من الإملاء؛ ليس تقريراً سريرياً معتمداً.",
+                    }
+                },
             }
         except Exception as e:
             return {"error": "scribe_error", "message": str(e)}

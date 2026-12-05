@@ -1,6 +1,16 @@
-from typing import Optional, Literal, Annotated, Any
-from pydantic import BaseModel, Field, BeforeValidator
+from decimal import Decimal
+from typing import Optional, Literal, Annotated, Any, Dict, List
+from pydantic import BaseModel, ConfigDict, Field, BeforeValidator, PlainSerializer
 import re
+
+from backend.core.money import format_canonical_money, parse_exact_egp_money
+
+
+ExactPaymentMoney = Annotated[
+    Annotated[Decimal, Field(gt=0, max_digits=14, decimal_places=2)],
+    BeforeValidator(parse_exact_egp_money),
+    PlainSerializer(lambda v: format_canonical_money(v), return_type=str, when_used="json"),
+]
 
 
 def parse_float_safely(v: Any) -> Optional[float]:
@@ -47,6 +57,7 @@ def parse_float_safely(v: Any) -> Optional[float]:
 
 
 FlexibleFloat = Annotated[Optional[float], BeforeValidator(parse_float_safely)]
+RequiredFlexibleFloat = Annotated[float, BeforeValidator(parse_float_safely)]
 
 
 # ============================================================
@@ -74,10 +85,15 @@ class CreatePatientInput(BaseModel):
     patient_name: str = Field(..., description="اسم المريض الكامل")
     phone: str = Field(..., description="رقم التليفون")
     age: int = Field(..., description="السن بالسنوات")
+    date_of_birth: Optional[str] = Field(None, description="تاريخ الميلاد (YYYY-MM-DD)")
     gender: Optional[Literal["male", "female"]] = Field(None, description="الجنس")
+    email: Optional[str] = Field(None, description="البريد الإلكتروني")
+    address: Optional[str] = Field(None, description="العنوان")
     chief_complaint: Optional[str] = Field(None, description="الشكوى الرئيسية")
     medical_history: Optional[str] = Field(None, description="التاريخ المرضي")
     notes: Optional[str] = Field(None, description="ملاحظات إضافية")
+    assigned_doctor_id: Optional[int] = Field(None, ge=1, description="معرف الطبيب المعالج")
+    default_price_list_id: Optional[int] = Field(None, ge=1, description="معرف قائمة الأسعار")
 
 
 # ============================================================
@@ -92,31 +108,54 @@ class FindAvailableSlotsInput(BaseModel):
 
 
 class SmartBookAppointmentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_name: str = Field(..., description="اسم المريض")
     date: str = Field(..., description="التاريخ المفضل")
     time: str = Field(..., description="الوقت المفضل")
     reason: Optional[str] = Field(None, description="سبب الزيارة")
-    duration: int = Field(30, description="المدة بالدقائق")
+    duration: int = Field(30, ge=1, le=480, description="المدة بالدقائق")
+    notes: Optional[str] = Field(None, description="ملاحظات اختيارية")
+    doctor_id: Optional[int] = Field(None, ge=1, description="معرّف الطبيب اختياري")
+    price_list_id: Optional[int] = Field(None, ge=1, description="معرّف الإجراء من قائمة الأسعار اختياري")
 
 
 class CreateAppointmentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_name: str = Field(..., description="اسم المريض")
     date: str = Field(..., description="YYYY-MM-DD")
     time: str = Field(..., description="HH:MM")
-    duration: int = Field(..., description="المدة بالدقائق")
+    duration: int = Field(30, ge=1, le=480, description="المدة بالدقائق")
     notes: Optional[str] = Field(None, description="ملاحظات")
+    doctor_id: Optional[int] = Field(None, ge=1, description="معرّف الطبيب اختياري")
+    price_list_id: Optional[int] = Field(None, ge=1, description="معرّف الإجراء من قائمة الأسعار اختياري")
 
 
 # ============================================================
 # 3. MEDICAL SCRIBE
 # ============================================================
 class RecordMedicalNoteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_name: str = Field(..., description="اسم المريض")
-    note_type: str = Field(..., description="diagnosis/procedure/prescription/general")
-    content: str = Field(..., description="نص الملاحظة")
+    note_type: Literal["diagnosis", "procedure", "prescription", "followup", "general"] = Field(
+        "general", description="نوع الملاحظة"
+    )
+    content: str = Field(..., min_length=1, max_length=20000, description="نص الملاحظة")
+    storage_location: Optional[
+        Literal["care_session", "session_procedure", "session_addendum", "patient_file"]
+    ] = Field(None, description="موقع الحفظ المحدد")
+    work_item_id: Optional[int] = Field(None, ge=1, description="معرّف الإجراء في الجلسة اختياري")
+    tooth_number: Optional[str] = Field(None, max_length=32, description="رقم السن (FDI) اختياري")
+    reason: Optional[str] = Field(
+        None, max_length=500, description="سبب الملحق عند التوثيق على جلسة مكتملة"
+    )
 
 
 class AddTreatmentVoiceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_name: str = Field(..., description="اسم المريض")
     procedure: str = Field(..., description="اسم الإجراء")
     tooth_number: Optional[str] = Field(None, description="رقم السن")
@@ -124,6 +163,7 @@ class AddTreatmentVoiceInput(BaseModel):
     notes: Optional[str] = Field(None, description="ملاحظات إضافية")
     cost: FlexibleFloat = Field(None, ge=0, description="التكلفة")
     paid_amount: FlexibleFloat = Field(None, ge=0, description="المبلغ المدفوع")
+    status: Optional[str] = Field(None, description="حالة العلاج (Pending, In Progress, Done)")
 
 
 class ParseMedicalDictationInput(BaseModel):
@@ -152,15 +192,20 @@ class GetClinicInfoInput(BaseModel):
 
 
 class CreatePaymentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_name: str = Field(..., description="اسم المريض")
-    amount: FlexibleFloat = Field(..., gt=0, description="المبلغ المدفوع")
+    amount: ExactPaymentMoney = Field(..., description="المبلغ المدفوع")
+    notes: Optional[str] = Field(None, max_length=1000, description="ملاحظات أو مرجع الدفعة (اختياري)")
 
 
 # ============================================================
 # 5. RAG KNOWLEDGE BASE
 # ============================================================
 class LearnClinicInfoInput(BaseModel):
-    info_text: str = Field(..., description="المعلومة المراد حفظها")
+    model_config = ConfigDict(extra="forbid")
+
+    info_text: str = Field(..., max_length=2000, description="المعلومة المراد حفظها")
     category: Optional[str] = Field(None, description="Category")
 
 
@@ -169,7 +214,9 @@ class ListMyKnowledgeInput(BaseModel):
 
 
 class ForgetInfoInput(BaseModel):
-    item_id: str = Field(..., description="رقم المعلومة")
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str = Field(..., max_length=128, description="رقم المعلومة")
 
 
 # ============================================================
@@ -233,38 +280,143 @@ class SummarizePatientInput(BaseModel):
     patient_name: str = Field(..., description="اسم المريض")
 
 
-# Tool Name to Schema Mapping
-TOOL_SCHEMA_MAP = {
-    "get_patient_file": GetPatientFileInput,
-    "get_financial_record": GetFinancialRecordInput,
-    "search_patients": SearchPatientsInput,
-    "get_patients_with_balance": GetPatientsWithBalanceInput,
-    "create_patient": CreatePatientInput,
-    "get_appointments": GetAppointmentsInput,
-    "find_available_slots": FindAvailableSlotsInput,
-    "smart_book_appointment": SmartBookAppointmentInput,
-    "create_appointment": CreateAppointmentInput,
-    "record_medical_note": RecordMedicalNoteInput,
-    "add_treatment_voice": AddTreatmentVoiceInput,
-    "parse_medical_dictation": ParseMedicalDictationInput,
-    "get_procedure_price": GetProcedurePriceInput,
-    "get_dashboard_stats": GetDashboardStatsInput,
-    "get_today_payments": GetTodayPaymentsInput,
-    "get_clinic_info": GetClinicInfoInput,
-    "create_payment": CreatePaymentInput,
-    "learn_clinic_info": LearnClinicInfoInput,
-    "list_my_knowledge": ListMyKnowledgeInput,
-    "forget_info": ForgetInfoInput,
-    "get_doctor_ranking": GetDoctorRankingInput,
-    "compare_periods": ComparePeriodsInput,
-    "get_top_procedures": GetTopProceduresInput,
-    "get_revenue_trend": GetRevenueTrendInput,
-    "send_appointment_reminders": SendAppointmentRemindersInput,
-    "send_whatsapp_message": SendWhatsappMessageInput,
-    "get_users_list": GetUsersListInput,
-    "get_expenses": GetExpensesInput,
-    "get_lab_orders": GetLabOrdersInput,
-    "get_recent_treatments": GetRecentTreatmentsInput,
-    "get_ai_stats": GetAiStatsInput,
-    "summarize_patient": SummarizePatientInput,
-}
+# ============================================================
+# 9. EXTRA EXECUTOR TOOLS, ALIASES & CONVERSATIONAL INPUTS
+# ============================================================
+class GetProceduresListInput(BaseModel):
+    procedure_name: Optional[str] = Field(
+        None, description="اسم الإجراء المطلوب (اختياري عند عرض القائمة)"
+    )
+    patient_name: Optional[str] = Field(
+        None, description="اسم المريض لحساب الخصم التأميني (اختياري)"
+    )
+
+
+class UpdateToothStatusInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    patient_name: str = Field(..., description="اسم المريض")
+    tooth_number: str = Field(..., description="رقم السن (FDI أو نصي)")
+    condition: Optional[str] = Field(None, description="حالة السن الجديدة")
+    notes: Optional[str] = Field(None, description="ملاحظات إضافية")
+
+
+class GetSubscriptionInfoInput(BaseModel):
+    pass
+
+
+class ConversationalOutputInput(BaseModel):
+    text: Optional[str] = Field(None, description="النص الحواري الموجه للمستخدم")
+    message: Optional[str] = Field(None, description="رسالة الرد المباشر")
+
+
+# ============================================================
+# 10. TYPED TOOL OUTPUT SCHEMAS
+# ============================================================
+class ToolExecutionOutput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    message: str = Field(..., description="الرسالة النصية الموجهة للمستخدم")
+    success: Optional[bool] = Field(None, description="حالة نجاح التنفيذ")
+    error: Optional[str] = Field(None, description="رسالة الخطأ إن وجدت")
+    error_code: Optional[str] = Field(None, description="كود الخطأ المعياري")
+
+    # T032: typed read provenance and safe value projection.  These fields are
+    # server-owned; client or model output can never supply them.
+    provenance: Optional[Dict[str, Any]] = Field(None, description="مصدر/فترة/سياسة/وقت الجلب")
+    display: Optional[Dict[str, Any]] = Field(None, description="قيم آمنة بنصوص عشرية exact")
+    missing_data: Optional[List[str]] = Field(None, description="حقول مفقودة صراحةً")
+    redacted_fields: Optional[List[str]] = Field(None, description="حقول محجوبة بصلاحية الدور")
+    unavailable: Optional[bool] = Field(None, description="المصدر غير متاح")
+
+
+class PatientReadOutput(ToolExecutionOutput):
+    patients: Optional[List[Dict[str, Any]]] = None
+    patient: Optional[Dict[str, Any]] = None
+    summary: Optional[str] = None
+
+
+class PatientWriteOutput(ToolExecutionOutput):
+    patient_id: Optional[int] = None
+    name: Optional[str] = None
+    requires_confirmation: Optional[bool] = None
+
+
+class AppointmentReadOutput(ToolExecutionOutput):
+    appointments: Optional[List[Dict[str, Any]]] = None
+    available_slots: Optional[List[Any]] = None
+    date: Optional[str] = None
+
+
+class AppointmentWriteOutput(ToolExecutionOutput):
+    appointment_id: Optional[int] = None
+    requires_confirmation: Optional[bool] = None
+
+
+class ClinicalReadOutput(ToolExecutionOutput):
+    treatments: Optional[List[Dict[str, Any]]] = None
+    orders: Optional[List[Dict[str, Any]]] = None
+
+
+class ClinicalWriteOutput(ToolExecutionOutput):
+    treatment_id: Optional[int] = None
+    note_id: Optional[int] = None
+    tooth_number: Optional[str] = None
+    parsed_dictation: Optional[Dict[str, Any]] = None
+    requires_confirmation: Optional[bool] = None
+
+
+class FinanceReadOutput(ToolExecutionOutput):
+    balance: Optional[float] = None
+    total_cost: Optional[float] = None
+    total_paid: Optional[float] = None
+    payments: Optional[List[Dict[str, Any]]] = None
+    expenses: Optional[List[Dict[str, Any]]] = None
+    procedures: Optional[List[Dict[str, Any]]] = None
+    price: Optional[float] = None
+
+
+class FinanceWriteOutput(ToolExecutionOutput):
+    payment_id: Optional[int] = None
+    remaining_balance: Optional[float] = None
+    requires_confirmation: Optional[bool] = None
+
+
+class AdminReadOutput(ToolExecutionOutput):
+    stats: Optional[Dict[str, Any]] = None
+    knowledge: Optional[List[Dict[str, Any]]] = None
+    users: Optional[List[Dict[str, Any]]] = None
+    subscription: Optional[Dict[str, Any]] = None
+
+
+class AdminWriteOutput(ToolExecutionOutput):
+    knowledge_id: Optional[int] = None
+    deleted_count: Optional[int] = None
+    requires_confirmation: Optional[bool] = None
+
+
+class ExternalIntegrationUnavailableOutput(ToolExecutionOutput):
+    integration_status: str = Field(
+        "not_configured", description="حالة التكامل الخارجي (غير مفعل)"
+    )
+    sent: bool = Field(False, description="لم يتم الإرسال الفعلي")
+
+
+class ConversationalToolOutput(ToolExecutionOutput):
+    text: Optional[str] = None
+
+
+def __getattr__(name: str) -> Any:
+    """
+    Derive legacy schema maps directly from the single ToolCatalog (T007)
+    without maintaining independent dictionary literals or causing circular imports.
+    """
+    if name == "TOOL_SCHEMA_MAP":
+        from backend.ai.tools.registry import tool_registry
+
+        return tool_registry.input_schema_map()
+    if name == "TOOL_OUTPUT_SCHEMA_MAP":
+        from backend.ai.tools.registry import tool_registry
+
+        return tool_registry.output_schema_map()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
