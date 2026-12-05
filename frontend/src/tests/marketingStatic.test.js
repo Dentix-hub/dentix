@@ -344,13 +344,13 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
             expect(existsSync(enContactPath)).toBe(true);
 
             const arHtml = readFileSync(arContactPath, 'utf8');
-            expect(arHtml).toContain('mailto:smartsentalclinicapp@gmail.com');
+            expect(arHtml).toContain('mailto:support@dentixs.app');
             expect(arHtml).toContain('https://wa.me/201010285288');
             expect(arHtml).toContain('+201010285288');
             expect(arHtml).toContain('<link rel="canonical" href="https://www.dentixs.app/ar/contact">');
 
             const enHtml = readFileSync(enContactPath, 'utf8');
-            expect(enHtml).toContain('mailto:smartsentalclinicapp@gmail.com');
+            expect(enHtml).toContain('mailto:support@dentixs.app');
             expect(enHtml).toContain('https://wa.me/201010285288');
             expect(enHtml).toContain('+201010285288');
             expect(enHtml).toContain('<link rel="canonical" href="https://www.dentixs.app/en/contact">');
@@ -364,7 +364,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
 
             const arHtml = readFileSync(arPlansPath, 'utf8');
             expect(arHtml).toContain('خيارات الاشتراك في Dentix');
-            expect(arHtml).toContain('mailto:smartsentalclinicapp@gmail.com');
+            expect(arHtml).toContain('mailto:support@dentixs.app');
             expect(arHtml).toContain('https://wa.me/201010285288');
             expect(arHtml).not.toContain('class="plan-price"');
             expect(arHtml).not.toContain('الاحترافية (Professional)');
@@ -372,7 +372,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
 
             const enHtml = readFileSync(enPlansPath, 'utf8');
             expect(enHtml).toContain('Dentix Subscription Plans');
-            expect(enHtml).toContain('mailto:smartsentalclinicapp@gmail.com');
+            expect(enHtml).toContain('mailto:support@dentixs.app');
             expect(enHtml).toContain('https://wa.me/201010285288');
             expect(enHtml).not.toContain('class="plan-price"');
             expect(enHtml).not.toContain('Most Popular');

@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f8fbfe">
   <title>Dentix — خيارات الاشتراك والباقات</title>
   <meta name="description" content="تواصل مع فريق Dentix لمناقشة خيارات الاشتراك واحتياجات عيادتك من إدارة ملفات المرضى والمواعيد والحسابات.">
   <link rel="canonical" href="https://www.dentixs.app/ar/plans">
@@ -46,68 +47,144 @@
 }
   </script>
 </head>
-<body>
+<body class="has-sticky-bar">
   <a class="skip-link" href="#main">انتقل للمحتوى</a>
 
   <header class="site-header">
     <div class="container">
       <nav class="navbar" aria-label="التنقل الرئيسي">
-        <a class="brand-wrapper" href="/ar" aria-label="Dentix">
+        <a class="brand-wrapper" href="/ar" aria-label="Dentix" translate="no">
           <img class="site-logo" src="/logo.webp" width="550" height="231" alt="Dentix — Smart Dental System">
         </a>
         <ul class="nav-links">
           <li><a href="/ar">الرئيسية</a></li>
           <li><a href="/ar/about">عن Dentix</a></li>
-          <li><a href="/ar/plans">خيارات الاشتراك</a></li>
+          <li><a href="/ar/dental-clinic-management-software">الأدلة</a></li>
+          <li><a href="/ar/plans" aria-current="page">خيارات الاشتراك</a></li>
           <li><a href="/ar/contact">تواصل معنا</a></li>
         </ul>
         <div class="nav-actions">
-          <a class="btn-lang" href="/en/plans" hreflang="en" aria-label="Subscription plans in English">English</a>
+          <a class="btn-lang" href="/en/plans" hreflang="en" lang="en" aria-label="Subscription plans in English">English</a>
           <a class="nav-login" href="/login">تسجيل الدخول</a>
           <a class="btn btn-primary" href="/register">إنشاء حساب عيادة</a>
+          <details class="nav-drawer">
+            <summary class="nav-menu-btn" aria-label="فتح القائمة">
+              <svg class="ico icon-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+              <svg class="ico icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </summary>
+            <div class="nav-drawer-panel">
+              <a href="/ar">الرئيسية</a>
+              <a href="/ar/about">عن Dentix</a>
+              <a href="/ar/dental-clinic-management-software">أدلة تشغيل العيادة</a>
+              <a href="/ar/plans" aria-current="page">خيارات الاشتراك</a>
+              <a href="/ar/contact">تواصل معنا</a>
+              <a href="/ar/terms">الشروط والأحكام</a>
+              <a href="/ar/privacy">سياسة الخصوصية</a>
+              <div class="nav-drawer-divider" aria-hidden="true"></div>
+              <a href="/login">تسجيل الدخول</a>
+              <a class="btn btn-primary" href="/register">إنشاء حساب عيادة</a>
+            </div>
+          </details>
         </div>
       </nav>
     </div>
   </header>
 
-  <main id="main" class="legal-main">
-    <div class="container legal-container">
-      <nav class="breadcrumbs" aria-label="مسار التنقل">
-        <a href="/ar">الرئيسية</a>
-        <span aria-hidden="true">&rsaquo;</span>
-        <span aria-current="page">خيارات الاشتراك</span>
-      </nav>
+  <main id="main" class="page-main">
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumbs" aria-label="مسار التنقل">
+          <a href="/ar">الرئيسية</a>
+          <span class="crumb-sep" aria-hidden="true">&rsaquo;</span>
+          <span aria-current="page">خيارات الاشتراك</span>
+        </nav>
+        <div class="hero-inner">
+          <div class="page-kicker">الباقات والاشتراك</div>
+          <h1 class="page-title">خيارات الاشتراك في Dentix</h1>
+          <p class="page-lead">تواصل مع فريق Dentix للتعرف على خيارات الاشتراك المناسبة لعيادتك، ومناقشة احتياجات فريق العمل قبل اختيار الباقة.</p>
 
 
-      <header class="legal-header">
-        <h1 class="legal-title">خيارات الاشتراك في Dentix</h1>
-        <p class="legal-intro">تواصل مع فريق Dentix للتعرف على خيارات الاشتراك المناسبة لعيادتك، ومناقشة احتياجات فريق العمل قبل اختيار الباقة.</p>
-      </header>
-      <article class="legal-article">
-        <section class="prose-section">
+        </div>
+      </div>
+    </section>
+
+    <div class="page-body">
+      <div class="container content-stack">
+
+      <div class="plans-split">
+        <section class="info-card">
           <h2>ناقش احتياجات عيادتك</h2>
           <p>حدد طريقة عمل العيادة، وعدد أعضاء الفريق، والأدوات التي تحتاج إليها لإدارة ملفات المرضى والمواعيد والحسابات. يمكنك مراجعة <a href="/ar/dental-clinic-management-software">دليل إدارة عيادات الأسنان</a> للتعرف على سير العمل داخل Dentix.</p>
           <p>اسأل فريق الدعم عن تفاصيل الباقة المتاحة، والتكلفة، ومدة الاشتراك، والخصائص المشمولة قبل الاتفاق على التفعيل أو التجديد.</p>
+          <ul class="checklist-grid">
+            <li><span class="check-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span><span>تحديد عدد الأطباء وفريق الاستقبال والإدارة</span></li>
+            <li><span class="check-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span><span>إدارة ملفات المرضى ومخطط الأسنان</span></li>
+            <li><span class="check-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span><span>تنظيم المواعيد وقائمة الانتظار اليومية</span></li>
+            <li><span class="check-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span><span>متابعة الحسابات والمصروفات وتكاليف المعامل</span></li>
+          </ul>
+          <div class="prose-alert">
+            تواصل معنا مباشرة لتأكيد تفاصيل الباقة المناسبة، التكلفة، ومدة الاشتراك المعتمدة لعيادتك قبل التفعيل.
+          </div>
         </section>
-        <section class="prose-section">
-          <h2>تواصل للاستفسار عن الاشتراك</h2>
-          <p>راسلنا عبر <a href="https://wa.me/201010285288" dir="ltr">WhatsApp +201010285288</a> أو <a href="mailto:smartsentalclinicapp@gmail.com" dir="ltr">smartsentalclinicapp@gmail.com</a>.</p>
-          <p>للمعلومات العامة، راجع <a href="/ar/contact">صفحة الاتصال والدعم</a>. لإنشاء ملف عيادتك، انتقل إلى <a href="/register">صفحة تسجيل عيادة جديدة</a>، أو استخدم <a href="/login">تسجيل الدخول</a> إذا كان لديك حساب.</p>
-        </section>
-      </article>
+
+        <aside class="consult-card" aria-label="تواصل للاستفسار عن الاشتراك">
+          <div>
+            <span class="consult-badge">تفعيل واستفسار مباشر</span>
+            <h2>تواصل للاستفسار عن الاشتراك</h2>
+            <p>راسل فريقنا عبر القنوات الرسمية لمناقشة احتياجات عيادتك وتحديد الخيار الأنسب.</p>
+            <ol class="consult-steps">
+              <li><span class="consult-num">01</span><span>أرسل اسم العيادة وحجم الفريق عبر واتساب أو البريد.</span></li>
+              <li><span class="consult-num">02</span><span>راجع مع فريق الدعم التفاصيل المتاحة والتكلفة ومدة الاشتراك.</span></li>
+              <li><span class="consult-num">03</span><span>افتح حساب عيادتك من <a href="/register">صفحة التسجيل</a> وفعّل الباقة.</span></li>
+            </ol>
+          </div>
+          <div class="consult-actions">
+            <a class="btn btn-lg btn-white" href="https://wa.me/201010285288" target="_blank" rel="noopener"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg> <span>WhatsApp <bdi dir="ltr">+201010285288</bdi></span></a>
+            <a class="btn btn-lg btn-dark-whatsapp" href="mailto:support@dentixs.app"><span dir="ltr">support@dentixs.app</span></a>
+            <a class="btn btn-lg btn-dark-outline" href="/register">صفحة تسجيل عيادة جديدة <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+          </div>
+          <div class="consult-links">
+            <a href="/ar/contact">صفحة الاتصال والدعم</a>
+            <a href="/login">تسجيل الدخول</a>
+          </div>
+        </aside>
+      </div>
+
+      <section class="related-section" aria-label="أدلة مرتبطة">
+        <h2>تعرّف أكثر على تشغيل العيادة مع Dentix</h2>
+        <div class="related-grid">
+
+          <a class="related-card" href="/ar/dental-clinic-management-software">
+            <h3>برنامج إدارة عيادات الأسنان</h3>
+            <p>نظرة شاملة على ربط الاستقبال بغرفة الكشف ولوحة التحكم اليومية.</p>
+            <span class="related-link">قراءة الدليل <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
+          <a class="related-card" href="/ar/dental-patient-records">
+            <h3>ملفات المرضى ومخطط الأسنان</h3>
+            <p>التاريخ الطبي، التنبيهات الدوائية، وتوثيق الأسنان وسطوح العلاج بدقة.</p>
+            <span class="related-link">استعراض التوثيق <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
+          <a class="related-card" href="/ar/appointments-finance">
+            <h3>المواعيد والحسابات والمعامل</h3>
+            <p>تنظيم جدول الحجوزات، سندات القبض، ومتابعة تكاليف المعامل.</p>
+            <span class="related-link">عرض التفاصيل <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
+        </div>
+      </section>
+      </div>
     </div>
   </main>
 
   <footer class="site-footer">
     <div class="container">
       <div class="footer-top">
-        <a class="brand-wrapper" href="/ar" aria-label="Dentix">
+        <a class="brand-wrapper" href="/ar" aria-label="Dentix" translate="no">
           <img class="site-logo" src="/logo.webp" width="550" height="231" alt="Dentix — Smart Dental System">
         </a>
-        <nav aria-label="روابط التذييل">
+        <nav class="footer-nav" aria-label="روابط التذييل">
           <a href="/ar">الرئيسية</a>
           <a href="/ar/about">عن Dentix</a>
-          <a href="/ar/plans">الباقات</a>
+          <a href="/ar/plans">خيارات الاشتراك</a>
           <a href="/ar/contact">تواصل معنا</a>
           <a href="/ar/dental-clinic-management-software">إدارة العيادات</a>
           <a href="/ar/dental-patient-records">ملفات المرضى</a>
@@ -119,9 +196,14 @@
         </nav>
       </div>
       <div class="footer-bottom">
-        <p>&copy; 2026 Dentix. جميع الحقوق محفوظة.</p>
+        <p>&copy; 2026 <span translate="no">Dentix</span>. جميع الحقوق محفوظة.</p>
       </div>
     </div>
   </footer>
+
+  <aside class="mobile-sticky-bar" aria-label="إجراءات سريعة">
+    <a class="btn btn-primary" href="/register">إنشاء حساب عيادة</a>
+    <a class="btn btn-wa-soft" href="https://wa.me/201010285288" target="_blank" rel="noopener"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span>واتساب</span></a>
+  </aside>
 </body>
 </html>
