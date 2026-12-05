@@ -12,7 +12,7 @@ describe('Commercial publication remains blocked without runtime plan evidence',
         expect(text).not.toMatch(/Essential|Professional|Business|14.day|14 يوم|free trial|تجربة مجانية/i);
         expect(doc.querySelector('link[rel="canonical"]').getAttribute('href')).toBe(`https://www.dentixs.app/${lang}/plans`);
         expect(doc.querySelector('main a[href="https://wa.me/201010285288"]')).not.toBeNull();
-        expect(doc.querySelector('main a[href="mailto:smartsentalclinicapp@gmail.com"]')).not.toBeNull();
+        expect(doc.querySelector('main a[href="mailto:support@dentixs.app"]')).not.toBeNull();
         for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
             const schema = JSON.stringify(JSON.parse(script.textContent));
             expect(schema).not.toMatch(/"offers"|"price"|"priceCurrency"|"Offer"/);

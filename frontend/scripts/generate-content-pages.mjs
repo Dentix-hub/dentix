@@ -12,7 +12,7 @@
  * Guarantees:
  * - Zero executable JavaScript.
  * - Accurate product features matching verified capabilities.
- * - Approved contact details: smartsentalclinicapp@gmail.com & WhatsApp +201010285288.
+ * - Approved contact details: support@dentixs.app & WhatsApp +201010285288.
  * - Subscription inquiries only: active plan prices/entitlements are not verified.
  * - Omission of unverified limits and trial claims.
  * - Complete reciprocal hreflang clusters across all 6 bilingual page pairs.
@@ -595,7 +595,7 @@ function getContactAr() {
           <div class="contact-icon contact-icon-mail" aria-hidden="true">${ICONS.mail}</div>
           <h2>البريد الإلكتروني للدعم</h2>
           <p>أرسل لنا استفساراتك التقنية أو متطلبات عيادتك وسنقوم بالرد عليك مباشرة عبر البريد الرسمي.</p>
-          <a class="btn btn-lg btn-secondary" href="mailto:smartsentalclinicapp@gmail.com"><span dir="ltr">smartsentalclinicapp@gmail.com</span></a>
+          <a class="btn btn-lg btn-secondary" href="mailto:support@dentixs.app"><span dir="ltr">support@dentixs.app</span></a>
         </div>
       </div>
 
@@ -630,7 +630,7 @@ function getContactAr() {
     targetLangAria: 'Switch to English Contact page',
     targetLangCode: 'en',
     title: 'Dentix — تواصل مع فريق الدعم والمبيعات',
-    metaDescription: 'تواصل مع فريق Dentix لإدارة عيادات الأسنان عبر البريد الإلكتروني smartsentalclinicapp@gmail.com أو الواتساب الرسمي +201010285288.',
+    metaDescription: 'تواصل مع فريق Dentix لإدارة عيادات الأسنان عبر البريد الإلكتروني support@dentixs.app أو الواتساب الرسمي +201010285288.',
     activeNav: 'contact',
     kicker: 'الدعم والمبيعات',
     heroTitle: 'تواصل مع فريق Dentix',
@@ -647,7 +647,7 @@ function getContactAr() {
           contactPoint: {
             '@type': 'ContactPoint',
             contactType: 'customer support',
-            email: 'smartsentalclinicapp@gmail.com',
+            email: 'support@dentixs.app',
             telephone: '+201010285288',
             availableLanguage: ['Arabic', 'English'],
           },
@@ -686,7 +686,7 @@ function getContactEn() {
           <div class="contact-icon contact-icon-mail" aria-hidden="true">${ICONS.mail}</div>
           <h2>Support Email</h2>
           <p>Send us your technical inquiries or practice requirements for direct assistance via official email.</p>
-          <a class="btn btn-lg btn-secondary" href="mailto:smartsentalclinicapp@gmail.com">smartsentalclinicapp@gmail.com</a>
+          <a class="btn btn-lg btn-secondary" href="mailto:support@dentixs.app">support@dentixs.app</a>
         </div>
       </div>
 
@@ -721,7 +721,7 @@ function getContactEn() {
     targetLangAria: 'التبديل إلى صفحة التواصل باللغة العربية',
     targetLangCode: 'ar',
     title: 'Dentix — Contact Support & Sales',
-    metaDescription: 'Contact Dentix dental clinic management software via support email smartsentalclinicapp@gmail.com or official WhatsApp at +201010285288.',
+    metaDescription: 'Contact Dentix dental clinic management software via support email support@dentixs.app or official WhatsApp at +201010285288.',
     activeNav: 'contact',
     kicker: 'Support & Onboarding',
     heroTitle: 'Contact Dentix Support & Sales',
@@ -738,7 +738,7 @@ function getContactEn() {
           contactPoint: {
             '@type': 'ContactPoint',
             contactType: 'customer support',
-            email: 'smartsentalclinicapp@gmail.com',
+            email: 'support@dentixs.app',
             telephone: '+201010285288',
             availableLanguage: ['Arabic', 'English'],
           },
@@ -800,7 +800,7 @@ function getPlans(lang) {
           </div>
           <div class="consult-actions">
             <a class="btn btn-lg btn-white" href="https://wa.me/201010285288" target="_blank" rel="noopener">${ICONS.waSmall} <span>WhatsApp <bdi dir="ltr">+201010285288</bdi></span></a>
-            <a class="btn btn-lg btn-dark-whatsapp" href="mailto:smartsentalclinicapp@gmail.com"><span dir="ltr">smartsentalclinicapp@gmail.com</span></a>
+            <a class="btn btn-lg btn-dark-whatsapp" href="mailto:support@dentixs.app"><span dir="ltr">support@dentixs.app</span></a>
             <a class="btn btn-lg btn-dark-outline" href="/register">صفحة تسجيل عيادة جديدة ${ICONS.arrow}</a>
           </div>
           <div class="consult-links">
@@ -839,7 +839,7 @@ function getPlans(lang) {
           </div>
           <div class="consult-actions">
             <a class="btn btn-lg btn-white" href="https://wa.me/201010285288" target="_blank" rel="noopener">${ICONS.waSmall} <span>WhatsApp <bdi dir="ltr">+201010285288</bdi></span></a>
-            <a class="btn btn-lg btn-dark-whatsapp" href="mailto:smartsentalclinicapp@gmail.com">smartsentalclinicapp@gmail.com</a>
+            <a class="btn btn-lg btn-dark-whatsapp" href="mailto:support@dentixs.app">support@dentixs.app</a>
             <a class="btn btn-lg btn-dark-outline" href="/register">Clinic Registration ${ICONS.arrow}</a>
           </div>
           <div class="consult-links">
