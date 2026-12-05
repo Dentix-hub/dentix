@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, Link, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { resolvePostLoginPath } from '@/auth/postLoginRedirect';
+import { isOfflineUnavailable } from '@/pwa/offline/saveFeedback';
 import { Sun, Moon, Globe, Loader2, Eye, EyeOff } from 'lucide-react';
 export default function Login({ isDarkMode, toggleDarkMode }) {
     const { t, i18n } = useTranslation();    const [username, setUsername] = useState('');
@@ -46,7 +47,12 @@ export default function Login({ isDarkMode, toggleDarkMode }) {
             navigate(postLoginDestination(data.role), { replace: true });
         } catch (err) {
             logger.error("Login Error:", err);
-            setError(err.response?.data?.detail || t('auth.login.errors.server'));
+            // Auth can never run offline — a network failure here is a
+            // missing connection, not wrong credentials. Say so plainly
+            // instead of the generic server error.
+            setError(!err.response && isOfflineUnavailable()
+                ? t('offline.auth_needs_internet', { defaultValue: 'تسجيل الدخول يحتاج إلى اتصال بالإنترنت — تحقق من الاتصال وحاول مجددًا.' })
+                : (err.response?.data?.detail || t('auth.login.errors.server')));
         } finally {
             setIsSubmitting(false);
         }
@@ -61,7 +67,9 @@ export default function Login({ isDarkMode, toggleDarkMode }) {
             const data = await verify2FA(twoFACode, tempToken);
             navigate(postLoginDestination(data.role), { replace: true });
         } catch (err) {
-            setError(err.response?.data?.detail || 'رمز التحقق غير صحيح');
+            setError(!err.response && isOfflineUnavailable()
+                ? t('offline.auth_needs_internet', { defaultValue: 'تسجيل الدخول يحتاج إلى اتصال بالإنترنت — تحقق من الاتصال وحاول مجددًا.' })
+                : (err.response?.data?.detail || 'رمز التحقق غير صحيح'));
         } finally {
             setIsSubmitting(false);
         }

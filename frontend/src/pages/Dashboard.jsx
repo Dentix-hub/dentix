@@ -22,6 +22,7 @@ import { useAuth } from '@/auth/useAuth';
 import { useTenantStore } from '@/store/tenant.store';
 import { Card, Button, Modal, PageHeader, toast, AdvancedTable } from '@/shared/ui';
 import DashboardQuickActions from '@/features/dashboard/DashboardQuickActions';
+import { CachedDataNote, getCachedMeta } from '@/pwa/offline';
 import {
     DashboardSourceError,
     DashboardStaleWarning,
@@ -329,6 +330,14 @@ export default function Dashboard() {
             />
 
             <DashboardQuickActions onAddPatient={() => setIsPatientModalOpen(true)} />
+
+            {/* Offline mirror / read cache: stats or appointments below came
+                from the device, not the server (UPDATE 4 left this label
+                off the Dashboard; the mirror phase adds it). */}
+            <CachedDataNote
+                fromCache={getCachedMeta(statsQuery.data).fromCache || getCachedMeta(appointmentsQuery.data).fromCache}
+                cachedAt={getCachedMeta(statsQuery.data).cachedAt ?? getCachedMeta(appointmentsQuery.data).cachedAt}
+            />
 
             {(statsState.isStale || appointmentsState.isStale) && (
                 <div className="space-y-2.5">

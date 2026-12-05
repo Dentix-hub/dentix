@@ -5,6 +5,8 @@ import { FlaskConical, CheckCircle, Clock, AlertCircle, Plus, Edit2, Trash2, X }
 import { getPatientLabOrders, getLaboratories, createLabOrder, updateLabOrder, deleteLabOrder, getPatientTreatments } from '@/api';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/shared/ui';
+import { CachedDataNote } from '@/pwa/offline';
+import PendingChip from '@/pwa/offline/PendingChip';
 import { formatApiError } from '@/utils/formatApiError';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 
@@ -40,6 +42,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
     treatmentsRef.current = treatments;
 
     const [labOrders, setLabOrders] = useState([]);
+    const [labOrdersMeta, setLabOrdersMeta] = useState({ fromCache: false, cachedAt: null });
     const [laboratories, setLaboratories] = useState([]);
     const [patientTreatments, setPatientTreatments] = useState(Array.isArray(treatments) ? treatments : []);
     const [loading, setLoading] = useState(false);
@@ -81,6 +84,8 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
             setLabOrders(ordersRes.data || []);
             setLaboratories(labsRes.data || []);
             setPatientTreatments(treatmentsRes.data || []);
+            // Offline mirror: remember whether these orders came from the device.
+            setLabOrdersMeta({ fromCache: ordersRes._offlineCached === true, cachedAt: ordersRes._cachedAt ?? null });
         } catch (err) {
             logger.error("Failed to load lab data", err);
         } finally {
@@ -185,6 +190,8 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
     if (loading && labOrders.length === 0) return <div className="p-10 text-center">Loading...</div>;
     return (
         <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
+            {/* Offline mirror: the orders below came from the device, not the server. */}
+            <CachedDataNote fromCache={labOrdersMeta.fromCache} cachedAt={labOrdersMeta.cachedAt} />
             {/* Lab Stats */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                 <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-100 dark:border-slate-800 shadow-sm">
@@ -248,6 +255,8 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                                     <td className="p-4 font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">{order.laboratory_name}</td>
                                     <td className="p-4 whitespace-nowrap">
                                         <span className="bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 px-2 py-1 rounded-lg text-sm font-medium">{order.work_type}</span>
+                                        {/* Offline mirror: a record saved on the device but not yet synced. */}
+                                        <PendingChip record={order} />
                                         {order.material && <span className="text-slate-500 dark:text-slate-400 text-xs ms-1">({order.material})</span>}
                                     </td>
                                     <td className="p-4 font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">{order.tooth_number || '-'}</td>

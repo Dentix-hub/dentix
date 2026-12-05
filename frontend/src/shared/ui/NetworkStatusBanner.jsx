@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { CloudOff, ServerCrash, Loader2, RefreshCw } from 'lucide-react';
 import { toast } from '@/shared/ui/ToastProvider';
 import { OFFLINE_WRITE_BLOCKED_EVENT } from '@/api/apiClient';
+import { isCapacitorNative } from '@/api/capacitorAuth';
+import OfflineStatusBar from '@/pwa/offline/OfflineStatusBar';
 import {
     CONNECTION_STATES,
     useConnectivityStore,
@@ -51,6 +53,25 @@ export default function NetworkStatusBanner() {
         return () => window.removeEventListener(OFFLINE_WRITE_BLOCKED_EVENT, onBlocked);
     }, [t]);
 
+    useEffect(() => {
+        // A write was queued offline (Capacitor only): tell the user it is
+        // saved on the device, NOT on the server yet. The PendingSyncBadge
+        // shows the count; this toast is the immediate feedback.
+        const onQueued = (event) => toast.success(t('offline.queued', {
+            label: event?.detail?.item?.label || '',
+            defaultValue: `تم الحفظ على جهازك وسيتم إرساله عند عودة الاتصال${event?.detail?.item?.label ? ` — ${event.detail.item.label}` : ''}`,
+        }));
+        window.addEventListener('dentix:offline-queued', onQueued);
+        return () => window.removeEventListener('dentix:offline-queued', onQueued);
+    }, [t]);
+
+    // Phase D — the native app has ONE coherent status area: the
+    // persistent OfflineStatusBar (connectivity + last sync + pending
+    // count, tap to open the sync panel). It replaces this banner's
+    // visuals in Capacitor mode; the toast listeners above still run,
+    // and the plain web keeps the old banner exactly as before.
+    if (isCapacitorNative()) return <OfflineStatusBar />;
+
     if (state === CONNECTION_STATES.ONLINE) return null;
 
     const styles = BANNER_STYLES[state];
@@ -64,7 +85,10 @@ export default function NetworkStatusBanner() {
         <div
             role="status"
             data-testid="network-status-banner"
-            className={`fixed top-[max(0.5rem,env(safe-area-inset-top))] start-4 end-4 md:start-auto md:w-96 z-system
+            // H1 (PR #391): docked at the BOTTOM, never the top — the
+            // old fixed top banner covered the nav menu button (4
+            // Playwright failures) on web and Android alike.
+            className={`fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] start-4 end-4 md:start-auto md:w-96 z-system
                         flex items-center gap-3 rounded-xl px-4 py-3 shadow-lg
                         ${styles.container}`}
         >

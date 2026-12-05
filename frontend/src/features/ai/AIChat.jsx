@@ -61,6 +61,7 @@ import {
     safeVisibleDetail,
     visibleAssistantErrorMessage,
 } from './safeAssistantErrors';
+import { isOfflineUnavailable } from '@/pwa/offline/saveFeedback';
 
 const NUMERIC_PARAM_FIELDS = new Set(['age', 'cost', 'paid_amount', 'duration', 'doctor_id', 'price_list_id', 'work_item_id']);
 const SERVER_OWNED_DRAFT_PARAM_FIELDS = new Set([
@@ -742,6 +743,19 @@ export default function AIChat() {
         }
         const seq = ++sendSeqRef.current;
         const guard = captureGuard();
+        // AI calls can never run offline — say so in the chat instead of
+        // sending a request that spins until it times out. This check must
+        // run before isChatPendingRef is set: returning after setting it
+        // would leave the flag true forever (the try/finally below never
+        // runs) and freeze the assistant even after the internet returns.
+        if (isOfflineUnavailable()) {
+            setMessages(prev => [...prev, {
+                role: 'assistant',
+                content: t('offline.ai_needs_internet', { defaultValue: 'المساعد الذكي يحتاج إلى اتصال بالإنترنت — جرّب مجددًا بعد عودة الاتصال.' }),
+                type: 'error',
+            }]);
+            return;
+        }
         isChatPendingRef.current = true;
         setInput('');
         setMessages(prev => [...prev, { role: 'user', content: messageText }]);
@@ -855,10 +869,14 @@ export default function AIChat() {
             }
             setMessages(prev => [...prev, {
                 role: 'assistant',
-                content: visibleAssistantErrorMessage(err, t),
+                // A network failure while offline is not a server error — the
+                // assistant simply cannot run without a connection.
+                content: isOfflineUnavailable()
+                    ? t('offline.ai_needs_internet', { defaultValue: 'المساعد الذكي يحتاج إلى اتصال بالإنترنت — جرّب مجددًا بعد عودة الاتصال.' })
+                    : visibleAssistantErrorMessage(err, t),
                 // Clinic quota and temporary provider capacity are safe,
                 // recoverable outcomes, not connection failures.
-                type: isProviderCapacityError(err) || isCommercialDenial(err) || isRolloutControlError(err) ? 'warning' : 'error'
+                type: isProviderCapacityError(err) || isCommercialDenial(err) || isRolloutControlError(err) ? 'warning' : 'error',
             }]);
             if (err?.response?.status === 403 || err?.response?.status === 429) {
                 useTenantStore.getState().fetchTenant();

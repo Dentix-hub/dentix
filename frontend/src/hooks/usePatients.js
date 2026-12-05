@@ -43,6 +43,13 @@ export function usePatientDirectory({ query = '', limit = 30, scope = 'all', ena
                     has_more: false,
                     limit,
                 },
+                // Surfaced for the stale-data note: when the server read
+                // failed and this page came from the offline read cache,
+                // the screen must say so instead of presenting old data
+                // as live. A cached page has no pagination (the cache
+                // round-trip drops it), so has_more is false above.
+                fromCache: res._offlineCached === true || res.data?._offlineCached === true,
+                cachedAt: res._cachedAt ?? res.data?._cachedAt ?? null,
             };
         },
         getNextPageParam: (lastPage) =>

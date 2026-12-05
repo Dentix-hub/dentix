@@ -7,6 +7,7 @@ import { useAuth } from '@/auth/useAuth';
 import { useCreatePatient, useSearchPatients } from '@/hooks/usePatients';
 import { Modal, Button, Input, toast } from '@/shared/ui';
 import { formatApiError } from '@/utils/formatApiError';
+import { toastSaveResult, toastSaveError } from '@/pwa/offline/saveFeedback';
 
 const MEDICAL_CONDITION_KEYS = [
     'none',
@@ -145,11 +146,15 @@ export default function PatientModal({ isOpen, onClose, onSuccess }) {
         isSubmittingRef.current = true;
         try {
             const response = await createPatientMutation.mutateAsync(payload);
-            toast.success(t('patients.form.success_msg'));
+            // A queued write is announced by the banner's "saved on your
+            // device" toast — never show a second toast claiming the
+            // patient reached the server. The queued response carries a
+            // tempId, not a server id.
+            toastSaveResult(toast, t, response, t('patients.form.success_msg'));
             onSuccess?.(response?.data);
             onClose();
         } catch (err) {
-            toast.error(formatApiError(err, t('patients.form.error_msg')));
+            toastSaveError(toast, t, err, formatApiError(err, t('patients.form.error_msg')));
         } finally {
             isSubmittingRef.current = false;
         }

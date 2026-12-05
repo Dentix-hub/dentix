@@ -1,16 +1,33 @@
 import { useState, useEffect } from 'react';
 import logger from '@/utils/logger';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { getPrescriptionPrint } from '../api';
+import { isCapacitorNative } from '../api/capacitorAuth';
+import { CONNECTION_STATES, useConnectivityStore } from '../pwa/connectivity/connectivityStore';
+import OfflineBlockedNotice from '../pwa/offline/OfflineBlockedNotice';
 import { Stethoscope, MapPin, Phone } from 'lucide-react';
 
+// L1 (PR #391): screen-only strings (errors, loading, offline notice,
+// the print-preview controls) go through the `print` locale keys. The
+// printed prescription body below stays Arabic with dir="rtl" ON
+// PURPOSE: it is the clinic's printed prescription for Egyptian
+// patients, not UI chrome — translating the printed output is a
+// product decision for Eslam, not a review fix.
+
 export default function PrintRx() {
+    const { t } = useTranslation();
     // `id` is the REAL prescription id — data comes from a tenant-scoped
     // server DTO, never from stale sessionStorage PHI.
     const { id } = useParams();
     const navigate = useNavigate();
     const [data, setData] = useState(null);
     const [error, setError] = useState(null);
+    // Printing needs the live server record — while offline the page
+    // would spin forever on "Loading...". Say so instead.
+    const connState = useConnectivityStore((s) => s.state);
+    const offlineBlocked = isCapacitorNative()
+        && (connState === CONNECTION_STATES.OFFLINE || connState === CONNECTION_STATES.DEGRADED);
 
     useEffect(() => {
         let cancelled = false;
@@ -23,14 +40,32 @@ export default function PrintRx() {
             .catch((err) => {
                 if (!cancelled) {
                     logger.error('Failed to fetch prescription print data', err);
-                    setError('تعذر تحميل بيانات الوصفة');
+                    setError(t('print.rx_load_failed'));
                 }
             });
         return () => { cancelled = true; };
-    }, [id]);
+    }, [id, t]);
 
-    if (error) return <div className="p-10 text-center text-red-600">{error}</div>;
-    if (!data) return <div className="p-10 text-center text-slate-500">Loading Prescription Data...</div>;
+    if (error) {
+        if (offlineBlocked) {
+            return (
+                <div className="p-10" dir="rtl">
+                    <OfflineBlockedNotice message={t('print.offline_notice')} />
+                </div>
+            );
+        }
+        return <div className="p-10 text-center text-red-600">{error}</div>;
+    }
+    if (!data) {
+        if (offlineBlocked) {
+            return (
+                <div className="p-10" dir="rtl">
+                    <OfflineBlockedNotice message={t('print.offline_notice')} />
+                </div>
+            );
+        }
+        return <div className="p-10 text-center text-slate-500">{t('print.loading')}</div>;
+    }
 
     const { prescription, patient, clinic } = data;
     const medications = JSON.parse(prescription.medications || '[]');
@@ -110,13 +145,13 @@ export default function PrintRx() {
             </div>
             {/* Print Instructions Hide on Print */}
             <div className="mt-8 text-center print:hidden flex flex-col items-center gap-4">
-                <p className="text-slate-500">انتهت المعاينة، سيتم فتح نافذة الطباعة تلقائياً.</p>
+                <p className="text-slate-500">{t('print.preview_done')}</p>
                 <div className="flex gap-4">
                     <button
                         onClick={() => window.print()}
                         className="bg-primary text-white px-8 py-3 rounded-xl font-bold hover:shadow-lg transition-all"
                     >
-                        إعادة طباعة
+                        {t('print.reprint')}
                     </button>
                     <button
                         onClick={() => {
@@ -128,7 +163,7 @@ export default function PrintRx() {
                         }}
                         className="bg-slate-100 text-slate-600 px-8 py-3 rounded-xl font-bold hover:bg-slate-200 transition-all"
                     >
-                        {window.opener ? 'إغلاق النافذة' : 'العودة للمريض'}
+                        {window.opener ? t('print.close_window') : t('print.back_to_patient')}
                     </button>
                 </div>
             </div>

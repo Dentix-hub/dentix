@@ -26,6 +26,8 @@ import VisitDocumentation from '@/features/care-sessions/VisitDocumentation';
 import CareObservationAmendmentModal from '@/features/care-sessions/CareObservationAmendmentModal';
 import { getPatientCareSessions } from '@/api/patients';
 import { usePatientClinicalWorkItems } from '../hooks/usePatientClinicalWorkItems';
+import { CachedDataNote } from '@/pwa/offline';
+import PendingChip from '@/pwa/offline/PendingChip';
 import { getDoctors } from '@/api/admin';
 import { useAuthStore } from '@/store/auth.store';
 
@@ -229,6 +231,10 @@ const TreatmentHistory = ({
             data-testid="treatment-history-container"
             className="bg-white rounded-2xl border border-slate-100 overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-300 dark:bg-slate-900 dark:border-slate-800"
         >
+            {/* Offline mirror: the sessions below came from the device, not the server. */}
+            <div className="px-3 pt-3 sm:px-4 sm:pt-4">
+                <CachedDataNote data={propCareSessions ? null : fetchedSessions} />
+            </div>
             {/* Header with View Mode Switcher and Add Manual */}
             <div className="grid min-w-0 gap-3 border-b border-slate-50 p-3 sm:p-4 bg-slate-50/50 dark:bg-slate-800/40 dark:border-slate-800">
                 <div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -338,6 +344,8 @@ const TreatmentHistory = ({
                                         <td className="block min-w-0 space-y-1 text-xs text-text-primary sm:table-cell sm:space-y-0 sm:p-3 col-span-2 order-first font-bold sm:order-none">
                                             <span className="block text-xs font-medium text-text-secondary sm:hidden">{t('patientDetails.treatment_history.treatment', 'Procedure')}</span>
                                             {item.procedure}
+                                            {/* Offline mirror: a record saved on the device but not yet synced. */}
+                                            <PendingChip record={item} />
                                         </td>
                                         {/* Defect 7 Fix: ProcedureStatusControl replaces static badge */}
                                         <td className="block min-w-0 space-y-1 text-xs text-text-primary sm:table-cell sm:space-y-0 sm:p-3">
@@ -692,6 +700,8 @@ const TreatmentHistory = ({
                                     <div>
                                         <h4 className="text-xs font-bold text-slate-900 dark:text-white">
                                             {t('care_session.care_session_title', 'Care Session')} <bdi dir="ltr">#{session.id}</bdi>
+                                            {/* Offline mirror: a record saved on the device but not yet synced. */}
+                                            <PendingChip record={session} />
                                             {session.appointment_id && (
                                                 <span className="ms-2 rounded-md bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
                                                     {t('care_session.appt_badge', 'Appt')} #{session.appointment_id}

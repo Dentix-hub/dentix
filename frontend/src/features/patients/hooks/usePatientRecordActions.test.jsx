@@ -2,7 +2,7 @@ import { renderHook, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePatientRecordActions } from './usePatientRecordActions';
 import { toast } from '@/shared/ui';
-import { uploadAttachment } from '@/api';
+import { uploadAttachment, createPrescription } from '@/api';
 
 vi.mock('@/api', () => ({
     updatePatient: vi.fn(),
@@ -185,5 +185,79 @@ describe('usePatientRecordActions - handleFileUpload', () => {
 
         expect(uploadAttachment).not.toHaveBeenCalled();
         expect(toast.error).not.toHaveBeenCalled();
+    });
+});
+
+describe('usePatientRecordActions - offline-created patient (temp id)', () => {
+    const t = (key) => key;
+    const TEMP_ID = 'offline:q-p1';
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.spyOn(window, 'confirm').mockReturnValue(true);
+        vi.spyOn(window, 'open').mockReturnValue(null);
+    });
+
+    const createHook = (patientId) => {
+        const createPaymentMutate = vi.fn().mockResolvedValue({ data: { id: 1 } });
+        const deletePaymentMutate = vi.fn().mockResolvedValue({});
+        const hook = renderHook(() =>
+            usePatientRecordActions({
+                id: patientId,
+                patient: { id: patientId, name: 'Offline Patient' },
+                navigate: vi.fn(),
+                t,
+                refetchPatient: vi.fn(),
+                refetchAttachments: vi.fn(),
+                refetchHistory: vi.fn(),
+                refetchWorkspace: vi.fn(),
+                createPaymentMutate,
+                deletePaymentMutate,
+                setIsEditPatientOpen: vi.fn(),
+                setIsPaymentModalOpen: vi.fn(),
+                setIsTreatmentSheetOpen: vi.fn(),
+                setIsRxModalOpen: vi.fn(),
+                setEditingTreatmentId: vi.fn(),
+                setNewTreatment: vi.fn(),
+                getInitialTreatment: vi.fn(),
+            })
+        );
+        return { ...hook, createPaymentMutate, deletePaymentMutate };
+    };
+
+    it('handleSavePayment keeps the temp id (no parseInt NaN)', async () => {
+        const { result, createPaymentMutate } = createHook(TEMP_ID);
+        await act(async () => {
+            await result.current.handleSavePayment({ amount: 100 });
+        });
+        expect(createPaymentMutate).toHaveBeenCalledWith({ amount: 100, patient_id: TEMP_ID });
+        // parseInt('offline:q-p1', 10) is NaN — the old code sent null.
+        expect(createPaymentMutate.mock.calls[0][0].patient_id).not.toBeNull();
+        expect(Number.isNaN(createPaymentMutate.mock.calls[0][0].patient_id)).toBe(false);
+    });
+
+    it('handleSavePayment still sends an int for a real patient id', async () => {
+        const { result, createPaymentMutate } = createHook(42);
+        await act(async () => {
+            await result.current.handleSavePayment({ amount: 100 });
+        });
+        expect(createPaymentMutate).toHaveBeenCalledWith({ amount: 100, patient_id: 42 });
+    });
+
+    it('handleDeletePayment keeps the temp id', async () => {
+        const { result, deletePaymentMutate } = createHook(TEMP_ID);
+        await act(async () => {
+            await result.current.handleDeletePayment(7);
+        });
+        expect(deletePaymentMutate).toHaveBeenCalledWith({ paymentId: 7, patientId: TEMP_ID });
+    });
+
+    it('handleSaveRx keeps the temp id', async () => {
+        createPrescription.mockResolvedValueOnce({ data: { id: 99 } });
+        const { result } = createHook(TEMP_ID);
+        await act(async () => {
+            await result.current.handlePrintRx({ drugs: [{ name: 'x' }], notes: '' });
+        });
+        expect(createPrescription).toHaveBeenCalledWith(expect.objectContaining({ patient_id: TEMP_ID }));
     });
 });

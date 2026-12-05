@@ -19,6 +19,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getStockSummary, getActiveSessions, deleteMaterial } from '@/api/inventory';
 import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 import { useTranslation } from 'react-i18next';
+import { CachedDataNote } from '@/pwa/offline';
+import PendingChip from '@/pwa/offline/PendingChip';
 import SmartLearningModal from './components/SmartLearningModal';
 import TrackSessionModal from './components/TrackSessionModal';
 import MaterialDetailsModal from './components/MaterialDetailsModal';
@@ -170,6 +172,8 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
 
     return (
         <div className="min-w-0 space-y-4">
+            {/* Offline mirror: the stock below came from the device, not the server. */}
+            <CachedDataNote data={stockItems} />
             <section className="min-w-0 rounded-2xl border border-border bg-surface p-3 shadow-sm sm:p-4">
                 <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                     <div className="relative w-full min-w-0 lg:max-w-md">
@@ -251,6 +255,8 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                     <h3 className="break-words text-sm font-bold text-text-primary" dir="auto">
                                         {item.brand ? `${item.brand} - ` : ''}{item.material_name}
                                     </h3>
+                                    {/* Offline mirror: a record saved on the device but not yet synced. */}
+                                    <PendingChip record={item} />
                                     {categoryLabel && categoryLabel !== item.material_name && (
                                         <p className="mt-0.5 truncate text-[11px] font-medium uppercase tracking-wide text-text-muted" dir="auto">{categoryLabel}</p>
                                     )}
@@ -398,6 +404,8 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                                 <span className="block break-words text-base font-bold text-text-primary" dir="auto">
                                                     {item.brand ? `${item.brand} - ` : ''}{item.material_name}
                                                 </span>
+                                                {/* Offline mirror: a record saved on the device but not yet synced. */}
+                                                <PendingChip record={item} />
                                                 {categoryLabel && categoryLabel !== item.material_name && (
                                                     <span className="mt-0.5 block truncate text-[10px] font-normal uppercase tracking-wider text-text-secondary opacity-70" dir="auto">{categoryLabel}</span>
                                                 )}
