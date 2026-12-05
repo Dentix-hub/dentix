@@ -31,7 +31,7 @@ export const ClinicDay = ({ language }: Props) => {
           opacity: interpolate(frame, [0, .7 * fps], [0, 1], { extrapolateRight: 'clamp' }),
           translate: interpolate(frame, [0, .9 * fps], ['0px 20px', '0px 0px'], { extrapolateRight: 'clamp', easing: Easing.bezier(.16, 1, .3, 1) }),
         }}>
-          <p className="preview-eyebrow">{ar ? 'برنامج إدارة عيادات الأسنان' : 'DENTAL CLINIC MANAGEMENT'}</p>
+          <p className="preview-eyebrow">{ar ? 'برنامج إدارة عيادات الأسنان' : 'Dental Clinic Management'}</p>
           <h1>{ar ? 'من أول حجز' : 'From the first booking'}<br/><em>{ar ? 'لآخر حساب.' : 'to the final balance.'}</em></h1>
           <p>{ar ? 'رحلة أوضح للمريض. يوم أهدى للعيادة.' : 'A clearer patient journey. A calmer clinic day.'}</p>
           <div className="preview-flow">

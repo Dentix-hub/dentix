@@ -86,6 +86,8 @@ class TestToolExecutor:
         self.mock_user = MagicMock(spec=models.User)
         self.mock_user.id = 1
         self.mock_user.tenant_id = 1
+        self.mock_user.role = "admin"
+        self.mock_user.role = "admin"
         self.mock_user.username = "test_doctor"
         self.mock_user.full_name = "Dr. Test"
 
@@ -158,6 +160,7 @@ class TestToolExecutorErrorHandling:
         self.mock_user = MagicMock(spec=models.User)
         self.mock_user.id = 1
         self.mock_user.tenant_id = 1
+        self.mock_user.role = "admin"
         self.executor = ToolExecutor(self.mock_db, self.mock_user)
 
     @pytest.mark.asyncio

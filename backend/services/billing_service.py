@@ -68,6 +68,8 @@ class BillingService(LegacyBillingService):
         payment: schemas.PaymentCreate,
         doctor_id: int = None,
         commit: bool = True,
+        *,
+        defer_post_commit_effects: bool = False,
     ):
         await self.ensure_commercial_writes_enabled()
         if payment.amount <= 0:
@@ -125,13 +127,16 @@ class BillingService(LegacyBillingService):
             )
             resolved_doctor_id = (await self.db.execute(doctor_stmt)).scalar_one_or_none()
 
-        return await billing_crud.create_payment(
-            db=self.db,
-            payment=payment,
-            tenant_id=self.tenant_id,
-            doctor_id=resolved_doctor_id,
-            commit=commit,
-        )
+        crud_kwargs = {
+            "db": self.db,
+            "payment": payment,
+            "tenant_id": self.tenant_id,
+            "doctor_id": resolved_doctor_id,
+            "commit": commit,
+        }
+        if defer_post_commit_effects:
+            crud_kwargs["defer_post_commit_effects"] = True
+        return await billing_crud.create_payment(**crud_kwargs)
 
     async def _calculate_revenue(self, for_today: bool = False) -> float:
         stmt = (

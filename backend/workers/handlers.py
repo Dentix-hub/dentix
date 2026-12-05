@@ -80,6 +80,52 @@ async def on_system_backup_requested(event: DomainEvent):
         await execute_backup_event(db, event)
 
 
+@register_handler("system.assistant_retention.requested")
+async def on_system_assistant_retention_requested(event: DomainEvent):
+    """Run one bounded assistant retention batch on the isolated system DB session.
+
+    The producer is disabled by default (T036).  This handler uses only the
+    existing authorised BYPASSRLS system session and never touches patient text,
+    receipts, tombstones, clinical, finance or quota records.
+
+    The outbox processor persists ``str(exception)`` and a traceback to the event
+    record and logs them, so this boundary re-raises ONLY a fixed safe code.  The
+    job record already carries the content-free failure outcome; no exception
+    body from the batch can reach the outbox, scheduler log or job record.
+    """
+    from backend.database import system_session_scope
+    from backend.services.assistant_retention_service import (
+        SAFE_FAILURE_CODE,
+        execute_assistant_retention_event,
+    )
+
+    try:
+        async with system_session_scope() as db:
+            result = await execute_assistant_retention_event(db, event)
+    except Exception:
+        # Fixed, sanitized closed outcome at the outbox boundary (no patient
+        # text, content, secret, traceback or original exception body).
+        raise RuntimeError(SAFE_FAILURE_CODE) from None
+    # R3: emit the safe deadline/backlog outcome for the ACTUAL outbox run so
+    # boundedness and deadline observability are demonstrable.  The projection
+    # carries only integer counters and a closed status string — no text.
+    safe = result.as_safe_dict()
+    logger.info(
+        "assistant retention batch outcome: status=%s purged=%s messages_deleted=%s "
+        "diagnostics_redacted=%s deferred=%s contended=%s backlog_remaining=%s "
+        "oldest_pending_age_seconds=%s continuations_emitted=%s",
+        safe["status"],
+        safe["conversations_purged"],
+        safe["messages_deleted"],
+        safe["diagnostics_redacted"],
+        safe["deferred_uncertain_runs"],
+        safe["contended_conversations"],
+        safe["backlog_remaining"],
+        safe["oldest_pending_age_seconds"],
+        safe["continuations_emitted"],
+    )
+
+
 
 @register_handler("auth.password_reset.requested")
 async def on_password_reset_requested(event: DomainEvent):

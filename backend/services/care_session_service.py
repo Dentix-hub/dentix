@@ -28,6 +28,10 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
 from backend import models, schemas
+from backend.ai.clinical_note_semantics import (
+    ProtectedNoteMergeConflictError,
+    merge_protected_note_entries,
+)
 from backend.core.permissions import DOCTOR_ROLES
 from backend.clinical.workflow_templates import get_latest_template
 from backend.clinical.step_identity import historical_step_identity
@@ -190,6 +194,80 @@ class CareSessionService:
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
                 {"lock_key": lock_key},
             )
+
+    async def _lock_session_row_for_notes(
+        self, patient_id: int, session_id: int
+    ) -> models.CareSession:
+        """Acquire session note advisory lock + FOR UPDATE row lock to serialize concurrent writes."""
+        await self._acquire_advisory_lock(f"care_session_notes:{session_id}")
+        stmt = (
+            select(models.CareSession)
+            .where(
+                models.CareSession.id == session_id,
+                models.CareSession.tenant_id == self.tenant_id,
+                models.CareSession.patient_id == patient_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        session = (await self.db.execute(stmt)).scalar_one_or_none()
+        if not session:
+            raise HTTPException(status_code=404, detail="Care session not found")
+        return session
+
+    @staticmethod
+    def _format_appended_note(note: str, *, tooth_key: Optional[str] = None) -> str:
+        clean_note = (note or "").strip()
+        if not clean_note:
+            raise HTTPException(status_code=422, detail="Note content must not be empty")
+        if tooth_key and tooth_key not in clean_note:
+            return f"[FDI {tooth_key}] {clean_note}"
+        return clean_note
+
+    @staticmethod
+    def _append_multiline_note(existing: Optional[str], addition: str) -> str:
+        base = (existing or "").rstrip()
+        if base:
+            return f"{base}\n{addition}"
+        return addition
+
+    async def _merge_preserved_procedure_notes(
+        self,
+        *,
+        patient_id: int,
+        session_id: int,
+        work_item_id: int,
+        live_procedure_notes: Optional[str],
+        incoming_notes: Optional[str],
+    ) -> Tuple[bool, Optional[str]]:
+        """Preserve committed AI procedure notes present in live_notes with exact entry multiplicity."""
+        if not live_procedure_notes:
+            return False, incoming_notes
+        recorded_notes = (
+            await self.db.execute(
+                select(models.ClinicalEvent.notes)
+                .where(
+                    models.ClinicalEvent.tenant_id == self.tenant_id,
+                    models.ClinicalEvent.patient_id == patient_id,
+                    models.ClinicalEvent.care_session_id == session_id,
+                    models.ClinicalEvent.work_item_id == work_item_id,
+                    models.ClinicalEvent.event_type == "care_session_procedure_note_recorded",
+                    models.ClinicalEvent.notes.is_not(None),
+                )
+                .order_by(
+                    models.ClinicalEvent.occurred_at.asc(),
+                    models.ClinicalEvent.id.asc(),
+                )
+            )
+        ).scalars().all()
+        try:
+            return merge_protected_note_entries(
+                live_procedure_notes,
+                incoming_notes,
+                recorded_notes,
+            )
+        except ProtectedNoteMergeConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     async def _verify_appointment(self, patient_id: int, appointment_id: int) -> models.Appointment:
         """Validate appointment belongs to the same tenant and patient."""
@@ -669,13 +747,23 @@ class CareSessionService:
         return await self.get_session(patient_id, session.id)
 
     async def add_session_addendum(
-        self, patient_id: int, session_id: int, data: schemas.CareSessionAddendumCreate
+        self,
+        patient_id: int,
+        session_id: int,
+        data: schemas.CareSessionAddendumCreate,
+        *,
+        commit: bool = True,
     ) -> models.CareSession:
         """Append a dated correction without rewriting the finalized visit or its procedures."""
         await self.ensure_native_writes_enabled()
-        original = await self.get_session(patient_id, session_id)
+        await self._verify_patient(patient_id)
+        original = await self._lock_session_row_for_notes(patient_id, session_id)
         if original.status != "completed" or original.amends_session_id is not None:
             raise HTTPException(status_code=409, detail="Addenda must reference an original completed visit")
+        clean_reason = (data.reason or "").strip()
+        clean_notes = (data.notes or "").strip()
+        if not clean_reason or not clean_notes:
+            raise HTTPException(status_code=422, detail="Addendum notes and reason must not be empty")
         user = await self._get_active_current_user()
         if not user:
             raise HTTPException(status_code=401, detail="Authentication required")
@@ -686,17 +774,168 @@ class CareSessionService:
             recorded_by_user_id=user.id, status="completed", is_historical=True,
             started_at=now, finished_at=now, created_at=now,
             actual_visit_date=original.actual_visit_date or original.started_at or original.created_at,
-            amends_session_id=original.id, amendment_reason=data.reason, notes=data.notes,
+            amends_session_id=original.id, amendment_reason=clean_reason, notes=clean_notes,
         )
         self.db.add(addendum)
         await self.db.flush()
         self.db.add(models.ClinicalEvent(
             tenant_id=self.tenant_id, patient_id=patient_id, care_session_id=addendum.id,
             event_type="care_session_addendum_recorded", occurred_at=now, actor_user_id=user.id,
-            payload={"amends_session_id": original.id, "reason": data.reason}, notes=data.notes,
+            payload={"amends_session_id": original.id, "reason": clean_reason}, notes=clean_notes,
         ))
-        await self.db.commit()
-        return await self.get_session(patient_id, addendum.id)
+        if commit:
+            await self.db.commit()
+            return await self.get_session(patient_id, addendum.id)
+        await self.db.flush()
+        return addendum
+
+    async def append_session_note(
+        self,
+        patient_id: int,
+        session_id: int,
+        note: str,
+        *,
+        note_type: str = "general",
+        tooth_key: Optional[str] = None,
+        commit: bool = True,
+    ) -> models.CareSession:
+        """Append a reviewed clinical note to an active or paused care session under shared locks."""
+        await self.ensure_native_writes_enabled()
+        await self._verify_patient(patient_id)
+        session = await self._lock_session_row_for_notes(patient_id, session_id)
+        if session.amends_session_id is not None or session.status not in ("in_progress", "paused"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Target care session is '{session.status}' and cannot receive direct session notes.",
+            )
+        user = await self._get_active_current_user()
+        if not user:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        entry = self._format_appended_note(note, tooth_key=tooth_key)
+        session.notes = self._append_multiline_note(session.notes, entry)
+        now = datetime.now(timezone.utc)
+        self.db.add(
+            models.ClinicalEvent(
+                tenant_id=self.tenant_id,
+                patient_id=patient_id,
+                care_session_id=session.id,
+                event_type="care_session_note_recorded",
+                occurred_at=now,
+                actor_user_id=user.id,
+                payload={
+                    "note_type": note_type,
+                    "tooth_key": tooth_key,
+                    "source": "ai_assistant",
+                },
+                notes=entry,
+            )
+        )
+        if commit:
+            await self.db.commit()
+            return await self.get_session(patient_id, session.id)
+        await self.db.flush()
+        return session
+
+    async def append_session_procedure_note(
+        self,
+        patient_id: int,
+        session_id: int,
+        work_item_id: int,
+        note: str,
+        *,
+        note_type: str = "general",
+        tooth_key: Optional[str] = None,
+        commit: bool = True,
+    ) -> models.CareSessionProcedure:
+        """Append a reviewed clinical note to a procedure linked to an active/paused care session."""
+        await self.ensure_native_writes_enabled()
+        await self._verify_patient(patient_id)
+        session = await self._lock_session_row_for_notes(patient_id, session_id)
+        if session.amends_session_id is not None or session.status not in ("in_progress", "paused"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Target care session is '{session.status}' and cannot receive procedure notes.",
+            )
+        wi_stmt = (
+            select(models.ClinicalWorkItem)
+            .options(selectinload(models.ClinicalWorkItem.targets))
+            .where(
+                models.ClinicalWorkItem.id == work_item_id,
+                models.ClinicalWorkItem.tenant_id == self.tenant_id,
+                models.ClinicalWorkItem.patient_id == patient_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        wi = (await self.db.execute(wi_stmt)).scalar_one_or_none()
+        if not wi:
+            raise HTTPException(status_code=404, detail="Clinical work item not found for patient")
+        if wi.kind != "procedure" or (wi.status or "").lower() in {
+            "cancelled",
+            "superseded",
+            "entered_in_error",
+            "entered-in-error",
+        }:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Work item {work_item_id} is not an eligible clinical procedure.",
+            )
+        wi_teeth = {t.tooth_key for t in (wi.targets or []) if getattr(t, "tooth_key", None)}
+        if tooth_key and wi_teeth and tooth_key not in wi_teeth:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Tooth '{tooth_key}' does not match selected procedure targets.",
+            )
+        csp_stmt = (
+            select(models.CareSessionProcedure)
+            .where(
+                models.CareSessionProcedure.tenant_id == self.tenant_id,
+                models.CareSessionProcedure.care_session_id == session_id,
+                models.CareSessionProcedure.work_item_id == work_item_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        csp = (await self.db.execute(csp_stmt)).scalar_one_or_none()
+        if not csp:
+            raise HTTPException(
+                status_code=404,
+                detail="Procedure is not linked to the target care session",
+            )
+        user = await self._get_active_current_user()
+        if not user:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        entry = self._format_appended_note(note, tooth_key=tooth_key)
+        csp.procedure_notes = self._append_multiline_note(csp.procedure_notes, entry)
+        now = datetime.now(timezone.utc)
+        self.db.add(
+            models.ClinicalEvent(
+                tenant_id=self.tenant_id,
+                patient_id=patient_id,
+                care_session_id=session.id,
+                work_item_id=work_item_id,
+                event_type="care_session_procedure_note_recorded",
+                occurred_at=now,
+                actor_user_id=user.id,
+                payload={
+                    "note_type": note_type,
+                    "tooth_key": tooth_key,
+                    "work_item_id": work_item_id,
+                    "source": "ai_assistant",
+                },
+                notes=entry,
+            )
+        )
+        if commit:
+            await self.db.commit()
+            refreshed_stmt = (
+                select(models.CareSessionProcedure)
+                .options(selectinload(models.CareSessionProcedure.work_item))
+                .where(models.CareSessionProcedure.id == csp.id)
+            )
+            return (await self.db.execute(refreshed_stmt)).scalar_one()
+        await self.db.flush()
+        return csp
 
     async def finish_session(
         self, patient_id: int, session_id: int, data: schemas.CareSessionFinish
@@ -708,6 +947,7 @@ class CareSessionService:
         """
         await self.ensure_native_writes_enabled()
         await self._verify_patient(patient_id)
+        await self._lock_session_row_for_notes(patient_id, session_id)
 
         session = await self.get_session(patient_id, session_id)
         if session.status not in ("in_progress", "paused"):
@@ -740,7 +980,15 @@ class CareSessionService:
             wi_id = proc.work_item_id
             proc_note_key = f"proc_notes_{wi_id}"
             if proc_note_key in draft_data and draft_data[proc_note_key]:
-                proc.procedure_notes = str(draft_data[proc_note_key]).strip()
+                raw_draft_notes = str(draft_data[proc_note_key]).strip()
+                notes_changed, merged_proc_notes = await self._merge_preserved_procedure_notes(
+                    patient_id=patient_id,
+                    session_id=session.id,
+                    work_item_id=wi_id,
+                    live_procedure_notes=proc.procedure_notes,
+                    incoming_notes=raw_draft_notes,
+                )
+                proc.procedure_notes = merged_proc_notes if notes_changed else raw_draft_notes
 
             proc_na_key = f"proc_next_action_{wi_id}"
             if proc_na_key in draft_data and draft_data[proc_na_key]:
@@ -910,9 +1158,14 @@ class CareSessionService:
         await self.ensure_native_writes_enabled()
         await self._verify_patient(patient_id)
 
+        to_status = data.to_status
+        # D3 guard when transitioning back to in_progress (lock patient session queue before note lock)
+        if to_status == "in_progress":
+            await self._acquire_advisory_lock(f"care_session:{patient_id}")
+        await self._lock_session_row_for_notes(patient_id, session_id)
+
         session = await self.get_session(patient_id, session_id)
         from_status = session.status
-        to_status = data.to_status
 
         allowed = ALLOWED_SESSION_TRANSITIONS.get(from_status, set())
         if to_status not in allowed:
@@ -921,9 +1174,7 @@ class CareSessionService:
                 detail=f"Invalid session status transition from '{from_status}' to '{to_status}'",
             )
 
-        # D3 guard when transitioning back to in_progress
         if to_status == "in_progress":
-            await self._acquire_advisory_lock(f"care_session:{patient_id}")
             stmt = select(models.CareSession).where(
                 models.CareSession.tenant_id == self.tenant_id,
                 models.CareSession.patient_id == patient_id,
@@ -1535,24 +1786,39 @@ class CareSessionService:
         await self._verify_patient(patient_id)
         await self._verify_work_item(patient_id, work_item_id)
 
-        session = await self.get_session(patient_id, session_id)
+        session = await self._lock_session_row_for_notes(patient_id, session_id)
         if session.status != "in_progress":
             raise HTTPException(
                 status_code=400,
                 detail=f"Cannot update procedure on session with status '{session.status}'. Must be in_progress.",
             )
 
-        stmt = select(models.CareSessionProcedure).where(
-            models.CareSessionProcedure.tenant_id == self.tenant_id,
-            models.CareSessionProcedure.care_session_id == session_id,
-            models.CareSessionProcedure.work_item_id == work_item_id,
+        stmt = (
+            select(models.CareSessionProcedure)
+            .where(
+                models.CareSessionProcedure.tenant_id == self.tenant_id,
+                models.CareSessionProcedure.care_session_id == session_id,
+                models.CareSessionProcedure.work_item_id == work_item_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         csp = (await self.db.execute(stmt)).scalar_one_or_none()
         if not csp:
             raise HTTPException(status_code=404, detail="Care session procedure association not found")
 
         if data.procedure_notes is not None:
-            csp.procedure_notes = data.procedure_notes.strip() if data.procedure_notes else None
+            notes_changed, merged_proc_notes = await self._merge_preserved_procedure_notes(
+                patient_id=patient_id,
+                session_id=session_id,
+                work_item_id=work_item_id,
+                live_procedure_notes=csp.procedure_notes,
+                incoming_notes=data.procedure_notes,
+            )
+            if notes_changed:
+                csp.procedure_notes = merged_proc_notes or None
+            else:
+                csp.procedure_notes = data.procedure_notes.strip() if data.procedure_notes else None
         if data.next_action is not None:
             csp.next_action = data.next_action.strip() if data.next_action else None
         if data.next_action_reason_omitted is not None:

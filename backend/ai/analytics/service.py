@@ -62,19 +62,9 @@ class AIAnalyticsService:
         success_count = (await db.execute(success_count_stmt)).scalar() or 0
         recorded_cost = (await db.execute(cost_sum_stmt)).scalar()
 
-        # Cost Calculation: Prefer recorded cost sum if available, else estimate
-        if recorded_cost is not None and float(recorded_cost) > 0:
-            final_cost = float(recorded_cost)
-        else:
-            blended_cost_per_request = (
-                (
-                    MODEL_CARDS[LEGACY_ESTIMATION_MODEL]["input_cost"]
-                    + MODEL_CARDS[LEGACY_ESTIMATION_MODEL]["output_cost"]
-                )
-                / 1000
-                / 2
-            )
-            final_cost = total_requests * blended_cost_per_request
+        # Cost Calculation: report recorded cost faithfully without synthesizing
+        # fake estimates when recorded cost is zero or unavailable.
+        final_cost = round(float(recorded_cost), 4) if recorded_cost is not None else None
 
         # 5. Top Tools
         stmt_tool = (
@@ -129,7 +119,7 @@ class AIAnalyticsService:
             "success_rate": round(success_count / total_requests * 100, 1)
             if total_requests > 0
             else None,
-            "estimated_cost": round(final_cost, 4),
+            "estimated_cost": final_cost,
             "tool_usage": [
                 {"name": t[0] or "Unknown", "value": t[1]} for t in tool_stats
             ],
@@ -144,8 +134,8 @@ class AIAnalyticsService:
         limit: int = 50,
         tenant_id: int = None,
         filters: Dict[str, Any] = None,
-    ) -> List[models.AIUsageLog]:
-        """Get paginated logs with sorting and filters."""
+    ) -> List[Dict[str, Any]]:
+        """Get paginated safe diagnostic logs without projecting historic content fields."""
         stmt = select(models.AIUsageLog)
 
         if tenant_id is not None:
@@ -173,4 +163,31 @@ class AIAnalyticsService:
 
         stmt = stmt.order_by(desc(models.AIUsageLog.created_at)).offset(skip).limit(limit)
         res = await db.execute(stmt)
-        return list(res.scalars().all())
+        rows = list(res.scalars().all())
+        return [
+            {
+                "id": log.id,
+                "trace_id": log.trace_id,
+                "tenant_id": log.tenant_id,
+                "user_id": log.user_id,
+                "username": log.username,
+                "intent": log.intent,
+                "tool": log.tool,
+                "response_tool": log.tool,
+                "model": log.model,
+                "execution_time_ms": log.execution_time_ms,
+                "tokens_in": log.tokens_in,
+                "tokens_out": log.tokens_out,
+                "cost": float(log.cost) if log.cost is not None else None,
+                "confidence": log.confidence,
+                "status": log.status,
+                "success": log.status == "SUCCESS",
+                "error_type": log.error_type,
+                "policy_check": log.policy_check,
+                "scribe_mode": log.scribe_mode,
+                "created_at": log.created_at,
+                "timestamp": log.timestamp,
+                "content_redacted": True,
+            }
+            for log in rows
+        ]

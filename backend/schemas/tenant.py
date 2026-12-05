@@ -566,6 +566,12 @@ class CapacityAIDiagnostics(BaseModel):
     remaining_quota: Optional[int] = None
     window_reset: str = "clinic_local_midnight"
     timezone: str = "Africa/Cairo"
+    globally_disabled: bool = False
+    read_only: bool = False
+    durable_rollout_enabled: bool = True
+    writers_enabled: bool = True
+    clinical_native_writes_enabled: Optional[bool] = True
+    voice_enabled: bool = False
 
 
 class CapacitiesDiagnostics(BaseModel):

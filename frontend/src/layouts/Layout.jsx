@@ -46,6 +46,7 @@ import GlobalErrorFallback from '@/shared/ui/GlobalErrorFallback';
 import { useUIStore } from '@/store/ui.store';
 import { useTenantStore } from '@/store/tenant.store';
 import { useTenantEntitlements } from '@/hooks/useTenantEntitlements';
+import AssistantRouteContextSync from '@/features/ai/AssistantRouteContextSync';
 import { API_URL } from '@/api';
 import { shouldLoadCommandPaletteData } from './layoutDataPolicy';
 
@@ -528,6 +529,7 @@ const Layout = () => {
                         </ErrorBoundary>
                     </main>
 
+                    <AssistantRouteContextSync />
                     {hasAIAssistant && (
                         <Suspense fallback={null}>
                             <AIChat />

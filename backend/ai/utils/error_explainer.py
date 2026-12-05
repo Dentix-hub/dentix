@@ -23,7 +23,7 @@ class AIErrorExplainer:
 
         # 3. Connection Errors
         if "connection" in error_str or "timeout" in error_str:
-            return f"⚠️ في مشكلة في الاتصال بالسيرفر. جرب تاني بعد شوية. (DEBUG: {error_str})"
+            return "⚠️ في مشكلة في الاتصال بالسيرفر. جرب تاني بعد شوية."
 
         # 4. Authentication / Permission
         if "401" in error_str or "403" in error_str or "permission" in error_str:
@@ -31,10 +31,10 @@ class AIErrorExplainer:
 
         # 5. Validation (Pydantic calls this usually)
         if "validation" in error_str:
-            return f"⚠️ البيانات ناقصة أو غير صحيحة ({error_str})"
+            return "⚠️ البيانات ناقصة أو غير صحيحة."
 
-        # Default Fallback
-        return f"حدث خطأ غير متوقع: {str(error)}"
+        # Default Fallback (product-safe; never echo raw exception text)
+        return "حدث خطأ غير متوقع. يرجى المحاولة لاحقاً."
 
 
 # Singleton

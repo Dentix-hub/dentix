@@ -69,7 +69,9 @@ class TestGovernanceRegression(unittest.IsolatedAsyncioTestCase):
         from backend.ai.executor import ToolExecutor
 
         # Setup
-        exec = ToolExecutor(db=MagicMock(), user=MagicMock(spec=User))
+        mock_user = MagicMock(spec=User)
+        mock_user.role = "admin"
+        exec = ToolExecutor(db=MagicMock(), user=mock_user)
 
         # Test ENABLED (Default)
         with patch("backend.core.config.is_ai_disabled", return_value=False):

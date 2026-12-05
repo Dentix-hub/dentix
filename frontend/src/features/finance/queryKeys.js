@@ -19,16 +19,24 @@ export const financeKeys = {
     receivablesRoot: () => [...financeKeys.all, 'receivables'],
     receivables: (filters = {}) => [...financeKeys.receivablesRoot(), filters],
     patientAccount: (patientId, filters = {}) => [
+        ...financeKeys.patientAccountRoot(patientId),
+        filters,
+    ],
+    // Unfiltered roots let a confirmed write invalidate every filter variant
+    // of a view by prefix, without a full application refetch.
+    patientAccountRoot: (patientId) => [
         ...financeKeys.receivablesRoot(),
         'patient',
         patientId,
-        filters,
     ],
     patientStatement: (patientId, filters = {}) => [
+        ...financeKeys.patientStatementRoot(patientId),
+        filters,
+    ],
+    patientStatementRoot: (patientId) => [
         ...financeKeys.receivablesRoot(),
         'statement',
         patientId,
-        filters,
     ],
 
     // Payments

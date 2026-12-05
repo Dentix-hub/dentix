@@ -1,21 +1,51 @@
 import { QueryClient } from '@tanstack/react-query';
 
-export const queryClient = new QueryClient({
-    defaultOptions: {
-        queries: {
-            staleTime: 30 * 1000,
-            gcTime: 5 * 60 * 1000,
-            refetchOnWindowFocus: false,
-            retry: 1,
-            refetchOnReconnect: false,
+function createQueryClient() {
+    return new QueryClient({
+        defaultOptions: {
+            queries: {
+                staleTime: 30 * 1000,
+                gcTime: 5 * 60 * 1000,
+                refetchOnWindowFocus: false,
+                retry: 1,
+                refetchOnReconnect: false,
+            },
+            mutations: {
+                // Mutations can create duplicate payments, stock movements, or deletes.
+                // Call sites may opt in only when they carry an idempotency guarantee.
+                retry: false,
+            },
         },
-        mutations: {
-            // Mutations can create duplicate payments, stock movements, or deletes.
-            // Call sites may opt in only when they carry an idempotency guarantee.
-            retry: false,
-        },
-    },
-});
+    });
+}
+
+export let queryClient = createQueryClient();
+export let sessionQueryClientVersion = 0;
+let owner = null;
+const listeners = new Set();
+
+export function getSessionQueryClient() {
+    return queryClient;
+}
+
+export function subscribeToSessionQueryClient(listener) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+}
+
+export function setQueryClientOwner(user, tenantId) {
+    const nextOwner = user?.id == null
+        ? null
+        : JSON.stringify([String(user.id), String(tenantId ?? user.tenant_id ?? ''), user.role ?? '']);
+    if (nextOwner === owner) return;
+
+    owner = nextOwner;
+    const previousClient = queryClient;
+    queryClient = createQueryClient();
+    sessionQueryClientVersion += 1;
+    previousClient.clear();
+    for (const listener of listeners) listener();
+}
 
 export const queryKeys = {
     patients: ['patients'],
@@ -32,7 +62,9 @@ export const queryKeys = {
     patientClinicalPlanCandidates: (patientId, planId) => ['patient', patientId, 'clinical-plans', planId, 'candidates'],
     patientActiveCareSession: (id) => ['patient', id, 'care-sessions', 'active'],
     patientResumableCareSession: (id) => ['patient', id, 'care-sessions', 'resumable'],
-    patientCareSessions: (id, filters = {}) => ['patient', id, 'care-sessions', filters],
+    patientCareSessions: (id, filters = {}) => [...queryKeys.patientCareSessionsRoot(id), filters],
+    // Unfiltered root for targeted prefix invalidation across filter variants.
+    patientCareSessionsRoot: (id) => ['patient', id, 'care-sessions'],
     patientPayments: (id) => ['patient', id, 'payments'],
     patientAttachments: (id) => ['patient', id, 'attachments'],
     patientClinicalAttachmentLinks: (id, filters = {}) => ['patient', id, 'clinical-attachment-links', filters],
@@ -45,7 +77,8 @@ export const queryKeys = {
     todayPayments: ['dashboard', 'todayPayments'],
     todayDebtors: ['dashboard', 'todayDebtors'],
     appointments: ['appointments'],
-    nextVisitRequests: (filters = {}) => ['next-visit-requests', filters],
+    nextVisitRequestsRoot: ['next-visit-requests'],
+    nextVisitRequests: (filters = {}) => [...queryKeys.nextVisitRequestsRoot, filters],
     financialStats: ['financial', 'stats'],
     allPayments: ['payments'],
     expenses: ['expenses'],

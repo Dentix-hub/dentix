@@ -24,7 +24,7 @@ export const useTenantStore = create((set, get) => ({
         const features = {};
         if (entitlementsData.capabilities) {
             for (const [key, cap] of Object.entries(entitlementsData.capabilities)) {
-                features[key] = !!cap.effective_allowed;
+                features[key] = !!cap?.effective_allowed;
             }
         }
 
@@ -45,8 +45,15 @@ export const useTenantStore = create((set, get) => ({
         if (entitlementsData.capabilities?.INVENTORY?.effective_allowed) {
             features['INVENTORY'] = true;
         }
-        if (entitlementsData.capabilities?.AI_ASSISTANT?.effective_allowed) {
-            features['AI_ASSISTANT'] = !!entitlementsData.capacities?.ai?.is_enabled;
+        // Map canonical server capability 'ai_insights' (or legacy 'AI_ASSISTANT' when 'ai_insights' is absent)
+        // gated strictly by capacities.ai.is_enabled === true (fail-closed on missing/denied snapshot)
+        const capabilities = entitlementsData.capabilities || {};
+        const hasCanonicalAi = Object.prototype.hasOwnProperty.call(capabilities, 'ai_insights');
+        const aiCapability = hasCanonicalAi ? capabilities.ai_insights : capabilities.AI_ASSISTANT;
+        const isAiAllowed = aiCapability?.effective_allowed === true && entitlementsData.capacities?.ai?.is_enabled === true;
+        features['AI_ASSISTANT'] = isAiAllowed;
+        if (hasCanonicalAi) {
+            features['ai_insights'] = isAiAllowed;
         }
         if (entitlementsData.capabilities?.EXPORT_REPORTS?.effective_allowed) {
             features['EXPORT_REPORTS'] = true;
@@ -88,11 +95,11 @@ export const useTenantStore = create((set, get) => ({
                 logger.warn("[TenantStore] Entitlements endpoint unavailable or failed; maintaining strict fail-closed state:", entErr);
             }
 
-            set({ tenant: tenantData, features, loading: false });
+            set({ tenant: tenantData, entitlements: null, features, loading: false });
         } catch (err) {
             logger.error("Failed to fetch tenant settings", err);
             // Snapshot error is NOT an all-access state: fail-closed with empty features
-            set({ error: err, features: {}, loading: false });
+            set({ error: err, entitlements: null, features: {}, loading: false });
         }
     },
 
@@ -167,7 +174,8 @@ const deriveFeatures = (planName) => {
             'INVENTORY': true,
             'LAB_INTEGRATION': true,
             'LABORATORIES': true,
-            'AI_ASSISTANT': true,
+            // AI_ASSISTANT stays fail-closed until verified canonical entitlements snapshot arrives
+            'AI_ASSISTANT': false,
             'REPORTS_ADVANCED': true,
             'EXPORT_REPORTS': true,
             'TENANT_BACKUPS': true,

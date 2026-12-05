@@ -67,6 +67,25 @@ async def event_processor_flow():
     except Exception as e:
         logger.error(f"Scheduled backup check failed: {e}")
 
+    # T036: disabled-by-default retention producer.  It only emits a content-free
+    # outbox event; the actual bounded purge runs via the registered handler.
+    try:
+        from backend.services.assistant_retention_service import schedule_due_assistant_retention
+
+        async with system_session_scope() as scheduler_session:
+            try:
+                await schedule_due_assistant_retention(scheduler_session)
+            except Exception:
+                await scheduler_session.rollback()
+                raise
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        # T036: the scheduler boundary logs a fixed message only.  The producer
+        # emits content-free events, and no exception body/traceback may reach
+        # scheduler logging, job records or the outbox error_message.
+        logger.error("Scheduled assistant retention check failed (closed outcome)")
+
     async with system_session_scope() as outbox_session:
         await process_pending_events(outbox_session)
 

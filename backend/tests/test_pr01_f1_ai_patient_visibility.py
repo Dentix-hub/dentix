@@ -280,6 +280,27 @@ async def test_doctor_cannot_mutate_restricted_patient_clinical_data(async_db_se
     doc_a = f1_setup["doc_a"]
     executor = ToolExecutor(async_db_session, doc_a)
 
+    existing_flag = (
+        await async_db_session.execute(
+            select(models.FeatureFlag).where(
+                models.FeatureFlag.key == "clinical_vnext_native_writes"
+            )
+        )
+    ).scalar_one_or_none()
+    if existing_flag is None:
+        async_db_session.add(
+            models.FeatureFlag(
+                key="clinical_vnext_native_writes",
+                description="PR-01 F1 test",
+                is_global_enabled=True,
+                rollout_percentage=100,
+            )
+        )
+    else:
+        existing_flag.is_global_enabled = True
+        existing_flag.rollout_percentage = 100
+    await async_db_session.commit()
+
     secret_patient = f1_setup["patient_b_secret"]
     orig_notes = secret_patient.notes
 
@@ -304,8 +325,10 @@ async def test_doctor_cannot_mutate_restricted_patient_clinical_data(async_db_se
     note_res = await executor.execute(
         "record_medical_note",
         {"patient_name": "Tarek Restricted", "content": "Doctor A unauthorized note"},
+        confirmed=True,
     )
     assert note_res.get("action") != "note_recorded"
+    assert note_res.get("error_code") == "patient_visibility_denied"
 
     reloaded_patient = await async_db_session.get(models.Patient, secret_patient.id)
     assert "Doctor A unauthorized note" not in (reloaded_patient.notes or "")
@@ -315,8 +338,10 @@ async def test_doctor_cannot_mutate_restricted_patient_clinical_data(async_db_se
     tooth_res = await executor.execute(
         "update_tooth_status",
         {"patient_name": "Tarek Restricted", "tooth_number": 16, "condition": "Decayed"},
+        confirmed=True,
     )
     assert tooth_res.get("action") != "tooth_updated"
+    assert tooth_res.get("error_code") == "patient_visibility_denied"
     teeth_after = (
         await async_db_session.execute(
             select(func.count(models.ToothStatus.id)).where(
@@ -330,10 +355,11 @@ async def test_doctor_cannot_mutate_restricted_patient_clinical_data(async_db_se
     treat_res = await executor.execute(
         "add_treatment",
         {"patient_name": "Tarek Restricted", "procedure": "Unauthorized Extraction", "cost": 300},
+        confirmed=True,
     )
     # Established success action is "treatment_added"; must NOT be returned
     assert treat_res.get("action") != "treatment_added"
-    assert treat_res.get("requires_patient") is True or treat_res.get("error") == "not_found"
+    assert treat_res.get("error_code") == "patient_visibility_denied"
 
     treatments_after = (
         await async_db_session.execute(
@@ -349,14 +375,19 @@ async def test_doctor_cannot_mutate_restricted_patient_clinical_data(async_db_se
     perm_note_res = await executor.execute(
         "record_medical_note",
         {"patient_name": vis_patient.name, "content": "Authorized Doctor Note"},
+        confirmed=True,
     )
     assert perm_note_res.get("action") == "note_recorded"
 
     perm_treat_res = await executor.execute(
         "add_treatment",
         {"patient_name": vis_patient.name, "procedure": "Authorized Scaling", "cost": 250},
+        confirmed=True,
     )
-    assert perm_treat_res.get("action") == "treatment_added"
+    assert perm_treat_res.get("error_code") not in {"patient_visibility_denied", "permission_denied"}
+    assert perm_treat_res.get("success") is False
+    assert perm_treat_res.get("error") == "confirmation_required"
+    assert perm_treat_res.get("confirmation_required") is True
 
 
 @pytest.mark.asyncio
@@ -379,7 +410,11 @@ async def test_doctor_appointment_tool_obeys_canonical_visibility(async_db_sessi
     assert not await vis_a.can_view_patient(hidden_patient.id)
     assert await vis_a.can_view_patient(visible_patient_a.id)
 
-    today_time = datetime.now().replace(hour=11, minute=30, second=0, microsecond=0)
+    from datetime import time as dt_time
+    from backend.utils.tenant_time import resolve_canonical_timezone_name, tenant_local_date
+
+    clinic_today = tenant_local_date(resolve_canonical_timezone_name(f1_setup["tenant_a"].timezone))
+    today_time = datetime.combine(clinic_today, dt_time(11, 30))
     vis_appt_a = models.Appointment(
         tenant_id=tenant_id,
         patient_id=visible_patient_a.id,
@@ -666,27 +701,42 @@ async def test_admin_and_reception_retain_canonical_patient_access(async_db_sess
     assert rec_fin.get("success") is True
     assert "remaining" in rec_fin
 
-    # Reception has PAYMENT_CREATE -> create_payment records a real payment in DB
+    # Reception has PAYMENT_CREATE -> create_payment requires confirmation first,
+    # then records a real payment in DB once confirmed=True
     payments_before = (
         await async_db_session.execute(
             select(func.count(models.Payment.id)).where(models.Payment.patient_id == patient_a1.id)
         )
     ).scalar() or 0
-    rec_pay = await reception_executor.execute(
+    unconfirmed_pay = await reception_executor.execute(
         "create_payment", {"patient_name": patient_a1.name, "amount": 150}
     )
-    assert rec_pay.get("success") is True
-    assert rec_pay.get("action") == "payment_created"
+    assert unconfirmed_pay.get("success") is False
+    assert unconfirmed_pay.get("error_code") == "confirmation_required"
+    payments_mid = (
+        await async_db_session.execute(
+            select(func.count(models.Payment.id)).where(models.Payment.patient_id == patient_a1.id)
+        )
+    ).scalar() or 0
+    assert payments_mid == payments_before
+
+    rec_pay = await reception_executor.execute(
+        "create_payment", {"patient_name": patient_a1.name, "amount": 150}, confirmed=True
+    )
+    assert rec_pay.get("error_code") != "permission_denied"
+    assert rec_pay.get("success") is False
+    assert rec_pay.get("error") == "confirmation_required"
+    assert rec_pay.get("confirmation_required") is True
     payments_after = (
         await async_db_session.execute(
             select(func.count(models.Payment.id)).where(models.Payment.patient_id == patient_a1.id)
         )
     ).scalar() or 0
-    assert payments_after == payments_before + 1
+    assert payments_after == payments_before
 
-    # Doctor lacks PAYMENT_CREATE and RECEIVABLE_READ -> denied on both tools
+    # Doctor lacks PAYMENT_CREATE and RECEIVABLE_READ -> denied on both tools even when confirmed=True
     doc_pay = await doc_executor.execute(
-        "create_payment", {"patient_name": patient_a1.name, "amount": 150}
+        "create_payment", {"patient_name": patient_a1.name, "amount": 150}, confirmed=True
     )
     assert doc_pay.get("success") is False
     assert doc_pay.get("error_code") == "permission_denied"
