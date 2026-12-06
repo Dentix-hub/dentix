@@ -69,6 +69,8 @@ async def get_insurance_providers(
                 "code": provider.code,
                 "contact_email": provider.contact_email,
                 "contact_phone": provider.contact_phone,
+                "address": provider.address,
+                "notes": provider.notes,
                 "is_active": provider.is_active,
                 "price_lists_count": count,
             }
@@ -189,12 +191,8 @@ async def update_insurance_provider(
     if not provider:
         raise HTTPException(status_code=404, detail="Provider not found")
 
-    provider.name = data.name
-    provider.code = data.code
-    provider.contact_email = data.contact_email
-    provider.contact_phone = data.contact_phone
-    provider.address = data.address
-    provider.notes = data.notes
+    for field, value in data.model_dump(exclude_unset=True).items():
+        setattr(provider, field, value)
 
     await db.commit()
     return success_response({"id": provider.id}, message="Updated")
