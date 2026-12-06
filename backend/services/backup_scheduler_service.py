@@ -17,6 +17,7 @@ from backend.core.config import (
     get_backup_missed_run_grace_seconds,
     get_backup_schedule_interval_seconds,
     is_backup_scheduler_enabled,
+    is_local_edition,
 )
 from backend.core.logging_sanitizer import sanitize_text
 from backend.services.event_service import event_service
@@ -98,6 +99,17 @@ async def schedule_due_backup(
         if elapsed < interval:
             return BackupScheduleResult("not_due")
         missed_run = elapsed > interval + grace
+    elif is_local_edition():
+        from backend.local.state import get_local_setting_sync
+
+        raw_time = (get_local_setting_sync("local.backup_schedule_time", "02:00") or "02:00").strip()
+        try:
+            hh, mm = (int(part) for part in raw_time.split(":", 1))
+            scheduled_today = current.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if current < scheduled_today:
+                return BackupScheduleResult("not_due")
+        except Exception:
+            pass
 
     bucket = int(current.timestamp()) // max(
         get_backup_schedule_interval_seconds(), 1
@@ -125,13 +137,20 @@ async def execute_backup_event(
     backup_callable: Callable[[Path, str | None], Path] | None = None,
 ) -> Path:
     """Execute one backup event and retain success/failure job evidence."""
+    default_output_dir = "backups/offline"
     if backup_callable is None:
-        from scripts.ops.guarded_backup import create_backup
+        if is_local_edition():
+            from backend.local.backup import create_local_backup, get_backup_output_dir
 
-        backup_callable = create_backup
+            backup_callable = create_local_backup
+            default_output_dir = str(get_backup_output_dir())
+        else:
+            from scripts.ops.guarded_backup import create_backup
+
+            backup_callable = create_backup
 
     job = await JobService.start_job(db, BACKUP_JOB_NAME, triggered_by="outbox")
-    output_dir = Path(os.getenv("BACKUP_OUTPUT_DIR", "backups/offline"))
+    output_dir = Path(os.getenv("BACKUP_OUTPUT_DIR", default_output_dir))
     try:
         # Full-platform backups must not use the tenant-restricted application
         # role, which would silently produce an incomplete dump without context.

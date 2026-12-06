@@ -81,9 +81,11 @@ def is_error_aggregation_enabled() -> bool:
 
 
 def is_backup_scheduler_enabled() -> bool:
-    """Control automated backup scheduling. Default False."""
-    val = os.getenv("BACKUP_SCHEDULER_ENABLED", "false").lower().strip()
-    return val in {"true", "1", "yes"}
+    """Control automated backup scheduling. Defaults to True in Local Edition, False in SaaS."""
+    raw = os.getenv("BACKUP_SCHEDULER_ENABLED")
+    if raw is not None and raw.strip():
+        return raw.lower().strip() in {"true", "1", "yes"}
+    return is_local_edition()
 
 
 def _bounded_int_setting(name: str, default: int, minimum: int, maximum: int) -> int:

@@ -117,8 +117,10 @@ def check_postgres_checksum_failures(db_url: str) -> int:
 
 
 def _run_pending_restore_hook() -> None:
-    """Hook for staged offline restore execution before migrations (implemented in L4)."""
-    return None
+    """Apply any staged offline `.dbak` restore before migrations or pools start."""
+    from backend.local.backup import apply_pending_restore_if_present
+
+    apply_pending_restore_if_present()
 
 
 def run_preflight_with_system_url() -> None:

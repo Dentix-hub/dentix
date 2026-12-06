@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Database, Upload, Download, AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import * as api from '@/api';
 import { useEditionStore } from '@/store/edition.store';
+import { isLocalEdition } from '@/local/edition';
+import LocalBackupSettings from '@/local/LocalBackupSettings';
 const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, refreshBackupStatus }) => {
     const { t } = useTranslation();
     const capabilities = useEditionStore((state) => state.capabilities);
@@ -250,6 +252,7 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
     };
     return (
         <div className="space-y-8">
+            {isLocalEdition() && <LocalBackupSettings setMessage={setMessage} />}
             {/* Google Drive (SaaS only) */}
             {capabilities.google_drive && (
             <div className="space-y-4">

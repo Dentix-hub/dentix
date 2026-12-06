@@ -132,3 +132,23 @@
   - `cd frontend && npx vitest run src/local/SetupWizardPage.test.jsx src/local/editionGating.test.jsx` -> **2 files, 5 passed** (exit 0).
 - **UNVERIFIED (Windows VM):** End-to-end browser walkthrough on Windows 10/11 + Recovery Sheet physical print / Save-to-PDF.
 - **Open questions:** None.
+
+## Slice L4 — Backups, staged restore, retention, support bundle
+
+- **Files changed:**
+  - `backend/local/backup.py` (AES-256-GCM `.dbak` bundle containing `pg_dump --format=custom`, `uploads.tar.gz`, `secrets.json`, `manifest.json`; `resolve_pg_bin` honoring `PG_BIN_DIR`; `pg_restore --list` verification; 14 daily + 4 weekly retention; secondary off-disk copy + >7-day overdue tracking; Alembic schema compatibility check allowing exact/older & refusing newer; staged restore in `rollback/pending_restore.json` applied atomically in `backend.local.startup` with pre-restore safety dump & `ENCRYPTION_KEY` sync)
+  - `backend/local/restore_cli.py`, `backend/local/support_bundle.py` (diagnostics + scrubbed 7-day logs ZIP redacting env secrets & PHI)
+  - `backend/local/routers/backup.py` (`/api/v1/local/backups/*`, `GET /api/v1/local/support/bundle`)
+  - `backend/local/startup.py` (`_run_pending_restore_hook` invokes `apply_pending_restore_if_present()`)
+  - `backend/core/config.py` (`is_backup_scheduler_enabled()` defaults `True` when `DENTIX_EDITION=local`, stays `False` in SaaS)
+  - `backend/services/backup_scheduler_service.py` (uses `create_local_backup` and `local.backup_schedule_time` when local; SaaS path unchanged)
+  - `backend/main.py` (mounts `local_backup_router.router` ONLY when `is_local_edition()`)
+  - `backend/tests/test_local_l4_backup_restore.py`
+  - `frontend/src/local/LocalBackupSettings.jsx`, `frontend/src/features/settings/SettingsTabs/BackupSettings.jsx`, `frontend/src/local/LocalStatusBanners.jsx`
+- **Phase 0 / Code Evidence:**
+  - `backend/core/config.py:83-88`, `backend/services/backup_scheduler_service.py:97-115,137-156`, `backend/local/startup.py:119-123`.
+  - Real PostgreSQL test verified `pg_dump`/`pg_restore --list`, corrupt & wrong-key rejection, Recovery Sheet key override, newer-schema Arabic refusal, older-schema restore + `backend.local.startup` migration upgrade, interrupted-restore safety dump retention, 14d+4w retention, off-disk secondary copy + >7d warning, and support bundle secret/PHI scrubbing.
+- **Tests + Results:**
+  - `PG_BIN_DIR=/usr/lib/postgresql/14/bin ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov backend/tests/test_local_l4_backup_restore.py backend/tests/test_backup_scheduler.py backend/tests/test_guarded_backup_tooling.py -v` -> **22 passed** (exit 0).
+- **UNVERIFIED (Windows VM):** Windows service restart timing around staged restore + USB flash drive unplug/reconnect behavior under Windows.
+- **Open questions:** None.

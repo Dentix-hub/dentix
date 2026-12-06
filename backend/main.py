@@ -629,11 +629,13 @@ if not is_local_edition():
     app.include_router(assistant_actions.router, prefix=API_V1_STR)
     app.include_router(assistant_conversations.router, prefix=API_V1_STR)
 else:
+    from backend.local.routers import backup as local_backup_router
     from backend.local.routers import license as local_license_router
     from backend.local.routers import setup as local_setup_router
 
     app.include_router(local_license_router.router, prefix=API_V1_STR)
     app.include_router(local_setup_router.router, prefix=API_V1_STR)
+    app.include_router(local_backup_router.router, prefix=API_V1_STR)
 
 
 # --- Global Settings (public, no auth) ---
