@@ -195,3 +195,34 @@
   - `PYTHONPATH=. .venv/bin/python local_edition/tools/check_local_deps.py` -> **OK**.
 - **UNVERIFIED (Windows VM):** All 13 items documented in `docs/local-edition/WINDOWS_VM_CHECKLIST.md`.
 - **Open questions:** Production Ed25519 key generation & embedding `EMBEDDED_PUBLIC_KEY_B64` before `local-v1.0.0`.
+
+---
+
+## FINAL GATE Verification
+
+- **Post-L6 Regression & Lint Fixes:**
+  - `backend/routers/auth/dependencies.py:10,372-377,457-462` — gated `/api/v1/local/` exemption and custom `entitlements.reason` by `is_local_edition()`, restoring SaaS's exact Arabic expired-subscription detail (`"انتهت صلاحية الاشتراك. يرجى التجديد للتمكن من الإضافة أو التعديل."`).
+  - `backend/workers/event_processor.py:52,93` and `backend/workers/subscription_checker.py:111,122` — restored `.fn = <func>` attribute aliases on Prefect-stripped functions (`process_pending_events`, `event_processor_flow`, `check_expired_subscriptions`, `subscription_checker_flow`) with zero Prefect imports and zero edits to SaaS tests.
+  - `backend/tests/test_local_l2a_startup.py:113` — removed extraneous `f` prefix flagged by Ruff.
+- **Verification Results (all executed on `/home/ubuntu/DENTIX-offline` after final code edits):**
+  - **Ruff (`ruff check --config ruff.toml backend`):** `All checks passed!` (exit 0).
+  - **Targeted Local + Regression Suites (14 files):** `90 passed, 0 failed` (exit 0 in 150.87s).
+  - **Full Backend (`PG_BIN_DIR=/usr/lib/postgresql/14/bin ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov backend/tests/ --maxfail=0 --tb=short -q`):** **`2,264 passed, 342 skipped, 1 failed`** (exit 1 in 670.89s). Sole failure across all 2,607 tests: `backend/tests/test_ci_workflow_contracts.py::test_ci_protected_push_trigger_remains_as_lightweight_cd_handoff` (`AssertionError: assert {'main', 'offline', 'staging'} == {'main', 'staging'}`).
+  - **Real PostgreSQL CI Gate (`backend/ci_tests/`, scratch PG 14 DB + non-superuser `dentix_fg_app`/`dentix_fgr_app` `NOBYPASSRLS` and `dentix_fg_sys`/`dentix_fgr_sys` `BYPASSRLS`):**
+    - `preflight_migrations`, `check_migration_drift`, and `verify_system_database_role()` -> PASSED.
+    - `test_finance_postgres_smoke.py`: **2 passed**; 22 remaining CI suites: **83 passed**; `test_rls_concurrency_postgres.py`: **2 passed** -> Total **87 passed, 0 failed** across all 24 CI suites (exit 0).
+  - **Full Frontend (`npm test -- --run && npm run lint && npm run build && VITE_DENTIX_EDITION=local npm run build -- --outDir dist-local`):**
+    - Vitest: **206 files passed (206), 1,429 tests passed (1,429)**.
+    - ESLint (`npm run lint`): passed (exit 0).
+    - SaaS build (`npm run build`): passed (`PWA v1.3.0`, `[verify-marketing] All marketing artifact checks PASSED successfully`).
+    - Local build (`VITE_DENTIX_EDITION=local`): `[local-build] Local edition build verified cleanly` (exit 0; build outputs cleaned afterward).
+  - **Upgrade & Local Deps Tools:**
+    - `check_local_deps.py`: `OK: local deps verified cleanly without excluded cloud packages.` (exit 0).
+    - `test_upgrade_chain.py`: `[UPGRADE-CHAIN PASS] v1.0.0.dump: rev=7f8a9b0c1d2e ... health=ok` (exit 0).
+    - `check_migration_safety.py --since 7f8a9b0c1d2e`: `Migration safety scan: 0 unannotated findings.` (exit 0).
+  - **Safety & Boundary Checks:**
+    - Zero diff vs `origin/staging` on forbidden files (`pyproject.toml`, `uv.lock`, `Dockerfile`, `frontend/vercel.json`, `cd.yml`, `branch-governance.yml`, `history-secret-scan.yml`, `mobile.yml`, `backend/alembic/versions/`).
+    - `/home/ubuntu/dentix-ai-assistant-a04` untouched (`?? docs/audits/`).
+- **STOP-AND-ASK Open Decision (Blocking 100% Backend Green):**
+  - `.github/workflows/ci.yml` adds `offline` to `on.push.branches` per STEP 0 brief, causing SaaS contract test `backend/tests/test_ci_workflow_contracts.py:130` (`assert set(triggers["push"]["branches"]) == {"main", "staging"}`) to fail. Needs Eslam's decision (Option A: update test on `offline` to allow `{"main", "staging", "offline"}`; Option B: remove `offline` from `on.push.branches` and keep `offline` on `on.pull_request.branches`).
+

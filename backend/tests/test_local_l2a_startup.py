@@ -110,7 +110,7 @@ def test_startup_runner_real_postgres_with_non_superuser_roles(tmp_path):
         f"CREATE ROLE {sys_role} WITH LOGIN PASSWORD '{sys_pass}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION BYPASSRLS;"
     )
     _sudo_psql(f"CREATE DATABASE {db_name} OWNER {sys_role};")
-    _sudo_psql(f"REVOKE ALL ON SCHEMA public FROM PUBLIC;", dbname=db_name)
+    _sudo_psql("REVOKE ALL ON SCHEMA public FROM PUBLIC;", dbname=db_name)
     _sudo_psql(f"GRANT USAGE, CREATE ON SCHEMA public TO {sys_role};", dbname=db_name)
     _sudo_psql(f"GRANT CONNECT ON DATABASE {db_name} TO {app_role};", dbname=db_name)
     _sudo_psql(f"GRANT USAGE ON SCHEMA public TO {app_role};", dbname=db_name)

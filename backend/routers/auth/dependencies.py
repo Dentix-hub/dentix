@@ -7,6 +7,7 @@ from backend import models, schemas, crud, auth
 from backend.database import get_async_db
 from backend.core.permissions import Role
 from backend.core.commercial_registry import CapabilityKey
+from backend.core.config import is_local_edition
 from backend.services.auth_service import AuthService
 from backend.services.entitlement_service import EntitlementService
 
@@ -372,7 +373,7 @@ async def get_current_user(
         is_auth_endpoint = (
             path.startswith("/api/v1/auth")
             or path.startswith("/auth")
-            or path.startswith("/api/v1/local/")
+            or (is_local_edition() and path.startswith("/api/v1/local/"))
         )
         clinical_prefixes = (
             "/api/v1/patients",
@@ -454,7 +455,11 @@ async def get_current_user(
         if not is_auth_endpoint:
             if request.method.upper() not in SAFE_IMPERSONATION_METHODS:
                 if not entitlements.can_write_clinical and not entitlements.can_write_billable:
-                    detail_msg = entitlements.reason or "انتهت صلاحية الاشتراك. يرجى التجديد للتمكن من الإضافة أو التعديل."
+                    detail_msg = (
+                        entitlements.reason
+                        if is_local_edition() and entitlements.reason
+                        else "انتهت صلاحية الاشتراك. يرجى التجديد للتمكن من الإضافة أو التعديل."
+                    )
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail=detail_msg,

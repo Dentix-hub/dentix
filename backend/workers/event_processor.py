@@ -47,6 +47,10 @@ async def process_pending_events(session: AsyncSession):
         except Exception as e:
             await event_service.mark_failed(session, event.id, str(e))
 
+
+process_pending_events.fn = process_pending_events  # type: ignore[attr-defined]
+
+
 async def event_processor_flow():
     """Run one outbox event processing cycle."""
     try:
@@ -84,6 +88,10 @@ async def event_processor_flow():
 
     async with system_session_scope() as outbox_session:
         await process_pending_events(outbox_session)
+
+
+event_processor_flow.fn = event_processor_flow  # type: ignore[attr-defined]
+
 
 async def poll_outbox(poll_interval: int = 5):
     """

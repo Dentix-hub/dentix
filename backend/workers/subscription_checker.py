@@ -107,12 +107,18 @@ async def check_expired_subscriptions(db: AsyncSession):
     return count if mode == "enforce" else len(expired_tenants)
 
 
+check_expired_subscriptions.fn = check_expired_subscriptions  # type: ignore[attr-defined]
+
+
 async def subscription_checker_flow():
     """Run one subscription checker cycle."""
     async with system_session_scope() as db:
         count = await check_expired_subscriptions(db)
         if count > 0:
             logger.info(f"Processed {count} expired tenants during this cycle.")
+
+
+subscription_checker_flow.fn = subscription_checker_flow  # type: ignore[attr-defined]
 
 
 async def start_subscription_checker_loop(interval_hours: int = 12):
