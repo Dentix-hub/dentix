@@ -172,5 +172,49 @@ describe('Tenants and Users UI Consistency MS-30', () => {
                 expect(api.post).toHaveBeenCalledWith('/api/v1/admin/users/20/toggle-status');
             });
         });
+
+        it('loads next page of global users when initial page returns 50 items', async () => {
+            api.get.mockReset();
+            const firstPage = Array.from({ length: 50 }, (_, idx) => ({
+                id: idx + 1,
+                username: `global_user_${idx + 1}`,
+                email: `u${idx + 1}@dentix.com`,
+                role: 'doctor',
+                is_active: true,
+                tenant_name: 'Al-Amal',
+            }));
+            api.get
+                .mockResolvedValueOnce({ data: firstPage })
+                .mockResolvedValueOnce({
+                    data: [
+                        {
+                            id: 51,
+                            username: 'global_user_51',
+                            email: 'u51@dentix.com',
+                            role: 'doctor',
+                            is_active: true,
+                            tenant_name: 'Al-Amal',
+                        },
+                    ],
+                });
+
+            render(
+                <MemoryRouter>
+                    <UsersPage />
+                </MemoryRouter>
+            );
+
+            expect(await screen.findByText('global_user_1')).toBeInTheDocument();
+            const loadMoreBtn = screen.getByRole('button', { name: 'common.load_more' });
+            fireEvent.click(loadMoreBtn);
+
+            await waitFor(() => {
+                expect(api.get).toHaveBeenCalledWith('/api/v1/admin/users', {
+                    params: { skip: 50, limit: 50 },
+                });
+                expect(screen.getByText('global_user_51')).toBeInTheDocument();
+            });
+            expect(screen.queryByRole('button', { name: 'common.load_more' })).not.toBeInTheDocument();
+        }, 15000);
     });
 });

@@ -3,6 +3,7 @@ import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
 import { Save, Plus, Trash2, Printer } from 'lucide-react';
 import { getSavedMedications, saveMedication, deleteSavedMedication, updateTenantSettings, getTenantSettings } from '@/api';
+import { ConfirmDialog } from '@/shared/ui';
 export default function RxSettings({ setMessage }) {
     const { t } = useTranslation();
     const [headerInfo, setHeaderInfo] = useState({
@@ -14,6 +15,7 @@ export default function RxSettings({ setMessage }) {
     const [medications, setMedications] = useState([]);
     const [newMed, setNewMed] = useState({ name: '', default_dose: '', notes: '' });
     const [loading, setLoading] = useState(false);
+    const [deleteMedId, setDeleteMedId] = useState(null);
     useEffect(() => {
         loadData();
     }, []);
@@ -39,9 +41,9 @@ export default function RxSettings({ setMessage }) {
         setLoading(true);
         try {
             await updateTenantSettings(headerInfo);
-            setMessage({ type: 'success', text: 'تم حفظ إعدادات الروشتة' });
+            setMessage({ type: 'success', text: t('rx_settings.messages.header_saved') });
         } catch (err) {
-            setMessage({ type: 'error', text: 'فشل الحفظ' });
+            setMessage({ type: 'error', text: t('rx_settings.messages.save_failed') });
         } finally {
             setLoading(false);
         }
@@ -53,19 +55,23 @@ export default function RxSettings({ setMessage }) {
             const res = await saveMedication(newMed);
             setMedications([...medications, res.data]);
             setNewMed({ name: '', default_dose: '', notes: '' });
-            setMessage({ type: 'success', text: 'تم إضافة الدواء' });
+            setMessage({ type: 'success', text: t('rx_settings.messages.med_added') });
         } catch (err) {
-            setMessage({ type: 'error', text: err.response?.data?.detail || 'فشل الإضافة' });
+            setMessage({ type: 'error', text: err.response?.data?.detail || t('rx_settings.messages.add_failed') });
         }
     };
-    const handleDeleteMed = async (id) => {
-        if (!window.confirm('هل أنت متأكد من الحذف؟')) return;
+    const handleDeleteMed = (id) => {
+        setDeleteMedId(id);
+    };
+    const confirmDeleteMed = async () => {
+        if (!deleteMedId) return;
+        const targetId = deleteMedId;
         try {
-            await deleteSavedMedication(id);
-            setMedications(medications.filter(m => m.id !== id));
-            setMessage({ type: 'success', text: 'تم الحذف' });
+            await deleteSavedMedication(targetId);
+            setMedications(prev => prev.filter(m => m.id !== targetId));
+            setMessage({ type: 'success', text: t('rx_settings.messages.deleted') });
         } catch (err) {
-            setMessage({ type: 'error', text: 'فشل الحذف' });
+            setMessage({ type: 'error', text: t('rx_settings.messages.delete_failed') });
         }
     };
     return (
@@ -120,7 +126,7 @@ export default function RxSettings({ setMessage }) {
                             value={headerInfo.clinic_phone}
                             onChange={(e) => setHeaderInfo({ ...headerInfo, clinic_phone: e.target.value })}
                             placeholder="010xxxxxxx"
-                            className="w-full p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 transition-colors text-right"
+                            className="w-full p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 transition-colors text-start"
                         />
                     </div>
                 </div>
@@ -156,7 +162,7 @@ export default function RxSettings({ setMessage }) {
                             dir="ltr"
                             value={newMed.name}
                             onChange={(e) => setNewMed({ ...newMed, name: e.target.value })}
-                            className="w-full p-2 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-600 outline-none focus:border-emerald-500 text-left"
+                            className="w-full p-2 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-600 outline-none focus:border-emerald-500 text-start"
                             placeholder={t('rx_settings.plac_name')}
                         />
                     </div>
@@ -190,10 +196,10 @@ export default function RxSettings({ setMessage }) {
                 </form>
                 {/* List */}
                 <div className="overflow-x-auto">
-                    <table className="w-full text-right">
+                    <table className="w-full text-start">
                         <thead>
                             <tr className="border-b border-slate-100 dark:border-slate-700 text-slate-500 text-sm">
-                                <th className="pb-3 pe-2 text-left">{t('rx_settings.table.name')}</th>
+                                <th className="pb-3 pe-2 text-start">{t('rx_settings.table.name')}</th>
                                 <th className="pb-3 px-2">{t('rx_settings.table.dose')}</th>
                                 <th className="pb-3 px-2">{t('rx_settings.table.notes')}</th>
                                 <th className="pb-3 ps-2 w-20"></th>
@@ -207,13 +213,13 @@ export default function RxSettings({ setMessage }) {
                             ) : (
                                 medications.map(med => (
                                     <tr key={med.id} className="group hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
-                                        <td className="py-3 pe-2 font-bold text-slate-800 dark:text-slate-200 text-left" dir="ltr">{med.name}</td>
+                                        <td className="py-3 pe-2 font-bold text-slate-800 dark:text-slate-200 text-start" dir="ltr">{med.name}</td>
                                         <td className="py-3 px-2 text-slate-600 dark:text-slate-400">{med.default_dose}</td>
                                         <td className="py-3 px-2 text-slate-500 text-sm">{med.notes}</td>
-                                        <td className="py-3 ps-2 text-left">
+                                        <td className="py-3 ps-2 text-end">
                                             <button
                                                 onClick={() => handleDeleteMed(med.id)}
-                                                className="text-red-400 hover:text-red-500 p-1 rounded-lg hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors opacity-0 group-hover:opacity-100"
+                                                className="text-red-400 hover:text-red-500 p-1 rounded-lg hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100"
                                             >
                                                 <Trash2 size={16} />
                                             </button>
@@ -225,6 +231,16 @@ export default function RxSettings({ setMessage }) {
                     </table>
                 </div>
             </div>
+            <ConfirmDialog
+                isOpen={deleteMedId !== null}
+                onClose={() => setDeleteMedId(null)}
+                onConfirm={confirmDeleteMed}
+                title={t('rx_settings.messages.confirm_title')}
+                message={t('rx_settings.messages.delete_confirm')}
+                confirmText={t('rx_settings.messages.delete_btn')}
+                cancelText={t('rx_settings.messages.cancel_btn')}
+                variant="danger"
+            />
         </div>
     );
 }

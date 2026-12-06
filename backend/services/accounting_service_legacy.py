@@ -18,6 +18,11 @@ from backend.utils.audit_logger import log_admin_action
 class AccountingService:
     """Service for accounting and revenue calculations."""
 
+    @staticmethod
+    def _active_lab_order_filter():
+        """Exclude cancelled lab orders while preserving legacy rows with NULL status."""
+        return (models.LabOrder.status.is_(None)) | (models.LabOrder.status != "cancelled")
+
     def __init__(self, db: AsyncSession, tenant_id: int):
         self.db = db
         self.tenant_id = tenant_id
@@ -96,6 +101,7 @@ class AccountingService:
                 models.LabOrder.tenant_id == self.tenant_id,
                 models.LabOrder.order_date >= start,
                 models.LabOrder.order_date <= end,
+                self._active_lab_order_filter(),
             )
         )
         if doctor_ids:
@@ -163,6 +169,7 @@ class AccountingService:
                 models.LabOrder.tenant_id == self.tenant_id,
                 models.LabOrder.order_date >= start,
                 models.LabOrder.order_date <= end,
+                self._active_lab_order_filter(),
             )
         )
         if patient_id:
@@ -446,6 +453,7 @@ class AccountingService:
                 models.LabOrder.order_date <= end,
                 models.LabOrder.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                self._active_lab_order_filter(),
             )
             .order_by(models.LabOrder.order_date.desc())
         )
@@ -747,11 +755,15 @@ class AccountingService:
 
         # Check employee in tenant and eligible role
         eligible_roles = ["receptionist", "nurse", "assistant", "accountant"]
-        stmt_emp = select(models.User).where(
-            models.User.id == user_id,
-            models.User.tenant_id == self.tenant_id,
-            models.User.is_deleted == False,  # noqa: E712
-            models.User.role.in_(eligible_roles),
+        stmt_emp = (
+            select(models.User)
+            .where(
+                models.User.id == user_id,
+                models.User.tenant_id == self.tenant_id,
+                models.User.is_deleted == False,  # noqa: E712
+                models.User.role.in_(eligible_roles),
+            )
+            .with_for_update()
         )
         emp = (await self.db.execute(stmt_emp)).scalar_one_or_none()
         if not emp:
@@ -884,13 +896,22 @@ class AccountingService:
         limit: int = 50,
     ) -> Dict[str, Any]:
         """Get patients financial report, with totals scoped to requested period or all-time."""
+        # Scope aggregates to active patients of the current tenant (preserving legacy NULL event tenant_ids).
+        patient_scope_filters = [
+            models.Patient.tenant_id == self.tenant_id,
+            models.Patient.is_deleted == False,  # noqa: E712
+        ]
+        if patient_id:
+            patient_scope_filters.append(models.Patient.id == patient_id)
+
         # 1. All-time treatments subquery
         all_treatments_stmt = (
             select(
                 models.Treatment.patient_id,
                 func.coalesce(func.sum(models.Treatment.cost - models.Treatment.discount), 0.0).label("all_invoiced"),
             )
-            .where(models.Treatment.is_deleted == False)
+            .join(models.Patient, models.Treatment.patient_id == models.Patient.id)
+            .where(models.Treatment.is_deleted == False, *patient_scope_filters)  # noqa: E712
             .group_by(models.Treatment.patient_id)
         )
         all_treatments_sub = all_treatments_stmt.subquery()
@@ -901,6 +922,8 @@ class AccountingService:
                 models.Payment.patient_id,
                 func.coalesce(func.sum(models.Payment.amount), 0.0).label("all_paid"),
             )
+            .join(models.Patient, models.Payment.patient_id == models.Patient.id)
+            .where(*patient_scope_filters)
             .group_by(models.Payment.patient_id)
         )
         all_payments_sub = all_payments_stmt.subquery()
@@ -912,10 +935,12 @@ class AccountingService:
                     models.Treatment.patient_id,
                     func.coalesce(func.sum(models.Treatment.cost - models.Treatment.discount), 0.0).label("period_invoiced"),
                 )
+                .join(models.Patient, models.Treatment.patient_id == models.Patient.id)
                 .where(
-                    models.Treatment.is_deleted == False,
+                    models.Treatment.is_deleted == False,  # noqa: E712
                     models.Treatment.date >= start,
                     models.Treatment.date <= end,
+                    *patient_scope_filters,
                 )
                 .group_by(models.Treatment.patient_id)
             )
@@ -926,9 +951,11 @@ class AccountingService:
                     models.Payment.patient_id,
                     func.coalesce(func.sum(models.Payment.amount), 0.0).label("period_paid"),
                 )
+                .join(models.Patient, models.Payment.patient_id == models.Patient.id)
                 .where(
                     models.Payment.date >= start,
                     models.Payment.date <= end,
+                    *patient_scope_filters,
                 )
                 .group_by(models.Payment.patient_id)
             )

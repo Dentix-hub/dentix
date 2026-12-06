@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 export default function SuperAdminCommandPalette({ isOpen, onClose }) {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [query, setQuery] = useState('');
     const [results, setResults] = useState([]);
     const [loading, setLoading] = useState(false);

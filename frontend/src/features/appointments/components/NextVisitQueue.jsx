@@ -25,7 +25,7 @@ export default function NextVisitQueue({
     className = '',
 }) {
     const { i18n } = useTranslation();
-    const isAr = i18n.language === 'ar';
+    const isAr = i18n.language?.startsWith('ar');
     const [statusFilter, setStatusFilter] = useState('requested');
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [managingRequest, setManagingRequest] = useState(null);

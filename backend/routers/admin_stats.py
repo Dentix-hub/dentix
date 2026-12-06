@@ -6,7 +6,7 @@ Split from admin_system.py (B3.1).
 """
 
 import logging
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from backend.core.response import success_response, StandardResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -15,7 +15,7 @@ from datetime import datetime, timezone, timedelta
 
 from backend import models, schemas
 from backend.database import get_async_db
-from backend.core.permissions import Role, Permission, require_permission
+from backend.core.permissions import require_super_admin
 from backend.services.cache_service import cached
 
 logger = logging.getLogger(__name__)
@@ -26,14 +26,6 @@ router = APIRouter(
     tags=["Admin — Stats"],
     responses={404: {"description": "Not found"}},
 )
-
-
-def require_super_admin(
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
-):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return current_user
 
 
 # --- Dashboard Stats ---
@@ -181,6 +173,22 @@ async def _get_admin_stats_logic(db: AsyncSession):
     for plan_name, count in plans:
         plan_distribution[plan_name] = count
 
+    serialized_recent_payments = [
+        schemas.SubscriptionPayment.model_validate(payment).model_dump(mode="json")
+        for payment in recent_payments_raw
+    ]
+    serialized_activity_feed = [
+        {
+            **item,
+            "timestamp": (
+                item["timestamp"].isoformat()
+                if isinstance(item.get("timestamp"), datetime)
+                else item.get("timestamp")
+            ),
+        }
+        for item in activity_feed
+    ]
+
     return success_response({
         "total_tenants": total_tenants,
         "active_tenants": active_tenants,
@@ -189,8 +197,8 @@ async def _get_admin_stats_logic(db: AsyncSession):
         "monthly_revenue": monthly_revenue,
         "clinic_growth": clinic_growth,
         "plan_distribution": plan_distribution,
-        "recent_payments": recent_payments_raw,
-        "activity_feed": activity_feed
+        "recent_payments": serialized_recent_payments,
+        "activity_feed": serialized_activity_feed
     })
 
 

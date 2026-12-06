@@ -26,7 +26,7 @@ import { useTranslation } from 'react-i18next';
 
 export default function SystemPage() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const [activeTab, setActiveTab] = useState('settings');
     const [settings, setSettings] = useState([]);
@@ -74,7 +74,17 @@ export default function SystemPage() {
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
+        const validTabs = ['commercial', 'settings', 'features', 'profile', 'backup', 'security', 'sessions'];
+        const requestedTab = params.get('tab');
         const status = params.get('backup_status');
+        const hasValidTab = Boolean(requestedTab && validTabs.includes(requestedTab));
+
+        if (hasValidTab) {
+            setActiveTab(requestedTab);
+        } else if (status) {
+            setActiveTab('backup');
+        }
+
         if (status) {
             if (status === 'success') {
                 toast.success(t('super_admin.backup.oauth_success'));
@@ -82,6 +92,9 @@ export default function SystemPage() {
                 const error = params.get('error') || t('super_admin.backup.oauth_failed');
                 toast.error(t('super_admin.backup.oauth_error', { status, error }));
             }
+        }
+
+        if (hasValidTab || status) {
             window.history.replaceState({}, document.title, window.location.pathname);
         }
     }, [t]);

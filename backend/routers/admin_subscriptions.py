@@ -1,11 +1,11 @@
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import List
+from typing import Annotated, List
 from backend import models, schemas
 from backend.database import get_async_db
 from backend.services.subscription_service import SubscriptionService
 from backend.services.reconciliation_service import ReconciliationService
-from backend.core.permissions import Role, Permission, require_permission
+from backend.core.permissions import require_super_admin
 from backend.core.response import success_response, StandardResponse
 
 
@@ -14,13 +14,6 @@ router = APIRouter(
     tags=["Admin Subscriptions"],
     responses={404: {"description": "Not found"}},
 )
-
-
-# Dependency
-def require_super_admin(current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return current_user
 
 
 # Plans
@@ -178,8 +171,8 @@ async def update_trial_policy(
 # Payments
 @router.get("/payments", response_model=StandardResponse[List[schemas.SubscriptionPayment]])
 async def get_payments(
-    skip: int = 0,
-    limit: int = 100,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_super_admin),
 ):

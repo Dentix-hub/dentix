@@ -7,7 +7,7 @@ import { api } from '@/api';
 
 const AuditLogViewer = ({ tenants = [] }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [data, setData] = useState({ logs: [], total: 0, pages: 0, current_page: 1 });
     const [loading, setLoading] = useState(false);
     const [fetchError, setFetchError] = useState(null);

@@ -6,7 +6,7 @@ import { toast } from '@/shared/ui';
 
 export default function AnalyticsExportButton() {
     const { i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [exporting, setExporting] = useState(false);
 
     const exportToCSV = async () => {

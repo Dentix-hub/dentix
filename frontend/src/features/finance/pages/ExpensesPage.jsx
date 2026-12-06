@@ -58,7 +58,7 @@ export default function ExpensesPage() {
     const [expenseToDelete, setExpenseToDelete] = useState(null);
 
     const exportExpenses = () => {
-        const params = { locale: i18n.language === 'ar' ? 'ar' : 'en' };
+        const params = { locale: i18n.language?.startsWith('ar') ? 'ar' : 'en' };
         if (search?.trim()) params.search = search.trim();
         if (category?.trim()) params.category = category.trim();
         if (from) params.start_date = from;

@@ -45,6 +45,7 @@ class Permission(str, Enum):
     PATIENT_READ = "patient:read"
     PATIENT_UPDATE = "patient:update"
     PATIENT_DELETE = "patient:delete"
+    PATIENT_HARD_DELETE = "patient:hard_delete"
     PATIENT_SEARCH = "patient:search"
     PATIENT_VIEW = "patient:read"
 
@@ -85,6 +86,7 @@ class Permission(str, Enum):
 
     # System
     SYSTEM_CONFIG = "system:config"
+    CLINIC_BACKUP_MANAGE = "clinic:backup:manage"
     AUDIT_READ = "audit:read"
 
     # AI Specific
@@ -298,3 +300,20 @@ def _get_current_user_lazy():
         return get_current_user
     dep = _inner()
     return dep
+
+
+def __getattr__(name: str):
+    """Lazily build `require_super_admin` to avoid circular imports when `auth.dependencies` imports `Role`."""
+    if name == "require_super_admin":
+        from fastapi import Depends, HTTPException
+
+        def _require_super_admin(
+            current_user=Depends(require_permission(Permission.SYSTEM_CONFIG)),
+        ):
+            if getattr(current_user, "role", None) != Role.SUPER_ADMIN.value:
+                raise HTTPException(status_code=403, detail="Super Admin access required")
+            return current_user
+
+        globals()["require_super_admin"] = _require_super_admin
+        return _require_super_admin
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

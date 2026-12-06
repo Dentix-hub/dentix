@@ -8,7 +8,7 @@ import { useSystemHealth, useInvalidateSystemHealth, HEALTH_STATUS_CLASS_MAP } f
 
 export default function SystemHealth() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [jobs, setJobs] = useState([]);
     const [jobsLoading, setJobsLoading] = useState(true);
     const [jobsError, setJobsError] = useState(null);

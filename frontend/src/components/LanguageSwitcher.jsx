@@ -6,11 +6,11 @@ const LanguageSwitcher = () => {
     const { i18n } = useTranslation();
     // Effect to update document direction when language changes
     useEffect(() => {
-        document.documentElement.dir = i18n.language === 'ar' ? 'rtl' : 'ltr';
+        document.documentElement.dir = i18n.language?.startsWith('ar') ? 'rtl' : 'ltr';
         document.documentElement.lang = i18n.language;
     }, [i18n.language]);
     const toggleLanguage = () => {
-        const newLang = i18n.language === 'ar' ? 'en' : 'ar';
+        const newLang = i18n.language?.startsWith('ar') ? 'en' : 'ar';
         i18n.changeLanguage(newLang);
     };
     return (
@@ -22,7 +22,7 @@ const LanguageSwitcher = () => {
         >
             <Globe size={18} />
             <span className="font-medium text-sm">
-                {i18n.language === 'ar' ? 'English' : 'العربية'}
+                {i18n.language?.startsWith('ar') ? 'English' : 'العربية'}
             </span>
         </Button>
     );
