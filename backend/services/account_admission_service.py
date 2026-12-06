@@ -21,6 +21,7 @@ from fastapi import HTTPException
 
 from backend import models
 from backend.core.commercial_registry import resolve_plan_spec
+from backend.core.config import is_local_edition
 
 logger = logging.getLogger("smart_clinic.commercial.admission")
 
@@ -29,10 +30,16 @@ class AccountCapacityExceededError(HTTPException):
     """Raised when adding or reactivating an account would exceed the plan cap."""
 
     def __init__(self, max_users: int, current_count: int):
-        detail = (
-            f"لقد وصلت للحد الأقصى من المستخدمين ({max_users}) في خطتك الحالية. "
-            "يرجى الترقية لإضافة المزيد."
-        )
+        if is_local_edition():
+            detail = (
+                f"لقد وصلت للحد الأقصى من المستخدمين النشطين ({max_users}) في ترخيص العيادة. "
+                "يمكنك تعطيل مستخدم غير مستخدم أو ترقية الترخيص."
+            )
+        else:
+            detail = (
+                f"لقد وصلت للحد الأقصى من المستخدمين ({max_users}) في خطتك الحالية. "
+                "يرجى الترقية لإضافة المزيد."
+            )
         super().__init__(status_code=400, detail=detail)
         self.max_users = max_users
         self.current_count = current_count
@@ -62,6 +69,11 @@ class AccountAdmissionService:
         2. Fallback to canonical PlanTierSpec (Essential=2, Professional=5, Business=15).
         3. If a lower-cap downgrade is scheduled, enforce the pending lower cap.
         """
+        if is_local_edition():
+            from backend.local.licensing.policy import LocalLicensePolicy
+
+            return LocalLicensePolicy.get_seat_limit()
+
         plan = None
         if "subscription_plan" in getattr(tenant, "__dict__", {}):
             plan = tenant.__dict__["subscription_plan"]

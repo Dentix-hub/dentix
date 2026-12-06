@@ -51,6 +51,7 @@ const Privacy = lazy(() => import('./pages/Privacy'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 const Unauthorized = lazy(() => import('./pages/Unauthorized'));
 const Inventory = lazy(() => import('./pages/Inventory'));
+const ActivatePage = lazy(() => import('@/local/ActivatePage'));
 const ClinicalChartWorkspace = import.meta.env.DEV
     ? lazy(() => import('@/features/clinical-chart/ClinicalChartWorkspace'))
     : null;
@@ -332,6 +333,13 @@ function AppRoutes() {
                             <Route path="/privacy" element={<Privacy />} />
                             <Route path="/support" element={<Support />} />
                             <Route path="/profile" element={<UserProfile />} />
+                            {isLocalEdition() && (
+                                <Route path="/activate" element={
+                                    <ProtectedRoute allowedRoles={['admin']}>
+                                        <ActivatePage />
+                                    </ProtectedRoute>
+                                } />
+                            )}
                             <Route path="*" element={<NotFound />} />
                         </Route>
                     </Routes>

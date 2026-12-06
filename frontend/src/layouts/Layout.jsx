@@ -34,6 +34,7 @@ import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 import NotificationBell from '@/shared/ui/NotificationBell';
 import GlobalBanner from '@/shared/ui/GlobalBanner';
 import SubscriptionBanner from '@/shared/ui/SubscriptionBanner';
+import LocalStatusBanners from '@/local/LocalStatusBanners';
 import CommandPalette from '@/shared/ui/CommandPalette';
 import SuperAdminCommandPalette from '@/features/admin/SuperAdmin/SuperAdminCommandPalette';
 import { usePatients, usePrefetchPatients } from '@/hooks/usePatients';
@@ -267,6 +268,7 @@ const Layout = () => {
             <div className="relative z-drawer shrink-0">
                 <GlobalBanner />
                 {capabilities.billing_subscriptions && <SubscriptionBanner />}
+                <LocalStatusBanners />
             </div>
 
             {isSuperAdmin ? (

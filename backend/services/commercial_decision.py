@@ -25,7 +25,7 @@ from backend.core.commercial_registry import (
     canonicalize_plan_name,
     is_sellable_capability,
 )
-from backend.core.config import get_subscription_enforcement_mode
+from backend.core.config import get_subscription_enforcement_mode, is_local_edition
 from backend.services.commercial_adapter import resolve_effective_plan_capabilities
 from backend.services.subscription_state_machine import (
     SubscriptionState,
@@ -149,6 +149,16 @@ class CommercialDecisionEngine:
         """
         Evaluate single capability decision for a tenant.
         """
+        if is_local_edition() and override_mode is None:
+            from backend.local.licensing.policy import LocalLicensePolicy
+
+            return LocalLicensePolicy.evaluate_capability(
+                tenant=tenant,
+                capability=capability,
+                operation=operation,
+                now=now,
+            )
+
         tenant_id = getattr(tenant, "id", 0)
         mode = override_mode or get_subscription_enforcement_mode()
         current_time = _as_utc(now or datetime.now(timezone.utc))

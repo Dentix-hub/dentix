@@ -11,7 +11,7 @@ Caller signatures are preserved; operational flags derive from canonical decisio
 import logging
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Set, Callable, Tuple
-from backend.core.config import get_subscription_enforcement_mode
+from backend.core.config import get_subscription_enforcement_mode, is_local_edition
 from backend.models.tenant import Tenant
 from backend.services.subscription_state_machine import (
     SubscriptionState,
@@ -129,6 +129,39 @@ class EntitlementService:
         """
         mode = override_mode or get_subscription_enforcement_mode()
         current_time = _as_utc(now or datetime.now(timezone.utc))
+
+        if is_local_edition() and override_mode is None:
+            from backend.local.licensing.policy import LocalLicensePolicy
+
+            lic_status = LocalLicensePolicy.evaluate_status(now=current_time)
+            commercial_decisions: Dict[str, Dict[str, Any]] = {}
+            for cap_key, defn in CAPABILITY_REGISTRY.items():
+                if not defn.is_sellable:
+                    continue
+                dec = LocalLicensePolicy.evaluate_capability(
+                    tenant=tenant,
+                    capability=cap_key,
+                    operation=OperationClass.WRITE_BUSINESS.value,
+                    now=current_time,
+                )
+                commercial_decisions[cap_key] = dec.to_dict()
+            return EntitlementEvaluation(
+                tenant_id=getattr(tenant, "id", 0) or 0,
+                status=lic_status.state,
+                mode="enforce",
+                can_read_clinical=True,
+                can_write_clinical=lic_status.can_write,
+                can_write_billable=lic_status.can_write,
+                can_create_appointments=lic_status.can_write,
+                reason=None if lic_status.can_write else lic_status.message_ar,
+                plan_id=None,
+                plan_name=lic_status.tier or "local",
+                commercial_decisions=commercial_decisions,
+                shadow_discrepancies=[],
+                unmapped_keys=[],
+                is_shadow=False,
+            )
+
         from backend.services.subscription_period import resolve_subscription_period
 
         period = resolve_subscription_period(tenant, current_time)

@@ -90,3 +90,27 @@
   - `cd frontend && npx vitest run src/local/editionGating.test.jsx src/tests/layoutAIAssistantVisibility.test.jsx` -> **2 files, 8 passed** (exit 0).
 - **UNVERIFIED (Windows VM):** End-to-end browser verification of gated UI controls.
 - **Open questions:** None.
+
+## Slice L3a — Offline licensing (Ed25519)
+
+- **Files changed:**
+  - Deleted `backend/core/license.py` (confirmed zero imports across `backend/`)
+  - `.gitignore` (added private signing key guards `*.dlic.key`, `*signing_private*`, `local_edition/**/*.pem`, `local_edition/**/*.key`)
+  - `backend/local/state.py` (`system_settings` async/sync helpers for `local.*` keys, `is_public=False`)
+  - `backend/local/qr.py` (offline SVG data-URI QR generator using bundled `qrcode`)
+  - `backend/local/licensing/{__init__.py,keys.py,hardware.py,request_code.py,verifier.py,policy.py}`
+  - `backend/local/routers/{__init__.py,license.py}` (mounted at `/api/v1/local/license` ONLY when `is_local_edition()`)
+  - `local_edition/tools/sign_license.py` (`gen-keypair` and `sign`)
+  - `backend/services/commercial_decision.py`, `backend/services/entitlement_service.py`, `backend/services/account_admission_service.py`, `backend/routers/auth/dependencies.py`, `backend/main.py` (local-only policy wiring)
+  - `backend/tests/test_local_l3a_licensing.py`
+  - `frontend/src/local/ActivatePage.jsx`, `frontend/src/local/LocalStatusBanners.jsx`, `frontend/src/layouts/Layout.jsx`, `frontend/src/App.jsx`
+- **Request Code Format (documented):**
+  - 37 raw bytes = `version(1B=0x01) + installation_id(16B) + hw0(6B) + hw1(6B) + hw2(6B) + crc16_ccitt(2B)`, Base32 uppercase unpadded (60 chars), formatted as `DNTX1-` + 12 5-char groups (77 chars total).
+- **Phase 0 / Code Evidence:**
+  - `backend/services/commercial_decision.py:153-161` delegates to `LocalLicensePolicy.evaluate_capability` ONLY when `is_local_edition() and override_mode is None`.
+  - `backend/services/entitlement_service.py:132-162` applies local license posture ONLY when `is_local_edition() and override_mode is None`.
+  - `backend/routers/auth/dependencies.py:371-376` exempts `/api/v1/local/` from read-only write locks so `/activate`, backups, and support bundle remain accessible in read-only states.
+- **Tests + Results:**
+  - `ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov backend/tests/test_local_l3a_licensing.py backend/tests/test_commercial_decision_pr02.py backend/tests/test_entitlement_service.py -v` -> **22 passed** (exit 0).
+- **UNVERIFIED (Windows VM):** `WindowsHardwareFingerprintProvider` (`winreg` `MachineGuid` + PowerShell `Get-CimInstance Win32_ComputerSystemProduct` / `Win32_DiskDrive`), real Windows clock rollback & hardware swap.
+- **Open questions:** Before cutting `local-v1.0.0`, Eslam must run `python local_edition/tools/sign_license.py gen-keypair` on his secure offline machine and replace `EMBEDDED_PUBLIC_KEY_B64` in `backend/local/licensing/keys.py` with his production public key.

@@ -273,6 +273,10 @@ firebase-service-account.json
 *.key
 *.p12
 *.p8
+*.dlic.key
+*signing_private*
+local_edition/**/*.pem
+local_edition/**/*.key
 
 # Database files
 *.db
