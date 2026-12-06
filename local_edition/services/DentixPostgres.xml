@@ -6,6 +6,9 @@
   <arguments>-D "C:\ProgramData\DENTIX\pgdata"</arguments>
   <stopexecutable>C:\Program Files\DENTIX\postgres\bin\pg_ctl.exe</stopexecutable>
   <stoparguments>stop -D "C:\ProgramData\DENTIX\pgdata" -m fast</stoparguments>
+  <serviceaccount>
+    <username>NT AUTHORITY\NetworkService</username>
+  </serviceaccount>
   <env name="PGDATA" value="C:\ProgramData\DENTIX\pgdata"/>
   <env name="PG_BIN_DIR" value="C:\Program Files\DENTIX\postgres\bin"/>
   <env name="PATH" value="C:\Program Files\DENTIX\postgres\bin;%PATH%"/>

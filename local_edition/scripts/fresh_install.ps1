@@ -71,6 +71,11 @@ try {
     icacls $DataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
     icacls $PgData /reset /T | Out-Null
 
+    # Grant NT AUTHORITY\NetworkService (*S-1-5-20) traverse on $DataDir + Full Control on pgdata and logs only (never config\.env)
+    icacls $DataDir /grant "*S-1-5-20:(RX)" | Out-Null
+    icacls $PgData /grant "*S-1-5-20:(OI)(CI)F" /T | Out-Null
+    icacls (Join-Path $DataDir "logs") /grant "*S-1-5-20:(OI)(CI)F" /T | Out-Null
+
     # 3. Install & start DentixPostgres Windows service via WinSW
     $PgServiceExe = Join-Path $InstallRoot "services\DentixPostgres.exe"
     Copy-Item -Force $WinSW $PgServiceExe

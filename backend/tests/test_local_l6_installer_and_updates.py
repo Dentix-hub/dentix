@@ -130,6 +130,7 @@ def test_wrappers_winsw_and_inno_setup_invariants():
     pg_xml = (REPO_ROOT / "local_edition" / "services" / "DentixPostgres.xml").read_text(encoding="utf-8")
     assert r"postgres\bin\postgres.exe</executable>" in pg_xml
     assert r"<stopexecutable>C:\Program Files\DENTIX\postgres\bin\pg_ctl.exe</stopexecutable>" in pg_xml
+    assert r"NT AUTHORITY\NetworkService" in pg_xml
     assert "runservice" not in pg_xml
 
     iss = (REPO_ROOT / "local_edition" / "installer" / "dentix_local.iss").read_text(encoding="utf-8")
@@ -149,6 +150,7 @@ def test_wrappers_winsw_and_inno_setup_invariants():
     fresh_ps1 = (REPO_ROOT / "local_edition" / "scripts" / "fresh_install.ps1").read_text(encoding="utf-8")
     assert "--pwfile" in fresh_ps1
     assert "*S-1-5-18" in fresh_ps1
+    assert "*S-1-5-20" in fresh_ps1
     assert "*S-1-5-32-544" in fresh_ps1
 
 
