@@ -70,3 +70,23 @@
   - `ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov backend/tests/test_local_l2a_startup.py backend/tests/test_marketing_static_routes.py backend/tests/test_safe_config_modes.py -v` -> **49 passed** (exit 0).
 - **UNVERIFIED (Windows VM):** `ctypes.windll.shell32.IsUserAnAdmin()` branch on Windows.
 - **Open questions:** None.
+
+## Slice L2b — Cloud feature gating
+
+- **Files changed:**
+  - `backend/core/config.py` (`get_edition_capabilities()`, `get_subscription_enforcement_mode()` returns `"off"` in local mode)
+  - `backend/main.py` (cloud-only routers not mounted in local mode; `edition` + `capabilities` exposed via `/api/v1/global-settings` and `/api/auth/session`; clinic `admin_doctors` preserved)
+  - `backend/routers/auth/__init__.py` (unmounts `register` in local mode)
+  - `backend/routers/auth/login.py` (exposes `edition` + `capabilities` via `/api/v1/auth/session`)
+  - `backend/routers/auth/register.py`, `backend/routers/settings.py` (defense-in-depth 404 guards when local)
+  - `backend/tests/test_local_l2b_gating.py`
+  - `frontend/src/store/edition.store.js`, `frontend/src/App.jsx`, `frontend/src/api/ocr.js`, `frontend/src/pages/Login.jsx`, `frontend/src/layouts/Layout.jsx`, `frontend/src/pages/Settings.jsx`, `frontend/src/features/settings/SettingsTabs/BackupSettings.jsx`
+  - `frontend/src/local/editionGating.test.jsx`
+- **Phase 0 / Code Evidence:**
+  - `backend/main.py:514-605` (cloud routers unmounted in `if not is_local_edition():` block; `admin_doctors` kept mounted); `backend/routers/auth/__init__.py:13` (`register` unmounted in local mode).
+  - `frontend/src/features/patients/PatientTable.jsx:9-19` (`wa.me` links preserved intact).
+- **Tests + Results:**
+  - `ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov backend/tests/test_local_l2b_gating.py backend/tests/test_rbac.py backend/tests/test_route_uniqueness.py -v` -> **22 passed** (exit 0).
+  - `cd frontend && npx vitest run src/local/editionGating.test.jsx src/tests/layoutAIAssistantVisibility.test.jsx` -> **2 files, 8 passed** (exit 0).
+- **UNVERIFIED (Windows VM):** End-to-end browser verification of gated UI controls.
+- **Open questions:** None.

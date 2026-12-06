@@ -27,6 +27,7 @@ import {
 } from '@/lib/queryClient';
 import { useAuthStore } from '@/store/auth.store';
 import { useTenantStore } from '@/store/tenant.store';
+import { useEditionStore } from '@/store/edition.store';
 import { MotionProvider } from '@/lib/motion';
 // Lazy load pages
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -88,9 +89,15 @@ import { BUILD_INFO } from '@/config/buildInfo';
 
 function AppRoutes() {
     const { isAuthenticated, isBooting, user } = useAuth();
+    const capabilities = useEditionStore((state) => state.capabilities);
+    const fetchEditionInfo = useEditionStore((state) => state.fetchEditionInfo);
     const location = useLocation();
     const { darkMode, setDarkMode, toggleDarkMode } = useUIStore();
     const { i18n } = useTranslation();
+
+    useEffect(() => {
+        fetchEditionInfo();
+    }, [fetchEditionInfo]);
 
     useEffect(() => {
         logger.log(`[DENTIX] Build: ${BUILD_INFO.shaShort || 'unknown'} env=${BUILD_INFO.environment || 'unknown'} at=${BUILD_INFO.builtAt || 'n/a'}`);
@@ -139,9 +146,15 @@ function AppRoutes() {
                     <Routes>
                         <Route path="/" element={<Login isDarkMode={darkMode} toggleDarkMode={toggleDarkMode} />} />
                         <Route path="/login" element={<Login isDarkMode={darkMode} toggleDarkMode={toggleDarkMode} />} />
-                        <Route path="/register" element={<RegisterClinic isDarkMode={darkMode} />} />
-                        <Route path="/forgot-password" element={<ForgotPassword />} />
-                        <Route path="/reset-password" element={<ResetPassword />} />
+                        {capabilities.self_registration && (
+                            <Route path="/register" element={<RegisterClinic isDarkMode={darkMode} />} />
+                        )}
+                        {capabilities.forgot_password_email && (
+                            <>
+                                <Route path="/forgot-password" element={<ForgotPassword />} />
+                                <Route path="/reset-password" element={<ResetPassword />} />
+                            </>
+                        )}
                         <Route path="/terms" element={<Terms />} />
                         <Route path="/privacy" element={<Privacy />} />
                         <Route path="*" element={<Login isDarkMode={darkMode} toggleDarkMode={toggleDarkMode} />} />
@@ -163,7 +176,9 @@ function AppRoutes() {
                 <Suspense fallback={<LoadingSpinner />}>
                     <Routes>
                         <Route path="/login" element={<Navigate to={postLoginTarget} replace />} />
-                        <Route path="/register" element={<Navigate to={user?.role === 'super_admin' ? '/admin' : '/'} replace />} />
+                        {capabilities.self_registration && (
+                            <Route path="/register" element={<Navigate to={user?.role === 'super_admin' ? '/admin' : '/'} replace />} />
+                        )}
                         <Route path="/print/invoice/:id" element={<PrintInvoice />} />
                         <Route path="/print/rx/:id" element={<PrintRx />} />
                         <Route element={
@@ -269,46 +284,50 @@ function AppRoutes() {
                                     <WorkflowTemplateList />
                                 </ProtectedRoute>
                             } />
-                            <Route path="/admin" element={
-                                <ProtectedRoute allowedRoles={['super_admin']}>
-                                    <AdminOverview />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/admin/tenants" element={
-                                <ProtectedRoute allowedRoles={['super_admin']}>
-                                    <AdminTenants />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/admin/users" element={
-                                <ProtectedRoute allowedRoles={['super_admin']}>
-                                    <AdminUsers />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/admin/finance" element={
-                                <ProtectedRoute allowedRoles={['super_admin']}>
-                                    <AdminFinance />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/admin/messages" element={
-                                <ProtectedRoute allowedRoles={['super_admin']}>
-                                    <AdminComms />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/admin/settings" element={
-                                <ProtectedRoute allowedRoles={['super_admin']}>
-                                    <AdminSystem />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/admin/system/logs" element={
-                                <ProtectedRoute allowedRoles={['super_admin']}>
-                                    <SystemLogs />
-                                </ProtectedRoute>
-                            } />
-                            <Route path="/ai/stats" element={
-                                <ProtectedRoute allowedRoles={['super_admin']}>
-                                    <AIStatsPage />
-                                </ProtectedRoute>
-                            } />
+                            {capabilities.super_admin && (
+                                <>
+                                    <Route path="/admin" element={
+                                        <ProtectedRoute allowedRoles={['super_admin']}>
+                                            <AdminOverview />
+                                        </ProtectedRoute>
+                                    } />
+                                    <Route path="/admin/tenants" element={
+                                        <ProtectedRoute allowedRoles={['super_admin']}>
+                                            <AdminTenants />
+                                        </ProtectedRoute>
+                                    } />
+                                    <Route path="/admin/users" element={
+                                        <ProtectedRoute allowedRoles={['super_admin']}>
+                                            <AdminUsers />
+                                        </ProtectedRoute>
+                                    } />
+                                    <Route path="/admin/finance" element={
+                                        <ProtectedRoute allowedRoles={['super_admin']}>
+                                            <AdminFinance />
+                                        </ProtectedRoute>
+                                    } />
+                                    <Route path="/admin/messages" element={
+                                        <ProtectedRoute allowedRoles={['super_admin']}>
+                                            <AdminComms />
+                                        </ProtectedRoute>
+                                    } />
+                                    <Route path="/admin/settings" element={
+                                        <ProtectedRoute allowedRoles={['super_admin']}>
+                                            <AdminSystem />
+                                        </ProtectedRoute>
+                                    } />
+                                    <Route path="/admin/system/logs" element={
+                                        <ProtectedRoute allowedRoles={['super_admin']}>
+                                            <SystemLogs />
+                                        </ProtectedRoute>
+                                    } />
+                                    <Route path="/ai/stats" element={
+                                        <ProtectedRoute allowedRoles={['super_admin']}>
+                                            <AIStatsPage />
+                                        </ProtectedRoute>
+                                    } />
+                                </>
+                            )}
                             <Route path="/terms" element={<Terms />} />
                             <Route path="/privacy" element={<Privacy />} />
                             <Route path="/support" element={<Support />} />

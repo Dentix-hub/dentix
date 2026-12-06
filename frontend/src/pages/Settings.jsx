@@ -14,6 +14,7 @@ import PwaDiagnostics from '@/features/settings/SettingsTabs/PwaDiagnostics';
 import PwaInstallSection from '@/features/settings/SettingsTabs/PwaInstallSection';
 import PwaPushSection from '@/features/settings/SettingsTabs/PwaPushSection';
 import { isLocalEdition } from '@/local/edition';
+import { useEditionStore } from '@/store/edition.store';
 // Legacy imports removed (PriceLists, InsuranceProviders now inside ServicesSettings)
 export default function Settings() {
     const { t } = useTranslation();
@@ -79,14 +80,15 @@ export default function Settings() {
         }
     };
     const localEdition = isLocalEdition();
+    const capabilities = useEditionStore((state) => state.capabilities);
     const tabs = useMemo(() => [
         { id: 'general', label: t('settings.tabs.general'), icon: User },
-        { id: 'subscription', label: t('settings.tabs.subscription'), icon: CreditCard },
+        ...(capabilities.billing_subscriptions ? [{ id: 'subscription', label: t('settings.tabs.subscription'), icon: CreditCard }] : []),
         { id: 'services', label: t('settings.tabs.services'), icon: List }, // Combined Tab
         { id: 'rx', label: t('settings.tabs.rx'), icon: Printer },
         { id: 'backup', label: t('settings.tabs.backup'), icon: Database },
-        ...(!localEdition ? [{ id: 'pwa', label: t('settings.tabs.pwa'), icon: Info }] : []),
-    ], [t, localEdition]);
+        ...(!localEdition && capabilities.web_push ? [{ id: 'pwa', label: t('settings.tabs.pwa'), icon: Info }] : []),
+    ], [t, localEdition, capabilities.billing_subscriptions, capabilities.web_push]);
     return (
         <div className="p-6 max-w-7xl mx-auto space-y-6 animate-in fade-in active">
             <PageHeader
@@ -147,7 +149,7 @@ export default function Settings() {
                                 setMessage={setMessage}
                             />
                         )}
-                        {activeTab === 'subscription' && (
+                        {capabilities.billing_subscriptions && activeTab === 'subscription' && (
                             <SubscriptionSettings
                                 currentUser={currentUser}
                             />

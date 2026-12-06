@@ -33,6 +33,8 @@ def get_subscription_enforcement_mode() -> Literal["off", "observe", "enforce"]:
       - 'observe': Log metrics/counters on would-be blocks, but do not block.
       - 'enforce': Block new billable writes when subscription is expired.
     """
+    if is_local_edition():
+        return "off"
     mode = os.getenv("SUBSCRIPTION_ENFORCEMENT_MODE", "off").lower().strip()
     if mode not in {"off", "observe", "enforce"}:
         raise ValueError(
@@ -243,6 +245,26 @@ def get_edition() -> Literal["saas", "local"]:
 def is_local_edition() -> bool:
     """Return True when running as DENTIX Local Edition."""
     return get_edition() == "local"
+
+
+_CLOUD_ONLY_CAPABILITIES = (
+    "super_admin",
+    "billing_subscriptions",
+    "ai_assistant",
+    "ocr",
+    "google_drive",
+    "web_push",
+    "whatsapp_api",
+    "forgot_password_email",
+    "self_registration",
+)
+
+
+def get_edition_capabilities() -> dict[str, bool]:
+    """Expose feature capabilities for the active edition (all True in SaaS)."""
+    enabled = not is_local_edition()
+    return {cap: enabled for cap in _CLOUD_ONLY_CAPABILITIES}
+
 
 
 

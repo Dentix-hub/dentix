@@ -26,6 +26,8 @@ from backend.core.config import (
     API_V1_STR,
     get_allow_origin_regex,
     get_cors_origins,
+    get_edition,
+    get_edition_capabilities,
     get_metrics_exposure_mode,
     is_local_edition,
 )
@@ -478,46 +480,27 @@ from backend.routers import (
     procedure_chart_styles,
     dashboard,
     notifications,
-    ai,
-    ai_admin,
-    ai_assist,
-    assistant_actions,
-    assistant_conversations,
     support,
-    admin_tenants,
-    admin_subscriptions,
-    admin_system,  # New Modular Admin Routers
-    system_admin,  # Compatibility Layer for Super Admin
-    admin_audit,   # B3.1: Audit logs + system logs
-    admin_stats,   # B3.1: Dashboard stats
-    admin_security,
-    admin_features,
     repair,
     accounting,
-    password_reset,
     medications,
     prescriptions,
-    analytics_ai_v2,
     health,
     admin_doctors,  # Health checks + Multi-Doctor Management
     price_lists,
     insurance,
     attachments,
-    system_logs,  # Price Lists, Insurance, Attachments, System Logs
     inventory,  # Inventory System
     onboarding,
     inventory_smart,  # Smart Inventory Suggestions
     financials,  # Smart Costing & Financials
     metrics,  # Metrics & Profitability
-    push,  # PWA Web Push subscriptions (plan §12)
     treatment_plans,  # Clinical Treatment Plans (Slice G9a)
     clinical_commands,  # Clinical Commands (Slice S04)
     care_sessions,  # Care Sessions (Slice S18)
     clinical_attachment_links,  # Clinical Attachment Links (Slice S23)
     next_visit_requests,  # Next-Visit Requests Queue & Booking (Slice S25)
     clinical_charges,  # Clinical Charges (Slice S33)
-    admin_finance_parity,  # Admin Finance Parity (Slice S34)
-    admin_clinical_rollout,  # Admin Clinical Rollout (Slice S36)
     workflow_templates,  # Workflow Templates & Custom Fields (VNext)
 )
 
@@ -537,6 +520,8 @@ async def get_session_direct_root(
         "name": current_user.full_name or current_user.username,
         "role": current_user.role,
         "tenant_id": current_user.tenant_id,
+        "edition": get_edition(),
+        "capabilities": get_edition_capabilities(),
     })
 
 
@@ -559,7 +544,6 @@ app.include_router(workflow_templates.router, prefix=API_V1_STR)
 app.include_router(workflow_templates.router)
 app.include_router(auth.router, prefix=f"{API_V1_STR}/auth")
 
-app.include_router(password_reset.router, prefix=f"{API_V1_STR}/auth")
 app.include_router(appointments.router, prefix=API_V1_STR)
 app.include_router(users.router, prefix=API_V1_STR)
 app.include_router(payments.router, prefix=API_V1_STR)
@@ -568,34 +552,10 @@ app.include_router(laboratories.router, prefix=API_V1_STR)
 app.include_router(settings.router, prefix=API_V1_STR)
 from backend.routers import tenant_backups
 app.include_router(tenant_backups.router, prefix=API_V1_STR)
-from backend.routers import clinic_google
-app.include_router(clinic_google.router, prefix=API_V1_STR)
 app.include_router(procedures.router, prefix=API_V1_STR)
 app.include_router(procedure_chart_styles.router, prefix=API_V1_STR)
 app.include_router(dashboard.router, prefix=API_V1_STR)
 app.include_router(notifications.router, prefix=API_V1_STR)
-app.include_router(push.router, prefix=API_V1_STR)
-app.include_router(admin_tenants.router, prefix=API_V1_STR)
-app.include_router(admin_subscriptions.router, prefix=API_V1_STR)
-app.include_router(admin_system.router, prefix=API_V1_STR)
-app.include_router(system_admin.router, prefix=API_V1_STR)
-app.include_router(admin_audit.router, prefix=API_V1_STR)   # B3.1: Audit & system logs
-app.include_router(admin_stats.router, prefix=API_V1_STR)   # B3.1: Dashboard stats
-app.include_router(admin_security.router, prefix=API_V1_STR)
-app.include_router(admin_features.router, prefix=API_V1_STR)
-app.include_router(admin_finance_parity.router, prefix=API_V1_STR)
-app.include_router(admin_clinical_rollout.router, prefix=API_V1_STR)
-# app.include_router(admin_subscriptions.router, prefix=API_V1_STR) # Already included above
-# app.include_router(admin.router, prefix=f"{API_V1_STR}/admin", tags=["admin"]) # Deprecated
-app.include_router(
-    system_logs.router, prefix=f"{API_V1_STR}/system/logs", tags=["system-logs"]
-)
-app.include_router(analytics_ai_v2.router, prefix=API_V1_STR)
-app.include_router(ai.router, prefix=API_V1_STR)
-app.include_router(ai_admin.router, prefix=API_V1_STR)
-app.include_router(ai_assist.router, prefix=API_V1_STR)
-app.include_router(assistant_actions.router, prefix=API_V1_STR)
-app.include_router(assistant_conversations.router, prefix=API_V1_STR)
 app.include_router(support.router, prefix=API_V1_STR)
 if os.getenv("ENVIRONMENT", "development").lower() != "production":
     app.include_router(repair.router, prefix=API_V1_STR)
@@ -618,6 +578,54 @@ app.include_router(onboarding.router)
 app.include_router(inventory_smart.router, prefix=API_V1_STR)
 app.include_router(financials.router, prefix=API_V1_STR)
 app.include_router(metrics.router, prefix=API_V1_STR)
+
+# Cloud/SaaS-only routers (not mounted in Local Edition)
+if not is_local_edition():
+    from backend.routers import (
+        ai,
+        ai_admin,
+        ai_assist,
+        assistant_actions,
+        assistant_conversations,
+        analytics_ai_v2,
+        admin_tenants,
+        admin_subscriptions,
+        admin_system,
+        system_admin,
+        admin_audit,
+        admin_stats,
+        admin_security,
+        admin_features,
+        admin_finance_parity,
+        admin_clinical_rollout,
+        system_logs,
+        clinic_google,
+        password_reset,
+        push,
+    )
+
+    app.include_router(password_reset.router, prefix=f"{API_V1_STR}/auth")
+    app.include_router(clinic_google.router, prefix=API_V1_STR)
+    app.include_router(push.router, prefix=API_V1_STR)
+    app.include_router(admin_tenants.router, prefix=API_V1_STR)
+    app.include_router(admin_subscriptions.router, prefix=API_V1_STR)
+    app.include_router(admin_system.router, prefix=API_V1_STR)
+    app.include_router(system_admin.router, prefix=API_V1_STR)
+    app.include_router(admin_audit.router, prefix=API_V1_STR)
+    app.include_router(admin_stats.router, prefix=API_V1_STR)
+    app.include_router(admin_security.router, prefix=API_V1_STR)
+    app.include_router(admin_features.router, prefix=API_V1_STR)
+    app.include_router(admin_finance_parity.router, prefix=API_V1_STR)
+    app.include_router(admin_clinical_rollout.router, prefix=API_V1_STR)
+    app.include_router(
+        system_logs.router, prefix=f"{API_V1_STR}/system/logs", tags=["system-logs"]
+    )
+    app.include_router(analytics_ai_v2.router, prefix=API_V1_STR)
+    app.include_router(ai.router, prefix=API_V1_STR)
+    app.include_router(ai_admin.router, prefix=API_V1_STR)
+    app.include_router(ai_assist.router, prefix=API_V1_STR)
+    app.include_router(assistant_actions.router, prefix=API_V1_STR)
+    app.include_router(assistant_conversations.router, prefix=API_V1_STR)
 
 
 # --- Global Settings (public, no auth) ---
@@ -644,6 +652,8 @@ async def get_global_settings(db: AsyncSession = Depends(database.get_async_db))
         "support_phone": await get_setting("support_phone", "SUPPORT_PHONE", "+20 120 130 1415"),
         "support_whatsapp": await get_setting("support_whatsapp", "SUPPORT_WHATSAPP", "201201301415"),
         "support_working_hours": await get_setting("support_working_hours", "SUPPORT_WORKING_HOURS", "9:00 AM - 10:00 PM"),
+        "edition": get_edition(),
+        "capabilities": get_edition_capabilities(),
     })
 
 

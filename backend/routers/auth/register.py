@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from backend import models, crud, schemas
 from backend import auth as auth_utils
+from backend.core.config import is_local_edition
 from backend.core.limiter import limiter
 from backend.core.response import success_response, StandardResponse
 from backend.services.auth_bootstrap import clinic_registration_scope
@@ -32,6 +33,9 @@ async def register_clinic(
     Register a new clinic (Tenant) and its Admin User.
     Transactions are atomic: either both tenant and user are created, or neither.
     """
+    if is_local_edition():
+        raise HTTPException(status_code=404, detail="Not Found")
+
     if not clinic_name or not admin_username or not admin_password or not contact_phone:
         logger.warning(f"Registration failed: Missing fields. clinic_name={bool(clinic_name)}, user={bool(admin_username)}, pass={bool(admin_password)}, phone={bool(contact_phone)}")
         raise HTTPException(status_code=400, detail="Missing required fields")

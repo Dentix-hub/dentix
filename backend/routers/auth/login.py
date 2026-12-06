@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger("smart_clinic")
 
-from ...core.config import is_cookie_secure
+from ...core.config import get_edition, get_edition_capabilities, is_cookie_secure
 
 router = APIRouter()
 
@@ -500,6 +500,8 @@ async def get_auth_session(current_user: models.User = Depends(get_current_user)
             "name": current_user.full_name or current_user.username,
             "role": current_user.role,
             "tenant_id": current_user.tenant_id,
+            "edition": get_edition(),
+            "capabilities": get_edition_capabilities(),
         }
     )
 

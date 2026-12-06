@@ -45,7 +45,7 @@ from ..services.secret_service import (
 from .auth import get_async_db
 from backend.routers.auth.dependencies import get_current_user
 from backend.services.feature_service import FeatureFlagService
-from backend.core.config import is_clinical_treatment_plans_enabled
+from backend.core.config import is_clinical_treatment_plans_enabled, is_local_edition
 
 logger = logging.getLogger(__name__)
 
@@ -176,6 +176,8 @@ async def get_backup_auth_url(
     current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
 ):
     """Use browser-bound attempts for clinics; retain the platform flow."""
+    if is_local_edition():
+        raise HTTPException(status_code=404, detail="Not Found")
     if current_user.role != Role.SUPER_ADMIN.value:
         from backend.routers.clinic_google import start_connection
         return await start_connection(request=request, response=response, db=db, user=current_user)
@@ -189,6 +191,8 @@ async def backup_auth_callback_post(
     current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
 ):
     """Old code-only callbacks cannot prove browser-bound OAuth state."""
+    if is_local_edition():
+        raise HTTPException(status_code=404, detail="Not Found")
     raise HTTPException(status_code=409, detail="يرجى إعادة ربط Google باستخدام التطبيق المحدّث")
 
 
@@ -200,6 +204,8 @@ async def backup_auth_callback_get(
     db: AsyncSession = Depends(get_async_db),
 ):
     """Dispatch opaque clinic state; retain signed platform callbacks."""
+    if is_local_edition():
+        raise HTTPException(status_code=404, detail="Not Found")
     if state and "." not in state:
         from backend.routers.clinic_google import connection_callback
         return await connection_callback(request=request, code=code, state=state)

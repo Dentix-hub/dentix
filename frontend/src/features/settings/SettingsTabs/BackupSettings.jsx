@@ -2,8 +2,10 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Database, Upload, Download, AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import * as api from '@/api';
+import { useEditionStore } from '@/store/edition.store';
 const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, refreshBackupStatus }) => {
     const { t } = useTranslation();
+    const capabilities = useEditionStore((state) => state.capabilities);
     const [restoring, setRestoring] = useState(false);
     const [exportingXlsx, setExportingXlsx] = useState(false);
     const [restorePreview, setRestorePreview] = useState(null);
@@ -248,7 +250,8 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
     };
     return (
         <div className="space-y-8">
-            {/* Google Drive */}
+            {/* Google Drive (SaaS only) */}
+            {capabilities.google_drive && (
             <div className="space-y-4">
                 <h3 className="font-bold text-lg flex items-center gap-2 text-slate-700 dark:text-slate-200">
                     <div className="p-2 bg-blue-100 text-blue-600 rounded-lg"><Database size={20} /></div>
@@ -353,6 +356,7 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
                     )}
                 </div>
             </div>
+            )}
             {/* Local Backup */}
             <div className="space-y-4 pt-6 border-t dark:border-white/10">
                 <h3 className="font-bold text-lg flex items-center gap-2 text-slate-700 dark:text-slate-200">

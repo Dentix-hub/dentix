@@ -45,6 +45,7 @@ import ErrorBoundary from '@/shared/ui/ErrorBoundary';
 import GlobalErrorFallback from '@/shared/ui/GlobalErrorFallback';
 import { useUIStore } from '@/store/ui.store';
 import { useTenantStore } from '@/store/tenant.store';
+import { useEditionStore } from '@/store/edition.store';
 import { useTenantEntitlements } from '@/hooks/useTenantEntitlements';
 import AssistantRouteContextSync from '@/features/ai/AssistantRouteContextSync';
 import { API_URL } from '@/api';
@@ -59,9 +60,10 @@ const Layout = () => {
     const { t, i18n } = useTranslation();
     const { sidebarOpen, setSidebarOpen, darkMode: isDarkMode, toggleDarkMode } = useUIStore();
     const { tenant, hasFeature } = useTenantStore();
+    const capabilities = useEditionStore((state) => state.capabilities);
     const { entitlements } = useTenantEntitlements();
     const { user: currentUser, logout } = useAuth();
-    const hasAIAssistant = hasFeature('AI_ASSISTANT');
+    const hasAIAssistant = capabilities.ai_assistant && hasFeature('AI_ASSISTANT');
     const [logoError, setLogoError] = useState(false);
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
     const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.innerWidth >= DESKTOP_BREAKPOINT);
@@ -72,7 +74,7 @@ const Layout = () => {
 
     const role = currentUser?.role || 'doctor';
     const isAdmin = role === 'admin';
-    const isSuperAdmin = role === 'super_admin';
+    const isSuperAdmin = capabilities.super_admin && role === 'super_admin';
 
     useEffect(() => {
         logger.log(`[LAYOUT] Rendering Layout (Path: ${location.pathname})`);
@@ -264,7 +266,7 @@ const Layout = () => {
         <div className="flex h-[100dvh] min-h-0 w-full min-w-0 flex-col bg-background">
             <div className="relative z-drawer shrink-0">
                 <GlobalBanner />
-                <SubscriptionBanner />
+                {capabilities.billing_subscriptions && <SubscriptionBanner />}
             </div>
 
             {isSuperAdmin ? (
@@ -344,7 +346,7 @@ const Layout = () => {
                                 >
                                     {isSuperAdmin ? t('sidebar.system_admin') : (tenant?.name || t('common.default_clinic_name'))}
                                 </p>
-                                {tenant && (
+                                {capabilities.billing_subscriptions && tenant && (
                                     <div className="mt-2 text-center text-xs">
                                         <span className={`rounded-full px-2 py-1 font-bold ${tenant.plan === 'premium' ? 'bg-amber-500/20 text-amber-600' : tenant.plan === 'basic' ? 'bg-blue-500/20 text-blue-600' : 'bg-surface-hover text-text-secondary'}`}>
                                             {tenant.plan === 'premium'
@@ -529,7 +531,7 @@ const Layout = () => {
                         </ErrorBoundary>
                     </main>
 
-                    <AssistantRouteContextSync />
+                    {capabilities.ai_assistant && <AssistantRouteContextSync />}
                     {hasAIAssistant && (
                         <Suspense fallback={null}>
                             <AIChat />

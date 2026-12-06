@@ -3,6 +3,7 @@ import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, Link, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
+import { useEditionStore } from '@/store/edition.store';
 import { resolvePostLoginPath } from '@/auth/postLoginRedirect';
 import { Sun, Moon, Globe, Loader2, Eye, EyeOff } from 'lucide-react';
 export default function Login({ isDarkMode, toggleDarkMode }) {
@@ -16,6 +17,7 @@ export default function Login({ isDarkMode, toggleDarkMode }) {
     const location = useLocation();
     const [searchParams] = useSearchParams();
     const { login, verify2FA } = useAuth();
+    const capabilities = useEditionStore((state) => state.capabilities);
     const [show2FA, setShow2FA] = useState(false);
     const [twoFACode, setTwoFACode] = useState('');
     const [tempToken, setTempToken] = useState('');
@@ -175,12 +177,14 @@ export default function Login({ isDarkMode, toggleDarkMode }) {
                                 />
                                 {t('auth.login.remember_me')}
                             </label>
-                            <Link
-                                to="/forgot-password"
-                                className="text-sm font-bold text-primary-700 hover:text-primary-800 hover:underline dark:text-primary-300 dark:hover:text-primary-200 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 dark:focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
-                            >
-                                {t('auth.login.forgot_password')}
-                            </Link>
+                            {capabilities.forgot_password_email && (
+                                <Link
+                                    to="/forgot-password"
+                                    className="text-sm font-bold text-primary-700 hover:text-primary-800 hover:underline dark:text-primary-300 dark:hover:text-primary-200 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 dark:focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                                >
+                                    {t('auth.login.forgot_password')}
+                                </Link>
+                            )}
                         </div>
                         <button
                             type="submit"
@@ -190,17 +194,19 @@ export default function Login({ isDarkMode, toggleDarkMode }) {
                             {isSubmitting && <Loader2 size={20} className="animate-spin" aria-hidden="true" />}
                             {t('auth.login.submit')}
                         </button>
-                        <div className="text-center mt-4">
-                            <span className="text-sm font-medium text-text-secondary dark:text-text-secondary me-2">
-                                {i18n.language === 'ar' ? 'لا تملك حساب عيادة؟' : "Don't have a clinic account?"}
-                            </span>
-                            <Link
-                                to="/register"
-                                className="text-sm font-bold text-primary-700 hover:text-primary-800 hover:underline dark:text-primary-300 dark:hover:text-primary-200 transition-all rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 dark:focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
-                            >
-                                {t('auth.login.register_new')}
-                            </Link>
-                        </div>
+                        {capabilities.self_registration && (
+                            <div className="text-center mt-4">
+                                <span className="text-sm font-medium text-text-secondary dark:text-text-secondary me-2">
+                                    {i18n.language === 'ar' ? 'لا تملك حساب عيادة؟' : "Don't have a clinic account?"}
+                                </span>
+                                <Link
+                                    to="/register"
+                                    className="text-sm font-bold text-primary-700 hover:text-primary-800 hover:underline dark:text-primary-300 dark:hover:text-primary-200 transition-all rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 dark:focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                                >
+                                    {t('auth.login.register_new')}
+                                </Link>
+                            </div>
+                        )}
                     </form>
                 ) : (
                     <form onSubmit={handleVerify2FA} className="space-y-5 animate-in slide-in-from-left duration-300">

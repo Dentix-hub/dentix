@@ -1,15 +1,18 @@
 import os
 from fastapi import APIRouter
 from .dependencies import get_current_user, oauth2_scheme, validate_password
+from backend.core.config import is_local_edition
 from backend.database import get_async_db
-from . import login, register, security, settings
+from . import login, security, settings
 
 # Create Main Router
 router = APIRouter(tags=["Authentication"])
 
 # Include Sub-Routers
 router.include_router(login.router)
-router.include_router(register.router)
+if not is_local_edition():
+    from . import register
+    router.include_router(register.router)
 router.include_router(security.router)
 router.include_router(settings.router)
 
