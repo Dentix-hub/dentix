@@ -29,7 +29,7 @@ const COLORS = ['#10b981', '#6366f1', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'
 
 export default function FinanceReports() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [data, setData] = useState(null);
     const [loading, setLoading] = useState(true);
 

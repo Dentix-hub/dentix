@@ -115,6 +115,11 @@
     "unassigned": "غير محدد"
   },
   "static": {
+    "unauthorized": {
+      "title": "صلاحيات غير كافية",
+      "message": "لا تملك صلاحية الوصول إلى هذه الصفحة. تواصل مع مسؤول العيادة إذا كنت تعتقد أن هذا خطأ.",
+      "home_button": "العودة للرئيسية"
+    },
     "not_found": {
       "title": "الصفحة غير موجودة",
       "message": "عذراً، الصفحة التي تبحث عنها غير موجودة أو تم نقلها.",
@@ -937,7 +942,11 @@
       "expiry_date": "تاريخ الانتهاء",
       "unlimited": "غير محدود",
       "expired": "منتهي",
-      "days_remaining": "باقي {{count}} يوم"
+      "days_remaining": "باقي {{count}} يوم",
+      "grace_period": "فترة سماح",
+      "policy_title": "سياسة الاشتراك والبيانات الطبية:",
+      "policy_read_access": "سجلات المرضى، العلاجات، والملفات الطبية متاحة للقراءة والاطلاع الدائم دون انقطاع.",
+      "policy_renewal": "يتم تجديد الاشتراكات حصرياً عبر التواصل المباشر مع إدارة المنظومة والدعم الفني."
     },
     "services": {
       "tabs": {
@@ -994,7 +1003,12 @@
       "disable": "تعطيل الإشعارات",
       "enable": "تفعيل الإشعارات",
       "denied_hint": "تم رفض إذن الإشعارات من إعدادات المتصفح. يرجى السماح بالإشعارات من شريط العنوان.",
-      "install_hint": "لتلقي الإشعارات على أجهزة iOS، يرجى إضافة التطبيق إلى الشاشة الرئيسية أولاً."
+      "install_hint": "لتلقي الإشعارات على أجهزة iOS، يرجى إضافة التطبيق إلى الشاشة الرئيسية أولاً.",
+      "state_subscribed": "التنبيهات مُفعّلة على هذا الجهاز",
+      "state_not_subscribed": "غير مُفعّلة",
+      "state_permission_denied": "الإذن محظور من إعدادات المتصفح",
+      "state_requires_install": "يتطلب تثبيت التطبيق على الشاشة الرئيسية (iOS)",
+      "state_stale": "بحاجة إلى إعادة تفعيل"
     }
   },
   "users": {
@@ -1451,8 +1465,8 @@
       "empty_desc": "ابدأ بإضافة مخزنك الأول.",
       "click_to_view": "اضغط للعرض",
       "delete_confirm": "هل أنت متأكد من حذف المخزن \"{{name}}\"؟ لا يمكن التراجع عن هذا الإجراء!",
-      "delete_success": "تم حذف المريض بنجاح",
-      "delete_error": "فشل حذف المريض",
+      "delete_success": "تم حذف المخزن بنجاح",
+      "delete_error": "حدث خطأ أثناء حذف المخزن",
       "delete_fail": "فشل حذف المخزن",
       "add_success": "تم إضافة المخزن بنجاح",
       "add_fail": "فشل إضافة المخزن",
@@ -2508,7 +2522,9 @@
     },
     "title": "النسخ الاحتياطي وحماية البيانات",
     "auto_backup_label": "تكرار النسخ الاحتياطي التلقائي",
-    "off": "إيقاف"
+    "off": "إيقاف",
+    "oauth_success": "تم ربط حساب Google بنجاح",
+    "oauth_error": "فشل ربط حساب Google"
   },
   "rx_settings": {
     "title": "إعدادات الروشتة",
@@ -2532,6 +2548,18 @@
       "dose": "الجرعة",
       "notes": "ملاحظات",
       "empty": "لا توجد أدوية محفوظة"
+    },
+    "messages": {
+      "header_saved": "تم حفظ إعدادات الروشتة",
+      "save_failed": "فشل الحفظ",
+      "med_added": "تم إضافة الدواء",
+      "add_failed": "فشل الإضافة",
+      "confirm_title": "تأكيد الحذف",
+      "delete_confirm": "هل أنت متأكد من الحذف؟",
+      "delete_btn": "حذف",
+      "cancel_btn": "إلغاء",
+      "deleted": "تم الحذف",
+      "delete_failed": "فشل الحذف"
     }
   },
   "command_palette": {
@@ -4328,5 +4356,86 @@
     "tooltip_default": "قالب افتراضي",
     "edit_version": "تعديل الإصدار",
     "customize": "تخصيص"
+  },
+  "print_invoice": {
+    "error_forbidden": "لا تملك صلاحية عرض الفاتورة المالية",
+    "error_load": "تعذر تحميل الفاتورة",
+    "loading": "جاري التحميل...",
+    "date": "التاريخ:",
+    "invoice_number": "رقم الفاتورة:",
+    "patient_info": "بيانات المريض",
+    "patient_name": "الاسم:",
+    "patient_phone": "رقم الهاتف:",
+    "col_procedure": "الإجراء العلاجي",
+    "col_date": "التاريخ",
+    "col_cost": "التكلفة",
+    "col_discount": "الخصم",
+    "col_net": "الصافي",
+    "tooth_general": "عام",
+    "gross_total": "الإجمالي",
+    "discount_total": "إجمالي الخصم",
+    "net_total": "الصافي",
+    "paid_total": "المدفوع",
+    "remaining_total": "المتبقي",
+    "clinic_address": "عنوان العيادة:",
+    "clinic_phone": "تليفون:",
+    "currency_egp": "ج.م"
+  },
+  "print_rx": {
+    "error_load": "تعذر تحميل بيانات الوصفة",
+    "loading": "جاري تحميل بيانات الوصفة...",
+    "default_doctor": "اسم الطبيب",
+    "default_specialty": "التخصص",
+    "patient_name": "اسم المريض:",
+    "date": "التاريخ:",
+    "notes_title": "ملاحظات إضافية:",
+    "signature": "توقيع الطبيب",
+    "preview_notice": "انتهت المعاينة، سيتم فتح نافذة الطباعة تلقائياً.",
+    "reprint": "إعادة طباعة",
+    "close_window": "إغلاق النافذة",
+    "back_to_patient": "العودة للمريض"
+  },
+  "procedures_settings": {
+    "materials_title": "إدارة مواد: {{name}}",
+    "materials_subtitle": "تكوين المواد المستهلكة لهذا الإجراء",
+    "material_label": "المادة",
+    "choose_material": "اختر مادة...",
+    "quantity_label": "الكمية",
+    "no_materials": "لا توجد مواد مرتبطة بهذا الإجراء",
+    "unknown_material": "مادة غير معروفة",
+    "deducts": "يخصم: {{weight}} {{unit}}",
+    "delete": "حذف",
+    "cancel": "إلغاء",
+    "close": "إغلاق",
+    "coverage_tip_prefix": "لتحليل التكلفة واستهلاك المواد، انتقل إلى قسم",
+    "coverage_tip_section": "التحليلات الذكية",
+    "add_material_fail": "فشل إضافة المادة",
+    "remove_material_confirm": "هل أنت متأكد من إزالة هذه المادة من الإجراء؟",
+    "remove_material_fail": "فشل حذف المادة",
+    "confirm_delete_title": "تأكيد الحذف",
+    "style_saved": "تم حفظ مظهر الإجراء على المخطط بنجاح",
+    "style_save_fail": "فشل حفظ مظهر الإجراء",
+    "style_restored": "تم استعادة المظهر الافتراضي للإجراء",
+    "style_restore_fail": "فشل استعادة المظهر الافتراضي",
+    "proc_updated": "تم تعديل الإجراء بنجاح",
+    "proc_added": "تم إضافة الإجراء بنجاح",
+    "proc_save_fail": "حدث خطأ أثناء الحفظ",
+    "proc_delete_confirm": "هل أنت متأكد من حذف هذا الإجراء؟",
+    "proc_deleted": "تم حذف الإجراء بنجاح",
+    "proc_delete_fail": "فشل الحذف",
+    "search_placeholder": "بحث عن إجراء...",
+    "add_btn": "إضافة",
+    "loading": "جاري التحميل...",
+    "global_badge": "قالب عام (للقراءة فقط)",
+    "currency": "ج.م",
+    "consumed_materials": "المواد المستهلكة",
+    "global_edit_title": "القوالب العامة للقراءة فقط (يمكن تخصيص مظهر المخطط فقط)",
+    "global_delete_title": "القوالب العامة للقراءة فقط",
+    "edit": "تعديل",
+    "edit_modal_title": "تعديل الخدمة",
+    "add_modal_title": "إضافة خدمة جديدة",
+    "service_name": "اسم الخدمة",
+    "service_price": "السعر (ج.م)",
+    "save": "حفظ"
   }
 }

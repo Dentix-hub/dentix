@@ -41,9 +41,9 @@ export default function RxSettings({ setMessage }) {
         setLoading(true);
         try {
             await updateTenantSettings(headerInfo);
-            setMessage({ type: 'success', text: 'تم حفظ إعدادات الروشتة' });
+            setMessage({ type: 'success', text: t('rx_settings.messages.header_saved') });
         } catch (err) {
-            setMessage({ type: 'error', text: 'فشل الحفظ' });
+            setMessage({ type: 'error', text: t('rx_settings.messages.save_failed') });
         } finally {
             setLoading(false);
         }
@@ -55,9 +55,9 @@ export default function RxSettings({ setMessage }) {
             const res = await saveMedication(newMed);
             setMedications([...medications, res.data]);
             setNewMed({ name: '', default_dose: '', notes: '' });
-            setMessage({ type: 'success', text: 'تم إضافة الدواء' });
+            setMessage({ type: 'success', text: t('rx_settings.messages.med_added') });
         } catch (err) {
-            setMessage({ type: 'error', text: err.response?.data?.detail || 'فشل الإضافة' });
+            setMessage({ type: 'error', text: err.response?.data?.detail || t('rx_settings.messages.add_failed') });
         }
     };
     const handleDeleteMed = (id) => {
@@ -69,9 +69,9 @@ export default function RxSettings({ setMessage }) {
         try {
             await deleteSavedMedication(targetId);
             setMedications(prev => prev.filter(m => m.id !== targetId));
-            setMessage({ type: 'success', text: 'تم الحذف' });
+            setMessage({ type: 'success', text: t('rx_settings.messages.deleted') });
         } catch (err) {
-            setMessage({ type: 'error', text: 'فشل الحذف' });
+            setMessage({ type: 'error', text: t('rx_settings.messages.delete_failed') });
         }
     };
     return (
@@ -235,10 +235,10 @@ export default function RxSettings({ setMessage }) {
                 isOpen={deleteMedId !== null}
                 onClose={() => setDeleteMedId(null)}
                 onConfirm={confirmDeleteMed}
-                title={t('common.confirm', 'تأكيد الحذف')}
-                message="هل أنت متأكد من الحذف؟"
-                confirmText={t('common.delete', 'حذف')}
-                cancelText={t('common.cancel', 'إلغاء')}
+                title={t('rx_settings.messages.confirm_title')}
+                message={t('rx_settings.messages.delete_confirm')}
+                confirmText={t('rx_settings.messages.delete_btn')}
+                cancelText={t('rx_settings.messages.cancel_btn')}
                 variant="danger"
             />
         </div>

@@ -13,7 +13,7 @@ const NotificationsManager = ({
     isSending = false,
 }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const [notifToDelete, setNotifToDelete] = useState(null);
     const [isDeleting, setIsDeleting] = useState(false);
@@ -177,7 +177,7 @@ const NotificationsManager = ({
                             {safeNotifications.length > 0 ? safeNotifications.map(notif => (
                                 <tr key={notif.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors">
                                     <td className="p-4 text-sm text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                                        {notif.created_at ? new Date(notif.created_at).toLocaleDateString(i18n.language === 'ar' ? 'ar-EG' : 'en-US') : '-'}
+                                        {notif.created_at ? new Date(notif.created_at).toLocaleDateString(i18n.language?.startsWith('ar') ? 'ar-EG' : 'en-US') : '-'}
                                     </td>
                                     <td className="p-4 font-bold text-slate-800 dark:text-white">{notif.title}</td>
                                     <td className="p-4 whitespace-nowrap">

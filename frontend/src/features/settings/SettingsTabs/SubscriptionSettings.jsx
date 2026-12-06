@@ -2,11 +2,12 @@ import { Shield, CreditCard, Calendar, Info, CheckCircle2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 const SubscriptionSettings = ({ currentUser }) => {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     if (!currentUser?.tenant) return null;
 
     const tenant = currentUser.tenant;
     const isGrace = tenant.subscription_status === 'grace';
+    const dateLocale = i18n.language?.startsWith('ar') ? 'ar-EG' : 'en-US';
 
     return (
         <div className="space-y-6">
@@ -38,7 +39,7 @@ const SubscriptionSettings = ({ currentUser }) => {
                             </div>
                             <p className="text-xl font-bold text-slate-800 dark:text-white">
                                 {tenant.subscription_end_date
-                                    ? new Date(tenant.subscription_end_date).toLocaleDateString(t('language.code') === 'ar' ? 'ar-EG' : 'en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+                                    ? new Date(tenant.subscription_end_date).toLocaleDateString(dateLocale, { year: 'numeric', month: 'long', day: 'numeric' })
                                     : t('settings.subscription.unlimited')}
                             </p>
                         </div>
@@ -47,7 +48,7 @@ const SubscriptionSettings = ({ currentUser }) => {
                             const daysLeft = Math.ceil((new Date(tenant.subscription_end_date) - new Date()) / (1000 * 60 * 60 * 24));
                             return (
                                 <div className={`px-4 py-2 rounded-lg font-bold ${daysLeft < 7 ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' : 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'}`}>
-                                    {daysLeft <= 0 ? (isGrace ? 'فترة سماح' : t('settings.subscription.expired')) : t('settings.subscription.days_remaining', { count: daysLeft })}
+                                    {daysLeft <= 0 ? (isGrace ? t('settings.subscription.grace_period') : t('settings.subscription.expired')) : t('settings.subscription.days_remaining', { count: daysLeft })}
                                 </div>
                             );
                         })()}
@@ -61,15 +62,15 @@ const SubscriptionSettings = ({ currentUser }) => {
                     <Info size={20} className="text-indigo-600 dark:text-indigo-400 mt-1 shrink-0" />
                     <div className="space-y-2 text-sm text-slate-700 dark:text-slate-300">
                         <p className="font-bold text-indigo-950 dark:text-indigo-200">
-                            سياسة الاشتراك والبيانات الطبية:
+                            {t('settings.subscription.policy_title')}
                         </p>
                         <div className="flex items-center gap-2 text-xs">
                             <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-                            <span>سجلات المرضى، العلاجات، والملفات الطبية متاحة للقراءة والاطلاع الدائم دون انقطاع.</span>
+                            <span>{t('settings.subscription.policy_read_access')}</span>
                         </div>
                         <div className="flex items-center gap-2 text-xs">
                             <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-                            <span>يتم تجديد الاشتراكات حصرياً عبر التواصل المباشر مع إدارة المنظومة والدعم الفني.</span>
+                            <span>{t('settings.subscription.policy_renewal')}</span>
                         </div>
                     </div>
                 </div>

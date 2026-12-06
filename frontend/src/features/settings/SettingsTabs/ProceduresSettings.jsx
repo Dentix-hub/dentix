@@ -3,6 +3,7 @@ import logger from '@/utils/logger';
 import { getMaterials, getProcedureWeights, setProcedureWeight, deleteProcedureWeight } from '@/api/inventory';
 import * as api from '@/api';
 import { Package, X, Search, Plus, Edit2, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { ConfirmDialog, toast } from '@/shared/ui';
 import { useProcedures } from '@/shared/context/ProceduresContext';
 import { useProcedureChartStyles } from '@/features/clinical-chart/hooks/useProcedureChartStyles';
@@ -12,6 +13,7 @@ import {
 } from '@/features/clinical-chart/domain/procedureChartAppearance';
 import ProcedureChartAppearanceControl from './ProcedureChartAppearanceControl';
 const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
+    const { t } = useTranslation();
     const [materials, setMaterials] = useState([]);
     const [weights, setWeights] = useState([]);
     // Form state
@@ -47,7 +49,7 @@ const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
             setSelectedMaterial('');
             setAmount(1);
         } catch (err) {
-            toast.error('فشل إضافة المادة');
+            toast.error(t('procedures_settings.add_material_fail'));
         }
     };
     const handleDelete = (weightId) => {
@@ -59,7 +61,7 @@ const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
             await deleteProcedureWeight(deleteWeightId);
             loadData();
         } catch (err) {
-            toast.error('فشل حذف المادة');
+            toast.error(t('procedures_settings.remove_material_fail'));
         }
     };
     if (!isOpen) return null;
@@ -68,28 +70,28 @@ const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
             <div className="bg-white dark:bg-slate-800 w-full max-w-2xl rounded-3xl p-6 shadow-2xl scale-100 animate-in zoom-in-95 duration-200 flex flex-col">
                 <div className="flex justify-between items-center mb-6">
                     <div>
-                        <h3 className="text-xl font-bold text-slate-800 dark:text-white">إدارة مواد: {procedure?.name}</h3>
-                        <p className="text-sm text-slate-500">تكوين المواد المستهلكة لهذا الإجراء</p>
+                        <h3 className="text-xl font-bold text-slate-800 dark:text-white">{t('procedures_settings.materials_title', { name: procedure?.name || '' })}</h3>
+                        <p className="text-sm text-slate-500">{t('procedures_settings.materials_subtitle')}</p>
                     </div>
                     <button onClick={onClose}><X /></button>
                 </div>
                 <div className="space-y-4 animate-in fade-in slide-in-from-start-4">
                     <div className="flex gap-2 items-end bg-slate-50 dark:bg-slate-900/50 p-4 rounded-xl border border-slate-100 dark:border-slate-700">
                         <div className="flex-1">
-                            <label className="text-xs font-bold mb-1 block text-slate-600 dark:text-slate-400">المادة</label>
+                            <label className="text-xs font-bold mb-1 block text-slate-600 dark:text-slate-400">{t('procedures_settings.material_label')}</label>
                             <select
                                 value={selectedMaterial}
                                 onChange={e => setSelectedMaterial(e.target.value)}
                                 className="w-full p-2 rounded-lg border bg-white dark:bg-slate-800 dark:border-slate-600"
                             >
-                                <option value="">اختر مادة...</option>
+                                <option value="">{t('procedures_settings.choose_material')}</option>
                                 {materials.map(m => (
                                     <option key={m.id} value={m.id}>{m.name} ({m.base_unit})</option>
                                 ))}
                             </select>
                         </div>
                         <div className="w-24">
-                            <label className="text-xs font-bold mb-1 block text-slate-600 dark:text-slate-400">الكمية</label>
+                            <label className="text-xs font-bold mb-1 block text-slate-600 dark:text-slate-400">{t('procedures_settings.quantity_label')}</label>
                             <input
                                 type="number" step="0.1"
                                 value={amount}
@@ -108,7 +110,7 @@ const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
                     {/* List */}
                     <div className="space-y-2">
                         {weights.length === 0 ? (
-                            <div className="text-center py-8 text-slate-500">لا توجد مواد مرتبطة بهذا الإجراء</div>
+                            <div className="text-center py-8 text-slate-500">{t('procedures_settings.no_materials')}</div>
                         ) : weights.map(w => {
                             const mat = materials.find(m => m.id === w.material_id);
                             return (
@@ -116,37 +118,38 @@ const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
                                     <div className="flex items-center gap-3">
                                         <div className="p-2 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 rounded-lg"><Package size={18} /></div>
                                         <div>
-                                            <div className="font-bold dark:text-slate-200">{mat?.name || 'مادة غير معروفة'}</div>
-                                            <div className="text-xs text-slate-500">يخصم: {w.weight} {mat?.base_unit}</div>
+                                            <div className="font-bold dark:text-slate-200">{mat?.name || t('procedures_settings.unknown_material')}</div>
+                                            <div className="text-xs text-slate-500">{t('procedures_settings.deducts', { weight: w.weight, unit: mat?.base_unit || '' })}</div>
                                         </div>
                                     </div>
-                                    <button onClick={() => handleDelete(w.id)} className="text-xs text-red-500 hover:align-baseline hover:text-red-700">حذف</button>
+                                    <button onClick={() => handleDelete(w.id)} className="text-xs text-red-500 hover:align-baseline hover:text-red-700">{t('procedures_settings.delete')}</button>
                                 </div>
                             );
                         })}
                     </div>
                     <div className="bg-blue-50 dark:bg-blue-900/20 p-3 rounded-lg text-xs text-blue-700 dark:text-blue-300 mt-4">
-                        💡 لتحليل التكلفة واستهلاك المواد (Coverage)، انتقل إلى قسم <b>التحليلات الذكية</b>.
+                        💡 {t('procedures_settings.coverage_tip_prefix')} <b>{t('procedures_settings.coverage_tip_section')}</b>.
                     </div>
                 </div>
                 <div className="pt-4 border-t dark:border-slate-700 mt-6">
-                    <button onClick={onClose} className="w-full py-3 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl hover:bg-slate-200 dark:hover:bg-slate-600">إغلاق</button>
+                    <button onClick={onClose} className="w-full py-3 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl hover:bg-slate-200 dark:hover:bg-slate-600">{t('procedures_settings.close')}</button>
                 </div>
             </div>
             <ConfirmDialog
                 isOpen={deleteWeightId !== null}
                 onClose={() => setDeleteWeightId(null)}
                 onConfirm={confirmDeleteWeight}
-                title="تأكيد الحذف"
-                message="هل أنت متأكد من إزالة هذه المادة من الإجراء؟"
-                confirmText="حذف"
-                cancelText="إلغاء"
+                title={t('procedures_settings.confirm_delete_title')}
+                message={t('procedures_settings.remove_material_confirm')}
+                confirmText={t('procedures_settings.delete')}
+                cancelText={t('procedures_settings.cancel')}
                 variant="danger"
             />
         </div>
     );
 };
 const ProceduresSettings = ({ setMessage }) => {
+    const { t } = useTranslation();
     const { procedures, loading: isProcLoading, refresh: refreshProcedures } = useProcedures();
     const { styles, savingByName, saveStyle, clearStyle } = useProcedureChartStyles();
     const [isProcModalOpen, setIsProcModalOpen] = useState(false);
@@ -240,9 +243,9 @@ const ProceduresSettings = ({ setMessage }) => {
                 delete next[proc.id];
                 return next;
             });
-            notify({ type: 'success', text: 'تم حفظ مظهر الإجراء على المخطط بنجاح' });
+            notify({ type: 'success', text: t('procedures_settings.style_saved') });
         } catch (err) {
-            notify({ type: 'error', text: 'فشل حفظ مظهر الإجراء' });
+            notify({ type: 'error', text: t('procedures_settings.style_save_fail') });
         }
     };
 
@@ -255,9 +258,9 @@ const ProceduresSettings = ({ setMessage }) => {
                 delete next[proc.id];
                 return next;
             });
-            notify({ type: 'success', text: 'تم استعادة المظهر الافتراضي للإجراء' });
+            notify({ type: 'success', text: t('procedures_settings.style_restored') });
         } catch (err) {
-            notify({ type: 'error', text: 'فشل استعادة المظهر الافتراضي' });
+            notify({ type: 'error', text: t('procedures_settings.style_restore_fail') });
         }
     };
 
@@ -289,9 +292,9 @@ const ProceduresSettings = ({ setMessage }) => {
             });
             setEditingProc(null);
             await refreshProcedures();
-            notify({ type: 'success', text: editingProc ? 'تم تعديل الإجراء بنجاح' : 'تم إضافة الإجراء بنجاح' });
+            notify({ type: 'success', text: editingProc ? t('procedures_settings.proc_updated') : t('procedures_settings.proc_added') });
         } catch (err) {
-            notify({ type: 'error', text: 'حدث خطأ أثناء الحفظ' });
+            notify({ type: 'error', text: t('procedures_settings.proc_save_fail') });
         }
     };
     const handleDeleteProcedure = (id) => {
@@ -302,9 +305,9 @@ const ProceduresSettings = ({ setMessage }) => {
         try {
             await api.deleteProcedure(deleteProcedureId);
             await refreshProcedures();
-            notify({ type: 'success', text: 'تم حذف الإجراء بنجاح' });
+            notify({ type: 'success', text: t('procedures_settings.proc_deleted') });
         } catch (err) {
-            notify({ type: 'error', text: 'فشل الحذف' });
+            notify({ type: 'error', text: t('procedures_settings.proc_delete_fail') });
         }
     };
     const openEditProc = (proc) => {
@@ -326,7 +329,7 @@ const ProceduresSettings = ({ setMessage }) => {
                     <Search className="absolute end-4 top-3.5 text-slate-500" size={20} />
                     <input
                         type="text"
-                        placeholder="بحث عن إجراء..."
+                        placeholder={t('procedures_settings.search_placeholder')}
                         className="w-full p-3 pe-12 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 outline-none focus:border-indigo-500 font-bold"
                         value={procSearch}
                         onChange={(e) => setProcSearch(e.target.value)}
@@ -345,12 +348,12 @@ const ProceduresSettings = ({ setMessage }) => {
                     className="px-6 py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 transition flex items-center gap-2"
                 >
                     <Plus size={20} />
-                    إضافة
+                    {t('procedures_settings.add_btn', 'إضافة')}
                 </button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {isProcLoading ? (
-                    <div className="col-span-2 text-center py-10 text-slate-500">جاري التحميل...</div>
+                    <div className="col-span-2 text-center py-10 text-slate-500">{t('procedures_settings.loading')}</div>
                 ) : filteredProcedures.map(proc => {
                     const isGlobalTemplate = 'tenant_id' in proc && proc.tenant_id === null;
                     const initialStyle = resolveInitialRowStyle(proc);
@@ -375,17 +378,17 @@ const ProceduresSettings = ({ setMessage }) => {
                                                 data-testid={`global-procedure-badge-${proc.id}`}
                                                 className="rounded-md bg-slate-200/80 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200"
                                             >
-                                                قالب عام (للقراءة فقط)
+                                                {t('procedures_settings.global_badge')}
                                             </span>
                                         )}
                                     </div>
-                                    <p className="text-indigo-600 font-bold mt-1">{proc.price} ج.م</p>
+                                    <p className="text-indigo-600 font-bold mt-1">{proc.price} {t('procedures_settings.currency')}</p>
                                 </div>
-                                <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <div className="flex gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
                                     <button
                                         onClick={() => setMaterialModal({ open: true, procedure: proc })}
                                         className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg"
-                                        title="المواد المستهلكة"
+                                        title={t('procedures_settings.consumed_materials')}
                                     >
                                         <Package size={18} />
                                     </button>
@@ -393,7 +396,7 @@ const ProceduresSettings = ({ setMessage }) => {
                                         data-testid={`edit-procedure-${proc.id}`}
                                         disabled={isGlobalTemplate}
                                         onClick={() => openEditProc(proc)}
-                                        title={isGlobalTemplate ? 'القوالب العامة للقراءة فقط (يمكن تخصيص مظهر المخطط فقط)' : 'تعديل'}
+                                        title={isGlobalTemplate ? t('procedures_settings.global_edit_title') : t('procedures_settings.edit')}
                                         className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg disabled:cursor-not-allowed disabled:opacity-40"
                                     >
                                         <Edit2 size={18} />
@@ -402,7 +405,7 @@ const ProceduresSettings = ({ setMessage }) => {
                                         data-testid={`delete-procedure-${proc.id}`}
                                         disabled={isGlobalTemplate}
                                         onClick={() => handleDeleteProcedure(proc.id)}
-                                        title={isGlobalTemplate ? 'القوالب العامة للقراءة فقط' : 'حذف'}
+                                        title={isGlobalTemplate ? t('procedures_settings.global_delete_title') : t('procedures_settings.delete')}
                                         className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg disabled:cursor-not-allowed disabled:opacity-40"
                                     >
                                         <Trash2 size={18} />
@@ -432,10 +435,10 @@ const ProceduresSettings = ({ setMessage }) => {
             {isProcModalOpen && (
                 <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
                     <div className="bg-white dark:bg-slate-800 w-full max-w-md rounded-3xl p-8 shadow-2xl scale-100 animate-in zoom-in-95 duration-200">
-                        <h3 className="text-2xl font-bold mb-6 text-slate-800 dark:text-white">{editingProc ? 'تعديل الخدمة' : 'إضافة خدمة جديدة'}</h3>
+                        <h3 className="text-2xl font-bold mb-6 text-slate-800 dark:text-white">{editingProc ? t('procedures_settings.edit_modal_title') : t('procedures_settings.add_modal_title')}</h3>
                         <form onSubmit={handleSaveProcedure} className="space-y-5">
                             <div>
-                                <label className="text-sm font-bold text-slate-600 dark:text-slate-400 mb-2 block">اسم الخدمة</label>
+                                <label className="text-sm font-bold text-slate-600 dark:text-slate-400 mb-2 block">{t('procedures_settings.service_name')}</label>
                                 <input
                                     data-testid="procedure-modal-name-input"
                                     value={newProc.name}
@@ -445,7 +448,7 @@ const ProceduresSettings = ({ setMessage }) => {
                                 />
                             </div>
                             <div>
-                                <label className="text-sm font-bold text-slate-600 dark:text-slate-400 mb-2 block">السعر (ج.م)</label>
+                                <label className="text-sm font-bold text-slate-600 dark:text-slate-400 mb-2 block">{t('procedures_settings.service_price')}</label>
                                 <input
                                     data-testid="procedure-modal-price-input"
                                     value={newProc.price}
@@ -475,8 +478,8 @@ const ProceduresSettings = ({ setMessage }) => {
                                 showCreateDefaultHint={!editingProc}
                             />
                             <div className="flex gap-3 mt-8">
-                                <button type="button" onClick={() => setIsProcModalOpen(false)} className="flex-1 py-3 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl font-bold text-slate-600 transition">إلغاء</button>
-                                <button data-testid="procedure-modal-submit-button" type="submit" className="flex-1 py-3 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 font-bold shadow-lg shadow-indigo-500/20 transition">حفظ</button>
+                                <button type="button" onClick={() => setIsProcModalOpen(false)} className="flex-1 py-3 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl font-bold text-slate-600 transition">{t('procedures_settings.cancel')}</button>
+                                <button data-testid="procedure-modal-submit-button" type="submit" className="flex-1 py-3 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 font-bold shadow-lg shadow-indigo-500/20 transition">{t('procedures_settings.save')}</button>
                             </div>
                         </form>
                     </div>
@@ -492,10 +495,10 @@ const ProceduresSettings = ({ setMessage }) => {
                 isOpen={deleteProcedureId !== null}
                 onClose={() => setDeleteProcedureId(null)}
                 onConfirm={confirmDeleteProcedure}
-                title="تأكيد الحذف"
-                message="هل أنت متأكد من حذف هذا الإجراء؟"
-                confirmText="حذف"
-                cancelText="إلغاء"
+                title={t('procedures_settings.confirm_delete_title')}
+                message={t('procedures_settings.proc_delete_confirm')}
+                confirmText={t('procedures_settings.delete')}
+                cancelText={t('procedures_settings.cancel')}
                 variant="danger"
             />
         </div>

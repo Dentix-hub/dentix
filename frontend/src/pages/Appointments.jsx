@@ -436,7 +436,7 @@ export default function Appointments() {
     };
 
     const formatAppointmentDateTime = (value) => new Date(value).toLocaleString(
-        i18n.language === 'ar' ? 'ar-EG' : 'en-US',
+        i18n.language?.startsWith('ar') ? 'ar-EG' : 'en-US',
         { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }
     );
 
@@ -596,7 +596,7 @@ export default function Appointments() {
                     setIsQuickAddOpen(false);
                     setActiveRequestId(null);
                 }}
-                title={activeRequestId ? (i18n.language === 'ar' ? 'تأكيد حجز موعد المتابعة' : 'Schedule Next-Visit Follow-up') : t('appointments.form.title')}
+                title={activeRequestId ? (i18n.language?.startsWith('ar') ? 'تأكيد حجز موعد المتابعة' : 'Schedule Next-Visit Follow-up') : t('appointments.form.title')}
                 size="md"
             >
                 <div className="min-w-0 space-y-4">

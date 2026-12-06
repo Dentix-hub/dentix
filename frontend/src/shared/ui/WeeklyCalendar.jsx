@@ -10,7 +10,7 @@ import './WeeklyCalendar.css';
 
 const WeeklyCalendar = ({ appointments, onEventClick, onEventDrop, onSelectSlot }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const events = useMemo(() => {
         return appointments.map(appt => ({

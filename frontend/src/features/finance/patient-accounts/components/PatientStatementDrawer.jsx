@@ -31,7 +31,7 @@ export default function PatientStatementDrawer({
 }) {
     const { t, i18n } = useTranslation();
     const { canWriteFinance } = useFinancePermissions();
-    const isArabic = i18n.language === 'ar';
+    const isArabic = i18n.language?.startsWith('ar');
     const resolvedId = patientId || patient?.patient_id || patient?.id;
     const { data, isLoading, isError, refetch } = usePatientStatement(
         resolvedId,

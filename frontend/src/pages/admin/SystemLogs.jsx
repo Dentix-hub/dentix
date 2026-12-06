@@ -7,7 +7,7 @@ import { AlertTriangle, RefreshCw, Smartphone, Server, Trash2, Copy, Eye, FileSp
 
 export default function SystemLogs() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [page, setPage] = useState(0);
     const [selectedLog, setSelectedLog] = useState(null);
     const [logToDelete, setLogToDelete] = useState(null);

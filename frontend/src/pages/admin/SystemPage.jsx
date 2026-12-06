@@ -26,7 +26,7 @@ import { useTranslation } from 'react-i18next';
 
 export default function SystemPage() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const [activeTab, setActiveTab] = useState('settings');
     const [settings, setSettings] = useState([]);

@@ -8,7 +8,7 @@ import TwoFactorSetup from '@/features/admin/SuperAdmin/TwoFactorSetup';
 
 export default function SecuritySettings() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const [sessions, setSessions] = useState([]);
     const [loading, setLoading] = useState(true);

@@ -132,7 +132,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
         setDeleteTarget(item);
     };
 
-    const getCategoryLabel = (item) => i18n.language === 'ar' ? item.category_name_ar : item.category_name_en;
+    const getCategoryLabel = (item) => i18n.language?.startsWith('ar') ? item.category_name_ar : item.category_name_en;
     const getMaterialTypeLabel = (item) => item.material_type === 'DIVISIBLE'
         ? t('inventory.types.divisible')
         : t('inventory.types.indivisible');

@@ -39,7 +39,7 @@ const TreatmentPlansCard = memo(({
     isNativeWritesEnabled = false,
 }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar' || document.documentElement.dir === 'rtl';
+    const isRtl = i18n.language?.startsWith('ar') || document.documentElement.dir === 'rtl';
 
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [isCreateOpen, setIsCreateOpen] = useState(false);

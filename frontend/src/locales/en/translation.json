@@ -115,6 +115,11 @@
     "unassigned": "Unassigned"
   },
   "static": {
+    "unauthorized": {
+      "title": "Insufficient Permissions",
+      "message": "You do not have permission to access this page. Contact your clinic administrator if you believe this is an error.",
+      "home_button": "Back to Home"
+    },
     "not_found": {
       "title": "Page Not Found",
       "message": "Sorry, the page you are looking for does not exist or has been moved.",
@@ -937,7 +942,11 @@
       "expiry_date": "Expiry Date",
       "unlimited": "Unlimited",
       "expired": "Expired",
-      "days_remaining": "{{count}} days remaining"
+      "days_remaining": "{{count}} days remaining",
+      "grace_period": "Grace period",
+      "policy_title": "Subscription & Medical Data Policy:",
+      "policy_read_access": "Patient records, treatments, and medical files remain permanently available for viewing.",
+      "policy_renewal": "Subscriptions are renewed exclusively by contacting platform administration and support."
     },
     "services": {
       "tabs": {
@@ -994,7 +1003,12 @@
       "disable": "Disable Notifications",
       "enable": "Enable Notifications",
       "denied_hint": "Notifications permission was blocked in browser settings. Please allow notifications from the address bar.",
-      "install_hint": "To receive push notifications on iOS, please add this app to your Home Screen first."
+      "install_hint": "To receive push notifications on iOS, please add this app to your Home Screen first.",
+      "state_subscribed": "Enabled on this device",
+      "state_not_subscribed": "Not enabled",
+      "state_permission_denied": "Permission blocked in browser settings",
+      "state_requires_install": "Requires Home Screen install (iOS)",
+      "state_stale": "Needs re-enable"
     }
   },
   "users": {
@@ -2508,7 +2522,9 @@
       "purge_desc": "This action will permanently wipe all previously deleted patients to free up space. This cannot be undone.",
       "purge_confirm": "Are you absolutely sure? This will remove all soft-deleted patients forever.",
       "purge_success": "Database cleaned successfully."
-    }
+    },
+    "oauth_success": "Google Account linked successfully",
+    "oauth_error": "Failed to link Google Account"
   },
   "rx_settings": {
     "title": "Prescription Header",
@@ -2532,6 +2548,18 @@
       "dose": "Dose",
       "notes": "Notes",
       "empty": "No saved medications"
+    },
+    "messages": {
+      "header_saved": "Prescription header settings saved",
+      "save_failed": "Save failed",
+      "med_added": "Medication added",
+      "add_failed": "Failed to add",
+      "confirm_title": "Confirm Deletion",
+      "delete_confirm": "Are you sure you want to delete this item?",
+      "delete_btn": "Delete",
+      "cancel_btn": "Cancel",
+      "deleted": "Deleted",
+      "delete_failed": "Delete failed"
     }
   },
   "insurance": {
@@ -4328,5 +4356,86 @@
     "tooltip_default": "Default template",
     "edit_version": "Edit Version",
     "customize": "Customize"
+  },
+  "print_invoice": {
+    "error_forbidden": "You do not have permission to view this financial invoice",
+    "error_load": "Failed to load invoice",
+    "loading": "Loading...",
+    "date": "Date:",
+    "invoice_number": "Invoice #:",
+    "patient_info": "Patient Details",
+    "patient_name": "Name:",
+    "patient_phone": "Phone:",
+    "col_procedure": "Procedure",
+    "col_date": "Date",
+    "col_cost": "Cost",
+    "col_discount": "Discount",
+    "col_net": "Net",
+    "tooth_general": "General",
+    "gross_total": "Gross Total",
+    "discount_total": "Total Discount",
+    "net_total": "Net Total",
+    "paid_total": "Paid",
+    "remaining_total": "Remaining",
+    "clinic_address": "Clinic Address:",
+    "clinic_phone": "Phone:",
+    "currency_egp": "EGP"
+  },
+  "print_rx": {
+    "error_load": "Failed to load prescription data",
+    "loading": "Loading prescription data...",
+    "default_doctor": "Doctor Name",
+    "default_specialty": "Specialty",
+    "patient_name": "Patient Name:",
+    "date": "Date:",
+    "notes_title": "Additional Notes:",
+    "signature": "Doctor Signature",
+    "preview_notice": "Preview ready; the print dialog will open automatically.",
+    "reprint": "Print Again",
+    "close_window": "Close Window",
+    "back_to_patient": "Back to Patient"
+  },
+  "procedures_settings": {
+    "materials_title": "Materials for: {{name}}",
+    "materials_subtitle": "Configure consumable materials for this procedure",
+    "material_label": "Material",
+    "choose_material": "Select material...",
+    "quantity_label": "Quantity",
+    "no_materials": "No materials linked to this procedure",
+    "unknown_material": "Unknown material",
+    "deducts": "Deducts: {{weight}} {{unit}}",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "close": "Close",
+    "coverage_tip_prefix": "To analyze costs and material coverage, go to",
+    "coverage_tip_section": "Smart Analytics",
+    "add_material_fail": "Failed to add material",
+    "remove_material_confirm": "Are you sure you want to remove this material from the procedure?",
+    "remove_material_fail": "Failed to remove material",
+    "confirm_delete_title": "Confirm Deletion",
+    "style_saved": "Procedure chart appearance saved",
+    "style_save_fail": "Failed to save procedure appearance",
+    "style_restored": "Default procedure appearance restored",
+    "style_restore_fail": "Failed to restore default appearance",
+    "proc_updated": "Procedure updated successfully",
+    "proc_added": "Procedure added successfully",
+    "proc_save_fail": "An error occurred while saving",
+    "proc_delete_confirm": "Are you sure you want to delete this procedure?",
+    "proc_deleted": "Procedure deleted successfully",
+    "proc_delete_fail": "Delete failed",
+    "search_placeholder": "Search procedures...",
+    "add_btn": "Add",
+    "loading": "Loading...",
+    "global_badge": "Global Template (Read-only)",
+    "currency": "EGP",
+    "consumed_materials": "Consumed Materials",
+    "global_edit_title": "Global templates are read-only (chart appearance can be customized)",
+    "global_delete_title": "Global templates are read-only",
+    "edit": "Edit",
+    "edit_modal_title": "Edit Service",
+    "add_modal_title": "Add New Service",
+    "service_name": "Service Name",
+    "service_price": "Price (EGP)",
+    "save": "Save"
   }
 }

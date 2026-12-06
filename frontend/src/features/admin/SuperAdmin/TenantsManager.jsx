@@ -14,7 +14,7 @@ const TenantsManager = ({
     onSelectTenant
 }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     return (
         <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800 overflow-hidden" dir={isRtl ? 'rtl' : 'ltr'}>
@@ -60,7 +60,7 @@ const TenantsManager = ({
                                                 >
                                                     <option value="" disabled>{t('super_admin.tenants.select_plan', 'اختر الباقة')}</option>
                                                     {(plans || []).map(p => (
-                                                        <option key={p.id} value={p.id}>{i18n.language === 'ar' ? (p.display_name_ar || p.name) : (p.display_name_en || p.name)}</option>
+                                                        <option key={p.id} value={p.id}>{i18n.language?.startsWith('ar') ? (p.display_name_ar || p.name) : (p.display_name_en || p.name)}</option>
                                                     ))}
                                                 </select>
                                                 <Edit3 size={15} className={`absolute ${isRtl ? 'start-3' : 'end-3'} top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none`} />
