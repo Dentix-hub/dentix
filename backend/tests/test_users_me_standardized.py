@@ -121,3 +121,35 @@ def test_admin_update_other_user_password_does_not_require_current_password(
     db_session.expire_all()
     refreshed = db_session.get(models.User, test_user.id)
     assert auth.verify_password("AdminReset#Pass99!", refreshed.hashed_password)
+
+
+def test_update_user_me_clears_email_and_preserves_when_omitted(
+    client, auth_headers, db_session, test_user
+):
+    original_email = test_user.email
+    assert original_email
+
+    # Omitting email preserves existing email
+    keep_resp = client.put("/api/v1/users/me", json={}, headers=auth_headers)
+    assert keep_resp.status_code == 200, keep_resp.text
+    db_session.expire_all()
+    assert db_session.get(models.User, test_user.id).email == original_email
+
+    # Clearing via null sets email to None
+    clear_null_resp = client.put("/api/v1/users/me", json={"email": None}, headers=auth_headers)
+    assert clear_null_resp.status_code == 200, clear_null_resp.text
+    db_session.expire_all()
+    assert db_session.get(models.User, test_user.id).email is None
+
+    # Restore email, then clear via empty string
+    restore_resp = client.put(
+        "/api/v1/users/me",
+        json={"email": f"restored_{test_user.id}@clinic.test"},
+        headers=auth_headers,
+    )
+    assert restore_resp.status_code == 200, restore_resp.text
+
+    clear_empty_resp = client.put("/api/v1/users/me", json={"email": ""}, headers=auth_headers)
+    assert clear_empty_resp.status_code == 200, clear_empty_resp.text
+    db_session.expire_all()
+    assert db_session.get(models.User, test_user.id).email is None

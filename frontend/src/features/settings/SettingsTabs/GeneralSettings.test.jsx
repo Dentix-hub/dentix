@@ -36,6 +36,10 @@ describe('<GeneralSettings />', () => {
             />
         );
 
+        const usernameInput = container.querySelector('input[name="username"]');
+        expect(usernameInput).toBeDisabled();
+        expect(usernameInput).toHaveAttribute('readonly');
+
         const emailInput = container.querySelector('input[name="email"]');
         fireEvent.change(emailInput, { target: { value: 'updated@clinic.test' } });
 
@@ -43,17 +47,39 @@ describe('<GeneralSettings />', () => {
 
         await waitFor(() => {
             expect(api.updateProfile).toHaveBeenCalledWith({
-                username: 'dr_sara',
                 email: 'updated@clinic.test',
                 password: undefined,
             });
         });
+        expect(api.updateProfile.mock.calls[0][0]).not.toHaveProperty('username');
         expect(api.updateProfile.mock.calls[0][0]).not.toHaveProperty('current_password');
         expect(loadUserInfo).toHaveBeenCalledOnce();
         expect(setMessage).toHaveBeenCalledWith({
             type: 'success',
             text: 'settings.general.success',
         });
+    });
+
+    it('sends email as null when email input is cleared', async () => {
+        const { container } = render(
+            <GeneralSettings
+                currentUser={currentUser}
+                loadUserInfo={loadUserInfo}
+                setMessage={setMessage}
+            />
+        );
+
+        const emailInput = container.querySelector('input[name="email"]');
+        fireEvent.change(emailInput, { target: { value: '   ' } });
+        fireEvent.click(screen.getByRole('button', { name: 'settings.general.save' }));
+
+        await waitFor(() => {
+            expect(api.updateProfile).toHaveBeenCalledWith({
+                email: null,
+                password: undefined,
+            });
+        });
+        expect(api.updateProfile.mock.calls[0][0]).not.toHaveProperty('username');
     });
 
     it('blocks password change when current_password is empty', async () => {
@@ -98,7 +124,6 @@ describe('<GeneralSettings />', () => {
 
         await waitFor(() => {
             expect(api.updateProfile).toHaveBeenCalledWith({
-                username: 'dr_sara',
                 email: 'sara@clinic.test',
                 password: 'Valid#Pass89!XyZ',
                 current_password: 'OldPass123!',

@@ -61,10 +61,12 @@ async def update_user_me(
     password_changed = False
 
     if "email" in user_update.model_fields_set:
-        email_owner = await crud.get_user_by_email(db, user_update.email)
-        if email_owner and email_owner.id != user.id:
-            raise HTTPException(status_code=400, detail="Email already registered")
-        user.email = user_update.email
+        normalized_email = (user_update.email or "").strip() or None
+        if normalized_email is not None:
+            email_owner = await crud.get_user_by_email(db, normalized_email)
+            if email_owner and email_owner.id != user.id:
+                raise HTTPException(status_code=400, detail="Email already registered")
+        user.email = normalized_email
 
     if user_update.password:
         if not user_update.current_password:
