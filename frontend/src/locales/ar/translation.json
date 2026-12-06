@@ -912,6 +912,23 @@
       "success": "تم تحديث البيانات بنجاح",
       "error": "فشل التحديث"
     },
+    "security": {
+      "loading": "جاري تحميل إعدادات الأمان...",
+      "load_error": "فشل تحميل إعدادات الأمان",
+      "retry": "إعادة المحاولة",
+      "active_sessions": "الجلسات النشطة",
+      "last_active": "آخر نشاط:",
+      "session_id": "جلسة #{{id}}",
+      "unknown_ip": "عنوان IP غير معروف",
+      "logout_device": "تسجيل خروج",
+      "no_sessions": "لا توجد جلسات نشطة أخرى.",
+      "revoke_confirm_title": "إنهاء الجلسة",
+      "revoke_confirm_msg": "هل أنت متأكد من تسجيل خروج هذا الجهاز؟",
+      "revoke_confirm_btn": "تسجيل خروج",
+      "revoke_cancel_btn": "إلغاء",
+      "revoke_success": "تم إنهاء الجلسة بنجاح",
+      "revoke_error": "فشل قطع الاتصال بالجلسة"
+    },
     "subscription": {
       "clinic_name": "اسم العيادة",
       "current_plan": "الباقة الحالية",

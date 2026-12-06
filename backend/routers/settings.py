@@ -205,6 +205,11 @@ async def backup_auth_callback_get(
         return await connection_callback(request=request, code=code, state=state)
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173")
     destination = "/settings"
+
+    def _redirect_url(status: str) -> str:
+        prefix = "tab=backup&" if destination == "/admin/settings" else ""
+        return f"{frontend_url}{destination}?{prefix}backup_status={status}"
+
     try:
         state_payload = _decode_backup_oauth_state(state)
         user_id = int(state_payload["user_id"])
@@ -212,8 +217,7 @@ async def backup_auth_callback_get(
         state_tenant_id = state_payload.get("tenant_id")
         if state_role != Role.SUPER_ADMIN.value:
             raise HTTPException(status_code=400, detail="Clinic OAuth requires browser-bound state")
-        if state_role == Role.SUPER_ADMIN.value:
-            destination = "/admin/system"
+        destination = "/admin/settings"
 
         stmt_user = (
             select(models.User)
@@ -232,9 +236,7 @@ async def backup_auth_callback_get(
         token_data = get_drive_client().fetch_token(code=code)
         refresh_token = token_data.get("refresh_token")
         if not refresh_token:
-            return RedirectResponse(
-                url=f"{frontend_url}{destination}?backup_status=no_refresh_token"
-            )
+            return RedirectResponse(url=_redirect_url("no_refresh_token"))
 
         if user.role == Role.SUPER_ADMIN.value:
             setting = (
@@ -258,17 +260,13 @@ async def backup_auth_callback_get(
             raise HTTPException(status_code=400, detail="OAuth user has no tenant")
 
         await db.commit()
-        return RedirectResponse(url=f"{frontend_url}{destination}?backup_status=success")
+        return RedirectResponse(url=_redirect_url("success"))
     except HTTPException as exc:
         logger.warning("Rejected backup OAuth callback: %s", exc.detail)
-        return RedirectResponse(
-            url=f"{frontend_url}{destination}?backup_status=invalid_state"
-        )
+        return RedirectResponse(url=_redirect_url("invalid_state"))
     except Exception:
         logger.exception("Auth Callback Error", exc_info=True)
-        return RedirectResponse(
-            url=f"{frontend_url}{destination}?backup_status=error"
-        )
+        return RedirectResponse(url=_redirect_url("error"))
 
 
 @router.post("/backup/now", response_model=StandardResponse[dict])

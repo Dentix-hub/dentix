@@ -22,6 +22,7 @@ from ..services.auth_service import AuthService
 from .auth.dependencies import validate_password
 from backend.core.response import success_response, StandardResponse
 from backend.core.limiter import limiter
+from backend.services.finance_report_service import sanitize_csv_text
 
 
 logger = logging.getLogger(__name__)
@@ -230,18 +231,21 @@ async def export_system_logs(
     # Data
     for log in logs:
         writer.writerow([
-            log.id,
-            log.level,
-            log.source,
-            log.message,
-            log.path,
-            log.method,
-            log.user_id,
-            log.tenant_id,
-            log.ip_address,
-            log.user_agent,
-            log.created_at.isoformat() if log.created_at else "",
-            log.stack_trace
+            sanitize_csv_text(cell)
+            for cell in (
+                log.id,
+                log.level,
+                log.source,
+                log.message,
+                log.path,
+                log.method,
+                log.user_id,
+                log.tenant_id,
+                log.ip_address,
+                log.user_agent,
+                log.created_at.isoformat() if log.created_at else "",
+                log.stack_trace,
+            )
         ])
 
     output.seek(0)
@@ -552,13 +556,16 @@ async def export_audit_logs(
 
     for log in logs:
         writer.writerow([
-            log["id"],
-            log["action"],
-            f"{log['entity_type']} #{log['entity_id']}",
-            log["performed_by_username"],
-            log["tenant_id"] if log["tenant_id"] is not None else "Global",
-            log["created_at"].isoformat() if log["created_at"] else "",
-            log["details"]
+            sanitize_csv_text(cell)
+            for cell in (
+                log["id"],
+                log["action"],
+                f"{log['entity_type']} #{log['entity_id']}",
+                log["performed_by_username"],
+                log["tenant_id"] if log["tenant_id"] is not None else "Global",
+                log["created_at"].isoformat() if log["created_at"] else "",
+                log["details"],
+            )
         ])
 
     output.seek(0)

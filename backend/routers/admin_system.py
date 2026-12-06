@@ -267,7 +267,7 @@ async def download_backup(
                 "id": t.id,
                 "name": t.name,
                 "domain": t.domain,
-                "plan_id": t.subscription_plan_id,
+                "plan_id": t.plan_id,
                 "is_active": t.is_active,
             }
             yield f"    {json.dumps(data)}" + (",\n" if i < len(tenants) - 1 else "\n")

@@ -912,6 +912,23 @@
       "success": "Profile updated successfully",
       "error": "Update failed"
     },
+    "security": {
+      "loading": "Loading security settings...",
+      "load_error": "Failed to load security settings",
+      "retry": "Retry",
+      "active_sessions": "Active Sessions",
+      "last_active": "Last active:",
+      "session_id": "Session #{{id}}",
+      "unknown_ip": "Unknown IP",
+      "logout_device": "Log out device",
+      "no_sessions": "No active sessions found.",
+      "revoke_confirm_title": "Revoke Session",
+      "revoke_confirm_msg": "Are you sure you want to log out this device?",
+      "revoke_confirm_btn": "Log out",
+      "revoke_cancel_btn": "Cancel",
+      "revoke_success": "Session terminated successfully",
+      "revoke_error": "Failed to terminate session"
+    },
     "subscription": {
       "clinic_name": "Clinic Name",
       "current_plan": "Current Plan",

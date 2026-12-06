@@ -181,6 +181,22 @@ async def _get_admin_stats_logic(db: AsyncSession):
     for plan_name, count in plans:
         plan_distribution[plan_name] = count
 
+    serialized_recent_payments = [
+        schemas.SubscriptionPayment.model_validate(payment).model_dump(mode="json")
+        for payment in recent_payments_raw
+    ]
+    serialized_activity_feed = [
+        {
+            **item,
+            "timestamp": (
+                item["timestamp"].isoformat()
+                if isinstance(item.get("timestamp"), datetime)
+                else item.get("timestamp")
+            ),
+        }
+        for item in activity_feed
+    ]
+
     return success_response({
         "total_tenants": total_tenants,
         "active_tenants": active_tenants,
@@ -189,8 +205,8 @@ async def _get_admin_stats_logic(db: AsyncSession):
         "monthly_revenue": monthly_revenue,
         "clinic_growth": clinic_growth,
         "plan_distribution": plan_distribution,
-        "recent_payments": recent_payments_raw,
-        "activity_feed": activity_feed
+        "recent_payments": serialized_recent_payments,
+        "activity_feed": serialized_activity_feed
     })
 
 
