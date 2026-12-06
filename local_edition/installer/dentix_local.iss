@@ -42,7 +42,7 @@ Source: "{#StageDir}\app\*"; DestDir: "{app}\app.new"; Check: not IsFreshInstall
 [Icons]
 Name: "{autoprograms}\DENTIX\Open DENTIX"; Filename: "{app}\scripts\open_dentix.cmd"
 Name: "{autoprograms}\DENTIX\Restart DENTIX"; Filename: "{app}\scripts\restart_dentix.cmd"
-Name: "{autoprograms}\DENTIX\Reset Owner Password"; Filename: "{app}\scripts\reset_owner_password.cmd"; Flags: runascurrentuser
+Name: "{autoprograms}\DENTIX\Reset Owner Password"; Filename: "{app}\scripts\reset_owner_password.cmd"
 Name: "{autoprograms}\DENTIX\Export Support Logs"; Filename: "{app}\scripts\export_support_logs.cmd"
 Name: "{autodesktop}\DENTIX"; Filename: "{app}\scripts\open_dentix.cmd"
 
@@ -68,7 +68,8 @@ end;
 
 function VerifyOptionalSha256Sidecar(): Boolean;
 var
-  ExePath, SidecarPath, RawText, ExpectedHash, ActualHash: String;
+  ExePath, SidecarPath, ExpectedHash, ActualHash: String;
+  RawText: AnsiString;
 begin
   Result := True;
   ExePath := ExpandConstant('{srcexe}');
@@ -77,7 +78,7 @@ begin
   begin
     if LoadStringFromFile(SidecarPath, RawText) then
     begin
-      ExpectedHash := Lowercase(Trim(Copy(RawText, 1, 64)));
+      ExpectedHash := Lowercase(Trim(Copy(String(RawText), 1, 64)));
       ActualHash := Lowercase(GetSHA256OfFile(ExePath));
       if (Length(ExpectedHash) = 64) and (ActualHash <> ExpectedHash) then
       begin

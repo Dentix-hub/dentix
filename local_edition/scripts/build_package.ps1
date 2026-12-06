@@ -36,6 +36,16 @@ Copy-Item -Recurse -Force (Join-Path $VendorDir "python-embed") $PyTarget
 $PyExe = Join-Path $PyTarget "python.exe"
 & $PyExe -m pip install --no-cache-dir -r (Join-Path $RepoRoot "local_edition\requirements-local.txt")
 if ($LASTEXITCODE -ne 0) { throw "pip install requirements-local.txt failed" }
+$PthFile = Join-Path $PyTarget "python311._pth"
+if (Test-Path $PthFile) {
+    $PthLines = [System.Collections.Generic.List[string]]::new([string[]](Get-Content $PthFile))
+    foreach ($ExtraPath in @("..\app", "..\scripts")) {
+        if ($PthLines -notcontains $ExtraPath) {
+            $PthLines.Add($ExtraPath)
+        }
+    }
+    [System.IO.File]::WriteAllLines($PthFile, $PthLines, [System.Text.Encoding]::ASCII)
+}
 
 # 3. Stage clean backend + ops + alembic + local frontend dist + compileall .pyc
 & $PyExe (Join-Path $RepoRoot "local_edition\scripts\stage_app.py") `
@@ -65,7 +75,22 @@ Copy-Item -Force (Join-Path $RepoRoot "local_edition\scripts\wrappers\*.cmd") (J
 
 # 5. Compile Inno Setup installer + emit SHA-256
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-iscc "/DMyAppVersion=$Version" "/DStageDir=$StageRoot" "/O$OutDir" (Join-Path $RepoRoot "local_edition\installer\dentix_local.iss")
+$IsccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+$IsccExe = $null
+if ($IsccCmd) {
+    $IsccExe = $IsccCmd.Source
+} else {
+    foreach ($candidate in @(
+        "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+        "C:\Program Files\Inno Setup 6\ISCC.exe"
+    )) {
+        if (Test-Path $candidate) { $IsccExe = $candidate; break }
+    }
+}
+if (-not $IsccExe) {
+    throw "Inno Setup 6 (ISCC.exe) not found in PATH or Program Files."
+}
+& $IsccExe "/DMyAppVersion=$Version" "/DStageDir=$StageRoot" "/O$OutDir" (Join-Path $RepoRoot "local_edition\installer\dentix_local.iss")
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup (iscc) failed" }
 
 $ExePath = Join-Path $OutDir "DENTIX-Local-Setup-$Version.exe"

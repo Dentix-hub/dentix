@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 from sqlalchemy import text
 
@@ -147,7 +148,7 @@ def init_pgdata_cluster(
         str(pgdata),
     ]
     if pwfile is not None:
-        cmd.append(f"--pwfile={pwfile}")
+        cmd.extend([f"--pwfile={pwfile}", "--auth-host=scram-sha-256"])
     else:
         cmd.extend(["--auth-local=trust", "--auth-host=scram-sha-256"])
 
@@ -164,6 +165,7 @@ def main(argv: list[str] | None = None) -> int:
     p_init = sub.add_parser("initdb", help="Run initdb --data-checksums and configure postgresql.conf")
     p_init.add_argument("--pgdata", required=True)
     p_init.add_argument("--port", type=int, default=54329)
+    p_init.add_argument("--pwfile", help="Path to file containing bootstrap superuser password")
 
     p_roles = sub.add_parser("provision-roles", help="Create dentix_app / dentix_system and dentix_local")
     p_roles.add_argument("--port", type=int, default=54329)
@@ -171,14 +173,36 @@ def main(argv: list[str] | None = None) -> int:
     p_roles.add_argument("--app-password", required=True)
     p_roles.add_argument("--system-password", required=True)
     p_roles.add_argument("--superuser", default="postgres")
+    p_roles.add_argument("--superuser-password", help="Bootstrap superuser password (or PGPASSWORD env)")
+    p_roles.add_argument("--wait-seconds", type=int, default=30)
 
     args = parser.parse_args(argv)
     if args.cmd == "initdb":
-        conf = init_pgdata_cluster(Path(args.pgdata), port=args.port)
+        conf = init_pgdata_cluster(
+            Path(args.pgdata),
+            port=args.port,
+            pwfile=Path(args.pwfile) if args.pwfile else None,
+        )
         print(f"Initialized pgdata with data checksums: {conf}")
         return 0
 
     if args.cmd == "provision-roles":
+        pg_isready = resolve_pg_bin("pg_isready")
+        deadline = time.monotonic() + max(args.wait_seconds, 1)
+        while True:
+            probe = subprocess.run(
+                [pg_isready, "-h", "127.0.0.1", "-p", str(args.port)],
+                capture_output=True,
+                text=True,
+            )
+            if probe.returncode == 0:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"PostgreSQL on 127.0.0.1:{args.port} not ready after {args.wait_seconds}s: {probe.stderr.strip()}"
+                )
+            time.sleep(1.0)
+
         psql = resolve_pg_bin("psql")
         cluster_sql, db_sql = build_role_and_db_statements(
             db_name=args.db_name,
@@ -189,6 +213,8 @@ def main(argv: list[str] | None = None) -> int:
         env["PGHOST"] = "127.0.0.1"
         env["PGPORT"] = str(args.port)
         env["PGUSER"] = args.superuser
+        if args.superuser_password:
+            env["PGPASSWORD"] = args.superuser_password
         for stmt in cluster_sql:
             subprocess.run([psql, "-X", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-c", stmt], env=env, check=True)
         for stmt in db_sql:

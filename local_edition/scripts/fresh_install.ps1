@@ -19,8 +19,8 @@ foreach ($sub in @("config", "pgdata", "uploads", "backups\local", "rollback", "
     New-Item -ItemType Directory -Force -Path (Join-Path $DataDir $sub) | Out-Null
 }
 
-# Restrict ProgramData\DENTIX ACLs to SYSTEM + Administrators only
-icacls $DataDir /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" | Out-Null
+# Restrict ProgramData\DENTIX ACLs to SYSTEM + Administrators only (language-independent SIDs)
+icacls $DataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
 
 $env:PYTHONPATH = "$AppDir;$InstallRoot"
 $env:PG_BIN_DIR = $PgBinDir
@@ -48,24 +48,47 @@ foreach ($line in Get-Content $EnvFile) {
 }
 if (-not $AppPass -or -not $SysPass) { throw "Could not parse role passwords from $EnvFile" }
 
-# 2. Initialize PostgreSQL 16 with data checksums + durability parameters
-& $PythonExe "$InstallRoot\scripts\init_postgres.py" initdb --pgdata $PgData --port $PgPort
-if ($LASTEXITCODE -ne 0) { throw "Failed to initialize pgdata" }
+# One-time bootstrap password for PostgreSQL superuser during initial local provisioning
+$Rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+try {
+    $Buf = New-Object byte[] 24
+    $Rng.GetBytes($Buf)
+    $BootPass = [Convert]::ToBase64String($Buf).Replace("+", "A").Replace("/", "B").Replace("=", "")
+}
+finally {
+    $Rng.Dispose()
+}
+$TmpPwFile = Join-Path $env:TEMP ("dentix-pgboot-" + [guid]::NewGuid().ToString("N") + ".txt")
+[System.IO.File]::WriteAllText($TmpPwFile, $BootPass, [System.Text.Encoding]::ASCII)
 
-# 3. Install & start DentixPostgres Windows service via WinSW
-$PgServiceExe = Join-Path $InstallRoot "services\DentixPostgres.exe"
-Copy-Item -Force $WinSW $PgServiceExe
-& $PgServiceExe install
-if ($LASTEXITCODE -ne 0) { throw "Failed to install DentixPostgres service" }
-& $PgServiceExe start
-if ($LASTEXITCODE -ne 0) { throw "Failed to start DentixPostgres service" }
+try {
+    # 2. Initialize PostgreSQL 16 with data checksums + durability parameters
+    & $PythonExe "$InstallRoot\scripts\init_postgres.py" initdb --pgdata $PgData --port $PgPort --pwfile $TmpPwFile
+    if ($LASTEXITCODE -ne 0) { throw "Failed to initialize pgdata" }
 
-# 4. Provision non-superuser dual roles (dentix_app NOBYPASSRLS, dentix_system BYPASSRLS) and dentix_local
-& $PythonExe "$InstallRoot\scripts\init_postgres.py" provision-roles `
-    --port $PgPort `
-    --app-password $AppPass `
-    --system-password $SysPass
-if ($LASTEXITCODE -ne 0) { throw "Failed to provision PostgreSQL dual roles" }
+    icacls $PgData /grant "*S-1-5-18:(OI)(CI)F" /T | Out-Null
+
+    # 3. Install & start DentixPostgres Windows service via WinSW
+    $PgServiceExe = Join-Path $InstallRoot "services\DentixPostgres.exe"
+    Copy-Item -Force $WinSW $PgServiceExe
+    & $PgServiceExe install
+    if ($LASTEXITCODE -ne 0) { throw "Failed to install DentixPostgres service" }
+    & $PgServiceExe start
+    if ($LASTEXITCODE -ne 0) { throw "Failed to start DentixPostgres service" }
+
+    # 4. Provision non-superuser dual roles (dentix_app NOBYPASSRLS, dentix_system BYPASSRLS) and dentix_local
+    $env:PGPASSWORD = $BootPass
+    & $PythonExe "$InstallRoot\scripts\init_postgres.py" provision-roles `
+        --port $PgPort `
+        --app-password $AppPass `
+        --system-password $SysPass `
+        --wait-seconds 30
+    if ($LASTEXITCODE -ne 0) { throw "Failed to provision PostgreSQL dual roles" }
+}
+finally {
+    Remove-Item -Force -ErrorAction SilentlyContinue $TmpPwFile
+    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+}
 
 # 5. Run pre-start migrations, RLS/assistant isolation verification, and catalog seeding
 $env:DENTIX_ENV_FILE = $EnvFile

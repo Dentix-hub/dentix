@@ -127,13 +127,29 @@ def test_wrappers_winsw_and_inno_setup_invariants():
     assert r'name="DENTIX_ENV_FILE" value="C:\ProgramData\DENTIX\config\.env"' in app_xml
     assert "<depend>DentixPostgres</depend>" in app_xml
 
+    pg_xml = (REPO_ROOT / "local_edition" / "services" / "DentixPostgres.xml").read_text(encoding="utf-8")
+    assert r"postgres\bin\postgres.exe</executable>" in pg_xml
+    assert r"<stopexecutable>C:\Program Files\DENTIX\postgres\bin\pg_ctl.exe</stopexecutable>" in pg_xml
+    assert "runservice" not in pg_xml
+
     iss = (REPO_ROOT / "local_edition" / "installer" / "dentix_local.iss").read_text(encoding="utf-8")
     non_comment_iss = "\n".join(
         line for line in iss.splitlines() if not line.lstrip().startswith(";")
     )
     assert "[UninstallDelete]" not in non_comment_iss
     assert "GetSHA256OfFile" in iss
+    assert "runascurrentuser" not in non_comment_iss
+    assert "RawText: AnsiString;" in iss
     assert r"C:\ProgramData\DENTIX\config\.env" in iss
+
+    build_ps1 = (REPO_ROOT / "local_edition" / "scripts" / "build_package.ps1").read_text(encoding="utf-8")
+    assert r"..\app" in build_ps1
+    assert r"Inno Setup 6\ISCC.exe" in build_ps1
+
+    fresh_ps1 = (REPO_ROOT / "local_edition" / "scripts" / "fresh_install.ps1").read_text(encoding="utf-8")
+    assert "--pwfile" in fresh_ps1
+    assert "*S-1-5-18" in fresh_ps1
+    assert "*S-1-5-32-544" in fresh_ps1
 
 
 def test_stage_app_packages_clean_tree_and_pyc(tmp_path):
