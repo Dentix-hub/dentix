@@ -77,6 +77,14 @@ const STATUS_OPTIONS = [
     'Cancelled'
 ];
 
+const VALID_APPOINTMENT_VIEWS = ['calendar', 'list', 'board', 'follow-ups'];
+
+const normalizeViewParam = (param) => {
+    if (param === 'follow-ups' || param === 'followup') return 'follow-ups';
+    if (VALID_APPOINTMENT_VIEWS.includes(param)) return param;
+    return null;
+};
+
 const getInitialViewMode = () => {
     if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) return 'list';
     return 'calendar';
@@ -91,11 +99,10 @@ export default function Appointments() {
     // Command palette links use ?action=new or ?id=<patientId>
     const openNewAction = searchParams.get('action') === 'new';
     const commandPalettePatientId = preselectPatientId || searchParams.get('id');
-    const [viewMode, setViewMode] = useState(() => {
-        const paramView = searchParams.get('view');
-        if (paramView === 'follow-ups' || paramView === 'followup') return 'follow-ups';
-        return getInitialViewMode();
-    });
+    const urlViewParam = searchParams.get('view');
+    const [viewMode, setViewMode] = useState(() => (
+        normalizeViewParam(urlViewParam) || getInitialViewMode()
+    ));
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState({ open: false, id: null });
     const [activeRequestId, setActiveRequestId] = useState(null);
@@ -110,19 +117,35 @@ export default function Appointments() {
     const [quickPatient, setQuickPatient] = useState({ name: '', phone: '' });
 
     useEffect(() => {
-        if (preselectPatientId) {
-            setNewAppt(prev => ({ ...prev, patient_id: preselectPatientId }));
-            setIsModalOpen(true);
-            setSearchParams({}, { replace: true });
-        } else if (commandPalettePatientId || openNewAction) {
-            // Support /appointments?id=<patientId> and /appointments?action=new
-            // links emitted by the Command Palette.
-            if (commandPalettePatientId) {
-                setNewAppt(prev => ({ ...prev, patient_id: commandPalettePatientId }));
-            }
-            setIsModalOpen(true);
-            setSearchParams({}, { replace: true });
+        const normalized = normalizeViewParam(urlViewParam);
+        if (normalized) {
+            setViewMode(normalized);
         }
+    }, [urlViewParam]);
+
+    const handleViewModeChange = useCallback((nextMode) => {
+        setViewMode(nextMode);
+        setSearchParams((prev) => {
+            const next = new URLSearchParams(prev);
+            next.set('view', nextMode);
+            return next;
+        }, { replace: true });
+    }, [setSearchParams]);
+
+    useEffect(() => {
+        if (!preselectPatientId && !commandPalettePatientId && !openNewAction) return;
+        const patientIdToSelect = preselectPatientId || commandPalettePatientId;
+        if (patientIdToSelect) {
+            setNewAppt(prev => ({ ...prev, patient_id: patientIdToSelect }));
+        }
+        setIsModalOpen(true);
+        setSearchParams((prev) => {
+            const next = new URLSearchParams(prev);
+            next.delete('patient_id');
+            next.delete('id');
+            next.delete('action');
+            return next;
+        }, { replace: true });
     }, [preselectPatientId, commandPalettePatientId, openNewAction, setSearchParams]);
 
     useEffect(() => {
@@ -463,10 +486,10 @@ export default function Appointments() {
                 actions={
                     <>
                         <div className="flex min-h-11 w-full rounded-xl border border-border bg-surface p-1 sm:w-auto" role="group" aria-label={t('appointments.view.label', 'Appointment view')}>
-                            <ViewButton active={viewMode === 'calendar'} onClick={() => setViewMode('calendar')} title={t('appointments.view.calendar')} icon={Calendar} />
-                            <ViewButton active={viewMode === 'list'} onClick={() => setViewMode('list')} title={t('appointments.view.list')} icon={ListIcon} />
-                            <ViewButton active={viewMode === 'board'} onClick={() => setViewMode('board')} title={t('appointments.view.board')} icon={LayoutGrid} />
-                            <ViewButton active={viewMode === 'follow-ups'} onClick={() => setViewMode('follow-ups')} title={t('appointments.view.follow_ups', 'Follow-Ups')} icon={CalendarClock} />
+                            <ViewButton active={viewMode === 'calendar'} onClick={() => handleViewModeChange('calendar')} title={t('appointments.view.calendar')} icon={Calendar} />
+                            <ViewButton active={viewMode === 'list'} onClick={() => handleViewModeChange('list')} title={t('appointments.view.list')} icon={ListIcon} />
+                            <ViewButton active={viewMode === 'board'} onClick={() => handleViewModeChange('board')} title={t('appointments.view.board')} icon={LayoutGrid} />
+                            <ViewButton active={viewMode === 'follow-ups'} onClick={() => handleViewModeChange('follow-ups')} title={t('appointments.view.follow_ups', 'Follow-Ups')} icon={CalendarClock} />
                         </div>
                         <Button onClick={() => setIsModalOpen(true)} className="min-h-11 justify-center">
                             <Plus size={20} className="me-2" aria-hidden="true" />

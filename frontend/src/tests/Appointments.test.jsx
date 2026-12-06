@@ -14,8 +14,23 @@ vi.mock('react-i18next', () => ({
     }),
 }));
 
+const searchParamsState = vi.hoisted(() => ({
+    current: new URLSearchParams(),
+    setSearchParams: vi.fn((updater) => {
+        if (typeof updater === 'function') {
+            searchParamsState.current = updater(searchParamsState.current);
+        } else {
+            searchParamsState.current = new URLSearchParams(updater);
+        }
+    }),
+}));
+
 vi.mock('react-router-dom', () => ({
-    useSearchParams: () => [new URLSearchParams(), vi.fn()],
+    useSearchParams: () => [searchParamsState.current, searchParamsState.setSearchParams],
+}));
+
+vi.mock('@/features/appointments/FollowUpDashboard', () => ({
+    default: () => <div data-testid="follow-up-dashboard" />,
 }));
 
 const mockDoctors = vi.hoisted(() => [
@@ -122,6 +137,7 @@ vi.mock('@/hooks/usePatients', () => ({
 describe('Appointments Page', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        searchParamsState.current = new URLSearchParams();
         mockUpdateMutateAsync.mockResolvedValue({ data: { success: true } });
     });
 
@@ -284,5 +300,45 @@ describe('Appointments Page', () => {
         } finally {
             mockDoctors.splice(0, mockDoctors.length, { id: 10, name: 'Dr. Smith' });
         }
+    });
+
+    it('supports ?view= deep links for list, board, and follow-ups', () => {
+        searchParamsState.current = new URLSearchParams('view=board');
+        const { unmount } = render(<Appointments />);
+        expect(screen.queryByTestId('weekly-calendar')).not.toBeInTheDocument();
+        expect(screen.getByText('Patient A')).toBeInTheDocument();
+        unmount();
+
+        searchParamsState.current = new URLSearchParams('view=list');
+        const { unmount: unmountList } = render(<Appointments />);
+        expect(screen.getAllByLabelText('appointments.actions.edit').length).toBeGreaterThan(0);
+        unmountList();
+
+        searchParamsState.current = new URLSearchParams('view=follow-ups');
+        render(<Appointments />);
+        expect(screen.getByTestId('follow-up-dashboard')).toBeInTheDocument();
+    });
+
+    it('updates ?view= when switching views while preserving unrelated query params', () => {
+        searchParamsState.current = new URLSearchParams('filter=today');
+        render(<Appointments />);
+
+        fireEvent.click(screen.getByTitle('appointments.view.board'));
+
+        expect(searchParamsState.setSearchParams).toHaveBeenCalled();
+        expect(searchParamsState.current.get('view')).toBe('board');
+        expect(searchParamsState.current.get('filter')).toBe('today');
+    });
+
+    it('opens modal on ?view=list&action=new and strips action while preserving view=list', async () => {
+        searchParamsState.current = new URLSearchParams('view=list&action=new');
+        render(<Appointments />);
+
+        expect(screen.getByText('appointments.form.title')).toBeInTheDocument();
+        await waitFor(() => {
+            expect(searchParamsState.setSearchParams).toHaveBeenCalled();
+        });
+        expect(searchParamsState.current.get('action')).toBeNull();
+        expect(searchParamsState.current.get('view')).toBe('list');
     });
 });
