@@ -13,13 +13,17 @@ vi.mock('@/api', () => ({
     deleteLabOrder: vi.fn(),
 }));
 
-vi.mock('@/shared/ui', () => ({
-    toast: {
-        error: vi.fn(),
-        success: vi.fn(),
-        info: vi.fn(),
-    },
-}));
+vi.mock('@/shared/ui', async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...actual,
+        toast: {
+            error: vi.fn(),
+            success: vi.fn(),
+            info: vi.fn(),
+        },
+    };
+});
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({

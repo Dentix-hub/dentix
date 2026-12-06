@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getWarehouses, deleteWarehouse } from '@/api/inventory';
 import { Warehouse, Trash2, MapPin, Plus } from 'lucide-react';
 import LoadingSpinner from '@/shared/ui/LoadingSpinner';
-import { toast } from '@/shared/ui';
+import { ConfirmDialog, toast } from '@/shared/ui';
 import AddWarehouseModal from './components/AddWarehouseModal';
 import WarehouseDetailsModal from './components/WarehouseDetailsModal';
 import { useTranslation } from 'react-i18next';
@@ -12,6 +12,7 @@ const WarehouseList = () => {
     const queryClient = useQueryClient();
     const [isAddOpen, setIsAddOpen] = useState(false);
     const [selectedWarehouse, setSelectedWarehouse] = useState(null);
+    const [deleteTarget, setDeleteTarget] = useState(null);
     const { data: warehouses, isLoading } = useQuery({
         queryKey: ['warehouses'],
         queryFn: async () => {
@@ -31,9 +32,7 @@ const WarehouseList = () => {
     });
     const handleDelete = (e, id, name) => {
         e.stopPropagation(); // Prevent opening modal
-        if (window.confirm(t('inventory.warehouses.delete_confirm', { name }))) {
-            deleteMutation.mutate(id);
-        }
+        setDeleteTarget({ id, name });
     };
     if (isLoading) return <LoadingSpinner />;
     return (
@@ -105,6 +104,19 @@ const WarehouseList = () => {
                 isOpen={!!selectedWarehouse}
                 warehouse={selectedWarehouse}
                 onClose={() => setSelectedWarehouse(null)}
+            />
+            <ConfirmDialog
+                isOpen={Boolean(deleteTarget)}
+                onClose={() => setDeleteTarget(null)}
+                onConfirm={() => {
+                    if (!deleteTarget) return;
+                    return deleteMutation.mutateAsync(deleteTarget.id);
+                }}
+                title={t('common.confirm', 'تأكيد')}
+                message={t('inventory.warehouses.delete_confirm', { name: deleteTarget?.name || '' })}
+                confirmText={t('common.delete', 'حذف')}
+                cancelText={t('common.cancel', 'إلغاء')}
+                variant="danger"
             />
         </div>
     );

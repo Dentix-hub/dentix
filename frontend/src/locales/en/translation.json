@@ -1143,7 +1143,8 @@
       "delete_payment_confirm": "Are you sure you want to delete this payment?",
       "delete_payment_fail": "Failed to delete payment",
       "rx_fail": "Failed to save/print prescription",
-      "upload_fail": "Failed to upload file"
+      "upload_fail": "Failed to upload file",
+      "delete_file_confirm": "Delete this file?"
     },
     "chart_error": "Failed to load clinical workspace and chart"
   },
@@ -1724,6 +1725,7 @@
         "allocate_button": "Link to Order",
         "deallocate_button": "Unlink",
         "confirm_deallocate": "Are you sure you want to unlink this payment? It will become an unallocated payment on account.",
+        "confirm_deallocate_btn": "Confirm Unlink",
         "allocate_modal": {
           "title": "Link Payment to Lab Order",
           "select_order_label": "Select Lab Order to Link",

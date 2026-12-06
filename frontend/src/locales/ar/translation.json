@@ -1143,7 +1143,8 @@
       "delete_payment_confirm": "هل أنت متأكد من حذف هذه الدفعة؟",
       "delete_payment_fail": "فشل حذف الدفعة",
       "rx_fail": "فشل حفظ/طباعة الروشتة",
-      "upload_fail": "فشل رفع الملف"
+      "upload_fail": "فشل رفع الملف",
+      "delete_file_confirm": "هل أنت متأكد من حذف هذا الملف؟"
     },
     "chart_error": "تعذر تحميل مساحة العمل ومخطط الأسنان السريري"
   },
@@ -1724,6 +1725,7 @@
         "allocate_button": "ربط بطلب",
         "deallocate_button": "إلغاء الربط",
         "confirm_deallocate": "هل أنت متأكد من إلغاء ربط هذه الدفعة بالطلب؟ ستصبح دفعة على الحساب.",
+        "confirm_deallocate_btn": "تأكيد إلغاء الربط",
         "allocate_modal": {
           "title": "ربط الدفعة بطلب معمل",
           "select_order_label": "اختر الطلب المراد ربط الدفعة به",

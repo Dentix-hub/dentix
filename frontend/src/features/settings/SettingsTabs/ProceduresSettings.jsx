@@ -3,6 +3,7 @@ import logger from '@/utils/logger';
 import { getMaterials, getProcedureWeights, setProcedureWeight, deleteProcedureWeight } from '@/api/inventory';
 import * as api from '@/api';
 import { Package, X, Search, Plus, Edit2, Trash2 } from 'lucide-react';
+import { ConfirmDialog, toast } from '@/shared/ui';
 import { useProcedures } from '@/shared/context/ProceduresContext';
 import { useProcedureChartStyles } from '@/features/clinical-chart/hooks/useProcedureChartStyles';
 import {
@@ -16,6 +17,7 @@ const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
     // Form state
     const [selectedMaterial, setSelectedMaterial] = useState('');
     const [amount, setAmount] = useState(1);
+    const [deleteWeightId, setDeleteWeightId] = useState(null);
     const loadData = useCallback(async () => {
         try {
             const [matRes, weightRes] = await Promise.all([
@@ -45,16 +47,19 @@ const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
             setSelectedMaterial('');
             setAmount(1);
         } catch (err) {
-            alert('فشل إضافة المادة');
+            toast.error('فشل إضافة المادة');
         }
     };
-    const handleDelete = async (weightId) => {
-        if (!window.confirm('هل أنت متأكد من إزالة هذه المادة من الإجراء؟')) return;
+    const handleDelete = (weightId) => {
+        setDeleteWeightId(weightId);
+    };
+    const confirmDeleteWeight = async () => {
+        if (!deleteWeightId) return;
         try {
-            await deleteProcedureWeight(weightId);
+            await deleteProcedureWeight(deleteWeightId);
             loadData();
         } catch (err) {
-            alert('فشل حذف المادة');
+            toast.error('فشل حذف المادة');
         }
     };
     if (!isOpen) return null;
@@ -128,6 +133,16 @@ const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
                     <button onClick={onClose} className="w-full py-3 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl hover:bg-slate-200 dark:hover:bg-slate-600">إغلاق</button>
                 </div>
             </div>
+            <ConfirmDialog
+                isOpen={deleteWeightId !== null}
+                onClose={() => setDeleteWeightId(null)}
+                onConfirm={confirmDeleteWeight}
+                title="تأكيد الحذف"
+                message="هل أنت متأكد من إزالة هذه المادة من الإجراء؟"
+                confirmText="حذف"
+                cancelText="إلغاء"
+                variant="danger"
+            />
         </div>
     );
 };
@@ -145,6 +160,7 @@ const ProceduresSettings = ({ setMessage }) => {
     const [procSearch, setProcSearch] = useState('');
     // Material Modal State
     const [materialModal, setMaterialModal] = useState({ open: false, procedure: null });
+    const [deleteProcedureId, setDeleteProcedureId] = useState(null);
 
     const notify = (msg) => {
         if (typeof setMessage === 'function') {
@@ -278,10 +294,13 @@ const ProceduresSettings = ({ setMessage }) => {
             notify({ type: 'error', text: 'حدث خطأ أثناء الحفظ' });
         }
     };
-    const handleDeleteProcedure = async (id) => {
-        if (!window.confirm('هل أنت متأكد من حذف هذا الإجراء؟')) return;
+    const handleDeleteProcedure = (id) => {
+        setDeleteProcedureId(id);
+    };
+    const confirmDeleteProcedure = async () => {
+        if (!deleteProcedureId) return;
         try {
-            await api.deleteProcedure(id);
+            await api.deleteProcedure(deleteProcedureId);
             await refreshProcedures();
             notify({ type: 'success', text: 'تم حذف الإجراء بنجاح' });
         } catch (err) {
@@ -468,6 +487,16 @@ const ProceduresSettings = ({ setMessage }) => {
                 isOpen={materialModal.open}
                 onClose={() => setMaterialModal({ ...materialModal, open: false })}
                 procedure={materialModal.procedure}
+            />
+            <ConfirmDialog
+                isOpen={deleteProcedureId !== null}
+                onClose={() => setDeleteProcedureId(null)}
+                onConfirm={confirmDeleteProcedure}
+                title="تأكيد الحذف"
+                message="هل أنت متأكد من حذف هذا الإجراء؟"
+                confirmText="حذف"
+                cancelText="إلغاء"
+                variant="danger"
             />
         </div>
     );

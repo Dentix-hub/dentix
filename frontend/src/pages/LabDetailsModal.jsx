@@ -5,7 +5,7 @@ import { financeKeys } from '@/features/finance/queryKeys';
 import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
 import { X, FlaskConical, Plus, AlertCircle, Check } from 'lucide-react';
-import { Modal } from '@/shared/ui';
+import { ConfirmDialog, Modal, toast } from '@/shared/ui';
 import {
     getLabStats,
     getLabOrders,
@@ -42,6 +42,7 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
     const [allocateModalPayment, setAllocateModalPayment] = useState(null);
     const [selectedAllocationOrderId, setSelectedAllocationOrderId] = useState('');
     const [isSubmittingAllocate, setIsSubmittingAllocate] = useState(false);
+    const [deallocateTarget, setDeallocateTarget] = useState(null);
 
     const labId = lab?.id;
 
@@ -136,7 +137,7 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
         e.preventDefault();
         const amt = parseFloat(paymentData.amount);
         if (!amt || amt <= 0) {
-            alert(t('labs.details.payments.messages.invalid_amount', 'يرجى إدخال مبلغ صحيح أكبر من الصفر'));
+            toast.error(t('labs.details.payments.messages.invalid_amount', 'يرجى إدخال مبلغ صحيح أكبر من الصفر'));
             return;
         }
         if (paymentData.lab_order_id) {
@@ -144,7 +145,7 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
             if (targetOrder) {
                 const remaining = getOrderRemaining(targetOrder);
                 if (amt > remaining) {
-                    alert(t('labs.details.payments.messages.overpay', 'المبلغ المدفوع يتجاوز المتبقي للطلب'));
+                    toast.error(t('labs.details.payments.messages.overpay', 'المبلغ المدفوع يتجاوز المتبقي للطلب'));
                     return;
                 }
             }
@@ -167,7 +168,7 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
             onUpdate?.();
         } catch (error) {
             const detail = error.response?.data?.detail;
-            alert(typeof detail === 'string' ? detail : t('labs.details.payments.messages.add_fail'));
+            toast.error(typeof detail === 'string' ? detail : t('labs.details.payments.messages.add_fail'));
         }
     };
 
@@ -195,7 +196,7 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
             onUpdate?.();
         } catch (error) {
             const detail = error.response?.data?.detail;
-            alert(typeof detail === 'string' ? detail : t('labs.details.payments.messages.add_fail'));
+            toast.error(typeof detail === 'string' ? detail : t('labs.details.payments.messages.add_fail'));
         } finally {
             setIsSubmittingSettle(false);
         }
@@ -250,23 +251,26 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
             onUpdate?.();
         } catch (error) {
             const detail = error.response?.data?.detail;
-            alert(typeof detail === 'string' ? detail : 'فشل ربط الدفعة بالطلب');
+            toast.error(typeof detail === 'string' ? detail : 'فشل ربط الدفعة بالطلب');
         } finally {
             setIsSubmittingAllocate(false);
         }
     };
 
-    const handleDeallocate = async (payment) => {
-        const msg = t('labs.details.payments.confirm_deallocate', 'هل أنت متأكد من إلغاء ربط هذه الدفعة بالطلب؟ ستصبح دفعة على الحساب.');
-        if (!window.confirm(msg)) return;
+    const handleDeallocate = (payment) => {
+        setDeallocateTarget(payment);
+    };
+
+    const confirmDeallocate = async () => {
+        if (!deallocateTarget) return;
         try {
-            await deallocateLabPayment(lab.id, payment.id);
+            await deallocateLabPayment(lab.id, deallocateTarget.id);
             invalidateLabCaches();
             await loadData();
             onUpdate?.();
         } catch (error) {
             const detail = error.response?.data?.detail;
-            alert(typeof detail === 'string' ? detail : 'فشل إلغاء الربط');
+            toast.error(typeof detail === 'string' ? detail : 'فشل إلغاء الربط');
         }
     };
 
@@ -1040,6 +1044,17 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
                     </div>
                 </Modal>
             )}
+
+            <ConfirmDialog
+                isOpen={Boolean(deallocateTarget)}
+                onClose={() => setDeallocateTarget(null)}
+                onConfirm={confirmDeallocate}
+                title={t('labs.details.payments.deallocate_button', 'إلغاء الربط')}
+                message={t('labs.details.payments.confirm_deallocate', 'هل أنت متأكد من إلغاء ربط هذه الدفعة بالطلب؟ ستصبح دفعة على الحساب.')}
+                confirmText={t('labs.details.payments.confirm_deallocate_btn', 'تأكيد إلغاء الربط')}
+                cancelText={t('labs.details.payments.allocate_modal.cancel', 'إلغاء')}
+                variant="danger"
+            />
         </div>
     );
 };

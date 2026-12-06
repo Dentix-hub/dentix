@@ -3,11 +3,13 @@ import { useState, useEffect } from 'react';
 import logger from '@/utils/logger';
 import { getUsers, registerUser, updateUser, deleteUser } from '../api';
 import { UserPlus, Trash2, Shield, User, Edit } from 'lucide-react';
+import { ConfirmDialog, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 export default function UsersManager() {
     const { t } = useTranslation();
     const [users, setUsers] = useState([]);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [deleteUserId, setDeleteUserId] = useState(null);
     // Form
     const [newUser, setNewUser] = useState({
         username: '',
@@ -35,7 +37,7 @@ export default function UsersManager() {
         } catch (err) {
             logger.error(err);
             if (err.response && err.response.status === 403) {
-                alert('Access Denied');
+                toast.error('Access Denied');
             }
         }
     };
@@ -69,12 +71,12 @@ export default function UsersManager() {
         setIsModalOpen(true);
     };
     const handleSave = async () => {
-        if (!newUser.username) return alert(t('common.messages.fill_all'));
+        if (!newUser.username) return toast.error(t('common.messages.fill_all'));
         // Password required only for new users
-        if (!newUser.id && !newUser.password) return alert(t('common.messages.fill_all'));
+        if (!newUser.id && !newUser.password) return toast.error(t('common.messages.fill_all'));
         if (newUser.password) {
             const policyError = passwordPolicyError(newUser.password, newUser.username);
-            if (policyError) return alert(t(`auth.register.errors.${policyError}`));
+            if (policyError) return toast.error(t(`auth.register.errors.${policyError}`));
         }
         try {
             const dataToSend = {
@@ -90,20 +92,23 @@ export default function UsersManager() {
             setNewUser({ username: '', password: '', role: 'doctor', permissions: [], patient_visibility_mode: 'all_assigned' });
             loadUsers();
         } catch (err) {
-            alert('Failed to save user: ' + (err.response?.data?.detail || err.message));
+            toast.error('Failed to save user: ' + (err.response?.data?.detail || err.message));
         }
     };
-    const handleDelete = async (id) => {
+    const handleDelete = (id) => {
         if (!id) {
             logger.error('Cannot delete user: id is undefined');
             return;
         }
-        if (!confirm(t('users.form.delete_confirm'))) return;
+        setDeleteUserId(id);
+    };
+    const confirmDeleteUser = async () => {
+        if (!deleteUserId) return;
         try {
-            await deleteUser(id);
+            await deleteUser(deleteUserId);
             loadUsers();
         } catch (err) {
-            alert('Error: ' + (err.response?.data?.detail || err.message));
+            toast.error('Error: ' + (err.response?.data?.detail || err.message));
         }
     };
     return (
@@ -274,6 +279,16 @@ export default function UsersManager() {
                     </div>
                 </div>
             )}
+            <ConfirmDialog
+                isOpen={deleteUserId !== null}
+                onClose={() => setDeleteUserId(null)}
+                onConfirm={confirmDeleteUser}
+                title={t('common.confirm', 'Confirm')}
+                message={t('users.form.delete_confirm')}
+                confirmText={t('common.delete', 'Delete')}
+                cancelText={t('users.form.cancel')}
+                variant="danger"
+            />
         </div>
     );
 }

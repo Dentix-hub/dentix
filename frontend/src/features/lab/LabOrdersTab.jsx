@@ -4,7 +4,7 @@ import logger from '@/utils/logger';
 import { FlaskConical, CheckCircle, Clock, AlertCircle, Plus, Edit2, Trash2, X } from 'lucide-react';
 import { getPatientLabOrders, getLaboratories, createLabOrder, updateLabOrder, deleteLabOrder, getPatientTreatments } from '@/api';
 import { useTranslation } from 'react-i18next';
-import { toast } from '@/shared/ui';
+import { ConfirmDialog, toast } from '@/shared/ui';
 import { formatApiError } from '@/utils/formatApiError';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 
@@ -49,6 +49,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
     const [isLabOrderModalOpen, setIsLabOrderModalOpen] = useState(false);
     const [editingLabOrder, setEditingLabOrder] = useState(null);
     const [newLabOrder, setNewLabOrder] = useState(INITIAL_LAB_ORDER);
+    const [deleteOrderId, setDeleteOrderId] = useState(null);
 
     useEffect(() => {
         if (Array.isArray(treatments)) {
@@ -92,10 +93,13 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
             loadData();
         }
     }, [loadData, patientId]);
-    const handleDeleteLabOrder = async (orderId) => {
-        if (!window.confirm(t('patientDetails.lab_orders.confirm_delete'))) return;
+    const handleDeleteLabOrder = (orderId) => {
+        setDeleteOrderId(orderId);
+    };
+    const confirmDeleteLabOrder = async () => {
+        if (!deleteOrderId) return;
         try {
-            await deleteLabOrder(orderId);
+            await deleteLabOrder(deleteOrderId);
             invalidateLabQueries();
             await loadData();
         } catch (err) {
@@ -578,6 +582,17 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                     </div>
                 </div>
             )}
+
+            <ConfirmDialog
+                isOpen={deleteOrderId !== null}
+                onClose={() => setDeleteOrderId(null)}
+                onConfirm={confirmDeleteLabOrder}
+                title={t('common.confirm', 'تأكيد')}
+                message={t('patientDetails.lab_orders.confirm_delete')}
+                confirmText={t('common.delete', 'حذف')}
+                cancelText={t('common.cancel', 'إلغاء')}
+                variant="danger"
+            />
         </div>
     );
 };

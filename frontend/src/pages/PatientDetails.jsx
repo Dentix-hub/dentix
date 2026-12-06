@@ -16,7 +16,7 @@ import PaymentModal from '@/shared/ui/modals/PaymentModal';
 import EditPatientModal from '@/features/patients/modals/EditPatientModal.jsx';
 import { recordOnboardingEvent } from '@/api/onboarding';
 import OnboardingTooltip from '@/features/onboarding/components/OnboardingTooltip';
-import { Breadcrumb, Button, Modal, TabGroup, toast } from '@/shared/ui';
+import { Breadcrumb, Button, ConfirmDialog, Modal, TabGroup, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 import { useHotkeys } from 'react-hotkeys-hook';
 import {
@@ -686,6 +686,9 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         handleDeletePayment,
         handlePrintInvoice,
         handlePrintRx,
+        pendingConfirm,
+        closePendingConfirm,
+        executePendingConfirm,
     } = usePatientRecordActions({
         id,
         patient,
@@ -1360,6 +1363,17 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                     t={t}
                 />
             )}
+
+            <ConfirmDialog
+                isOpen={Boolean(pendingConfirm)}
+                onClose={closePendingConfirm}
+                onConfirm={executePendingConfirm}
+                title={pendingConfirm?.title || t('common.confirm', 'Confirm')}
+                message={pendingConfirm?.message || ''}
+                confirmText={t('common.delete', 'Delete')}
+                cancelText={t('common.cancel', 'Cancel')}
+                variant="danger"
+            />
         </div>
     );
 }

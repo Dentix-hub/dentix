@@ -3,6 +3,7 @@ import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
 import { Save, Plus, Trash2, Printer } from 'lucide-react';
 import { getSavedMedications, saveMedication, deleteSavedMedication, updateTenantSettings, getTenantSettings } from '@/api';
+import { ConfirmDialog } from '@/shared/ui';
 export default function RxSettings({ setMessage }) {
     const { t } = useTranslation();
     const [headerInfo, setHeaderInfo] = useState({
@@ -14,6 +15,7 @@ export default function RxSettings({ setMessage }) {
     const [medications, setMedications] = useState([]);
     const [newMed, setNewMed] = useState({ name: '', default_dose: '', notes: '' });
     const [loading, setLoading] = useState(false);
+    const [deleteMedId, setDeleteMedId] = useState(null);
     useEffect(() => {
         loadData();
     }, []);
@@ -58,11 +60,15 @@ export default function RxSettings({ setMessage }) {
             setMessage({ type: 'error', text: err.response?.data?.detail || 'فشل الإضافة' });
         }
     };
-    const handleDeleteMed = async (id) => {
-        if (!window.confirm('هل أنت متأكد من الحذف؟')) return;
+    const handleDeleteMed = (id) => {
+        setDeleteMedId(id);
+    };
+    const confirmDeleteMed = async () => {
+        if (!deleteMedId) return;
+        const targetId = deleteMedId;
         try {
-            await deleteSavedMedication(id);
-            setMedications(medications.filter(m => m.id !== id));
+            await deleteSavedMedication(targetId);
+            setMedications(prev => prev.filter(m => m.id !== targetId));
             setMessage({ type: 'success', text: 'تم الحذف' });
         } catch (err) {
             setMessage({ type: 'error', text: 'فشل الحذف' });
@@ -225,6 +231,16 @@ export default function RxSettings({ setMessage }) {
                     </table>
                 </div>
             </div>
+            <ConfirmDialog
+                isOpen={deleteMedId !== null}
+                onClose={() => setDeleteMedId(null)}
+                onConfirm={confirmDeleteMed}
+                title={t('common.confirm', 'تأكيد الحذف')}
+                message="هل أنت متأكد من الحذف؟"
+                confirmText={t('common.delete', 'حذف')}
+                cancelText={t('common.cancel', 'إلغاء')}
+                variant="danger"
+            />
         </div>
     );
 }
