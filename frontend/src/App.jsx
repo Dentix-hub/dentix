@@ -1,6 +1,6 @@
 import { Routes, Route, useLocation, Navigate } from 'react-router-dom';
 import logger from '@/utils/logger';
-import { useEffect, useSyncExternalStore, Suspense, lazy } from 'react';
+import { useEffect, useState, useSyncExternalStore, Suspense, lazy } from 'react';
 import { useTranslation } from 'react-i18next';
 // Auth
 import AuthProvider from '@/auth/AuthProvider';
@@ -9,6 +9,7 @@ import ProtectedRoute from '@/auth/ProtectedRoute';
 import { resolvePostLoginPath } from '@/auth/postLoginRedirect';
 import ToastProvider from '@/shared/ui/ToastProvider';
 import { isLocalEdition } from '@/local/edition';
+import { api } from '@/api';
 // Components
 import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 import { ProceduresProvider } from '@/shared/context/ProceduresContext';
@@ -52,6 +53,7 @@ const NotFound = lazy(() => import('./pages/NotFound'));
 const Unauthorized = lazy(() => import('./pages/Unauthorized'));
 const Inventory = lazy(() => import('./pages/Inventory'));
 const ActivatePage = lazy(() => import('@/local/ActivatePage'));
+const SetupWizardPage = lazy(() => import('@/local/SetupWizardPage'));
 const ClinicalChartWorkspace = import.meta.env.DEV
     ? lazy(() => import('@/features/clinical-chart/ClinicalChartWorkspace'))
     : null;
@@ -89,16 +91,35 @@ import NetworkStatusBanner from '@/shared/ui/NetworkStatusBanner';
 import { BUILD_INFO } from '@/config/buildInfo';
 
 function AppRoutes() {
+    const localEdition = isLocalEdition();
     const { isAuthenticated, isBooting, user } = useAuth();
     const capabilities = useEditionStore((state) => state.capabilities);
     const fetchEditionInfo = useEditionStore((state) => state.fetchEditionInfo);
     const location = useLocation();
     const { darkMode, setDarkMode, toggleDarkMode } = useUIStore();
     const { i18n } = useTranslation();
+    const [setupCompleted, setSetupCompleted] = useState(localEdition ? null : true);
 
     useEffect(() => {
         fetchEditionInfo();
     }, [fetchEditionInfo]);
+
+    useEffect(() => {
+        if (!localEdition) return undefined;
+        let cancelled = false;
+        api.get('/api/v1/local/setup/status')
+            .then((res) => {
+                if (cancelled) return;
+                const data = res.data?.data ?? res.data;
+                setSetupCompleted(Boolean(data?.setup_completed));
+            })
+            .catch(() => {
+                if (!cancelled) setSetupCompleted(true);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [localEdition, location.pathname]);
 
     useEffect(() => {
         logger.log(`[DENTIX] Build: ${BUILD_INFO.shaShort || 'unknown'} env=${BUILD_INFO.environment || 'unknown'} at=${BUILD_INFO.builtAt || 'n/a'}`);
@@ -138,6 +159,7 @@ function AppRoutes() {
     }
 
     if (!isAuthenticated) {
+        const needsSetup = localEdition && setupCompleted === false;
         return (
             <>
                 <ImpersonationBar />
@@ -145,8 +167,11 @@ function AppRoutes() {
                 <NetworkStatusBanner />
                 <Suspense fallback={<LoadingSpinner />}>
                     <Routes>
-                        <Route path="/" element={<Login isDarkMode={darkMode} toggleDarkMode={toggleDarkMode} />} />
-                        <Route path="/login" element={<Login isDarkMode={darkMode} toggleDarkMode={toggleDarkMode} />} />
+                        {localEdition && (
+                            <Route path="/setup" element={<SetupWizardPage onFinished={() => setSetupCompleted(true)} />} />
+                        )}
+                        <Route path="/" element={needsSetup ? <Navigate to="/setup" replace /> : <Login isDarkMode={darkMode} toggleDarkMode={toggleDarkMode} />} />
+                        <Route path="/login" element={needsSetup ? <Navigate to="/setup" replace /> : <Login isDarkMode={darkMode} toggleDarkMode={toggleDarkMode} />} />
                         {capabilities.self_registration && (
                             <Route path="/register" element={<RegisterClinic isDarkMode={darkMode} />} />
                         )}
@@ -158,11 +183,15 @@ function AppRoutes() {
                         )}
                         <Route path="/terms" element={<Terms />} />
                         <Route path="/privacy" element={<Privacy />} />
-                        <Route path="*" element={<Login isDarkMode={darkMode} toggleDarkMode={toggleDarkMode} />} />
+                        <Route path="*" element={needsSetup ? <Navigate to="/setup" replace /> : <Login isDarkMode={darkMode} toggleDarkMode={toggleDarkMode} />} />
                     </Routes>
                 </Suspense>
             </>
         );
+    }
+
+    if (localEdition && setupCompleted === false && location.pathname !== '/setup') {
+        return <Navigate to="/setup" replace />;
     }
 
     const postLoginTarget = resolvePostLoginPath(user?.role, location.state?.from);
@@ -177,6 +206,9 @@ function AppRoutes() {
                 <Suspense fallback={<LoadingSpinner />}>
                     <Routes>
                         <Route path="/login" element={<Navigate to={postLoginTarget} replace />} />
+                        {localEdition && (
+                            <Route path="/setup" element={<SetupWizardPage onFinished={() => setSetupCompleted(true)} />} />
+                        )}
                         {capabilities.self_registration && (
                             <Route path="/register" element={<Navigate to={user?.role === 'super_admin' ? '/admin' : '/'} replace />} />
                         )}

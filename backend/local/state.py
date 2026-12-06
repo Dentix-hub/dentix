@@ -44,12 +44,10 @@ async def set_local_setting(
                 key=clean_key,
                 value=str(value),
                 description=description or "DENTIX Local Edition setting",
-                is_public=False,
             )
             db.add(row)
         else:
             row.value = str(value)
-            row.is_public = False
             if description is not None:
                 row.description = description
         await db.commit()
@@ -102,12 +100,10 @@ def set_local_setting_sync(
                 key=clean_key,
                 value=str(value),
                 description=description or "DENTIX Local Edition setting",
-                is_public=False,
             )
             db.add(row)
         else:
             row.value = str(value)
-            row.is_public = False
             if description is not None:
                 row.description = description
         db.commit()

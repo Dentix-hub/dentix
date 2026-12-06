@@ -114,3 +114,21 @@
   - `ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov backend/tests/test_local_l3a_licensing.py backend/tests/test_commercial_decision_pr02.py backend/tests/test_entitlement_service.py -v` -> **22 passed** (exit 0).
 - **UNVERIFIED (Windows VM):** `WindowsHardwareFingerprintProvider` (`winreg` `MachineGuid` + PowerShell `Get-CimInstance Win32_ComputerSystemProduct` / `Win32_DiskDrive`), real Windows clock rollback & hardware swap.
 - **Open questions:** Before cutting `local-v1.0.0`, Eslam must run `python local_edition/tools/sign_license.py gen-keypair` on his secure offline machine and replace `EMBEDDED_PUBLIC_KEY_B64` in `backend/local/licensing/keys.py` with his production public key.
+
+## Slice L3b — First-run setup wizard
+
+- **Files changed:**
+  - `backend/local/state.py` (fixed `models.SystemSetting` instantiation — column set has `key`, `value`, `description`, `updated_at`, no `is_public`)
+  - `backend/local/routers/setup.py` (`/api/v1/local/setup/{status,clinic,activation-info,activate,recovery-sheet,confirm-recovery,backup-destination,complete}`)
+  - `backend/main.py` (exempted `/api/v1/local/setup/clinic` from CSRF ONLY when `is_local_edition()`, mounted `local_setup_router.router` under `API_V1_STR` ONLY when `is_local_edition()`)
+  - `backend/tests/test_local_l3b_setup.py`
+  - `frontend/src/local/SetupWizardPage.jsx`, `frontend/src/local/SetupWizardPage.test.jsx`
+  - `frontend/src/App.jsx` (local-gated `/setup` route in both unauthenticated and authenticated trees; incomplete setup redirects to `/setup`)
+- **Phase 0 / Code Evidence:**
+  - `backend/local/routers/setup.py:55-68` (`_require_setup_owner` enforces `current_user.role == "admin"` + `local.setup_completed != 'true'`), `setup.py:130-235` (creates `Tenant` + `role="admin"` owner with 0 `super_admin` + `crud.seed_tenant_default_procedures` + `AuthService.create_session` + `_set_auth_cookies` + `_set_csrf_cookie`).
+  - `backend/models/system.py:132-142` (`SystemSetting` schema verification fixed `state.py`).
+- **Tests + Results:**
+  - `ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov backend/tests/test_local_l3b_setup.py backend/tests/test_local_l3a_licensing.py -v` -> **9 passed** (exit 0).
+  - `cd frontend && npx vitest run src/local/SetupWizardPage.test.jsx src/local/editionGating.test.jsx` -> **2 files, 5 passed** (exit 0).
+- **UNVERIFIED (Windows VM):** End-to-end browser walkthrough on Windows 10/11 + Recovery Sheet physical print / Save-to-PDF.
+- **Open questions:** None.
