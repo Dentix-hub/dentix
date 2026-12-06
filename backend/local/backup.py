@@ -26,6 +26,7 @@ from sqlalchemy.engine import make_url
 
 from backend.core.config import APP_VERSION
 from backend.local.licensing.policy import get_installation_id, get_local_data_dir
+from backend.local.pg_tools import resolve_pg_bin
 from backend.local.state import get_local_setting_sync, set_local_setting_sync
 from backend.services.file_service import get_upload_root
 
@@ -55,23 +56,6 @@ class VerifiedBundleInfo:
     encryption_key: str
     installation_id: str
     manifest: dict
-
-
-def resolve_pg_bin(tool: str) -> str:
-    """Resolve PostgreSQL CLI tools, preferring PG_BIN_DIR over system PATH."""
-    pg_bin_dir = os.getenv("PG_BIN_DIR", "").strip()
-    if pg_bin_dir:
-        base = Path(pg_bin_dir).expanduser()
-        for candidate_name in (f"{tool}.exe", tool):
-            candidate = base / candidate_name
-            if candidate.is_file():
-                return str(candidate)
-    resolved = shutil.which(tool)
-    if resolved:
-        return resolved
-    raise RuntimeError(
-        f"أداة PostgreSQL '{tool}' غير موجودة. يرجى ضبط PG_BIN_DIR أو إضافتها إلى PATH."
-    )
 
 
 def get_backup_output_dir() -> Path:

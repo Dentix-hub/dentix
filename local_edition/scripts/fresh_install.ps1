@@ -1,0 +1,93 @@
+﻿param(
+    [string]$InstallRoot = "C:\Program Files\DENTIX",
+    [string]$DataDir = "C:\ProgramData\DENTIX",
+    [int]$PgPort = 54329,
+    [int]$LocalPort = 8080
+)
+
+$ErrorActionPreference = "Stop"
+
+$PythonExe = Join-Path $InstallRoot "python\python.exe"
+$PgBinDir = Join-Path $InstallRoot "postgres\bin"
+$AppDir = Join-Path $InstallRoot "app"
+$EnvFile = Join-Path $DataDir "config\.env"
+$PgData = Join-Path $DataDir "pgdata"
+$WinSW = Join-Path $InstallRoot "winsw\WinSW-x64.exe"
+
+Write-Host "[DENTIX] Creating persistent data directories in $DataDir ..."
+foreach ($sub in @("config", "pgdata", "uploads", "backups\local", "rollback", "logs")) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $DataDir $sub) | Out-Null
+}
+
+# Restrict ProgramData\DENTIX ACLs to SYSTEM + Administrators only
+icacls $DataDir /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" | Out-Null
+
+$env:PYTHONPATH = "$AppDir;$InstallRoot"
+$env:PG_BIN_DIR = $PgBinDir
+
+if (Test-Path $EnvFile) {
+    throw "[DENTIX] Refusing fresh_install because $EnvFile already exists! Use upgrade_install.ps1 instead."
+}
+
+# 1. Generate config/.env once (with two distinct random passwords + Fernet + Backup keys)
+& $PythonExe "$InstallRoot\scripts\provision_env.py" `
+    --env-file $EnvFile `
+    --data-dir $DataDir `
+    --app-dir $AppDir `
+    --pg-bin-dir $PgBinDir `
+    --pg-port $PgPort `
+    --local-port $LocalPort
+if ($LASTEXITCODE -ne 0) { throw "Failed to provision $EnvFile" }
+
+# Read provisioned role passwords without printing secrets
+$AppPass = ""
+$SysPass = ""
+foreach ($line in Get-Content $EnvFile) {
+    if ($line -match "^DATABASE_URL=postgresql://dentix_app:([^@]+)@") { $AppPass = $Matches[1] }
+    if ($line -match "^SYSTEM_DATABASE_URL=postgresql://dentix_system:([^@]+)@") { $SysPass = $Matches[1] }
+}
+if (-not $AppPass -or -not $SysPass) { throw "Could not parse role passwords from $EnvFile" }
+
+# 2. Initialize PostgreSQL 16 with data checksums + durability parameters
+& $PythonExe "$InstallRoot\scripts\init_postgres.py" initdb --pgdata $PgData --port $PgPort
+if ($LASTEXITCODE -ne 0) { throw "Failed to initialize pgdata" }
+
+# 3. Install & start DentixPostgres Windows service via WinSW
+$PgServiceExe = Join-Path $InstallRoot "services\DentixPostgres.exe"
+Copy-Item -Force $WinSW $PgServiceExe
+& $PgServiceExe install
+if ($LASTEXITCODE -ne 0) { throw "Failed to install DentixPostgres service" }
+& $PgServiceExe start
+if ($LASTEXITCODE -ne 0) { throw "Failed to start DentixPostgres service" }
+
+# 4. Provision non-superuser dual roles (dentix_app NOBYPASSRLS, dentix_system BYPASSRLS) and dentix_local
+& $PythonExe "$InstallRoot\scripts\init_postgres.py" provision-roles `
+    --port $PgPort `
+    --app-password $AppPass `
+    --system-password $SysPass
+if ($LASTEXITCODE -ne 0) { throw "Failed to provision PostgreSQL dual roles" }
+
+# 5. Run pre-start migrations, RLS/assistant isolation verification, and catalog seeding
+$env:DENTIX_ENV_FILE = $EnvFile
+& $PythonExe -m backend.local.startup
+if ($LASTEXITCODE -ne 0) { throw "backend.local.startup failed during fresh install" }
+
+# 6. Install & start DentixApp Windows service via WinSW
+$AppServiceExe = Join-Path $InstallRoot "services\DentixApp.exe"
+Copy-Item -Force $WinSW $AppServiceExe
+& $AppServiceExe install
+if ($LASTEXITCODE -ne 0) { throw "Failed to install DentixApp service" }
+& $AppServiceExe start
+if ($LASTEXITCODE -ne 0) { throw "Failed to start DentixApp service" }
+
+# 7. Private-profile inbound Windows Firewall rule for TCP 8080
+$RuleName = "DENTIX Local Edition (LAN $LocalPort)"
+if (-not (Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -DisplayName $RuleName `
+        -Direction Inbound -Protocol TCP -LocalPort $LocalPort `
+        -Profile Private -Action Allow | Out-Null
+}
+
+# 8. Warn about Windows sleep/hibernate settings on Clinic Server PC
+Write-Warning "[DENTIX] يرجى التأكد من إيقاف وضع السكون (Sleep / Hibernate) في إعدادات الطاقة لنظام Windows حتى لا يتوقف النظام عن أجهزة الاستقبال والأطباء."
+Write-Host "[DENTIX] Fresh installation completed successfully."

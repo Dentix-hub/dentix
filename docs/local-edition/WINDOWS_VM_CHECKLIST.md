@@ -1,0 +1,19 @@
+# DENTIX Local Edition v1 — Windows VM Verification Checklist (UNVERIFIED on Linux Host)
+
+Because implementation and CI verification were executed on Linux, the following Windows-specific tests remain **UNVERIFIED** until tested manually on a clean Windows 10/11 (x64) VM and clinic-style LAN setup:
+
+| # | Test Case | Expected Result | Status |
+|---|---|---|---|
+| 1 | **Clean Windows 10/11 Fresh Install** | Runs `fresh_install.ps1`, sets ACLs (`SYSTEM` + `Administrators`), initializes PG 16 `--data-checksums` on `127.0.0.1:54329`, installs/starts `DentixPostgres` + `DentixApp` WinSW services, opens setup wizard at `http://localhost:8080/setup` under 10 minutes. | UNVERIFIED |
+| 2 | **Power-Pull During Writes** | Hard power off mid-transaction; after reboot, `DentixPostgres` performs WAL crash recovery (`fsync=on`, `full_page_writes=on`), `backend.local.startup` waits up to 60s, confirms `checksum_failures == 0`, app starts cleanly. | UNVERIFIED |
+| 3 | **2nd PC / Tablet Login Over Plain HTTP** | Reception PC and doctor iPad/tablet scan QR / open `http://<LAN-IP>:8080`, log in, reload, and keep working offline with zero CORS, HSTS, or `COOKIE_SECURE` failures and zero Google Fonts / Service Worker errors. | UNVERIFIED |
+| 4 | **Failed-Migration Rollback (`rollback_last_update.cmd`)** | Simulate migration failure during update; installer preserves `C:\ProgramData\DENTIX\config\.env`, shows clear Arabic message; running `rollback_last_update.cmd` restores previous app + pre-update dump in ~2 minutes and `/api/v1/health` returns 200. | UNVERIFIED |
+| 5 | **Power Cut DURING an Update (App Swap + Migration)** | Interrupt update during directory swap (`app.new` / `app.old`) or transactional DDL migration; next start invokes `recover_interrupted_swap()` and completes cleanly or rolls back safely without bricking `C:\Program Files\DENTIX`. | UNVERIFIED |
+| 6 | **Version-Skipping Update (e.g. `v1.0.0` -> `v1.3.0`)** | Apply newer installer skipping intermediate versions; `backend.local.startup` runs full Alembic chain cleanly and preserves all tenant/patient/financial data. | UNVERIFIED |
+| 7 | **Update With Real-Sized Clinic Dataset** | Pre-load thousands of patients + clinical charts + multi-hundred-MB `uploads/`; measure pre-update `pg_dump` + disk >= 3x check + migration duration + post-update performance. | UNVERIFIED |
+| 8 | **`.env` & Keys Unchanged After Update & Uninstall** | Record SHA-256 of `C:\ProgramData\DENTIX\config\.env` and `license.dlic`; run upgrade installer and full uninstall -> verify `C:\ProgramData\DENTIX` and all encryption keys remain byte-for-byte identical. | UNVERIFIED |
+| 9 | **Antivirus / Windows Defender SmartScreen Behavior** | Document exact SmartScreen / Defender prompts on unsigned v1 installer `.exe` and bundled PostgreSQL/Python executables; confirm `.sha256` sidecar self-check triggers on corrupted installer copy. | UNVERIFIED |
+| 10 | **Wrong System Clock / Clock Rollback** | Roll Windows clock back on active trial (must NOT extend expiry via `local.clock_high_water`) and on active perpetual license (shows warning banner, NEVER locks perpetual clinic writes). | UNVERIFIED |
+| 11 | **Windows Firewall On/Off & Private vs Public Profile** | Verify `Dentix` inbound TCP 8080 rule applies ONLY to `Private` profile (blocked on `Public`), and LAN devices connect cleanly when Firewall is enabled on Private network. | UNVERIFIED |
+| 12 | **Router Reboot / DHCP IP Change** | Change server PC LAN IP from `192.168.1.X` to `192.168.1.Y`; verify banner + Connect Other Devices alert detects change against `local.last_lan_ip`, and confirming updates QR + URLs. | UNVERIFIED |
+| 13 | **Hardware Component Swap & `reset_owner_password.cmd` UAC** | Swap 1 hardware component (`matches == 2`, active) vs 2+ components (7-day grace then read-only); verify Start Menu `Reset Owner Password` triggers UAC prompt and unlocks owner login. | UNVERIFIED |

@@ -1,0 +1,16 @@
+{
+  "version": "v1.0.0",
+  "synthetic_only": true,
+  "alembic_revision": "7f8a9b0c1d2e",
+  "expected_min_counts": {
+    "tenants": 1,
+    "users": 2,
+    "patients": 2,
+    "appointments": 1,
+    "treatments": 1,
+    "payments": 1,
+    "procedures": 34,
+    "material_categories": 28,
+    "subscription_plans": 3
+  }
+}

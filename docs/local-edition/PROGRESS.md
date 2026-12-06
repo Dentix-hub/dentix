@@ -172,3 +172,26 @@
   - `cd frontend && npx vitest run src/local/ConnectDevicesPage.test.jsx src/local/SetupWizardPage.test.jsx` -> **2 files, 3 passed** (exit 0).
 - **UNVERIFIED (Windows VM):** 2nd PC / tablet browser login over plain HTTP on real clinic LAN router, Windows Firewall Private profile enforcement.
 - **Open questions:** None.
+
+## Slice L6 — Windows installer, WinSW services, update/rollback flow, upgrade safety tools, docs
+
+- **Files changed:**
+  - `backend/local/pg_tools.py`, `backend/local/backup.py` (extracted zero-DB-dependency `resolve_pg_bin` honoring `PG_BIN_DIR`)
+  - `local_edition/__init__.py`, `local_edition/scripts/{__init__.py,provision_env.py,init_postgres.py,stage_app.py,update_manager.py,fresh_install.ps1,upgrade_install.ps1,build_package.ps1}`
+  - `local_edition/scripts/wrappers/{run_dentix_app.cmd,open_dentix.cmd,restart_dentix.cmd,reset_owner_password.cmd,export_support_logs.cmd,restore_backup.cmd,rollback_last_update.cmd}` (every wrapper sets `DENTIX_ENV_FILE=C:\ProgramData\DENTIX\config\.env` and `PG_BIN_DIR`)
+  - `local_edition/services/{DentixPostgres.xml,DentixApp.xml}`
+  - `local_edition/installer/dentix_local.iss` (immutable `{autopf}\DENTIX` vs persistent `C:\ProgramData\DENTIX`, zero `[UninstallDelete]` on clinic data, optional `.sha256` sidecar self-check, sleep/hibernate warning, UAC Reset Owner Password shortcut)
+  - `local_edition/tools/{create_golden_dump.py,test_upgrade_chain.py,check_migration_safety.py}`
+  - `local_edition/golden_dumps/{v1.0.0.dump,v1.0.0.meta.json}` (SYNTHETIC clinic dataset only, rev `7f8a9b0c1d2e`)
+  - `local_edition/README.md`, `docs/local-edition/INSTALL_GUIDE_AR.md`, `docs/local-edition/SUPPORT_RUNBOOK.md`, `docs/local-edition/WINDOWS_VM_CHECKLIST.md`
+  - `backend/tests/test_local_l6_installer_and_updates.py`
+- **Phase 0 / Code Evidence:**
+  - `backend/services/tenant_archive.py:52-54` (`TENANT_BACKUP_ENCRYPTION_KEY`, `TENANT_BACKUP_KEY_ID`, `DENTIX_INSTALLATION_ID`); `backend/utils/patient_search_normalization.py:108-109` (`PATIENT_SEARCH_HMAC_KEY` falls back to `ENCRYPTION_KEY`); `backend/scripts/preflight_migrations.py:811-850,1716-1756,2131-2170` (`dentix_app` grants & `assistant_provider_windows` FORCE RLS + REVOKE ALL).
+  - `local_edition/scripts/update_manager.py`: checks `updates_until`, enforces `free >= 3 * (pgdata + uploads)`, takes verified `pg_dump` before swapping (`pg_restore --list`), copies previous `app` to `rollback/`, atomically swaps `app.new -> app`, recovers interrupted `app.old`/`app.new`, asserts byte-identical `.env`, provides manual `rollback_last_update` with explicit post-clinic-work restriction in `SUPPORT_RUNBOOK.md`.
+- **Tests + Results:**
+  - `PG_BIN_DIR=/usr/lib/postgresql/14/bin ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov backend/tests/test_local_l6_installer_and_updates.py -v` -> **7 passed** (exit 0).
+  - `PG_BIN_DIR=/usr/lib/postgresql/14/bin PYTHONPATH=. .venv/bin/python local_edition/tools/test_upgrade_chain.py` -> **PASS** (`v1.0.0.dump`, `rev=7f8a9b0c1d2e`, `health=ok`).
+  - `PYTHONPATH=. .venv/bin/python local_edition/tools/check_migration_safety.py --since 7f8a9b0c1d2e` -> **0 findings** (full-lineage historical report: 4 findings in pre-v1.0.0 migrations, exit 0).
+  - `PYTHONPATH=. .venv/bin/python local_edition/tools/check_local_deps.py` -> **OK**.
+- **UNVERIFIED (Windows VM):** All 13 items documented in `docs/local-edition/WINDOWS_VM_CHECKLIST.md`.
+- **Open questions:** Production Ed25519 key generation & embedding `EMBEDDED_PUBLIC_KEY_B64` before `local-v1.0.0`.

@@ -1,0 +1,19 @@
+<service>
+  <id>DentixPostgres</id>
+  <name>DENTIX Local PostgreSQL</name>
+  <description>Local PostgreSQL 16 service for DENTIX Local Edition (bound to 127.0.0.1:54329).</description>
+  <executable>C:\Program Files\DENTIX\postgres\bin\pg_ctl.exe</executable>
+  <arguments>runservice -N "DentixPostgres" -D "C:\ProgramData\DENTIX\pgdata" -w</arguments>
+  <env name="PGDATA" value="C:\ProgramData\DENTIX\pgdata"/>
+  <env name="PG_BIN_DIR" value="C:\Program Files\DENTIX\postgres\bin"/>
+  <env name="PATH" value="C:\Program Files\DENTIX\postgres\bin;%PATH%"/>
+  <startmode>Automatic</startmode>
+  <logpath>C:\ProgramData\DENTIX\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>7</keepFiles>
+  </log>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <resetfailure>1 hour</resetfailure>
+</service>
