@@ -127,7 +127,7 @@ def test_ci_protected_push_trigger_remains_as_lightweight_cd_handoff():
     workflow = _load_workflow("ci.yml")
     triggers = workflow["on"]
     assert "push" in triggers
-    assert set(triggers["push"]["branches"]) == {"main", "staging"}
+    assert set(triggers["push"]["branches"]) == {"main", "staging", "offline"}
 
 
 def test_governance_workflow_event_contract():

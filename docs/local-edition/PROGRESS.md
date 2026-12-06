@@ -223,6 +223,8 @@
   - **Safety & Boundary Checks:**
     - Zero diff vs `origin/staging` on forbidden files (`pyproject.toml`, `uv.lock`, `Dockerfile`, `frontend/vercel.json`, `cd.yml`, `branch-governance.yml`, `history-secret-scan.yml`, `mobile.yml`, `backend/alembic/versions/`).
     - `/home/ubuntu/dentix-ai-assistant-a04` untouched (`?? docs/audits/`).
-- **STOP-AND-ASK Open Decision (Blocking 100% Backend Green):**
-  - `.github/workflows/ci.yml` adds `offline` to `on.push.branches` per STEP 0 brief, causing SaaS contract test `backend/tests/test_ci_workflow_contracts.py:130` (`assert set(triggers["push"]["branches"]) == {"main", "staging"}`) to fail. Needs Eslam's decision (Option A: update test on `offline` to allow `{"main", "staging", "offline"}`; Option B: remove `offline` from `on.push.branches` and keep `offline` on `on.pull_request.branches`).
+- **CI Contract & LFS Final Resolution (after Eslam's approval):**
+  - **Resolved via Option A:** updated `backend/tests/test_ci_workflow_contracts.py:130` on `offline` to assert `{"main", "staging", "offline"}` so CI runs on `offline` pushes while `.github/workflows/cd.yml` remains untouched/deploy-safe.
+  - Added `frontend/public/fonts/*.woff2 -filter -diff -merge -text` to `.gitattributes` so offline fonts stay real non-LFS binaries matching `marketing/fonts/*.woff2`.
+  - **Re-verified:** `ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov -v backend/tests/test_ci_workflow_contracts.py` -> **37 passed** (exit 0); `.venv/bin/ruff check --config ruff.toml backend` -> `All checks passed!` (exit 0).
 
