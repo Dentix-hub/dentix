@@ -2919,10 +2919,10 @@ class CareSessionService:
             s_lower = search.strip().lower()
             filters.append(
                 or_(
-                    func.lower(func.coalesce(models.Patient.name, "")).contains(s_lower),
-                    func.lower(func.coalesce(models.Patient.phone, "")).contains(s_lower),
-                    func.lower(func.coalesce(models.NextVisitRequest.reason, "")).contains(s_lower),
-                    func.lower(func.coalesce(models.NextVisitRequest.notes, "")).contains(s_lower),
+                    func.lower(func.coalesce(models.Patient.name, "")).contains(s_lower, autoescape=True),
+                    func.lower(func.coalesce(models.Patient.phone, "")).contains(s_lower, autoescape=True),
+                    func.lower(func.coalesce(models.NextVisitRequest.reason, "")).contains(s_lower, autoescape=True),
+                    func.lower(func.coalesce(models.NextVisitRequest.notes, "")).contains(s_lower, autoescape=True),
                 )
             )
 

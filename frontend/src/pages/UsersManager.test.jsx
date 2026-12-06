@@ -65,4 +65,29 @@ describe('UsersManager (PR-12)', () => {
 
         expect(await screen.findByText('users.empty')).toBeInTheDocument();
     });
+
+    it('loads additional clinic users when initial page fills the 100-item bound', async () => {
+        const firstPage = Array.from({ length: 100 }, (_, idx) => ({
+            id: idx + 1,
+            username: `clinic_user_${idx + 1}`,
+            role: 'doctor',
+        }));
+        getUsers
+            .mockResolvedValueOnce({ data: firstPage })
+            .mockResolvedValueOnce({
+                data: [{ id: 101, username: 'clinic_user_101', role: 'doctor' }],
+            });
+
+        render(<UsersManager />);
+
+        expect(await screen.findByText('clinic_user_1')).toBeInTheDocument();
+        const loadMoreBtn = screen.getByRole('button', { name: 'common.load_more' });
+        fireEvent.click(loadMoreBtn);
+
+        await waitFor(() => {
+            expect(getUsers).toHaveBeenCalledWith({ skip: 100, limit: 100 });
+            expect(screen.getByText('clinic_user_101')).toBeInTheDocument();
+        });
+        expect(screen.queryByRole('button', { name: 'common.load_more' })).not.toBeInTheDocument();
+    }, 15000);
 });

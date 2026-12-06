@@ -319,3 +319,43 @@ def test_blocked_ip_is_enforced_on_login_and_expired_block_unblocks(
         data={"username": "pr3_ip_user", "password": "ValidPass1!"},
     )
     assert unblocked_resp.status_code == 200, unblocked_resp.text
+
+
+def test_2fa_setup_rejects_already_enabled_user_and_preserves_secret(
+    client, db_session, test_tenant
+):
+    user, headers = _make_user(
+        db_session, test_tenant.id, Role.DOCTOR.value, "pr3_2fa_overwrite", password="UserPass123!"
+    )
+
+    setup_resp = client.post("/api/v1/auth/2fa/setup", headers=headers)
+    assert setup_resp.status_code == 200
+    original_secret = setup_resp.json()["secret"]
+
+    verify_resp = client.post(
+        "/api/v1/auth/2fa/verify",
+        json={"code": pyotp.TOTP(original_secret).now(), "secret": original_secret},
+        headers=headers,
+    )
+    assert verify_resp.status_code == 200
+
+    # Calling /2fa/setup again while 2FA is enabled must fail without rotating otp_secret.
+    overwrite_resp = client.post("/api/v1/auth/2fa/setup", headers=headers)
+    assert overwrite_resp.status_code == 400
+    assert "secret" not in overwrite_resp.json()
+
+    db_session.expire_all()
+    refreshed = db_session.get(models.User, user.id)
+    assert refreshed.is_2fa_enabled is True
+    assert refreshed.otp_secret == original_secret
+
+    attacker_secret = pyotp.random_base32()
+    assert (
+        client.request(
+            "DELETE",
+            "/api/v1/auth/2fa/disable",
+            json={"code": pyotp.TOTP(attacker_secret).now()},
+            headers=headers,
+        ).status_code
+        == 403
+    )

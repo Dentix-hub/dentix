@@ -5,11 +5,15 @@ import { getUsers, registerUser, updateUser, deleteUser } from '../api';
 import { UserPlus, Trash2, Shield, User, Edit } from 'lucide-react';
 import { ConfirmDialog, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
+const CLINIC_USERS_PAGE_SIZE = 100;
+
 export default function UsersManager() {
     const { t } = useTranslation();
     const [users, setUsers] = useState([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
+    const [hasMore, setHasMore] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [deleteUserId, setDeleteUserId] = useState(null);
     // Form
@@ -34,10 +38,13 @@ export default function UsersManager() {
         try {
             const res = await getUsers();
             const list = res.data?.data ?? res.data;
-            setUsers(Array.isArray(list) ? list : []);
+            const normalized = Array.isArray(list) ? list : [];
+            setUsers(normalized);
+            setHasMore(normalized.length === CLINIC_USERS_PAGE_SIZE);
         } catch (err) {
             logger.error(err);
             setLoadError(true);
+            setHasMore(false);
             if (err.response && err.response.status === 403) {
                 toast.error('Access Denied');
             }
@@ -45,6 +52,33 @@ export default function UsersManager() {
             setLoading(false);
         }
     }, []);
+    const handleLoadMore = useCallback(async () => {
+        if (loadingMore) return;
+        setLoadingMore(true);
+        try {
+            const res = await getUsers({ skip: users.length, limit: CLINIC_USERS_PAGE_SIZE });
+            const list = res.data?.data ?? res.data;
+            const nextBatch = Array.isArray(list) ? list : [];
+            setUsers((prev) => {
+                const seen = new Set(prev.map((u) => u?.id).filter((id) => id !== undefined && id !== null));
+                const merged = [...prev];
+                for (const u of nextBatch) {
+                    if (u?.id !== undefined && u?.id !== null) {
+                        if (seen.has(u.id)) continue;
+                        seen.add(u.id);
+                    }
+                    merged.push(u);
+                }
+                return merged;
+            });
+            setHasMore(nextBatch.length === CLINIC_USERS_PAGE_SIZE);
+        } catch (err) {
+            logger.error(err);
+            toast.error(t('users.load_error'));
+        } finally {
+            setLoadingMore(false);
+        }
+    }, [loadingMore, t, users.length]);
     // Check admin, although App.jsx protects route, this is extra safety
     useEffect(() => {
         loadUsers();
@@ -151,6 +185,7 @@ export default function UsersManager() {
                     {t('users.empty')}
                 </div>
             ) : (
+            <>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {users.map((user, index) => {
                     const roleConfig = {
@@ -189,6 +224,19 @@ export default function UsersManager() {
                     );
                 })}
             </div>
+            {hasMore && (
+                <div className="flex justify-center pt-2">
+                    <button
+                        type="button"
+                        onClick={handleLoadMore}
+                        disabled={loadingMore}
+                        className="px-5 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-sm rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                        {loadingMore ? t('users.loading') : t('common.load_more')}
+                    </button>
+                </div>
+            )}
+            </>
             )}
             {/* Modal */}
             {isModalOpen && (

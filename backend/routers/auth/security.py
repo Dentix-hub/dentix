@@ -21,6 +21,12 @@ async def setup_2fa(
     current_user: models.User = Depends(get_current_user), db: AsyncSession = Depends(get_async_db)
 ):
     """Generate a secret for 2FA setup."""
+    if current_user.is_2fa_enabled:
+        raise HTTPException(
+            status_code=400,
+            detail="2FA is already enabled; disable it first",
+        )
+
     # Generate Secret
     secret = pyotp.random_base32()
 

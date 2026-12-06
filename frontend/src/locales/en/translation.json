@@ -32,6 +32,7 @@
     "separator": ", ",
     "days": "Day",
     "retry": "Retry",
+    "load_more": "Load More",
     "saving": "Saving...",
     "confirm": "Confirm",
     "select_month": "Select month & year",

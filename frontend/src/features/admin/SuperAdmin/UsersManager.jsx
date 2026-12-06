@@ -2,7 +2,15 @@ import { useState } from 'react';
 import { Search, Shield, ShieldOff, User, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-export default function UsersManager({ users = [], onSearch, onToggleStatus, loading = false }) {
+export default function UsersManager({
+    users = [],
+    onSearch,
+    onToggleStatus,
+    loading = false,
+    hasMore = false,
+    loadingMore = false,
+    onLoadMore,
+}) {
     const { t, i18n } = useTranslation();
     const isRtl = i18n.language?.startsWith('ar');
     const [searchTerm, setSearchTerm] = useState('');
@@ -142,6 +150,20 @@ export default function UsersManager({ users = [], onSearch, onToggleStatus, loa
                     </table>
                 </div>
             </div>
+
+            {hasMore && onLoadMore && (
+                <div className="flex justify-center pt-2">
+                    <button
+                        type="button"
+                        onClick={onLoadMore}
+                        disabled={loadingMore}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-sm hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                        {loadingMore && <Loader2 size={16} className="animate-spin" />}
+                        <span>{loadingMore ? t('common.loading', 'جاري التحميل...') : t('common.load_more')}</span>
+                    </button>
+                </div>
+            )}
         </div>
     );
 }

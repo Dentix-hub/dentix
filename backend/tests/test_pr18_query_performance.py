@@ -404,3 +404,78 @@ async def test_patients_report_scopes_subqueries_to_tenant_and_keeps_legacy_null
     assert report["patients"][0]["patient_name"] == f"Report Patient A {suffix}"
     assert report["summary"]["total_invoiced"] == 1000.0
     assert report["summary"]["total_paid"] == 400.0
+
+
+@pytest.mark.asyncio
+async def test_follow_up_dashboard_search_escapes_like_wildcards(async_db_session):
+    suffix = uuid.uuid4().hex[:6]
+    tenant = models.Tenant(name=f"Search Escape Clinic {suffix}", timezone="Africa/Cairo")
+    async_db_session.add(tenant)
+    await async_db_session.flush()
+
+    doc = models.User(
+        username=f"esc_doc_{suffix}",
+        email=f"esc_doc_{suffix}@test.com",
+        hashed_password=auth.get_password_hash("Pass123!"),
+        role="doctor",
+        tenant_id=tenant.id,
+        is_active=True,
+    )
+    async_db_session.add(doc)
+    await async_db_session.flush()
+
+    patient = models.Patient(
+        name=f"Search Patient {suffix}",
+        age=31,
+        phone=f"013{uuid.uuid4().int % 10**8:08d}",
+        tenant_id=tenant.id,
+        assigned_doctor_id=doc.id,
+        is_deleted=False,
+    )
+    async_db_session.add(patient)
+    await async_db_session.flush()
+
+    flag = (
+        await async_db_session.execute(
+            select(models.FeatureFlag).where(models.FeatureFlag.key == "clinical_vnext_native_writes")
+        )
+    ).scalar_one_or_none()
+    if flag is None:
+        async_db_session.add(
+            models.FeatureFlag(
+                key="clinical_vnext_native_writes",
+                is_global_enabled=True,
+                rollout_percentage=100,
+            )
+        )
+    else:
+        flag.is_global_enabled = True
+
+    async_db_session.add_all(
+        [
+            models.NextVisitRequest(
+                tenant_id=tenant.id,
+                patient_id=patient.id,
+                assigned_doctor_id=doc.id,
+                reason="100% checkup follow-up",
+                status="requested",
+            ),
+            models.NextVisitRequest(
+                tenant_id=tenant.id,
+                patient_id=patient.id,
+                assigned_doctor_id=doc.id,
+                reason="Routine polish_step",
+                status="requested",
+            ),
+        ]
+    )
+    await async_db_session.commit()
+
+    service = CareSessionService(async_db_session, tenant.id, doc)
+    percent_dash = await service.get_follow_up_dashboard(search="%")
+    assert percent_dash.total_count == 1
+    assert [item.reason for item in percent_dash.items] == ["100% checkup follow-up"]
+
+    underscore_dash = await service.get_follow_up_dashboard(search="_step")
+    assert underscore_dash.total_count == 1
+    assert [item.reason for item in underscore_dash.items] == ["Routine polish_step"]

@@ -221,6 +221,7 @@ async def get_financial_stats(
                 models.LabOrder.tenant_id == tenant_id,
                 models.Patient.tenant_id == tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                (models.LabOrder.status.is_(None)) | (models.LabOrder.status != "cancelled"),
             )
         )
         lab_stmt = _legacy._patient_scope(lab_stmt, doctor_patient_scope_id)
