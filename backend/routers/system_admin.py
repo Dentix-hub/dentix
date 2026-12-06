@@ -4,7 +4,7 @@ from datetime import timezone
 import json
 import csv
 import io
-from typing import List, Literal
+from typing import Annotated, List, Literal
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -151,8 +151,8 @@ async def submit_frontend_log(
 
 @router.get("/logs", response_model=StandardResponse[List[schema_system.SystemError]])
 async def get_system_logs(
-    skip: int = 0,
-    limit: int = 50,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
 ):
@@ -495,9 +495,9 @@ async def get_security_chart(
 
 @router.get("/audit-logs", response_model=StandardResponse[dict])
 async def get_audit_logs(
-    skip: int = 0,
-    page: int = None,
-    limit: int = 50,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    page: Annotated[int | None, Query(ge=1)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     tenant_id: int = None,
     user_id: int = None,
     action: str = None,

@@ -1,7 +1,7 @@
 """Patients Router — HTTP boundary for patient workflows."""
 
 import logging
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
@@ -116,8 +116,8 @@ async def search_patients(
 
 @router.get("", response_model=StandardResponse[List[schemas.PatientSummary]], summary="List patients")
 async def read_patients(
-    skip: int = 0,
-    limit: int = 100,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
     cursor: str = None,
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PATIENT_READ)),

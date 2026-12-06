@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from ..core.response import success_response, error_response
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import List
+from typing import Annotated, List
 from backend import models, schemas
 from backend.database import get_async_db
 from backend.services.security_service import SecurityService
@@ -51,7 +51,7 @@ async def get_security_stats(
 
 @router.get("/jobs", response_model=List[schemas.BackgroundJob])
 async def get_background_jobs(
-    limit: int = 50,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     db: AsyncSession = Depends(get_async_db),
     _: models.User = Depends(get_super_admin),
 ):

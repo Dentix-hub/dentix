@@ -1,6 +1,6 @@
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import List
+from typing import Annotated, List
 from backend import models, schemas
 from backend.database import get_async_db
 from backend.services.subscription_service import SubscriptionService
@@ -178,8 +178,8 @@ async def update_trial_policy(
 # Payments
 @router.get("/payments", response_model=StandardResponse[List[schemas.SubscriptionPayment]])
 async def get_payments(
-    skip: int = 0,
-    limit: int = 100,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_super_admin),
 ):

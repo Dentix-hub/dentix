@@ -13,7 +13,7 @@ const WarehouseList = () => {
     const [isAddOpen, setIsAddOpen] = useState(false);
     const [selectedWarehouse, setSelectedWarehouse] = useState(null);
     const [deleteTarget, setDeleteTarget] = useState(null);
-    const { data: warehouses, isLoading } = useQuery({
+    const { data: warehouses, isLoading, isError, refetch } = useQuery({
         queryKey: ['warehouses'],
         queryFn: async () => {
             const res = await getWarehouses();
@@ -35,6 +35,22 @@ const WarehouseList = () => {
         setDeleteTarget({ id, name });
     };
     if (isLoading) return <LoadingSpinner />;
+    if (isError) {
+        return (
+            <div className="text-center py-12 bg-white dark:bg-slate-900 rounded-xl border border-rose-200 dark:border-rose-900/40 space-y-3">
+                <p className="font-bold text-slate-700 dark:text-slate-200">
+                    {t('inventory.warehouses.load_error')}
+                </p>
+                <button
+                    type="button"
+                    onClick={() => refetch()}
+                    className="px-4 py-2 bg-primary text-white rounded-lg font-medium hover:bg-primary-hover transition-colors"
+                >
+                    {t('common.retry')}
+                </button>
+            </div>
+        );
+    }
     return (
         <div className="space-y-6 animate-in fade-in duration-300">
             {/* Header Actions */}

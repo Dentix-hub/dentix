@@ -6,10 +6,10 @@ Split from admin_system.py (B3.1).
 """
 
 import logging
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from typing import List
+from typing import Annotated, List
 from datetime import datetime, timedelta
 
 from backend import models, schemas
@@ -38,8 +38,8 @@ def require_super_admin(
 # --- Audit Logs ---
 @router.get("/audit-logs", response_model=StandardResponse[List[schemas.AuditLog]])
 async def get_audit_logs(
-    skip: int = 0,
-    limit: int = 50,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     tenant_id: int = None,
     user_id: int = None,
     action: str = None,

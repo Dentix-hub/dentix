@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
-from typing import List
+from typing import Annotated, List
 from datetime import datetime, timedelta, timezone
 from backend import models, schemas
 from backend.database import get_async_db, system_session_scope
@@ -41,8 +41,8 @@ def require_super_admin(current_user: models.User = Depends(require_permission(P
 
 @router.get("", response_model=StandardResponse[List[schemas.Tenant]])
 async def get_all_tenants(
-    skip: int = 0,
-    limit: int = 100,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
     current_user: models.User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_async_db),
 ):

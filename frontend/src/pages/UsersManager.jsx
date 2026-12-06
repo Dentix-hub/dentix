@@ -1,5 +1,5 @@
 import { passwordPolicyError, PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from '@/auth/passwordPolicy';
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import logger from '@/utils/logger';
 import { getUsers, registerUser, updateUser, deleteUser } from '../api';
 import { UserPlus, Trash2, Shield, User, Edit } from 'lucide-react';
@@ -8,6 +8,8 @@ import { useTranslation } from 'react-i18next';
 export default function UsersManager() {
     const { t } = useTranslation();
     const [users, setUsers] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [deleteUserId, setDeleteUserId] = useState(null);
     // Form
@@ -26,21 +28,27 @@ export default function UsersManager() {
         accountant: ['view_financials', 'view_reports'],
         custom: []
     };
-    // Check admin, although App.jsx protects route, this is extra safety
-    useEffect(() => {
-        loadUsers();
-    }, []);
-    const loadUsers = async () => {
+    const loadUsers = useCallback(async () => {
+        setLoading(true);
+        setLoadError(false);
         try {
             const res = await getUsers();
-            setUsers(res.data);
+            const list = res.data?.data ?? res.data;
+            setUsers(Array.isArray(list) ? list : []);
         } catch (err) {
             logger.error(err);
+            setLoadError(true);
             if (err.response && err.response.status === 403) {
                 toast.error('Access Denied');
             }
+        } finally {
+            setLoading(false);
         }
-    };
+    }, []);
+    // Check admin, although App.jsx protects route, this is extra safety
+    useEffect(() => {
+        loadUsers();
+    }, [loadUsers]);
     const handleOpenModal = (user = null) => {
         if (user) {
             let perms = [];
@@ -125,8 +133,26 @@ export default function UsersManager() {
                     <UserPlus size={20} /> {t('users.add_new')}
                 </button>
             </div>
+            {loading && users.length === 0 ? (
+                <div className="p-10 text-center text-slate-500">{t('users.loading')}</div>
+            ) : loadError && users.length === 0 ? (
+                <div className="bg-white dark:bg-slate-800 p-8 rounded-2xl border border-rose-200 dark:border-rose-900/40 text-center space-y-3">
+                    <p className="font-bold text-slate-700 dark:text-slate-200">{t('users.load_error')}</p>
+                    <button
+                        type="button"
+                        onClick={loadUsers}
+                        className="px-5 py-2 bg-primary text-white font-bold rounded-xl hover:bg-sky-600 transition-colors"
+                    >
+                        {t('common.retry')}
+                    </button>
+                </div>
+            ) : users.length === 0 ? (
+                <div className="bg-white dark:bg-slate-800 p-10 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 text-center text-slate-500">
+                    {t('users.empty')}
+                </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {users && users.length > 0 && users.map((user, index) => {
+                {users.map((user, index) => {
                     const roleConfig = {
                         admin: { bg: 'bg-teal-100 dark:bg-teal-900/30', text: 'text-teal-600', label: `🔐 ${t('users.roles.admin')}`, icon: <Shield size={24} /> },
                         doctor: { bg: 'bg-blue-100 dark:bg-blue-900/30', text: 'text-blue-600', label: `👨‍⚕️ ${t('users.roles.doctor')}`, icon: <User size={24} /> },
@@ -163,6 +189,7 @@ export default function UsersManager() {
                     );
                 })}
             </div>
+            )}
             {/* Modal */}
             {isModalOpen && (
                 <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">

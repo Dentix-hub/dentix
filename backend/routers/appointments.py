@@ -3,12 +3,12 @@ Appointments Router
 Handles appointment scheduling and management.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm.exc import StaleDataError
 from pydantic import TypeAdapter
-from typing import List
+from typing import Annotated, List
 import os
 from datetime import datetime, timezone
 import logging
@@ -90,8 +90,8 @@ async def create_appointment(
 )
 async def read_appointments(
     request: Request,
-    skip: int = 0,
-    limit: int = 100,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
     cursor: str = None,
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.APPOINTMENT_READ)),

@@ -43,6 +43,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
     const [laboratories, setLaboratories] = useState([]);
     const [patientTreatments, setPatientTreatments] = useState(Array.isArray(treatments) ? treatments : []);
     const [loading, setLoading] = useState(false);
+    const [loadError, setLoadError] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [modalError, setModalError] = useState('');
     // Modal State
@@ -70,6 +71,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
 
     const loadData = useCallback(async () => {
         setLoading(true);
+        setLoadError(false);
         try {
             const currentTreatments = treatmentsRef.current;
             const [ordersRes, labsRes, treatmentsRes] = await Promise.all([
@@ -84,6 +86,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
             setPatientTreatments(treatmentsRes.data || []);
         } catch (err) {
             logger.error("Failed to load lab data", err);
+            setLoadError(true);
         } finally {
             setLoading(false);
         }
@@ -186,7 +189,26 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
     ) / 100;
     const linkableTreatments = patientTreatments.filter((tr) => tr?.lab_choice !== 'in_clinic');
 
-    if (loading && labOrders.length === 0) return <div className="p-10 text-center">Loading...</div>;
+    if (loading && labOrders.length === 0) {
+        return <div className="p-10 text-center text-slate-500">{t('common.loading')}</div>;
+    }
+    if (loadError && labOrders.length === 0) {
+        return (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/40 p-8 text-center space-y-3">
+                <AlertCircle size={36} className="mx-auto text-rose-500" />
+                <p className="font-bold text-slate-700 dark:text-slate-200">
+                    {t('patientDetails.lab_orders.load_error')}
+                </p>
+                <button
+                    type="button"
+                    onClick={loadData}
+                    className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-sm font-bold transition-colors"
+                >
+                    {t('common.retry')}
+                </button>
+            </div>
+        );
+    }
     return (
         <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
             {/* Lab Stats */}

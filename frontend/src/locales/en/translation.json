@@ -596,6 +596,7 @@
         "pending": "Pending"
       },
       "title": "Lab Orders",
+      "load_error": "Failed to load lab orders",
       "add_order": "New Lab Order",
       "table": {
         "date": "Date",
@@ -1014,6 +1015,9 @@
   "users": {
     "title": "User Management",
     "subtitle": "Add, remove users and manage permissions",
+    "loading": "Loading users...",
+    "load_error": "Failed to load users",
+    "empty": "No users found.",
     "add_new": "Add New User",
     "edit_user": "Edit User",
     "roles": {
@@ -1463,6 +1467,7 @@
       "add_button": "Add New Warehouse",
       "empty_title": "No warehouses added",
       "empty_desc": "Start by adding your first warehouse.",
+      "load_error": "Failed to load warehouses",
       "click_to_view": "Click to view",
       "delete_confirm": "Are you sure you want to delete warehouse \"{{name}}\"? This cannot be undone!",
       "delete_success": "Warehouse deleted successfully.",

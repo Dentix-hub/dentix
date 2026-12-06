@@ -298,4 +298,18 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
         expect(screen.getByText('300')).toBeInTheDocument();
         expect(screen.getAllByText('400').length).toBeGreaterThanOrEqual(1);
     });
+
+    it('renders localized error card and retries loading when getPatientLabOrders fails', async () => {
+        api.getPatientLabOrders.mockRejectedValueOnce(new Error('Network error'));
+
+        render(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
+
+        expect(await screen.findByText('patientDetails.lab_orders.load_error')).toBeInTheDocument();
+        const retryBtn = screen.getByRole('button', { name: 'common.retry' });
+
+        api.getPatientLabOrders.mockResolvedValueOnce({ data: [] });
+        fireEvent.click(retryBtn);
+
+        expect(await screen.findByText('patientDetails.lab_orders.empty')).toBeInTheDocument();
+    });
 });

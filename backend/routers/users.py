@@ -6,7 +6,7 @@ Handles user management within a tenant.
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
-from typing import List, Optional
+from typing import Annotated, List, Optional
 
 from .. import models, schemas, crud, auth
 from backend.database import get_async_db
@@ -118,8 +118,8 @@ async def get_user_me(current_user: models.User = Depends(get_current_user)):
 
 @router.get("", response_model=StandardResponse[List[schemas.User]])
 async def get_users(
-    skip: int = 0,
-    limit: int = 100,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
     role: str = None,
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
