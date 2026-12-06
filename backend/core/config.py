@@ -232,3 +232,17 @@ def is_geoip_enabled() -> bool:
     return _parse_bool_env("GEOIP_ENABLED", True)
 
 
+def get_edition() -> Literal["saas", "local"]:
+    """Return active runtime edition: 'saas' (default) or 'local'."""
+    edition = os.getenv("DENTIX_EDITION", "saas").lower().strip()
+    if edition not in {"saas", "local"}:
+        raise ValueError(f"Invalid DENTIX_EDITION='{edition}'. Allowed: saas, local.")
+    return edition  # type: ignore[return-value]
+
+
+def is_local_edition() -> bool:
+    """Return True when running as DENTIX Local Edition."""
+    return get_edition() == "local"
+
+
+

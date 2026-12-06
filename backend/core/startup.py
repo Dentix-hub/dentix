@@ -1,7 +1,6 @@
 import os
 import logging
-from backend import google_drive_client
-from backend.core.config import API_V1_STR
+from backend.core.config import API_V1_STR, is_local_edition
 
 logger = logging.getLogger(__name__)
 
@@ -11,7 +10,12 @@ drive_client = None
 def init_drive_client():
     """Build and return the Google Drive client instance."""
     global drive_client
+    if is_local_edition():
+        drive_client = None
+        return None
     try:
+        from backend import google_drive_client
+
         backend_url = os.getenv("BACKEND_PUBLIC_URL", "http://localhost:8000")
         if backend_url.endswith("/"):
             backend_url = backend_url[:-1]

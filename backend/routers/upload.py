@@ -8,8 +8,13 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import cloudinary
-import cloudinary.uploader
+from backend.core.config import is_local_edition
+
+if not is_local_edition():
+    import cloudinary
+    import cloudinary.uploader
+else:
+    cloudinary = None  # type: ignore[assignment]
 
 from .. import crud, models, schemas
 from .auth import get_async_db
@@ -19,12 +24,13 @@ from backend.services.visibility_service import get_visibility_service
 
 logger = logging.getLogger(__name__)
 
-cloudinary.config(
-    cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
-    api_key=os.getenv("CLOUDINARY_API_KEY"),
-    api_secret=os.getenv("CLOUDINARY_API_SECRET"),
-    secure=True,
-)
+if cloudinary is not None:
+    cloudinary.config(
+        cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
+        api_key=os.getenv("CLOUDINARY_API_KEY"),
+        api_secret=os.getenv("CLOUDINARY_API_SECRET"),
+        secure=True,
+    )
 
 router = APIRouter(prefix="/upload", tags=["Uploads"])
 
@@ -37,6 +43,8 @@ _CLOUDINARY_ENV_KEYS = (
 
 def _cloudinary_is_fully_configured() -> bool:
     """Return true only when every credential required by Cloudinary exists."""
+    if cloudinary is None or is_local_edition():
+        return False
     return all((os.getenv(key) or "").strip() for key in _CLOUDINARY_ENV_KEYS)
 
 

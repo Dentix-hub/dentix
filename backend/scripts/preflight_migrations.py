@@ -44,6 +44,10 @@ from sqlalchemy import create_engine, inspect, text
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, PROJECT_ROOT)
 
+from backend.core.env_loader import load_dentix_env  # noqa: E402
+
+load_dentix_env()
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("preflight_migrations")
 

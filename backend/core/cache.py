@@ -1,8 +1,14 @@
 import os
-import redis
 import json
 import logging
 from typing import Any, Optional
+
+from backend.core.config import is_local_edition
+
+if not is_local_edition():
+    import redis
+else:
+    redis = None  # type: ignore[assignment]
 
 logger = logging.getLogger("smart_clinic")
 
@@ -18,8 +24,8 @@ class CacheManager:
         self.local_cache = {}
         self.use_redis = False
 
-        redis_url = os.getenv("REDIS_URL")
-        if redis_url:
+        redis_url = None if is_local_edition() else os.getenv("REDIS_URL")
+        if redis_url and redis is not None:
             try:
                 self.redis_client = redis.from_url(redis_url, decode_responses=True)
                 # Quick ping to verify connection
@@ -36,7 +42,7 @@ class CacheManager:
         else:
             logger.info("[INFO] No REDIS_URL found. Using Local Memory Cache.")
 
-    def get_redis_client(self) -> Optional[redis.Redis]:
+    def get_redis_client(self) -> Optional[Any]:
         """Return the Redis client if available."""
         if self.use_redis:
             return self.redis_client

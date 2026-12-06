@@ -27,6 +27,7 @@ from backend.core.config import (
     get_allow_origin_regex,
     get_cors_origins,
     get_metrics_exposure_mode,
+    is_local_edition,
 )
 from backend.core.limiter import limiter, record_rate_limit_observation
 from backend import models, database
@@ -181,13 +182,14 @@ async def lifespan(app: FastAPI):
         logger.info("[STARTUP] PRODUCTION MODE — schema mutation and seeding SKIPPED.")
         logger.info("[STARTUP] Migrations must be run via deployment entrypoint script.")
 
-    # === ALWAYS RUN: Firebase initialization (safe, no schema changes) ===
-    try:
-        logger.info("[STARTUP] Initializing Firebase...")
-        from backend.utils.firebase_manager import firebase_manager
-        firebase_manager.initialize()
-    except Exception:
-        logger.error("[STARTUP] Firebase initialization failed", exc_info=True)
+    # === ALWAYS RUN: Firebase initialization (SaaS only) ===
+    if not is_local_edition():
+        try:
+            logger.info("[STARTUP] Initializing Firebase...")
+            from backend.utils.firebase_manager import firebase_manager
+            firebase_manager.initialize()
+        except Exception:
+            logger.error("[STARTUP] Firebase initialization failed", exc_info=True)
 
     logger.info("[STARTUP] System Ready.")
     logger.info("BACKEND V3 LOADED | CWD: %s | Routes: %d", os.getcwd(), len(app.routes))
@@ -199,13 +201,14 @@ async def lifespan(app: FastAPI):
     if enable_workers:
         import asyncio
         from backend.workers.event_processor import poll_outbox
-        from backend.workers.subscription_checker import start_subscription_checker_loop
         # Start the event processor background task
         logger.info("[STARTUP] Starting Domain Event Processor...")
         worker_task = asyncio.create_task(poll_outbox(poll_interval=5))
 
-        logger.info("[STARTUP] Starting Subscription Checker...")
-        subscription_task = asyncio.create_task(start_subscription_checker_loop(interval_hours=12))
+        if not is_local_edition():
+            from backend.workers.subscription_checker import start_subscription_checker_loop
+            logger.info("[STARTUP] Starting Subscription Checker...")
+            subscription_task = asyncio.create_task(start_subscription_checker_loop(interval_hours=12))
 
     yield  # Application runs here
 
@@ -434,8 +437,12 @@ from backend.services.file_service import get_upload_root
 project_root = pathlib.Path(__file__).resolve().parent.parent
 base_dir = project_root / "backend"
 upload_dir = get_upload_root()
-# Check both /app/static and /app/backend/static
-static_dir = base_dir / "static" if (base_dir / "static").exists() else project_root / "static"
+_configured_frontend_dist = os.getenv("FRONTEND_DIST_DIR", "").strip()
+if _configured_frontend_dist:
+    static_dir = pathlib.Path(_configured_frontend_dist).expanduser().resolve()
+else:
+    # Check both /app/static and /app/backend/static
+    static_dir = base_dir / "static" if (base_dir / "static").exists() else project_root / "static"
 
 os.makedirs(upload_dir, exist_ok=True)
 for _static_subdir in ("logos", "assets"):
@@ -717,7 +724,7 @@ async def read_root(request: Request):
     has_session_cookie = any(name in request.cookies for name in _ROOT_SESSION_COOKIES)
     is_pwa_launch = request.query_params.get("source") == "pwa"
 
-    if not has_session_cookie and not is_pwa_launch:
+    if not is_local_edition() and not has_session_cookie and not is_pwa_launch:
         ar_page = get_safe_static_path(static_dir, "ar/index.html")
         if ar_page and ar_page.is_file():
             destination = "/ar"
@@ -734,12 +741,15 @@ async def read_root(request: Request):
                 },
             )
 
-    # Check static_dir first (used by runtime/tests), then container/dev fallbacks
-    static_paths = [
-        str(static_dir / "index.html"),
-        os.path.join(base_dir, "static", "index.html"),  # Local dev /app/backend/static
-        "/app/static/index.html",  # Docker /app/static
-    ]
+    # Check static_dir first (used by runtime/tests), then container/dev fallbacks unless FRONTEND_DIST_DIR is explicit
+    if os.getenv("FRONTEND_DIST_DIR", "").strip():
+        static_paths = [str(static_dir / "index.html")]
+    else:
+        static_paths = [
+            str(static_dir / "index.html"),
+            os.path.join(base_dir, "static", "index.html"),  # Local dev /app/backend/static
+            "/app/static/index.html",  # Docker /app/static
+        ]
 
     for path in static_paths:
         if os.path.exists(path):

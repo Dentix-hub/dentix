@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager, contextmanager
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base, sessionmaker
-from dotenv import load_dotenv
+from backend.core.env_loader import load_dentix_env
 
 logger = logging.getLogger(__name__)
 
@@ -70,13 +70,15 @@ def _get_float_setting(name: str, default: float, minimum: float = 0.0) -> float
         return default
     return value
 
-# Load environment variables
+# Load environment variables (DENTIX_ENV_FILE -> backend/.env -> root .env)
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-env_path = os.path.join(BACKEND_DIR, ".env")
-if not os.path.exists(env_path):
-    env_path = os.path.join(PROJECT_ROOT, ".env")
-load_dotenv(env_path)
+load_dentix_env(
+    [
+        os.path.join(BACKEND_DIR, ".env"),
+        os.path.join(PROJECT_ROOT, ".env"),
+    ]
+)
 
 # --- DATABASE CONFIGURATION ---
 SQLALCHEMY_DATABASE_URL = os.getenv("DATABASE_URL")

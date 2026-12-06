@@ -49,3 +49,24 @@
   - `cd frontend && VITE_DENTIX_EDITION=local npm run build -- --outDir dist-local` -> PASSED (`verifyLocalBuild` passed: `index.html` present, `sw.js` absent, `ar/` absent, self-hosted `cairo-*.woff2` present, zero `fonts.googleapis.com`/`fonts.gstatic.com`).
 - **UNVERIFIED (Windows VM):** HTTP LAN cookie behavior in real Chrome/Edge on Windows over LAN IP.
 - **Open questions:** None.
+
+## Slice L2a — Edition flag, local dependency manifest, startup runner
+
+- **Files changed:**
+  - `backend/core/config.py` (`get_edition()`, `is_local_edition()`)
+  - `backend/core/env_loader.py` (`load_dentix_env` honoring `DENTIX_ENV_FILE`)
+  - `backend/database.py`, `backend/auth.py`, `backend/alembic/env.py`, `backend/scripts/preflight_migrations.py`, `scripts/ops/guarded_backup.py`, `scripts/ops/guarded_restore.py` (wired `load_dentix_env`)
+  - `backend/core/cache.py`, `backend/routers/upload.py`, `backend/core/startup.py`, `backend/services/web_push_service.py` (guarded excluded cloud deps under `is_local_edition()`)
+  - `backend/main.py` (local lifespan skips `firebase_manager.initialize()` and `subscription_checker`, keeps `poll_outbox`; `FRONTEND_DIST_DIR`; `/` serves SPA without `/ar` redirect when `DENTIX_EDITION=local`)
+  - `backend/local/__init__.py`, `backend/local/startup.py`, `backend/local/reset_owner_password.py`
+  - `local_edition/requirements-local.txt` (89 pinned deps from `uv.lock`, excluding `prefect, chromadb, sentence-transformers, firebase-admin, ddtrace, cloudinary, redis, gunicorn`), `local_edition/tools/check_local_deps.py`
+  - `backend/tests/test_local_l2a_startup.py`
+- **Phase 0 / Code Evidence:**
+  - `backend/scripts/preflight_migrations.py:380-405,2549-2569` (`_database_url()` honors `MIGRATION_DATABASE_URL`, `main()` handles empty-DB bootstrap + RLS + Alembic stamp + `assistant_provider_windows` isolation).
+  - `backend/scripts/seed_material_categories.py:72-75` and `backend/scripts/seed_procedure_material_defaults.py:279-282` swallow exceptions and rollback without re-raising -> `backend/local/startup.py` verifies exact post-seed counts (`global_procedures`, `material_categories`, `procedure_material_defaults`, `subscription_plans`) and `super_admin == 0` and raises loudly on mismatch.
+  - Real PostgreSQL test created real non-superuser `dentix_app` (`NOBYPASSRLS`) and `dentix_sys` (`BYPASSRLS`) roles; verified `verify_system_database_role()`, `assistant_provider_windows` privilege denial for `dentix_app`, global catalog read access, clinic edit preservation on re-run, and `reset_owner_password` unlock/session revocation.
+- **Tests + Results:**
+  - `PYTHONPATH=. .venv/bin/python local_edition/tools/check_local_deps.py` -> **OK** (isolated 89-pkg venv, 0 excluded deps, `backend.main`, `backend.local.startup`, `backend.local.reset_owner_password` imported cleanly).
+  - `ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov backend/tests/test_local_l2a_startup.py backend/tests/test_marketing_static_routes.py backend/tests/test_safe_config_modes.py -v` -> **49 passed** (exit 0).
+- **UNVERIFIED (Windows VM):** `ctypes.windll.shell32.IsUserAnAdmin()` branch on Windows.
+- **Open questions:** None.

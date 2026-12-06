@@ -122,8 +122,12 @@ class FirebaseNativeProvider(NotificationDeliveryProvider):
     name = "firebase"
 
     def __init__(self) -> None:
-        from ..core.firebase_client import firebase_client
-        self._client = firebase_client
+        from backend.core.config import is_local_edition
+
+        self._client = None
+        if not is_local_edition():
+            from ..core.firebase_client import firebase_client
+            self._client = firebase_client
 
     async def send(
         self,
@@ -132,6 +136,9 @@ class FirebaseNativeProvider(NotificationDeliveryProvider):
         body: str,
         data: Optional[Dict[str, Any]] = None,
     ) -> DeliveryResult:
+        if self._client is None:
+            from ..core.firebase_client import firebase_client
+            self._client = firebase_client
         if not self._client.is_ready:
             return DeliveryResult.NOT_CONFIGURED
         token = subscription.provider_token

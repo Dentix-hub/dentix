@@ -6,7 +6,6 @@ from sqlalchemy import pool
 from alembic import context
 import os
 import sys
-from dotenv import load_dotenv
 
 # Add project root to python path to allow importing backend modules
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -15,8 +14,10 @@ project_root = os.path.dirname(
 )  # Go up: alembic -> backend -> root
 sys.path.insert(0, project_root)
 
-# Load environment variables
-load_dotenv(os.path.join(project_root, ".env"))
+from backend.core.env_loader import load_dentix_env  # noqa: E402
+
+# Load environment variables (honoring DENTIX_ENV_FILE when set)
+load_dentix_env([os.path.join(project_root, ".env")])
 
 # Import Base from your models
 from backend.models.base import Base  # noqa: E402
