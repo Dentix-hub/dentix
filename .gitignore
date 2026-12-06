@@ -224,6 +224,7 @@ frontend/public/icons/*
 !frontend/public/icons/icon-192-maskable.png
 !frontend/public/icons/icon-512-maskable.png
 !frontend/public/icons/apple-touch-icon-180.png
+!frontend/public/fonts/
 
 # Storybook build outputs
 .out
@@ -319,6 +320,8 @@ docs/build/
 # Local development
 .local/
 local/
+!backend/local/
+!frontend/src/local/
 CONTEXT.md
 docs/dentix_fast_track_execution_plan.md
 

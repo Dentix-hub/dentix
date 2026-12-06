@@ -2,6 +2,8 @@ import requests
 import logging
 from typing import Dict, Optional
 
+from backend.core.config import is_geoip_enabled
+
 logger = logging.getLogger(__name__)
 
 class GeoIPService:
@@ -11,6 +13,9 @@ class GeoIPService:
         Get geographic location for an IP address.
         Uses ip-api.com (Free for non-commercial, no key required).
         """
+        if not is_geoip_enabled():
+            return {"city": "Local", "country": "System", "country_code": "LOC", "isp": "Internal"}
+
         if not ip_address or ip_address in ["127.0.0.1", "::1", "localhost"]:
             return {"city": "Local", "country": "System", "country_code": "LOC", "isp": "Internal"}
 

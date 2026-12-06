@@ -14,7 +14,12 @@ function isSameSiteWwwAlias(configuredUrl, locationLike) {
         && stripLeadingWww(configuredUrl.hostname) === stripLeadingWww(locationLike.hostname);
 }
 
-export function resolveApiBaseUrl(configuredBaseUrl, locationLike) {
+export function resolveApiBaseUrl(configuredBaseUrl, locationLike, options = {}) {
+    const edition = options?.edition ?? import.meta.env?.VITE_DENTIX_EDITION;
+    if (edition === 'local') {
+        return '';
+    }
+
     if (configuredBaseUrl) {
         try {
             const configuredUrl = new URL(configuredBaseUrl, locationLike.origin);

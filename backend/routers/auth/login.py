@@ -37,9 +37,11 @@ from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger("smart_clinic")
 
+from ...core.config import is_cookie_secure
+
 router = APIRouter()
 
-# Cookie security settings
+# Cookie security settings (evaluated per call via is_cookie_secure)
 _COOKIE_SECURE = os.getenv("ENVIRONMENT", "development").lower() == "production"
 _COOKIE_SAMESITE = "lax"  # Lax is sufficient and safer for UX
 
@@ -64,7 +66,7 @@ def _set_csrf_cookie(response: Response, remember_me: bool = True) -> str:
         key=_CSRF_COOKIE_NAME,
         value=token,
         httponly=False,  # IMPORTANT: Must be readable by JavaScript
-        secure=_COOKIE_SECURE,
+        secure=is_cookie_secure(),
         samesite=_COOKIE_SAMESITE,
         path="/",
         max_age=auth.REFRESH_TOKEN_EXPIRE_DAYS * 86400 if remember_me else None,
@@ -110,11 +112,12 @@ def _set_auth_cookies(
     remember_me: bool = True,
 ) -> None:
     """Set httpOnly auth cookies plus a non-sensitive PWA session hint."""
+    cookie_secure = is_cookie_secure()
     response.set_cookie(
         key="access_token",
         value=access_token,
         httponly=True,
-        secure=_COOKIE_SECURE,
+        secure=cookie_secure,
         samesite=_COOKIE_SAMESITE,
         path="/",
         max_age=auth.ACCESS_TOKEN_EXPIRE_MINUTES * 60 if remember_me else None,
@@ -126,7 +129,7 @@ def _set_auth_cookies(
             key="refresh_token",
             value=refresh_token,
             httponly=True,
-            secure=_COOKIE_SECURE,
+            secure=cookie_secure,
             samesite=_COOKIE_SAMESITE,
             path=f"{API_V1_STR}/auth/refresh",  # restrict to refresh endpoint only
             max_age=auth.REFRESH_TOKEN_EXPIRE_DAYS * 86400 if remember_me else None,
@@ -135,7 +138,7 @@ def _set_auth_cookies(
             key=_SESSION_HINT_COOKIE_NAME,
             value="1",
             httponly=False,
-            secure=_COOKIE_SECURE,
+            secure=cookie_secure,
             samesite=_COOKIE_SAMESITE,
             path="/",
             max_age=auth.REFRESH_TOKEN_EXPIRE_DAYS * 86400 if remember_me else None,
@@ -545,12 +548,13 @@ async def logout(
         # Legacy access tokens without sid cannot be mapped safely to one device.
         await AuthService.revoke_all_user_sessions(db, current_user.id)
 
+    cookie_secure = is_cookie_secure()
     # Clear access_token cookie
     response.delete_cookie(
         key="access_token",
         path="/",
         httponly=True,
-        secure=_COOKIE_SECURE,
+        secure=cookie_secure,
         samesite=_COOKIE_SAMESITE,
     )
     # Clear refresh_token cookie
@@ -560,7 +564,7 @@ async def logout(
         key="refresh_token",
         path=f"{API_V1_STR}/auth/refresh",
         httponly=True,
-        secure=_COOKIE_SECURE,
+        secure=cookie_secure,
         samesite=_COOKIE_SAMESITE,
     )
     # Clear readable session hint and CSRF token cookies.
@@ -568,14 +572,14 @@ async def logout(
         key=_SESSION_HINT_COOKIE_NAME,
         path="/",
         httponly=False,
-        secure=_COOKIE_SECURE,
+        secure=cookie_secure,
         samesite=_COOKIE_SAMESITE,
     )
     response.delete_cookie(
         key=_CSRF_COOKIE_NAME,
         path="/",
         httponly=False,
-        secure=_COOKIE_SECURE,
+        secure=cookie_secure,
         samesite=_COOKIE_SAMESITE,
     )
     return {"message": "Logged out successfully"}

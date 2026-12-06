@@ -20,6 +20,7 @@ export function usePwaInstall() {
     const platform = detectPlatform();
     const inApp = isInAppBrowser();
     const standalone = isStandalone();
+    const isSecure = typeof window === 'undefined' ? true : window.isSecureContext !== false;
     const {
         promptAvailable,
         installed,
@@ -33,12 +34,14 @@ export function usePwaInstall() {
     const [engaged, setEngaged] = useState(false);
 
     useEffect(() => {
+        if (!isSecure) return undefined;
         syncInstalledState?.();
         const timer = window.setTimeout(() => setEngaged(true), INSTALL_ENGAGEMENT_DELAY_MS);
         return () => window.clearTimeout(timer);
-    }, [syncInstalledState]);
+    }, [isSecure, syncInstalledState]);
 
     useEffect(() => {
+        if (!isSecure) return undefined;
         const onPrompt = (event) => {
             event.preventDefault();
             setDeferredPrompt(event);
@@ -54,17 +57,18 @@ export function usePwaInstall() {
             window.removeEventListener('beforeinstallprompt', onPrompt);
             window.removeEventListener('appinstalled', onInstalled);
         };
-    }, [markPromptAvailable, markInstalled]);
+    }, [isSecure, markPromptAvailable, markInstalled]);
 
     const surface = inApp ? 'inapp' : (platform === 'ios' ? 'ios' : 'android');
     const cooldownActive = isDismissalCooldownActive(surface);
 
     const inAppNoticeRelevant = inApp && !standalone && !installed;
-    const androidPromptReady = !inApp && Boolean(deferredPrompt) && !standalone && !installed;
-    const androidManualRelevant = !inApp && platform === 'android' && !deferredPrompt && !standalone && !installed;
-    const iosInstructionsRelevant = !inApp && platform === 'ios' && !standalone && !installed;
+    const androidPromptReady = isSecure && !inApp && Boolean(deferredPrompt) && !standalone && !installed;
+    const androidManualRelevant = isSecure && !inApp && platform === 'android' && !deferredPrompt && !standalone && !installed;
+    const iosInstructionsRelevant = isSecure && !inApp && platform === 'ios' && !standalone && !installed;
 
-    const canPrompt = !standalone
+    const canPrompt = isSecure
+        && !standalone
         && !installed
         && engaged
         && !cooldownActive

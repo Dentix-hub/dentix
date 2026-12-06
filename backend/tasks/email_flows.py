@@ -1,10 +1,8 @@
-from prefect import task, flow
 import logging
 
 logger = logging.getLogger("prefect.email_tasks")
 
 
-@task(name="send_connection_email_task", retries=3, retry_delay_seconds=60)
 def send_connection_email_task(email: str, subject: str, message: str):
     """
     Deliver a support/connection email through the configured SMTP server.
@@ -27,9 +25,8 @@ def send_connection_email_task(email: str, subject: str, message: str):
     return {"status": "failed", "reason": "smtp_unavailable"}
 
 
-@flow(name="send-connection-email-flow")
 def send_connection_email_flow(email: str, subject: str, message: str):
     """
-    Flow that handles the connection email sending.
+    Deliver a connection email synchronously via send_connection_email_task.
     """
     return send_connection_email_task(email, subject, message)

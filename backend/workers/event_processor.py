@@ -32,13 +32,10 @@ async def process_event(event: DomainEvent):
         logger.error(f"Error processing event {event.id} ({event.event_type}): {e}\n{traceback.format_exc()}")
         raise e
 
-from prefect import task, flow
-from prefect.cache_policies import NO_CACHE
 from sqlalchemy.ext.asyncio import AsyncSession
 
-@task(retries=3, retry_delay_seconds=60, log_prints=True, cache_policy=NO_CACHE)
 async def process_pending_events(session: AsyncSession):
-    """Prefect task to process pending outbox events."""
+    """Process pending outbox events."""
     # Import handlers to trigger @register_handler decorators
     import backend.workers.handlers  # noqa: F401
     events = await event_service.get_pending_events(session, limit=20)
@@ -50,9 +47,8 @@ async def process_pending_events(session: AsyncSession):
         except Exception as e:
             await event_service.mark_failed(session, event.id, str(e))
 
-@flow(name="outbox-event-processor", log_prints=True)
 async def event_processor_flow():
-    """Prefect flow to run the outbox event processing cycle."""
+    """Run one outbox event processing cycle."""
     try:
         from backend.services.backup_scheduler_service import schedule_due_backup
 

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
+from backend.core.config import is_cookie_secure
 from backend.core.permissions import Permission, require_permission
 from backend.core.response import success_response
 from backend.core.tenancy import clear_tenant_context, set_current_tenant_id
@@ -47,7 +48,7 @@ async def start_connection(request: Request, response: Response, db: AsyncSessio
     except GoogleConnectionError as exc:
         await db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    response.set_cookie(BROWSER_COOKIE, browser, httponly=True, secure=os.getenv('ENVIRONMENT', '').lower() == 'production',
+    response.set_cookie(BROWSER_COOKIE, browser, httponly=True, secure=is_cookie_secure(),
                         samesite='lax', max_age=600, path='/api/v1/settings')
     response.headers['Cache-Control'] = 'private, no-store'
     return success_response(data={'url': url})

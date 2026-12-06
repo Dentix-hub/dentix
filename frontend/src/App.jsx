@@ -8,6 +8,7 @@ import { useAuth } from '@/auth/useAuth';
 import ProtectedRoute from '@/auth/ProtectedRoute';
 import { resolvePostLoginPath } from '@/auth/postLoginRedirect';
 import ToastProvider from '@/shared/ui/ToastProvider';
+import { isLocalEdition } from '@/local/edition';
 // Components
 import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 import { ProceduresProvider } from '@/shared/context/ProceduresContext';
@@ -342,7 +343,7 @@ export default function App() {
                     <MotionProvider key={sessionQueryClientVersion}>
                         <ToastProvider />
                         <AppRoutes />
-                        <InstallPrompt />
+                        {!isLocalEdition() && <InstallPrompt />}
                     </MotionProvider>
                 </AuthProvider>
             </QueryClientProvider>

@@ -72,11 +72,18 @@ MAGIC_BYTES = {
 }
 
 
-def _get_upload_root() -> Path:
-    """Get the root upload directory."""
-    from pathlib import Path
+def get_upload_root() -> Path:
+    """Get the root upload directory, honoring UPLOAD_DIR when configured."""
+    configured = os.getenv("UPLOAD_DIR", "").strip()
+    if configured:
+        return Path(configured).expanduser().resolve()
     project_root = Path(__file__).resolve().parent.parent.parent
     return project_root / "uploads"
+
+
+def _get_upload_root() -> Path:
+    """Backward-compatible internal alias for get_upload_root."""
+    return get_upload_root()
 
 
 def validate_file(file: UploadFile) -> tuple[str, str]:

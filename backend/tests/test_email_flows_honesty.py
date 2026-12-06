@@ -9,7 +9,7 @@ def test_task_reports_sent_only_when_smtp_delivers():
     with patch(
         "backend.email_service.send_plain_email", return_value=True
     ) as mock_send:
-        result = send_connection_email_task.fn(
+        result = send_connection_email_task(
             email="user@example.com", subject="Hi", message="body"
         )
 
@@ -21,7 +21,7 @@ def test_task_reports_sent_only_when_smtp_delivers():
 
 def test_task_reports_failed_when_smtp_not_configured():
     with patch("backend.email_service.send_plain_email", return_value=False):
-        result = send_connection_email_task.fn(
+        result = send_connection_email_task(
             email="user@example.com", subject="Hi", message="body"
         )
 
@@ -43,7 +43,7 @@ def test_task_never_logs_message_content(recap=None):
     logger.addHandler(handler)
     try:
         with patch("backend.email_service.send_plain_email", return_value=True):
-            send_connection_email_task.fn(
+            send_connection_email_task(
                 email="secret-user@example.com",
                 subject="Secret Subject",
                 message="Secret medical body content",

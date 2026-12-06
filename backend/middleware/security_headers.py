@@ -3,6 +3,8 @@ from starlette.types import ASGIApp
 from starlette.requests import Request
 from starlette.responses import Response
 
+from backend.core.config import is_hsts_enabled
+
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     def __init__(self, app: ASGIApp):
@@ -13,10 +15,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
         # 1. HSTS (Strict-Transport-Security)
         # Force HTTPS for 1 year (31536000 seconds) + includeSubDomains
-        # Only meaningful if served over HTTPS, but good to set.
-        response.headers["Strict-Transport-Security"] = (
-            "max-age=31536000; includeSubDomains; preload"
-        )
+        # Only meaningful if served over HTTPS; disabled on plain HTTP clinic LAN.
+        if is_hsts_enabled():
+            response.headers["Strict-Transport-Security"] = (
+                "max-age=31536000; includeSubDomains; preload"
+            )
 
         # 2. X-Content-Type-Options
         # Prevent MIME-sniffing

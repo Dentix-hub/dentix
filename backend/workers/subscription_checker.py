@@ -13,14 +13,11 @@ from backend.services.subscription_state_machine import (
 from sqlalchemy import select, or_, and_
 import traceback
 
-from prefect import task, flow
-from prefect.cache_policies import NO_CACHE
 from backend.core.config import is_subscription_worker_enabled, get_subscription_enforcement_mode
 
 logger = logging.getLogger("smart_clinic.workers")
 
 
-@task(retries=3, retry_delay_seconds=300, log_prints=True, cache_policy=NO_CACHE)
 async def check_expired_subscriptions(db: AsyncSession):
     """
     Finds all active tenants whose subscription_end_date has passed.
@@ -110,9 +107,8 @@ async def check_expired_subscriptions(db: AsyncSession):
     return count if mode == "enforce" else len(expired_tenants)
 
 
-@flow(name="subscription-checker", log_prints=True)
 async def subscription_checker_flow():
-    """Prefect flow to run the subscription checker cycle."""
+    """Run one subscription checker cycle."""
     async with system_session_scope() as db:
         count = await check_expired_subscriptions(db)
         if count > 0:

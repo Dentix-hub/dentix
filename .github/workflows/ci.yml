@@ -2,9 +2,9 @@ name: Dentix CI
 
 on:
   push:
-    branches: [ main, staging ]
+    branches: [ main, staging, offline ]
   pull_request:
-    branches: [ main, staging ]
+    branches: [ main, staging, offline ]
     types: [ opened, synchronize, reopened, ready_for_review, labeled ]
 
 concurrency:

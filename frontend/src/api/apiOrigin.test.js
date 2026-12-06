@@ -24,4 +24,13 @@ describe('resolveApiBaseUrl', () => {
         expect(resolveApiBaseUrl(undefined, locationFor('http://localhost:5173/admin')))
             .toBe('http://localhost:8000');
     });
+
+    it('uses same-origin API in local edition across localhost and clinic LAN IP', () => {
+        expect(resolveApiBaseUrl(undefined, locationFor('http://localhost:8080/'), { edition: 'local' }))
+            .toBe('');
+        expect(resolveApiBaseUrl(undefined, locationFor('http://127.0.0.1:8080/login'), { edition: 'local' }))
+            .toBe('');
+        expect(resolveApiBaseUrl(undefined, locationFor('http://192.168.1.50:8080/patients'), { edition: 'local' }))
+            .toBe('');
+    });
 });

@@ -429,21 +429,28 @@ async def add_correlation_id(request: Request, call_next):
 
 # --- Static Files ---
 import pathlib
+from backend.services.file_service import get_upload_root
+
 project_root = pathlib.Path(__file__).resolve().parent.parent
 base_dir = project_root / "backend"
-upload_dir = project_root / "uploads"
+upload_dir = get_upload_root()
 # Check both /app/static and /app/backend/static
 static_dir = base_dir / "static" if (base_dir / "static").exists() else project_root / "static"
 
 os.makedirs(upload_dir, exist_ok=True)
-os.makedirs(static_dir / "logos", exist_ok=True)
-os.makedirs(static_dir / "assets", exist_ok=True)
+for _static_subdir in ("logos", "assets"):
+    _target_dir = static_dir / _static_subdir
+    if not _target_dir.exists():
+        try:
+            os.makedirs(_target_dir, exist_ok=True)
+        except OSError as exc:
+            logger.warning("Could not create static subdir %s: %s", _target_dir, exc)
 
 # SECURITY: /uploads is NOT mounted publicly. Files are served through
 # authenticated endpoints in routers/upload.py (GET /upload/file/{path})
 # This prevents unauthorized access to patient files (PHI).
-app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
-app.mount("/assets", StaticFiles(directory=str(static_dir / "assets")), name="assets")
+app.mount("/static", StaticFiles(directory=str(static_dir), check_dir=False), name="static")
+app.mount("/assets", StaticFiles(directory=str(static_dir / "assets"), check_dir=False), name="assets")
 
 
 from backend.core.startup import init_drive_client

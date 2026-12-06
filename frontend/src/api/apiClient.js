@@ -11,6 +11,8 @@ import {
 } from '../pwa/connectivity/connectivityStore';
 
 const getApiUrl = () => {
+    if (import.meta.env.VITE_DENTIX_EDITION === 'local') return '';
+
     const hostname = window.location.hostname;
     const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL;
 

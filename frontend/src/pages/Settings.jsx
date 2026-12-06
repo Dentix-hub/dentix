@@ -13,6 +13,7 @@ import RxSettings from '@/features/settings/SettingsTabs/RxSettings';
 import PwaDiagnostics from '@/features/settings/SettingsTabs/PwaDiagnostics';
 import PwaInstallSection from '@/features/settings/SettingsTabs/PwaInstallSection';
 import PwaPushSection from '@/features/settings/SettingsTabs/PwaPushSection';
+import { isLocalEdition } from '@/local/edition';
 // Legacy imports removed (PriceLists, InsuranceProviders now inside ServicesSettings)
 export default function Settings() {
     const { t } = useTranslation();
@@ -77,14 +78,15 @@ export default function Settings() {
             logger.error('Failed to load user info', err);
         }
     };
+    const localEdition = isLocalEdition();
     const tabs = useMemo(() => [
         { id: 'general', label: t('settings.tabs.general'), icon: User },
         { id: 'subscription', label: t('settings.tabs.subscription'), icon: CreditCard },
         { id: 'services', label: t('settings.tabs.services'), icon: List }, // Combined Tab
         { id: 'rx', label: t('settings.tabs.rx'), icon: Printer },
         { id: 'backup', label: t('settings.tabs.backup'), icon: Database },
-        { id: 'pwa', label: t('settings.tabs.pwa'), icon: Info },
-    ], [t]);
+        ...(!localEdition ? [{ id: 'pwa', label: t('settings.tabs.pwa'), icon: Info }] : []),
+    ], [t, localEdition]);
     return (
         <div className="p-6 max-w-7xl mx-auto space-y-6 animate-in fade-in active">
             <PageHeader
@@ -169,7 +171,7 @@ export default function Settings() {
                                 loadUserInfo={loadUserInfo}
                             />
                         )}
-                        {activeTab === 'pwa' && (
+                        {!localEdition && activeTab === 'pwa' && (
                             <>
                                 <PwaInstallSection />
                                 <PwaPushSection />

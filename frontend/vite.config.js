@@ -8,13 +8,18 @@ import { resolveBuildInfo } from './buildInfoResolver.js'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode }) => {
+    const env = loadEnv(mode, __dirname, 'VITE_')
+    const isLocalEdition = (process.env.VITE_DENTIX_EDITION || env.VITE_DENTIX_EDITION) === 'local'
+    const pwaRegisterNoopPath = path.resolve(__dirname, './src/local/pwaRegisterNoop.js')
+
+    return {
     define: {
         __BUILD_INFO__: JSON.stringify(resolveBuildInfo(mode, { cwd: __dirname })),
     },
     plugins: [
         react(),
-        VitePWA({
+        ...(!isLocalEdition ? [VitePWA({
             registerType: 'prompt',
             // Custom worker (plan §11): injectManifest gives us push handlers,
             // allowlisted notification clicks and full cache-policy control
@@ -88,11 +93,15 @@ export default defineConfig(({ mode }) => ({
                     'marketing/**',
                 ],
             },
-        })
+        })] : [])
     ],
     resolve: {
         alias: {
             '@': path.resolve(__dirname, './src'),
+            ...(isLocalEdition ? {
+                'virtual:pwa-register/react': pwaRegisterNoopPath,
+                'virtual:pwa-register': pwaRegisterNoopPath,
+            } : {}),
         },
     },
     server: {
@@ -156,4 +165,5 @@ export default defineConfig(({ mode }) => ({
         fileParallelism: false,
         isolate: true,
     }
-}))
+    }
+})

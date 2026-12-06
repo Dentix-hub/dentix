@@ -203,3 +203,32 @@ def get_ai_provider_profile_sha256() -> Optional[str]:
     val = os.getenv("AI_PROVIDER_PROFILE_SHA256", "").strip().lower()
     return val or None
 
+
+def _parse_bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    val = raw.strip().lower()
+    if val in {"true", "1", "yes", "on"}:
+        return True
+    if val in {"false", "0", "no", "off"}:
+        return False
+    raise ValueError(f"Invalid boolean value for {name}={raw!r}")
+
+
+def is_cookie_secure() -> bool:
+    """Evaluate per call so COOKIE_SECURE=false allows HTTP over clinic LAN."""
+    default = os.getenv("ENVIRONMENT", "development").lower() == "production"
+    return _parse_bool_env("COOKIE_SECURE", default)
+
+
+def is_hsts_enabled() -> bool:
+    """Evaluate per call so HSTS_ENABLED=false suppresses HSTS over plain HTTP."""
+    return _parse_bool_env("HSTS_ENABLED", True)
+
+
+def is_geoip_enabled() -> bool:
+    """Evaluate per call so GEOIP_ENABLED=false disables external GeoIP lookups."""
+    return _parse_bool_env("GEOIP_ENABLED", True)
+
+
