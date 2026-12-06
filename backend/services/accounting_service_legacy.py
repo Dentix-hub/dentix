@@ -747,11 +747,15 @@ class AccountingService:
 
         # Check employee in tenant and eligible role
         eligible_roles = ["receptionist", "nurse", "assistant", "accountant"]
-        stmt_emp = select(models.User).where(
-            models.User.id == user_id,
-            models.User.tenant_id == self.tenant_id,
-            models.User.is_deleted == False,  # noqa: E712
-            models.User.role.in_(eligible_roles),
+        stmt_emp = (
+            select(models.User)
+            .where(
+                models.User.id == user_id,
+                models.User.tenant_id == self.tenant_id,
+                models.User.is_deleted == False,  # noqa: E712
+                models.User.role.in_(eligible_roles),
+            )
+            .with_for_update()
         )
         emp = (await self.db.execute(stmt_emp)).scalar_one_or_none()
         if not emp:

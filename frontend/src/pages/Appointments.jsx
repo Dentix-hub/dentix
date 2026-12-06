@@ -727,7 +727,7 @@ export default function Appointments() {
                             >
                                 <option value="">{t('appointments.edit_form.select_doctor')}</option>
                                 {doctors.map(doc => (
-                                    <option key={doc.id} value={doc.id}>{doc.name || doc.username}</option>
+                                    <option key={doc.id} value={doc.id}>{doc.full_name || doc.name || doc.username}</option>
                                 ))}
                             </select>
                         </div>

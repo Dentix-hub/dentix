@@ -18,16 +18,20 @@ vi.mock('react-router-dom', () => ({
     useSearchParams: () => [new URLSearchParams(), vi.fn()],
 }));
 
+const mockDoctors = vi.hoisted(() => [
+    { id: 10, name: 'Dr. Smith' },
+]);
+
 vi.mock('@tanstack/react-query', async (importOriginal) => {
     const actual = await importOriginal();
     return {
         ...actual,
-        useQuery: () => ({ data: [{ id: 10, name: 'Dr. Smith' }], isLoading: false }),
+        useQuery: () => ({ data: mockDoctors, isLoading: false }),
     };
 });
 
 vi.mock('@/api/admin', () => ({
-    getDoctors: vi.fn().mockResolvedValue({ data: [{ id: 10, name: 'Dr. Smith' }] }),
+    getDoctors: vi.fn(() => Promise.resolve({ data: [...mockDoctors] })),
 }));
 
 vi.mock('@/auth/useAuth', () => ({
@@ -266,5 +270,19 @@ describe('Appointments Page', () => {
                 expect.anything()
             );
         });
+    });
+
+    it('renders full_name doctor options from /api/v1/users/doctors in edit modal', async () => {
+        mockDoctors.splice(0, mockDoctors.length, { id: 25, full_name: 'د. عمر عادل' });
+        try {
+            render(<Appointments />);
+            fireEvent.click(screen.getByTestId('calendar-event-1'));
+            const dialog = screen.getByRole('dialog');
+            expect(
+                await within(dialog).findByRole('option', { name: 'د. عمر عادل' })
+            ).toBeInTheDocument();
+        } finally {
+            mockDoctors.splice(0, mockDoctors.length, { id: 10, name: 'Dr. Smith' });
+        }
     });
 });
