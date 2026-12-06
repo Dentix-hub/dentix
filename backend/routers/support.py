@@ -69,26 +69,18 @@ async def get_feedback_messages(
 ):
     """Retrieve feedback messages (Super Admin only)."""
 
-    result = await db.execute(
-        select(models.SupportMessage)
+    stmt = (
+        select(models.SupportMessage, models.User.username, models.Tenant.name)
+        .outerjoin(models.User, models.SupportMessage.user_id == models.User.id)
+        .outerjoin(models.Tenant, models.SupportMessage.tenant_id == models.Tenant.id)
         .order_by(models.SupportMessage.created_at.desc())
     )
-    messages = result.scalars().all()
-
-    # Attach names for display
-    for msg in messages:
-        user_result = await db.execute(
-            select(models.User).filter(models.User.id == msg.user_id)
-        )
-        user = user_result.scalars().first()
-        tenant = None
-        if msg.tenant_id:
-            tenant_result = await db.execute(
-                select(models.Tenant).filter(models.Tenant.id == msg.tenant_id)
-            )
-            tenant = tenant_result.scalars().first()
-        msg.username = user.username if user else "Deleted User"
-        msg.clinic_name = tenant.name if tenant else "Deleted Clinic"
+    rows = (await db.execute(stmt)).all()
+    messages = []
+    for msg, username, clinic_name in rows:
+        msg.username = username or "Deleted User"
+        msg.clinic_name = clinic_name or "Deleted Clinic"
+        messages.append(msg)
 
     return messages
 

@@ -45,36 +45,46 @@ async def get_insurance_providers(
     current_user: User = Depends(require_permission(Permission.FINANCIAL_READ)),
 ):
     tenant_id = require_tenant_id(current_user)
-    providers = (
+    price_list_counts_sub = (
+        select(
+            PriceList.insurance_provider_id.label("provider_id"),
+            func.count(PriceList.id).label("price_lists_count"),
+        )
+        .where(PriceList.tenant_id == tenant_id)
+        .group_by(PriceList.insurance_provider_id)
+        .subquery()
+    )
+    rows = (
         await db.execute(
-            select(InsuranceProvider).where(
+            select(
+                InsuranceProvider,
+                func.coalesce(price_list_counts_sub.c.price_lists_count, 0).label("price_lists_count"),
+            )
+            .outerjoin(
+                price_list_counts_sub,
+                InsuranceProvider.id == price_list_counts_sub.c.provider_id,
+            )
+            .where(
                 InsuranceProvider.tenant_id == tenant_id,
                 InsuranceProvider.is_active == True,  # noqa: E712
             )
         )
-    ).scalars().all()
+    ).all()
 
-    result = []
-    for provider in providers:
-        count = await db.scalar(
-            select(func.count(PriceList.id)).where(
-                PriceList.insurance_provider_id == provider.id,
-                PriceList.tenant_id == tenant_id,
-            )
-        ) or 0
-        result.append(
-            {
-                "id": provider.id,
-                "name": provider.name,
-                "code": provider.code,
-                "contact_email": provider.contact_email,
-                "contact_phone": provider.contact_phone,
-                "address": provider.address,
-                "notes": provider.notes,
-                "is_active": provider.is_active,
-                "price_lists_count": count,
-            }
-        )
+    result = [
+        {
+            "id": provider.id,
+            "name": provider.name,
+            "code": provider.code,
+            "contact_email": provider.contact_email,
+            "contact_phone": provider.contact_phone,
+            "address": provider.address,
+            "notes": provider.notes,
+            "is_active": provider.is_active,
+            "price_lists_count": int(count or 0),
+        }
+        for provider, count in rows
+    ]
 
     return success_response(result)
 

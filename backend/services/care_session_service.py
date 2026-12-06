@@ -21,7 +21,7 @@ from datetime import date, datetime, timezone
 import re
 from typing import Any, List, Optional, Tuple
 from fastapi import HTTPException
-from sqlalchemy import func, inspect, select, text
+from sqlalchemy import case, func, inspect, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -2852,61 +2852,133 @@ class CareSessionService:
                 _, end = tenant_day_utc_bounds_naive(tz_name, local_date=calendar_date_to)
                 norm_date_to = end.replace(tzinfo=timezone.utc)
 
-        base_stmt = (
-            select(models.NextVisitRequest)
+        dt_type = models.NextVisitRequest.preferred_time_window_start.type
+        target_date_expr = func.coalesce(
+            models.NextVisitRequest.postponed_to_date,
+            models.NextVisitRequest.preferred_time_window_start,
+            models.NextVisitRequest.preferred_time_window_end,
+            type_=dt_type,
+        )
+        cat_expr = case(
+            (models.NextVisitRequest.status == "scheduled", "scheduled"),
+            (models.NextVisitRequest.status == "stopped", "stopped"),
+            (models.NextVisitRequest.status == "completed", "completed"),
+            (models.NextVisitRequest.status == "cancelled", "cancelled"),
+            (target_date_expr.is_(None), "unscheduled"),
+            (target_date_expr < norm_now, "overdue"),
+            else_="upcoming",
+        )
+        base_scope = [
+            models.NextVisitRequest.tenant_id == self.tenant_id,
+            models.NextVisitRequest.patient_id.in_(visible_ids_subq),
+        ]
+
+        counts_stmt = select(
+            func.count(models.NextVisitRequest.id).label("total"),
+            func.coalesce(func.sum(case((models.NextVisitRequest.status == "requested", 1), else_=0)), 0).label("requested"),
+            func.coalesce(func.sum(case((cat_expr == "overdue", 1), else_=0)), 0).label("overdue"),
+            func.coalesce(func.sum(case((cat_expr == "upcoming", 1), else_=0)), 0).label("upcoming"),
+            func.coalesce(func.sum(case((cat_expr == "unscheduled", 1), else_=0)), 0).label("unscheduled"),
+            func.coalesce(func.sum(case((models.NextVisitRequest.status == "postponed", 1), else_=0)), 0).label("postponed"),
+            func.coalesce(func.sum(case((models.NextVisitRequest.status == "stopped", 1), else_=0)), 0).label("stopped"),
+            func.coalesce(func.sum(case((models.NextVisitRequest.status == "scheduled", 1), else_=0)), 0).label("scheduled"),
+        ).where(*base_scope)
+        counts_row = (await self.db.execute(counts_stmt)).one()
+        counts = schemas.FollowUpDashboardCounts(
+            total=int(counts_row.total or 0),
+            requested=int(counts_row.requested or 0),
+            overdue=int(counts_row.overdue or 0),
+            upcoming=int(counts_row.upcoming or 0),
+            unscheduled=int(counts_row.unscheduled or 0),
+            postponed=int(counts_row.postponed or 0),
+            stopped=int(counts_row.stopped or 0),
+            scheduled=int(counts_row.scheduled or 0),
+        )
+
+        filters = list(base_scope)
+        if status and status.lower() != "all":
+            filters.append(models.NextVisitRequest.status == status)
+        if doctor_id is not None:
+            filters.append(models.NextVisitRequest.assigned_doctor_id == doctor_id)
+        if due_category and due_category.lower() != "all":
+            filters.append(cat_expr == due_category)
+        if norm_date_from:
+            filters.append(or_(target_date_expr.is_(None), target_date_expr >= norm_date_from))
+        if norm_date_to:
+            filters.append(
+                or_(
+                    target_date_expr.is_(None),
+                    target_date_expr < norm_date_to if calendar_range else target_date_expr <= norm_date_to,
+                )
+            )
+        if procedure_code and procedure_code.lower() != "all":
+            filters.append(
+                func.upper(func.trim(models.ClinicalWorkItem.code)) == procedure_code.strip().upper()
+            )
+        if search:
+            s_lower = search.strip().lower()
+            filters.append(
+                or_(
+                    func.lower(func.coalesce(models.Patient.name, "")).contains(s_lower),
+                    func.lower(func.coalesce(models.Patient.phone, "")).contains(s_lower),
+                    func.lower(func.coalesce(models.NextVisitRequest.reason, "")).contains(s_lower),
+                    func.lower(func.coalesce(models.NextVisitRequest.notes, "")).contains(s_lower),
+                )
+            )
+
+        def _apply_filter_joins(stmt):
+            if procedure_code and procedure_code.lower() != "all":
+                stmt = stmt.outerjoin(
+                    models.ClinicalWorkItem,
+                    models.NextVisitRequest.work_item_id == models.ClinicalWorkItem.id,
+                )
+            if search:
+                stmt = stmt.outerjoin(
+                    models.Patient,
+                    models.NextVisitRequest.patient_id == models.Patient.id,
+                )
+            return stmt
+
+        total_filtered = int(
+            (await self.db.execute(_apply_filter_joins(select(func.count(models.NextVisitRequest.id))).where(*filters))).scalar()
+            or 0
+        )
+
+        cat_order_expr = case(
+            (cat_expr == "overdue", 0),
+            (cat_expr == "upcoming", 1),
+            (cat_expr == "unscheduled", 2),
+            (cat_expr == "postponed", 3),
+            (cat_expr == "scheduled", 4),
+            (cat_expr == "stopped", 5),
+            (cat_expr == "completed", 6),
+            else_=9,
+        )
+        sort_date_expr = func.coalesce(
+            models.NextVisitRequest.postponed_to_date,
+            models.NextVisitRequest.preferred_time_window_start,
+            models.NextVisitRequest.created_at,
+            norm_now,
+            type_=dt_type,
+        )
+
+        page_stmt = (
+            _apply_filter_joins(select(models.NextVisitRequest, cat_expr.label("due_category")))
             .options(
                 selectinload(models.NextVisitRequest.patient),
                 selectinload(models.NextVisitRequest.care_session),
                 selectinload(models.NextVisitRequest.work_item),
                 selectinload(models.NextVisitRequest.assigned_doctor),
             )
-            .where(
-                models.NextVisitRequest.tenant_id == self.tenant_id,
-                models.NextVisitRequest.patient_id.in_(visible_ids_subq),
-            )
+            .where(*filters)
+            .order_by(cat_order_expr.asc(), sort_date_expr.asc(), models.NextVisitRequest.id.asc())
+            .offset(skip)
+            .limit(limit)
         )
+        page_rows = (await self.db.execute(page_stmt)).all()
 
-        all_requests = list((await self.db.execute(base_stmt)).scalars().all())
-
-        counts = schemas.FollowUpDashboardCounts()
-        enriched_list = []
-
-        for req in all_requests:
-            target_date = req.postponed_to_date or req.preferred_time_window_start or req.preferred_time_window_end
-            norm_target_date = _normalize_dt(target_date)
-
-            if req.status == "scheduled":
-                cat = "scheduled"
-            elif req.status == "stopped":
-                cat = "stopped"
-            elif req.status == "completed":
-                cat = "completed"
-            elif req.status == "cancelled":
-                cat = "cancelled"
-            elif norm_target_date is not None:
-                if norm_target_date < norm_now:
-                    cat = "overdue"
-                else:
-                    cat = "upcoming"
-            else:
-                cat = "unscheduled"
-
-            counts.total += 1
-            if req.status == "requested":
-                counts.requested += 1
-            if cat == "overdue":
-                counts.overdue += 1
-            elif cat == "upcoming":
-                counts.upcoming += 1
-            elif cat == "unscheduled":
-                counts.unscheduled += 1
-            if req.status == "postponed":
-                counts.postponed += 1
-            elif req.status == "stopped":
-                counts.stopped += 1
-            elif req.status == "scheduled":
-                counts.scheduled += 1
-
+        paged_items = []
+        for req, row_cat in page_rows:
             if req.patient:
                 setattr(req, "patient_name", req.patient.name)
                 setattr(req, "patient_phone", req.patient.phone)
@@ -2915,47 +2987,8 @@ class CareSessionService:
                 setattr(req, "assigned_doctor_name", doc_name)
             if req.work_item:
                 setattr(req, "procedure_name", getattr(req.work_item, "code", None))
-            setattr(req, "due_category", cat)
-
-            # Filtering
-            if status and status.lower() != "all" and req.status != status:
-                continue
-            if doctor_id is not None and req.assigned_doctor_id != doctor_id:
-                continue
-            if due_category and due_category.lower() != "all" and cat != due_category:
-                continue
-            if norm_date_from and norm_target_date and norm_target_date < norm_date_from:
-                continue
-            if norm_date_to and norm_target_date:
-                # Calendar end is next local midnight (exclusive). Legacy
-                # datetime filters remain exact, inclusive instant bounds.
-                after_end = norm_target_date >= norm_date_to if calendar_range else norm_target_date > norm_date_to
-                if after_end:
-                    continue
-            if procedure_code and procedure_code.lower() != "all":
-                proc_name = getattr(req, "procedure_name", None) or (req.work_item.code if req.work_item else None)
-                if not proc_name or proc_name.strip().upper() != procedure_code.strip().upper():
-                    continue
-            if search:
-                s_lower = search.strip().lower()
-                p_name = (req.patient.name if req.patient else "").lower()
-                p_phone = (req.patient.phone if req.patient else "").lower()
-                r_reason = (req.reason or "").lower()
-                r_notes = (req.notes or "").lower()
-                if not (s_lower in p_name or s_lower in p_phone or s_lower in r_reason or s_lower in r_notes):
-                    continue
-
-            enriched_list.append(req)
-
-        def sort_key(r):
-            cat_order = {"overdue": 0, "upcoming": 1, "unscheduled": 2, "postponed": 3, "scheduled": 4, "stopped": 5, "completed": 6}
-            cat = getattr(r, "due_category", "unscheduled")
-            t_date = _normalize_dt(r.postponed_to_date or r.preferred_time_window_start or r.created_at)
-            return (cat_order.get(cat, 9), t_date or norm_now)
-
-        sorted_items = sorted(enriched_list, key=sort_key)
-        total_filtered = len(sorted_items)
-        paged_items = sorted_items[skip : skip + limit]
+            setattr(req, "due_category", row_cat)
+            paged_items.append(req)
 
         reads = [schemas.NextVisitRequestRead.model_validate(item) for item in paged_items]
 
