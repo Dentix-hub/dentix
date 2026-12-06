@@ -142,7 +142,8 @@ export default function QuickTreatmentSheet({
     onSelectionChange,
     onRefetch,
 }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+    const isRtl = Boolean(i18n?.language?.startsWith('ar'));
     const queryClient = useContext(QueryClientContext);
 
     const [treatment, setTreatment] = useState(() => normalizeSheetData(initialData));
@@ -593,7 +594,7 @@ export default function QuickTreatmentSheet({
 
         if (isStockError && !forceSkipStock) {
             toast((toastObj) => (
-                <div className="flex flex-col gap-2 max-w-xs" dir="rtl">
+                <div className="flex flex-col gap-2 max-w-xs" dir={isRtl ? 'rtl' : 'ltr'}>
                     <div className="flex items-center gap-2 text-red-700 font-bold text-sm">
                         <span>⚠️</span>
                         <span>{t('quick_treatment_sheet.stock_insufficient', 'نقص في المخزون')}</span>

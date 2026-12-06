@@ -1,7 +1,10 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { X, MessageSquare, Send, Smartphone, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { submitFeedback } from '@/api';
 export default function SupportModal({ isOpen, onClose, isDarkMode }) {
+    const { i18n } = useTranslation();
+    const isRtl = Boolean(i18n?.language?.startsWith('ar'));
     const [loading, setLoading] = useState(false);
     const [success, setSuccess] = useState(false);
     const [form, setForm] = useState({ subject: '', message: '', priority: 'normal' });
@@ -27,7 +30,7 @@ export default function SupportModal({ isOpen, onClose, isDarkMode }) {
     };
     if (!isOpen) return null;
     return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in" dir="rtl">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in" dir={isRtl ? 'rtl' : 'ltr'}>
             <div className={`relative w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-2xl shadow-2xl border ${isDarkMode ? 'bg-slate-900 border-white/10' : 'bg-white border-slate-200'}`}>
                 {/* Header */}
                 <div className="p-8 pb-4 flex justify-between items-center sticky top-0 z-10 bg-inherit backdrop-blur-md">

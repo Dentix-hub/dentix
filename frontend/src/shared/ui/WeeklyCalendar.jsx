@@ -24,7 +24,7 @@ const WeeklyCalendar = ({ appointments, onEventClick, onEventDrop, onSelectSlot 
     }, [appointments, t]);
 
     return (
-        <div className="weekly-calendar-container animate-in fade-in duration-500">
+        <div className="weekly-calendar-container animate-in fade-in duration-500 h-[65dvh] min-h-[420px] md:h-[700px]">
             <FullCalendar
                 plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin, listPlugin]}
                 initialView="dayGridMonth"
@@ -58,7 +58,7 @@ const WeeklyCalendar = ({ appointments, onEventClick, onEventDrop, onSelectSlot 
                     onEventDrop && onEventDrop(event.id, event.startStr);
                 }}
                 select={(info) => onSelectSlot && onSelectSlot(info.startStr)}
-                height="700px"
+                height="100%"
                 eventTimeFormat={{
                     hour: 'numeric',
                     minute: '2-digit',
