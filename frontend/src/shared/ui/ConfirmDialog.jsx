@@ -2,7 +2,7 @@
  * Dentix confirmation dialog. Preserves the historical synchronous confirm API
  * while consuming canonical dialog and button primitives.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Modal from './Modal';
 import Button from './Button';
 
@@ -19,23 +19,27 @@ export default function ConfirmDialog({
     isLoading = false,
 }) {
     const [pending, setPending] = useState(false);
+    const pendingRef = useRef(false);
     const busy = Boolean(isLoading || pending);
     const handleClose = onClose || onCancel || (() => {});
     const safeClose = () => {
-        if (!busy) handleClose();
+        if (!busy && !pendingRef.current) handleClose();
     };
     const confirmVariant = variant === 'danger' ? 'danger' : 'primary';
 
     const handleConfirm = async () => {
-        if (busy) return;
+        if (busy || pendingRef.current) return;
         const result = onConfirm?.();
         if (result && typeof result.then === 'function') {
+            pendingRef.current = true;
             setPending(true);
             try {
                 await result;
+                pendingRef.current = false;
                 setPending(false);
                 handleClose();
             } catch {
+                pendingRef.current = false;
                 setPending(false);
                 // Caller owns error presentation; keep dialog open so user can retry or cancel.
             }
