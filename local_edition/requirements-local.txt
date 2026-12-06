@@ -85,6 +85,7 @@ starlette==1.6.0
 tenacity==9.1.4
 typing-extensions==4.16.0
 typing-inspection==0.4.4
+tzdata==2026.3
 uritemplate==4.2.0
 urllib3==2.8.0
 uvicorn==0.52.4

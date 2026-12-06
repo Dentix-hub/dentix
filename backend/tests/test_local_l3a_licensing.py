@@ -71,7 +71,11 @@ def sync_state_store(monkeypatch):
     monkeypatch.setattr(policy_mod, "get_local_setting_sync", local_state.get_local_setting_sync)
     monkeypatch.setattr(policy_mod, "set_local_setting_sync", local_state.set_local_setting_sync)
     monkeypatch.setattr(policy_mod, "delete_local_setting_sync", local_state.delete_local_setting_sync)
-    return store
+    LocalLicensePolicy.invalidate_cache()
+    try:
+        yield store
+    finally:
+        LocalLicensePolicy.invalidate_cache()
 
 
 def test_old_license_module_retired():
@@ -402,3 +406,132 @@ async def test_local_seat_enforcement_clinic_5_and_center_15(
         assert projected == 6
 
     await engine.dispose()
+
+
+def test_entitlement_evaluation_reuses_single_license_status_and_caches(
+    keypair_b64, sync_state_store, tmp_path, monkeypatch
+):
+    priv, pub_b64 = keypair_b64
+    inst_id = str(uuid.uuid4())
+    lic_path = tmp_path / "license.dlic"
+    monkeypatch.setenv("DENTIX_EDITION", "local")
+    monkeypatch.setenv("DENTIX_INSTALLATION_ID", inst_id)
+    monkeypatch.setenv("DENTIX_LICENSE_PATH", str(lic_path))
+
+    import backend.local.licensing.keys as keys_mod
+    import backend.local.licensing.policy as policy_mod
+
+    monkeypatch.setattr(keys_mod, "EMBEDDED_PUBLIC_KEY_B64", pub_b64)
+
+    hw_calls = {"count": 0}
+
+    class CountingHwProvider:
+        def collect(self):
+            hw_calls["count"] += 1
+            return FakeHardwareFingerprintProvider("MG-CACHE", "SB-CACHE", "DK-CACHE").collect()
+
+    hw = CountingHwProvider()
+    monkeypatch.setattr(policy_mod, "get_default_fingerprint_provider", lambda: hw)
+
+    code, _, _ = generate_request_code(installation_id=inst_id, provider=hw)
+    hw_calls["count"] = 0
+
+    doc_clinic = sign_license_document(
+        private_key=priv,
+        request_code=code,
+        customer="Clinic",
+        tier="clinic",
+        license_type="perpetual",
+    )
+    LocalLicensePolicy.install_license_bytes(
+        json.dumps(doc_clinic).encode("utf-8"),
+        provider=hw,
+    )
+    hw_calls["count"] = 0
+    LocalLicensePolicy.invalidate_cache()
+
+    eval_calls = {"count": 0}
+    orig_eval = LocalLicensePolicy.evaluate_status.__func__
+
+    def spy_evaluate_status(cls, **kwargs):
+        eval_calls["count"] += 1
+        return orig_eval(cls, **kwargs)
+
+    monkeypatch.setattr(LocalLicensePolicy, "evaluate_status", classmethod(spy_evaluate_status))
+
+    class DummyTenant:
+        id = 1
+        plan = "local"
+        subscription_status = "active"
+        is_active = True
+        policy_revision = 1
+
+    ent1 = EntitlementService.evaluate_tenant_entitlements(DummyTenant())
+    assert eval_calls["count"] == 1
+    assert hw_calls["count"] == 1
+    assert ent1.plan_name == "clinic"
+    assert ent1.can_write_clinical is True
+
+    # Second runtime evaluation hits the 30s status cache without calling hw.collect() again.
+    ent2 = EntitlementService.evaluate_tenant_entitlements(DummyTenant())
+    assert eval_calls["count"] == 2
+    assert hw_calls["count"] == 1
+    assert ent2.plan_name == "clinic"
+
+    # Installing a new license invalidates the status cache immediately.
+    doc_center = sign_license_document(
+        private_key=priv,
+        request_code=code,
+        customer="Center",
+        tier="center",
+        license_type="perpetual",
+    )
+    LocalLicensePolicy.install_license_bytes(
+        json.dumps(doc_center).encode("utf-8"),
+        provider=hw,
+    )
+    ent3 = EntitlementService.evaluate_tenant_entitlements(DummyTenant())
+    assert ent3.plan_name == "center"
+
+
+def test_windows_hardware_provider_caches_powershell_calls(monkeypatch):
+    import platform
+    from backend.local.licensing.hardware import (
+        WindowsHardwareFingerprintProvider,
+        clear_hardware_fingerprint_cache,
+    )
+
+    clear_hardware_fingerprint_cache()
+    counts = {"guid": 0, "smbios": 0, "disk": 0}
+
+    def fake_guid(self):
+        counts["guid"] += 1
+        return "WIN-GUID-1"
+
+    def fake_smbios(self):
+        counts["smbios"] += 1
+        return "WIN-SMBIOS-1"
+
+    def fake_disk(self):
+        counts["disk"] += 1
+        return "WIN-DISK-1"
+
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(WindowsHardwareFingerprintProvider, "_read_machine_guid", fake_guid)
+    monkeypatch.setattr(WindowsHardwareFingerprintProvider, "_read_smbios_uuid", fake_smbios)
+    monkeypatch.setattr(WindowsHardwareFingerprintProvider, "_read_system_disk_serial", fake_disk)
+
+    try:
+        provider = WindowsHardwareFingerprintProvider()
+        c1 = provider.collect()
+        c2 = provider.collect()
+        c3 = provider.collect()
+        assert c1 == c2 == c3
+        assert counts == {"guid": 1, "smbios": 1, "disk": 1}
+
+        clear_hardware_fingerprint_cache()
+        c4 = provider.collect()
+        assert c4 == c1
+        assert counts == {"guid": 2, "smbios": 2, "disk": 2}
+    finally:
+        clear_hardware_fingerprint_cache()

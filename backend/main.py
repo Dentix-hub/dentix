@@ -192,6 +192,16 @@ async def lifespan(app: FastAPI):
             firebase_manager.initialize()
         except Exception:
             logger.error("[STARTUP] Firebase initialization failed", exc_info=True)
+    else:
+        try:
+            import asyncio
+            from backend.local.licensing.policy import LocalLicensePolicy
+
+            # Warm hardware fingerprint and license status off the asyncio event loop
+            # so initial HTTP requests do not block on Windows CIM/PowerShell queries.
+            await asyncio.to_thread(LocalLicensePolicy.evaluate_status)
+        except Exception as exc:
+            logger.warning("[STARTUP] Local license warmup skipped: %s", exc)
 
     logger.info("[STARTUP] System Ready.")
     logger.info("BACKEND V3 LOADED | CWD: %s | Routes: %d", os.getcwd(), len(app.routes))

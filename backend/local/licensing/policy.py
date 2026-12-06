@@ -7,8 +7,11 @@ from datetime import datetime, timedelta, timezone
 import math
 import os
 from pathlib import Path
+import threading
+import time
 from typing import Any
 
+from backend.local.licensing import keys as licensing_keys
 from backend.local.licensing.hardware import (
     HardwareFingerprintProvider,
     compute_hw_hashes,
@@ -38,6 +41,8 @@ from backend.core.commercial_registry import (
 
 HW_MISMATCH_GRACE_DAYS = 7
 CLOCK_ROLLBACK_TOLERANCE_SECONDS = 300  # 5 minutes tolerance for NTP/jitter
+CLOCK_HIGH_WATER_WRITE_INTERVAL_SECONDS = 60
+STATUS_CACHE_TTL_SECONDS = 30.0
 
 
 def get_local_data_dir() -> Path:
@@ -151,7 +156,7 @@ def _advance_monotonic_clock(now: datetime) -> tuple[datetime, bool]:
     if now_utc < stored - timedelta(seconds=CLOCK_ROLLBACK_TOLERANCE_SECONDS):
         return stored, True
 
-    if now_utc > stored:
+    if now_utc >= stored + timedelta(seconds=CLOCK_HIGH_WATER_WRITE_INTERVAL_SECONDS):
         try:
             set_local_setting_sync("local.clock_high_water", now_utc.isoformat(), "Monotonic clock high-water mark")
         except Exception:
@@ -161,6 +166,55 @@ def _advance_monotonic_clock(now: datetime) -> tuple[datetime, bool]:
 
 class LocalLicensePolicy:
     """Authoritative offline licensing evaluator for Local Edition."""
+
+    _status_cache_lock = threading.Lock()
+    _status_cache: tuple[tuple[Any, ...], float, datetime, LocalLicenseStatus] | None = None
+
+    @classmethod
+    def invalidate_cache(cls) -> None:
+        """Clear the short-TTL cached license evaluation result."""
+        with cls._status_cache_lock:
+            cls._status_cache = None
+
+    @classmethod
+    def _runtime_cache_key(cls, target_path: Path) -> tuple[Any, ...]:
+        try:
+            st = target_path.stat()
+            file_sig: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            file_sig = None
+        return (
+            str(target_path),
+            file_sig,
+            licensing_keys.EMBEDDED_PUBLIC_KEY_B64,
+            os.getenv("DENTIX_INSTALLATION_ID", "").strip(),
+        )
+
+    @classmethod
+    def _get_cached_status(
+        cls,
+        cache_key: tuple[Any, ...],
+        wall_now: datetime,
+    ) -> LocalLicenseStatus | None:
+        mono_now = time.monotonic()
+        with cls._status_cache_lock:
+            cached = cls._status_cache
+        if cached is None:
+            return None
+        cached_key, expires_mono, cached_wall, cached_status = cached
+        if cached_key != cache_key or mono_now >= expires_mono:
+            return None
+        if wall_now < cached_wall - timedelta(seconds=CLOCK_ROLLBACK_TOLERANCE_SECONDS):
+            return None
+        if (
+            cached_status.license_type == "trial"
+            and cached_status.state != "trial_expired_readonly"
+            and cached_status.expires_at
+        ):
+            exp_dt = _parse_iso_utc(cached_status.expires_at)
+            if exp_dt is not None and wall_now >= exp_dt:
+                return None
+        return cached_status
 
     @classmethod
     def evaluate_status(
@@ -172,10 +226,51 @@ class LocalLicensePolicy:
         provider: HardwareFingerprintProvider | None = None,
         installation_id: str | None = None,
     ) -> LocalLicenseStatus:
+        use_cache = (
+            now is None
+            and license_path is None
+            and public_key_b64 is None
+            and provider is None
+            and installation_id is None
+        )
+        target_path = license_path or get_license_file_path()
         current_wall = now or datetime.now(timezone.utc)
+        cache_key = cls._runtime_cache_key(target_path) if use_cache else None
+
+        if use_cache and cache_key is not None:
+            cached_status = cls._get_cached_status(cache_key, current_wall)
+            if cached_status is not None:
+                return cached_status
+
+        result = cls._evaluate_status_uncached(
+            current_wall=current_wall,
+            target_path=target_path,
+            public_key_b64=public_key_b64,
+            provider=provider,
+            installation_id=installation_id,
+        )
+        if use_cache and cache_key is not None:
+            with cls._status_cache_lock:
+                cls._status_cache = (
+                    cache_key,
+                    time.monotonic() + STATUS_CACHE_TTL_SECONDS,
+                    current_wall,
+                    result,
+                )
+        return result
+
+    @classmethod
+    def _evaluate_status_uncached(
+        cls,
+        *,
+        current_wall: datetime,
+        target_path: Path,
+        public_key_b64: str | None = None,
+        provider: HardwareFingerprintProvider | None = None,
+        installation_id: str | None = None,
+    ) -> LocalLicenseStatus:
         effective_now, clock_rollback = _advance_monotonic_clock(current_wall)
 
-        target_path = license_path or get_license_file_path()
         if not target_path.is_file():
             return LocalLicenseStatus(
                 state="unlicensed",
@@ -381,6 +476,8 @@ class LocalLicensePolicy:
         except Exception:
             pass
 
+        cls.invalidate_cache()
+
         return cls.evaluate_status(
             license_path=target_path,
             public_key_b64=public_key_b64,
@@ -413,6 +510,7 @@ class LocalLicensePolicy:
         capability: str,
         operation: str = OperationClass.WRITE_BUSINESS.value,
         now: datetime | None = None,
+        status: LocalLicenseStatus | None = None,
     ) -> CommercialDecision:
         canon_cap = canonicalize_capability_key(capability) or capability
         defn = CAPABILITY_REGISTRY.get(canon_cap)
@@ -441,8 +539,8 @@ class LocalLicensePolicy:
                 plan_name="local",
             )
 
-        status = cls.evaluate_status(now=now)
-        allowed = status.can_write
+        resolved_status = status if status is not None else cls.evaluate_status(now=now)
+        allowed = resolved_status.can_write
         if defn is not None and not defn.is_sellable:
             allowed = False
 
@@ -460,13 +558,13 @@ class LocalLicensePolicy:
             is_shadow=False,
             mode="enforce",
             reason_code=reason_code,
-            explanation_en=status.message_en,
-            explanation_ar=status.message_ar,
+            explanation_en=resolved_status.message_en,
+            explanation_ar=resolved_status.message_ar,
             commercial_grant=allowed,
             subscription_state_allowed=allowed,
             rollout_allowed=True,
             emergency_denied=False,
             is_clinical_history_read=False,
-            plan_name=status.tier or "local",
-            diagnostics=status.to_dict(),
+            plan_name=resolved_status.tier or "local",
+            diagnostics=resolved_status.to_dict(),
         )

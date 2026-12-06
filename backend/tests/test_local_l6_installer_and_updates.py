@@ -154,6 +154,11 @@ def test_wrappers_winsw_and_inno_setup_invariants():
     assert "*S-1-5-32-544" in fresh_ps1
 
 
+def test_requirements_local_includes_windows_tzdata():
+    reqs = (REPO_ROOT / "local_edition" / "requirements-local.txt").read_text(encoding="utf-8")
+    assert "tzdata==" in reqs
+
+
 def test_stage_app_packages_clean_tree_and_pyc(tmp_path):
     dist = tmp_path / "dist-local"
     dist.mkdir()

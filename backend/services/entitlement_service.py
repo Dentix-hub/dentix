@@ -133,7 +133,9 @@ class EntitlementService:
         if is_local_edition() and override_mode is None:
             from backend.local.licensing.policy import LocalLicensePolicy
 
-            lic_status = LocalLicensePolicy.evaluate_status(now=current_time)
+            # Preserve now=None for runtime calls so LocalLicensePolicy can use its
+            # short-TTL cache instead of re-verifying/probing on every HTTP request.
+            lic_status = LocalLicensePolicy.evaluate_status(now=now)
             commercial_decisions: Dict[str, Dict[str, Any]] = {}
             for cap_key, defn in CAPABILITY_REGISTRY.items():
                 if not defn.is_sellable:
@@ -142,7 +144,8 @@ class EntitlementService:
                     tenant=tenant,
                     capability=cap_key,
                     operation=OperationClass.WRITE_BUSINESS.value,
-                    now=current_time,
+                    now=now,
+                    status=lic_status,
                 )
                 commercial_decisions[cap_key] = dec.to_dict()
             return EntitlementEvaluation(

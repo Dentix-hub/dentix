@@ -15,6 +15,7 @@ import hashlib
 import os
 import platform
 import subprocess
+import threading
 from typing import Protocol
 
 
@@ -38,6 +39,17 @@ class HardwareComponents:
 
 class HardwareFingerprintProvider(Protocol):
     def collect(self) -> HardwareComponents: ...
+
+
+_WINDOWS_HW_CACHE_LOCK = threading.Lock()
+_WINDOWS_HW_CACHE: HardwareComponents | None = None
+
+
+def clear_hardware_fingerprint_cache() -> None:
+    """Clear the process-level cached Windows hardware fingerprint."""
+    global _WINDOWS_HW_CACHE
+    with _WINDOWS_HW_CACHE_LOCK:
+        _WINDOWS_HW_CACHE = None
 
 
 def _clean_hw_value(val: str | None, fallback: str) -> str:
@@ -108,14 +120,23 @@ class WindowsHardwareFingerprintProvider:
         )
         return _clean_hw_value(out, "MISSING-DISK")
 
-    def collect(self) -> HardwareComponents:
+    def collect(self, *, use_cache: bool = True) -> HardwareComponents:
         if platform.system() != "Windows":
             raise RuntimeError("WindowsHardwareFingerprintProvider requires Windows")
-        return HardwareComponents(
+        global _WINDOWS_HW_CACHE
+        if use_cache:
+            with _WINDOWS_HW_CACHE_LOCK:
+                if _WINDOWS_HW_CACHE is not None:
+                    return _WINDOWS_HW_CACHE
+        collected = HardwareComponents(
             machine_guid=self._read_machine_guid(),
             smbios_uuid=self._read_smbios_uuid(),
             disk_serial=self._read_system_disk_serial(),
         )
+        if use_cache:
+            with _WINDOWS_HW_CACHE_LOCK:
+                _WINDOWS_HW_CACHE = collected
+        return collected
 
 
 class FakeHardwareFingerprintProvider:
