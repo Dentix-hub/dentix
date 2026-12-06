@@ -18,6 +18,11 @@ from backend.utils.audit_logger import log_admin_action
 class AccountingService:
     """Service for accounting and revenue calculations."""
 
+    @staticmethod
+    def _active_lab_order_filter():
+        """Exclude cancelled lab orders while preserving legacy rows with NULL status."""
+        return (models.LabOrder.status.is_(None)) | (models.LabOrder.status != "cancelled")
+
     def __init__(self, db: AsyncSession, tenant_id: int):
         self.db = db
         self.tenant_id = tenant_id
@@ -96,6 +101,7 @@ class AccountingService:
                 models.LabOrder.tenant_id == self.tenant_id,
                 models.LabOrder.order_date >= start,
                 models.LabOrder.order_date <= end,
+                self._active_lab_order_filter(),
             )
         )
         if doctor_ids:
@@ -163,6 +169,7 @@ class AccountingService:
                 models.LabOrder.tenant_id == self.tenant_id,
                 models.LabOrder.order_date >= start,
                 models.LabOrder.order_date <= end,
+                self._active_lab_order_filter(),
             )
         )
         if patient_id:
@@ -446,6 +453,7 @@ class AccountingService:
                 models.LabOrder.order_date <= end,
                 models.LabOrder.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                self._active_lab_order_filter(),
             )
             .order_by(models.LabOrder.order_date.desc())
         )

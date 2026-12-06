@@ -145,6 +145,7 @@ class AccountingService(LegacyAccountingService):
             models.LabOrder.tenant_id == self.tenant_id,
             models.LabOrder.order_date >= start,
             models.LabOrder.order_date <= end,
+            self._active_lab_order_filter(),
         )
         if doctor_ids:
             stmt = stmt.where(models.LabOrder.doctor_id.in_(doctor_ids))
@@ -203,6 +204,7 @@ class AccountingService(LegacyAccountingService):
             models.LabOrder.tenant_id == self.tenant_id,
             models.LabOrder.order_date >= start,
             models.LabOrder.order_date <= end,
+            self._active_lab_order_filter(),
         )
         if patient_id:
             stmt = stmt.where(models.LabOrder.patient_id == patient_id)

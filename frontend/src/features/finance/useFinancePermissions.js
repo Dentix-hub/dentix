@@ -46,7 +46,7 @@ export function useFinancePermissions() {
         const canViewExpenses = isAdmin || isManager || isAccountant;
         const canViewReports = isAdmin || isManager || isAccountant;
         const canViewPayroll = isAdmin || isManager || isAccountant;
-        const canViewActivity = isAdmin || isManager || isAccountant || isReceptionist;
+        const canViewActivity = isAdmin || isManager || isAccountant;
         const canViewPayments = isAdmin || isManager || isAccountant || isReceptionist;
         const canViewPatientAccounts = isAdmin || isManager || isAccountant || isReceptionist;
 

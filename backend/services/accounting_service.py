@@ -100,6 +100,7 @@ class AccountingService(PreviousAccountingService):
                 models.Patient.is_deleted == False,  # noqa: E712
                 models.LabOrder.order_date >= start,
                 models.LabOrder.order_date <= end,
+                self._active_lab_order_filter(),
             )
         )
         if doctor_ids:
@@ -127,6 +128,7 @@ class AccountingService(PreviousAccountingService):
                 models.Patient.is_deleted == False,  # noqa: E712
                 models.LabOrder.order_date >= start,
                 models.LabOrder.order_date <= end,
+                self._active_lab_order_filter(),
             )
         )
         if patient_id:
@@ -382,6 +384,7 @@ class AccountingService(PreviousAccountingService):
                     models.LabOrder.order_date <= end_utc,
                     models.Patient.tenant_id == self.tenant_id,
                     models.Patient.is_deleted == False,  # noqa: E712
+                    self._active_lab_order_filter(),
                 )
                 .order_by(models.LabOrder.order_date.desc())
             )
