@@ -81,6 +81,7 @@ if ($IsccCmd) {
     $IsccExe = $IsccCmd.Source
 } else {
     foreach ($candidate in @(
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
         "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
         "C:\Program Files\Inno Setup 6\ISCC.exe"
     )) {

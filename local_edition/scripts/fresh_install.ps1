@@ -15,12 +15,13 @@ $PgData = Join-Path $DataDir "pgdata"
 $WinSW = Join-Path $InstallRoot "winsw\WinSW-x64.exe"
 
 Write-Host "[DENTIX] Creating persistent data directories in $DataDir ..."
-foreach ($sub in @("config", "pgdata", "uploads", "backups\local", "rollback", "logs")) {
+foreach ($sub in @("config", "uploads", "backups\local", "rollback", "logs")) {
     New-Item -ItemType Directory -Force -Path (Join-Path $DataDir $sub) | Out-Null
 }
 
-# Restrict ProgramData\DENTIX ACLs to SYSTEM + Administrators only (language-independent SIDs)
-icacls $DataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+# Grant SYSTEM + Administrators + current installer user SID temporarily so Windows initdb restricted token can initialize pgdata
+$CurrentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+icacls $DataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*${CurrentSid}:(OI)(CI)F" | Out-Null
 
 $env:PYTHONPATH = "$AppDir;$InstallRoot"
 $env:PG_BIN_DIR = $PgBinDir
@@ -66,7 +67,9 @@ try {
     & $PythonExe "$InstallRoot\scripts\init_postgres.py" initdb --pgdata $PgData --port $PgPort --pwfile $TmpPwFile
     if ($LASTEXITCODE -ne 0) { throw "Failed to initialize pgdata" }
 
-    icacls $PgData /grant "*S-1-5-18:(OI)(CI)F" /T | Out-Null
+    # Tighten ACLs back to SYSTEM + Administrators only and reset pgdata inheritance
+    icacls $DataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+    icacls $PgData /reset /T | Out-Null
 
     # 3. Install & start DentixPostgres Windows service via WinSW
     $PgServiceExe = Join-Path $InstallRoot "services\DentixPostgres.exe"
