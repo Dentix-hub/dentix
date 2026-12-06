@@ -34,6 +34,7 @@ async def create_prescription(
         entity_id=result.id if hasattr(result, "id") else None,
         details=f"Prescription for patient {prescription.patient_id}",
     )
+    await db.commit()
     return success_response(data=result, message="Prescription created")
 
 
@@ -78,6 +79,9 @@ async def delete_prescription(
     current_user: schemas.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
 ):
     await ensure_prescription_visible(db, current_user, prescription_id)
+    result = await crud.delete_prescription(db, prescription_id, current_user.tenant_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Prescription not found")
     log_admin_action(
         db=db,
         admin_user=current_user,
@@ -86,9 +90,7 @@ async def delete_prescription(
         entity_id=prescription_id,
         details=f"Deleted prescription #{prescription_id}",
     )
-    result = await crud.delete_prescription(db, prescription_id, current_user.tenant_id)
-    if result is None:
-        raise HTTPException(status_code=404, detail="Prescription not found")
+    await db.commit()
     return success_response(
         data={"id": result.id, "deleted": True},
         message="Prescription deleted",

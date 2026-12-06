@@ -109,8 +109,7 @@ export default function SecuritySettings() {
                                 </div>
                                 <div>
                                     <p className="font-bold text-slate-800 dark:text-white dir-ltr text-left">
-                                        {session.ip_address}
-                                        {session.token_hash /* Ideally don't show hash, show 'Current Session' if matches */}
+                                        {session.ip_address} · #{session.id}
                                     </p>
                                     <p className="text-sm text-slate-500 mt-1" dir="ltr">
                                         Last active: {new Date(session.last_active_at).toLocaleString()}

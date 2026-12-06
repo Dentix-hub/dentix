@@ -589,6 +589,10 @@ async def impersonate_tenant(
         except Exception as e:
             await system_db.rollback()
             _logger.error("[IMPERSONATION] Audit log DB write failed: %s", e)
+            raise HTTPException(
+                status_code=500,
+                detail="Impersonation blocked: audit logging failed",
+            ) from e
 
     access_token = create_access_token(
         data={

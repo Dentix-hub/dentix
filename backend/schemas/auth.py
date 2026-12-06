@@ -107,6 +107,19 @@ class LoginHistory(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class UserSessionView(BaseModel):
+    id: int
+    ip_address: Optional[str] = None
+    user_agent: Optional[str] = None
+    device_info: Optional[str] = None
+    last_active_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    is_active: bool = True
+    created_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class BlockedIP(BaseModel):
     id: int
     ip_address: str

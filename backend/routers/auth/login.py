@@ -1,4 +1,5 @@
 import os
+from typing import List
 from fastapi import (
     APIRouter,
     Depends,
@@ -510,7 +511,7 @@ async def get_auth_session(current_user: models.User = Depends(get_current_user)
     )
 
 
-@router.get("/sessions")
+@router.get("/sessions", response_model=List[schemas.UserSessionView])
 async def get_sessions(
     current_user: models.User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),

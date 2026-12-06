@@ -226,6 +226,7 @@ from .auth import (
     UserRegisterRequest,
     UserAdminView,
     LoginHistory,
+    UserSessionView,
     BlockedIP,
     FCMTokenUpdate,
 )
@@ -408,6 +409,7 @@ __all__ = [
     "UserRegisterRequest",
     "UserAdminView",
     "LoginHistory",
+    "UserSessionView",
     "BlockedIP",
     "FCMTokenUpdate",
     # Push subscriptions

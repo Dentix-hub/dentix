@@ -187,6 +187,7 @@ async def delete_patient(
         db=db, admin_user=current_user, action="archive", entity_type="patient",
         entity_id=patient_id, details=f"Archived patient {patient_name}",
     )
+    await db.commit()
     return success_response(data=result, message="Patient archived successfully")
 
 
@@ -212,6 +213,7 @@ async def delete_patient_permanently(
         db=db, admin_user=current_user, action="hard_delete", entity_type="patient",
         entity_id=patient_id, details=f"PERMANENTLY deleted patient {patient_name} and all data",
     )
+    await db.commit()
     return success_response(data=patient_data, message="Patient hard-deleted successfully")
 
 

@@ -106,7 +106,6 @@ api.interceptors.request.use(config => {
             '/api/v1/auth/forgot-password',
             '/api/v1/auth/reset-password',
             '/api/v1/auth/verify-reset-token',
-            '/api/v1/upload',
         ];
         const isExempt = exemptPaths.some(p => url.includes(p));
 
