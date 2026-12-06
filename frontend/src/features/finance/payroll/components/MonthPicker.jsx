@@ -7,7 +7,7 @@ import { getCurrentMonthStr } from '../hooks/usePayroll';
  */
 export default function MonthPicker({ month, onChange }) {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const currentMonth = getCurrentMonthStr();
 
     // Parse current value

@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
-from typing import List
+from typing import Annotated, List
 from datetime import datetime, timedelta, timezone
 from backend import models, schemas
 from backend.database import get_async_db, system_session_scope
@@ -18,7 +18,7 @@ from backend.services.subscription_renewal_service import (
     renew_subscription,
 )
 from backend.services.commercial_action_service import CommercialActionService
-from backend.core.permissions import Role, Permission, require_permission
+from backend.core.permissions import Role, Permission, require_permission, require_super_admin
 from backend.core.response import success_response, StandardResponse
 from starlette.requests import Request
 
@@ -32,17 +32,10 @@ router = APIRouter(
 )
 
 
-# Dependency
-def require_super_admin(current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return current_user
-
-
 @router.get("", response_model=StandardResponse[List[schemas.Tenant]])
 async def get_all_tenants(
-    skip: int = 0,
-    limit: int = 100,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
     current_user: models.User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_async_db),
 ):
@@ -315,7 +308,7 @@ async def get_tenant_users(
 async def purge_deleted_patients(
     tenant_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_permission(Permission.PATIENT_HARD_DELETE)),
 ):
     """Permanently remove soft-deleted patients for a specific tenant."""
     # Security: If not super_admin, must belong to the tenant
@@ -589,6 +582,10 @@ async def impersonate_tenant(
         except Exception as e:
             await system_db.rollback()
             _logger.error("[IMPERSONATION] Audit log DB write failed: %s", e)
+            raise HTTPException(
+                status_code=500,
+                detail="Impersonation blocked: audit logging failed",
+            ) from e
 
     access_token = create_access_token(
         data={

@@ -213,8 +213,44 @@ describe('Finance Doctor Compensation V2', () => {
                 expect(onSave).toHaveBeenCalledWith({
                     commission_percent: 45,
                     fixed_salary: 2000,
-                    per_appointment_fee: 0,
                 });
+                expect(onSave.mock.calls[0][0]).not.toHaveProperty('per_appointment_fee');
+            });
+        });
+
+        it('omits per_appointment_fee when saving updated fixed_salary on a doctor with existing appointment fee', async () => {
+            const onSave = vi.fn().mockResolvedValue({});
+            const onClose = vi.fn();
+            const doctor = {
+                doctor_id: 11,
+                doctor_name: 'د. ليلى حسن',
+                commission_percent: 30,
+                fixed_salary: 2000,
+                per_appointment_fee: 75,
+            };
+
+            render(
+                <DoctorSettingsDrawer
+                    doctor={doctor}
+                    isOpen={true}
+                    onClose={onClose}
+                    onSave={onSave}
+                    isSaving={false}
+                />
+            );
+
+            const salaryInput = screen.getByDisplayValue('2000');
+            fireEvent.change(salaryInput, { target: { value: '2500' } });
+
+            const saveBtn = screen.getByText('حفظ التعديلات');
+            fireEvent.click(saveBtn);
+
+            await waitFor(() => {
+                expect(onSave).toHaveBeenCalledWith({
+                    commission_percent: 30,
+                    fixed_salary: 2500,
+                });
+                expect(onSave.mock.calls[0][0]).not.toHaveProperty('per_appointment_fee');
             });
         });
     });

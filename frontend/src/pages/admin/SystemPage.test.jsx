@@ -143,4 +143,16 @@ describe('SystemPage Profile and Backup Truthfulness (MS-18, MS-20, MS-32)', () 
             expect(screen.getByText('super_admin.backup.disconnected')).toBeInTheDocument();
         });
     });
+
+    it('opens the backup tab and notifies when redirected with tab=backup&backup_status=success', async () => {
+        const replaceSpy = vi.spyOn(window.history, 'replaceState');
+        window.history.replaceState({}, '', '/admin/settings?tab=backup&backup_status=success');
+
+        render(<SystemPage />);
+
+        expect(await screen.findByText('super_admin.backup.connected')).toBeInTheDocument();
+        expect(toast.success).toHaveBeenCalledWith('super_admin.backup.oauth_success');
+        expect(replaceSpy).toHaveBeenCalledWith({}, document.title, '/admin/settings');
+        replaceSpy.mockRestore();
+    });
 });

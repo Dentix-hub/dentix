@@ -1,173 +1,174 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { Monitor, Smartphone as PhoneIcon, RefreshCw } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import logger from '@/utils/logger';
 import { api } from '@/api';
-import { Shield, Smartphone, Monitor, Smartphone as PhoneIcon, X } from 'lucide-react';
+import { Button, ConfirmDialog, toast } from '@/shared/ui';
+import TwoFactorSetup from '@/features/admin/SuperAdmin/TwoFactorSetup';
+
 export default function SecuritySettings() {
+    const { t, i18n } = useTranslation();
+    const isRtl = i18n.language?.startsWith('ar');
+
     const [sessions, setSessions] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [user, setUser] = useState(null);
-    // 2FA Flow
-    const [show2FAModal, setShow2FAModal] = useState(false);
-    const [secret, setSecret] = useState('');    const [verificationCode, setVerificationCode] = useState('');
-    useEffect(() => {
-        fetchSecurityData();
-    }, []);
-    const fetchSecurityData = async () => {
+    const [revokeTargetId, setRevokeTargetId] = useState(null);
+    const [revoking, setRevoking] = useState(false);
+
+    const fetchSecurityData = useCallback(async () => {
+        setLoading(true);
+        setLoadError(false);
         try {
-            setLoading(true);
             const [userRes, sessionRes] = await Promise.all([
                 api.get('/api/v1/users/me'),
-                api.get('/api/v1/auth/sessions')
+                api.get('/api/v1/auth/sessions'),
             ]);
-            setUser(userRes.data);
-            setSessions(sessionRes.data);
+            const userData = userRes.data?.data ?? userRes.data ?? null;
+            const sessionPayload = sessionRes.data?.data ?? sessionRes.data;
+            setUser(userData);
+            setSessions(Array.isArray(sessionPayload) ? sessionPayload : []);
         } catch (error) {
-            logger.error(error);
+            logger.error('Failed to fetch security settings:', error);
+            setLoadError(true);
         } finally {
             setLoading(false);
         }
-    };
-    const handleRevokeSession = async (sessionId) => {
-        if (!window.confirm("هل أنت متأكد من تسجيل خروج هذا الجهاز؟")) return;
+    }, []);
+
+    useEffect(() => {
+        fetchSecurityData();
+    }, [fetchSecurityData]);
+
+    const handleConfirmRevoke = async () => {
+        if (!revokeTargetId) return;
+        const targetId = revokeTargetId;
+        setRevoking(true);
         try {
-            await api.delete(`/api/v1/auth/sessions/${sessionId}`);
-            fetchSecurityData();
+            await api.delete(`/api/v1/auth/sessions/${targetId}`);
+            toast.success(t('settings.security.revoke_success'));
+            setSessions((prev) => prev.filter((session) => session.id !== targetId));
         } catch (error) {
-            alert("فشل قطع الاتصال");
+            logger.error('Failed to revoke session:', error);
+            toast.error(error.response?.data?.detail || t('settings.security.revoke_error'));
+        } finally {
+            setRevoking(false);
+            setRevokeTargetId(null);
         }
     };
-    const start2FASetup = async () => {
-        try {
-            const res = await api.post('/api/v1/auth/2fa/setup');
-            setSecret(res.data.secret);            setShow2FAModal(true);
-        } catch (error) {
-            alert("فشل بدء إعداد المصادقة الثنائية");
-        }
+
+    const handleToggle2FA = (nextEnabled) => {
+        setUser((prev) => (prev ? { ...prev, is_2fa_enabled: Boolean(nextEnabled) } : prev));
     };
-    const handleVerify2FA = async () => {
-        try {
-            await api.post('/api/v1/auth/2fa/verify', {
-                code: verificationCode,
-                secret: secret
-            });
-            alert("تم تفعيل المصادقة الثنائية بنجاح!");
-            setShow2FAModal(false);
-            setSecret('');
-            setVerificationCode('');
-            fetchSecurityData();
-        } catch (error) {
-            alert("رمز التحقق غير صحيح");
-        }
-    };
-    if (loading) return <div>جاري التحميل...</div>;
-    return (
-        <div className="space-y-8 animate-fade-in-up">
-            {/* 2FA Status Card */}
-            <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800">
-                <div className="flex justify-between items-center">
-                    <div className="flex items-center gap-4">
-                        <div className={`p-4 rounded-2xl ${user.is_2fa_enabled ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-500'}`}>
-                            <Shield size={32} />
-                        </div>
-                        <div>
-                            <h3 className="text-xl font-bold text-slate-800 dark:text-white">المصادقة الثنائية (2FA)</h3>
-                            <p className="text-slate-500 mt-1">
-                                {user.is_2fa_enabled
-                                    ? "حسابك محمي بواسطة المصادقة الثنائية."
-                                    : "تأمين حسابك يتطلب خطوة إضافية عند تسجيل الدخول."}
-                            </p>
-                        </div>
-                    </div>
-                    {!user.is_2fa_enabled ? (
-                        <button
-                            onClick={start2FASetup}
-                            className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold shadow-lg shadow-indigo-500/20"
-                        >
-                            تفعيل الحماية
-                        </button>
-                    ) : (
-                        <span className="px-4 py-2 bg-emerald-100 text-emerald-700 rounded-lg font-bold">
-                            الخدمة مفعلة
-                        </span>
-                    )}
-                </div>
+
+    if (loading) {
+        return (
+            <div className="p-8 text-center text-slate-500 dark:text-slate-400">
+                {t('settings.security.loading')}
             </div>
+        );
+    }
+
+    if (loadError || !user) {
+        return (
+            <div
+                className="bg-white dark:bg-slate-900 p-8 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800 text-center space-y-4"
+                dir={isRtl ? 'rtl' : 'ltr'}
+            >
+                <p className="text-slate-600 dark:text-slate-300 font-medium">
+                    {t('settings.security.load_error')}
+                </p>
+                <Button type="button" onClick={fetchSecurityData} className="inline-flex items-center gap-2">
+                    <RefreshCw size={16} />
+                    {t('settings.security.retry')}
+                </Button>
+            </div>
+        );
+    }
+
+    return (
+        <div className="space-y-8 animate-fade-in-up" dir={isRtl ? 'rtl' : 'ltr'}>
+            <TwoFactorSetup isEnabled={Boolean(user?.is_2fa_enabled)} onToggle={handleToggle2FA} />
+
             {/* Active Sessions List */}
             <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800 overflow-hidden">
                 <div className="p-6 border-b border-slate-100 dark:border-slate-800">
                     <h3 className="text-xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
                         <Monitor className="text-indigo-500" />
-                        الجلسات النشطة (Active Sessions)
+                        {t('settings.security.active_sessions')}
                     </h3>
                 </div>
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {sessions.map(session => (
-                        <div key={session.id} className="p-6 flex justify-between items-center hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                            <div className="flex items-center gap-4">
-                                <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-xl text-slate-500">
-                                    {session.device_info?.toLowerCase().includes('mobile') ? <PhoneIcon /> : <Monitor />}
+                    {sessions.map((session) => (
+                        <div
+                            key={session.id}
+                            className="p-6 flex justify-between items-center gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                        >
+                            <div className="flex items-center gap-4 min-w-0">
+                                <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-xl text-slate-500 dark:text-slate-400 shrink-0">
+                                    {session.device_info?.toLowerCase().includes('mobile') ? (
+                                        <PhoneIcon />
+                                    ) : (
+                                        <Monitor />
+                                    )}
                                 </div>
-                                <div>
-                                    <p className="font-bold text-slate-800 dark:text-white dir-ltr text-left">
-                                        {session.ip_address}
-                                        {session.token_hash /* Ideally don't show hash, show 'Current Session' if matches */}
+                                <div className="min-w-0">
+                                    <p className="font-bold text-slate-800 dark:text-white">
+                                        <span dir="ltr" className="inline-block">
+                                            {session.ip_address || t('settings.security.unknown_ip')}
+                                        </span>{' '}
+                                        · {t('settings.security.session_id', { id: session.id })}
                                     </p>
-                                    <p className="text-sm text-slate-500 mt-1" dir="ltr">
-                                        Last active: {new Date(session.last_active_at).toLocaleString()}
-                                    </p>
-                                    <p className="text-xs text-slate-500 mt-0.5 truncate max-w-md" dir="ltr">
-                                        {session.user_agent}
-                                    </p>
+                                    {session.last_active_at && (
+                                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                                            {t('settings.security.last_active')}{' '}
+                                            <span dir="ltr" className="inline-block">
+                                                {new Date(session.last_active_at).toLocaleString(i18n.language || 'en')}
+                                            </span>
+                                        </p>
+                                    )}
+                                    {session.user_agent && (
+                                        <p
+                                            className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-md"
+                                            dir="ltr"
+                                        >
+                                            {session.user_agent}
+                                        </p>
+                                    )}
                                 </div>
                             </div>
                             <button
-                                onClick={() => handleRevokeSession(session.id)}
-                                className="text-red-500 hover:bg-red-50 px-4 py-2 rounded-lg font-bold text-sm transition-colors"
+                                type="button"
+                                onClick={() => setRevokeTargetId(session.id)}
+                                disabled={revoking && revokeTargetId === session.id}
+                                className="text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 px-4 py-2 rounded-lg font-bold text-sm transition-colors shrink-0 disabled:opacity-50"
                             >
-                                تسجيل خروج
+                                {t('settings.security.logout_device')}
                             </button>
                         </div>
                     ))}
                     {sessions.length === 0 && (
-                        <div className="p-8 text-center text-slate-500">لا توجد جلسات نشطة أخرى.</div>
+                        <div className="p-8 text-center text-slate-500 dark:text-slate-400">
+                            {t('settings.security.no_sessions')}
+                        </div>
                     )}
                 </div>
             </div>
-            {/* 2FA Setup Modal */}
-            {show2FAModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-fade-in">
-                    <div className="bg-white dark:bg-slate-900 rounded-3xl p-8 w-full max-w-md shadow-2xl space-y-6">
-                        <div className="flex justify-between items-center">
-                            <h3 className="text-xl font-bold text-slate-800 dark:text-white">إعداد المصادقة الثنائية</h3>
-                            <button onClick={() => setShow2FAModal(false)}><X className="text-slate-500" /></button>
-                        </div>
-                        <div className="space-y-4 text-center">
-                            <div className="bg-slate-100 p-4 rounded-xl mx-auto inline-block">
-                                {/* In real app: <QRCode value={otpUrl} /> */}
-                                <Smartphone size={64} className="text-slate-500 mx-auto" />
-                                <p className="text-xs text-slate-500 mt-2 font-mono break-all">{secret}</p>
-                            </div>
-                            <p className="text-slate-600 dark:text-slate-300 text-sm">
-                                امسح الكود باستخدام تطبيق Google Authenticator أو أدخل الرمز السري يدوياً (محاكاة: أدخل 123456).
-                            </p>
-                            <input
-                                type="text"
-                                placeholder="أدخل الرمز (مثال: 123456)"
-                                className="w-full text-center text-2xl tracking-widest px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 outline-none font-mono"
-                                value={verificationCode}
-                                onChange={(e) => setVerificationCode(e.target.value)}
-                            />
-                            <button
-                                onClick={handleVerify2FA}
-                                className="w-full py-3 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl font-bold shadow-lg"
-                            >
-                                تفعيل وتأكيد
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+
+            <ConfirmDialog
+                isOpen={revokeTargetId !== null}
+                onClose={() => {
+                    if (!revoking) setRevokeTargetId(null);
+                }}
+                onConfirm={handleConfirmRevoke}
+                title={t('settings.security.revoke_confirm_title')}
+                message={t('settings.security.revoke_confirm_msg')}
+                confirmText={t('settings.security.revoke_confirm_btn')}
+                cancelText={t('settings.security.revoke_cancel_btn')}
+                variant="danger"
+                isLoading={revoking}
+            />
         </div>
     );
 }
-

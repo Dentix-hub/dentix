@@ -24,7 +24,7 @@ import {
 } from '../api';
 import LabDetailsModal from './LabDetailsModal';
 import GlobalLabOrdersModal from './GlobalLabOrdersModal';
-import { Modal, PageHeader } from '@/shared/ui';
+import { ConfirmDialog, Modal, PageHeader, toast } from '@/shared/ui';
 
 const emptyForm = {
     name: '',
@@ -51,6 +51,7 @@ export default function Labs() {
     const [editingLab, setEditingLab] = useState(null);
     const [formData, setFormData] = useState(emptyForm);
     const [saving, setSaving] = useState(false);
+    const [deleteLabId, setDeleteLabId] = useState(null);
 
     const loadData = useCallback(async ({ silent = false } = {}) => {
         try {
@@ -121,20 +122,24 @@ export default function Labs() {
             setEditingLab(null);
             await loadData();
         } catch (error) {
-            alert(t('labs.messages.save_error'));
+            toast.error(t('labs.messages.save_error'));
             logger.error(error);
         } finally {
             setSaving(false);
         }
     };
 
-    const handleDelete = async (id) => {
-        if (!window.confirm(t('labs.actions.confirm_delete'))) return;
+    const handleDelete = (id) => {
+        setDeleteLabId(id);
+    };
+
+    const confirmDeleteLab = async () => {
+        if (!deleteLabId) return;
         try {
-            await deleteLaboratory(id);
+            await deleteLaboratory(deleteLabId);
             await loadData();
         } catch (error) {
-            alert(t('labs.messages.delete_error'));
+            toast.error(t('labs.messages.delete_error'));
             logger.error(error);
         }
     };
@@ -448,6 +453,16 @@ export default function Labs() {
                 onClose={() => setIsGlobalModalOpen(false)}
                 initialStatus={globalModalStatus}
                 title={globalModalTitle}
+            />
+            <ConfirmDialog
+                isOpen={deleteLabId !== null}
+                onClose={() => setDeleteLabId(null)}
+                onConfirm={confirmDeleteLab}
+                title={t('common.confirm', 'تأكيد الحذف')}
+                message={t('labs.actions.confirm_delete')}
+                confirmText={t('common.delete', 'حذف')}
+                cancelText={t('labs.actions.cancel')}
+                variant="danger"
             />
         </div>
     );

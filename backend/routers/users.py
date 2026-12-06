@@ -6,7 +6,7 @@ Handles user management within a tenant.
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
-from typing import List, Optional
+from typing import Annotated, List, Optional
 
 from .. import models, schemas, crud, auth
 from backend.database import get_async_db
@@ -47,7 +47,7 @@ def _validate_tenant_role(role: str | None) -> None:
 # --- User Profile ---
 @router.put("/me", response_model=StandardResponse[schemas.User])
 async def update_user_me(
-    user_update: schemas.UserUpdate,
+    user_update: schemas.UserProfileUpdate,
     current_user: models.User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
@@ -61,12 +61,26 @@ async def update_user_me(
     password_changed = False
 
     if "email" in user_update.model_fields_set:
-        email_owner = await crud.get_user_by_email(db, user_update.email)
-        if email_owner and email_owner.id != user.id:
-            raise HTTPException(status_code=400, detail="Email already registered")
-        user.email = user_update.email
+        normalized_email = (user_update.email or "").strip() or None
+        if normalized_email is not None:
+            email_owner = await crud.get_user_by_email(db, normalized_email)
+            if email_owner and email_owner.id != user.id:
+                raise HTTPException(status_code=400, detail="Email already registered")
+        user.email = normalized_email
 
     if user_update.password:
+        if not user_update.current_password:
+            raise HTTPException(
+                status_code=400,
+                detail="Current password is required to change password",
+            )
+        if not user.hashed_password or not auth.verify_password(
+            user_update.current_password, user.hashed_password
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Current password is incorrect",
+            )
         validate_password(user_update.password, username=user.username)
         user.hashed_password = auth.get_password_hash(user_update.password)
         password_changed = True
@@ -106,8 +120,8 @@ async def get_user_me(current_user: models.User = Depends(get_current_user)):
 
 @router.get("", response_model=StandardResponse[List[schemas.User]])
 async def get_users(
-    skip: int = 0,
-    limit: int = 100,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
     role: str = None,
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),

@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getProcedureWeights, setProcedureWeight } from '@/api/inventory';
 import { useProcedures } from '@/shared/context/ProceduresContext';
 import LoadingSpinner from '@/shared/ui/LoadingSpinner';
+import { ConfirmDialog } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 const SmartLearningModal = ({ isOpen, onClose, material }) => {
     const { t } = useTranslation();
@@ -14,6 +15,7 @@ const SmartLearningModal = ({ isOpen, onClose, material }) => {
     const [newProcWeight, setNewProcWeight] = useState(1.0);
     const [isAdding, setIsAdding] = useState(false);
     const [editingId, setEditingId] = useState(null);
+    const [pendingDeleteWeight, setPendingDeleteWeight] = useState(null);
     // Fetch existing weights
     const { data: existingWeights, isLoading: isLoadingWeights } = useQuery({
         queryKey: ['procedure-weights', material?.id],
@@ -142,13 +144,7 @@ const SmartLearningModal = ({ isOpen, onClose, material }) => {
                                                                 {t('inventory.smart_learning.actions.edit')}
                                                             </button>
                                                             <button
-                                                                onClick={() => {
-                                                                    if (confirm(t('inventory.smart_learning.delete_confirm'))) mutation.mutate({ procedure_name: w.procedure?.name || w.procedure_name, material_id: material.id, weight: 0 }); // 0/Delete logic needed
-                                                                    // For now, setting to 0 might be equivalent to delete in backend or we need Delete API
-                                                                    // Current backend `setProcedureWeight` updates or creates. 
-                                                                    // To delete, we probably need a dedicated delete or handle 0/null.
-                                                                    // Assuming update for now.
-                                                                }}
+                                                                onClick={() => setPendingDeleteWeight(w)}
                                                                 className="text-xs text-red-500 hover:underline"
                                                             >
                                                                 {t('inventory.smart_learning.actions.delete')}
@@ -220,6 +216,24 @@ const SmartLearningModal = ({ isOpen, onClose, material }) => {
                     </button>
                 </div>
             </div>
+
+            <ConfirmDialog
+                isOpen={Boolean(pendingDeleteWeight)}
+                onClose={() => setPendingDeleteWeight(null)}
+                onConfirm={() => {
+                    if (!pendingDeleteWeight) return;
+                    return mutation.mutateAsync({
+                        procedure_name: pendingDeleteWeight.procedure?.name || pendingDeleteWeight.procedure_name,
+                        material_id: material.id,
+                        weight: 0,
+                    });
+                }}
+                title={t('common.confirm', 'تأكيد')}
+                message={t('inventory.smart_learning.delete_confirm')}
+                confirmText={t('inventory.smart_learning.actions.delete')}
+                cancelText={t('inventory.smart_learning.actions.cancel')}
+                variant="danger"
+            />
         </div>
     );
 };

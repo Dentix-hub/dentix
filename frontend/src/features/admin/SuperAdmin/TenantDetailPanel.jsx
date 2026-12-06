@@ -29,7 +29,7 @@ import { DentixDrawer, Modal } from '@/shared/ui';
 
 const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, onImpersonate }) {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const dateLocale = isRtl ? ar : enUS;
     const [data, setData] = useState(null);
     const activeTenant = useRef(tenantId);

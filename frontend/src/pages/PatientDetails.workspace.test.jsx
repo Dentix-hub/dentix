@@ -479,7 +479,7 @@ describe('PatientDetails Clinical Workspace Tab', () => {
             isLoading: false,
             refetch: refetchHistory,
         });
-        const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+        const confirmSpy = vi.spyOn(window, 'confirm');
 
         renderPatientDetails();
         fireEvent.click(screen.getByText('patients.tabs.history'));
@@ -487,11 +487,15 @@ describe('PatientDetails Clinical Workspace Tab', () => {
         const rowButtons = within(procedure.closest('tr')).getAllByRole('button');
         fireEvent.click(rowButtons[1]);
 
+        expect(await screen.findByText('patient_details.alerts.delete_treatment_confirm')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
         await waitFor(() => {
             expect(mockDeleteTreatment).toHaveBeenCalledWith(77);
             expect(refetchHistory).toHaveBeenCalledTimes(1);
             expect(refetchWorkspace).toHaveBeenCalledTimes(1);
         });
+        expect(confirmSpy).not.toHaveBeenCalled();
         confirmSpy.mockRestore();
     });
 

@@ -9,7 +9,7 @@ import HealthAlerts from './HealthAlerts';
 
 export default function SecurityPanel() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [stats, setStats] = useState(null);
     const [chartData, setChartData] = useState([]);
     const [blockedIps, setBlockedIps] = useState([]);

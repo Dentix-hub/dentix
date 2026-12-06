@@ -363,7 +363,6 @@ async def csrf_protection_middleware(request: Request, call_next):
         "/api/v1/auth/verify-reset-token",
         "/health",                    # Health checks
         "/api/v1/global-settings",    # Public settings
-        "/api/v1/upload",             # File upload (handled separately)
         "/docs", "/redoc", "/openapi.json",  # Docs
         "/static", "/assets",         # Static files
     ]

@@ -1,4 +1,5 @@
 import os
+from typing import List
 from fastapi import (
     APIRouter,
     Depends,
@@ -15,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from backend import models, schemas, crud, auth
 from backend.services.auth_service import AuthService
+from backend.services.security_service import SecurityService
+from backend.core.client_ip import get_real_client_ip
 from backend.core.permissions import Role
 from backend.core.limiter import limiter
 from .dependencies import (
@@ -160,6 +163,13 @@ async def login_for_access_token(
 ):
     """Authenticate user and return JWT token."""
     try:
+        client_ip = get_real_client_ip(request) if request else None
+        if client_ip and await SecurityService.check_ip_blocked(db, client_ip):
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied from this IP address",
+            )
+
         # 1. Fetch User safely
         # HIGH-RLS-01: no tenant context exists before authentication, so the
         # identity lookup runs through the audited bootstrap path instead of a
@@ -501,7 +511,7 @@ async def get_auth_session(current_user: models.User = Depends(get_current_user)
     )
 
 
-@router.get("/sessions")
+@router.get("/sessions", response_model=List[schemas.UserSessionView])
 async def get_sessions(
     current_user: models.User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
@@ -592,6 +602,13 @@ async def login_2fa(
     db: AsyncSession = Depends(get_async_db),
 ):
     try:
+        client_ip = get_real_client_ip(request) if request else None
+        if client_ip and await SecurityService.check_ip_blocked(db, client_ip):
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied from this IP address",
+            )
+
         # Decode temp token
         payload = auth.jwt.decode(token, auth.SECRET_KEY, algorithms=[auth.ALGORITHM])
         if payload.get("scope") != "2fa_pending":
