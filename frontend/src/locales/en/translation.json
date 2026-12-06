@@ -553,7 +553,11 @@
     },
     "quick_add_title": "Quick Add New Patient",
     "quick_add_desc": "Enter the basic details to register this patient immediately.",
-    "years_short": "y"
+    "years_short": "y",
+    "timeline": {
+      "lab_order": "Lab Order",
+      "attachment": "Attachment Uploaded"
+    }
   },
   "patientDetails": {
     "treatment_history": {

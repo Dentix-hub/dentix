@@ -553,7 +553,11 @@
     },
     "quick_add_title": "العنوان",
     "quick_add_desc": "الوصف",
-    "years_short": "سنة"
+    "years_short": "سنة",
+    "timeline": {
+      "lab_order": "طلب معمل",
+      "attachment": "ملف مرفق"
+    }
   },
   "patientDetails": {
     "treatment_history": {

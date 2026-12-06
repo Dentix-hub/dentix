@@ -353,7 +353,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
 
     const { data: labOrders = EMPTY_ARRAY } = usePatientLabOrders(
         id,
-        (activeTab === 'chart' || activeTab === 'labs')
+        (activeTab === 'chart' || activeTab === 'labs' || activeTab === 'timeline')
     );
 
     const { data: activeCareSession, refetch: refetchActiveSession } = useActiveCareSession(id, {
@@ -652,7 +652,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         isLoading: attachmentsLoading,
         refetch: refetchAttachments,
         isPollingStalled: isAttachmentsPollingStalled,
-    } = usePatientAttachments(id, activeTab === 'files');
+    } = usePatientAttachments(id, activeTab === 'files' || activeTab === 'timeline');
 
     const { mutateAsync: createPaymentMutate } = useCreatePayment();
     const { mutateAsync: deletePaymentMutate } = useDeletePayment();
@@ -1176,7 +1176,15 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                             </div>
                         )}
 
-                        {activeTab === 'timeline' && <PatientTimeline history={history} payments={payments} t={t} />}
+                        {activeTab === 'timeline' && (
+                            <PatientTimeline
+                                history={history}
+                                payments={payments}
+                                labOrders={labOrders}
+                                attachments={attachments}
+                                t={t}
+                            />
+                        )}
 
                         {activeTab === 'history' && (
                             <TreatmentHistory
