@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
-import { Database, List, User, Settings as SettingsIcon, CreditCard, CheckCircle, AlertTriangle, Printer, Home, Info } from 'lucide-react';
+import { Database, List, User, Settings as SettingsIcon, CreditCard, CheckCircle, AlertTriangle, Printer, Home, Info, Wifi } from 'lucide-react';
 import { getMe, getBackupStatus } from '../api';
 import { TabGroup, PageHeader } from '@/shared/ui';
 // Import newly created components
@@ -15,6 +15,7 @@ import PwaInstallSection from '@/features/settings/SettingsTabs/PwaInstallSectio
 import PwaPushSection from '@/features/settings/SettingsTabs/PwaPushSection';
 import { isLocalEdition } from '@/local/edition';
 import { useEditionStore } from '@/store/edition.store';
+import ConnectDevicesPage from '@/local/ConnectDevicesPage';
 // Legacy imports removed (PriceLists, InsuranceProviders now inside ServicesSettings)
 export default function Settings() {
     const { t } = useTranslation();
@@ -87,6 +88,7 @@ export default function Settings() {
         { id: 'services', label: t('settings.tabs.services'), icon: List }, // Combined Tab
         { id: 'rx', label: t('settings.tabs.rx'), icon: Printer },
         { id: 'backup', label: t('settings.tabs.backup'), icon: Database },
+        ...(localEdition ? [{ id: 'devices', label: 'ربط الأجهزة', icon: Wifi }] : []),
         ...(!localEdition && capabilities.web_push ? [{ id: 'pwa', label: t('settings.tabs.pwa'), icon: Info }] : []),
     ], [t, localEdition, capabilities.billing_subscriptions, capabilities.web_push]);
     return (
@@ -121,6 +123,7 @@ export default function Settings() {
                                 {activeTab === 'subscription' && <CreditCard size={32} className="text-primary" />}
                                 {activeTab === 'services' && <List size={32} className="text-primary" />}
                                 {activeTab === 'backup' && <Database size={32} className="text-primary" />}
+                                {activeTab === 'devices' && <Wifi size={32} className="text-primary" />}
                                 {activeTab === 'rx' && <Printer size={32} className="text-primary" />}
                                 {activeTab === 'pwa' && <Info size={32} className="text-primary" />}
                             </div>
@@ -138,6 +141,7 @@ export default function Settings() {
                                 {activeTab === 'services' && t('settings.headers.services')}
                                 {activeTab === 'rx' && t('settings.headers.rx')}
                                 {activeTab === 'backup' && t('settings.headers.backup')}
+                                {activeTab === 'devices' && 'ربط أجهزة الاستقبال والأطباء والتابلت على نفس شبكة العيادة بدون إنترنت'}
                                 {activeTab === 'pwa' && t('settings.headers.pwa')}
                             </p>
                         </div>
@@ -172,6 +176,9 @@ export default function Settings() {
                                 setMessage={setMessage}
                                 loadUserInfo={loadUserInfo}
                             />
+                        )}
+                        {localEdition && activeTab === 'devices' && (
+                            <ConnectDevicesPage />
                         )}
                         {!localEdition && activeTab === 'pwa' && (
                             <>

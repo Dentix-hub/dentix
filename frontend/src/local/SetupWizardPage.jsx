@@ -15,6 +15,7 @@ import {
 import { api } from '@/api';
 import { useAuthStore } from '@/store/auth.store';
 import { useTenantStore } from '@/store/tenant.store';
+import ConnectDevicesPage from './ConnectDevicesPage';
 
 const STEP_LABELS = [
     { id: 1, title: 'بيانات العيادة والمدير', icon: Building2 },
@@ -251,6 +252,9 @@ export default function SetupWizardPage({ onFinished }) {
                         >
                             ربط باقي الأجهزة الآن
                         </button>
+                    </div>
+                    <div className="pt-4 border-t border-slate-200 dark:border-slate-800 text-right">
+                        <ConnectDevicesPage compact />
                     </div>
                 </div>
             </div>

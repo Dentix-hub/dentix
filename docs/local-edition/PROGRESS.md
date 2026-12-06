@@ -152,3 +152,23 @@
   - `PG_BIN_DIR=/usr/lib/postgresql/14/bin ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov backend/tests/test_local_l4_backup_restore.py backend/tests/test_backup_scheduler.py backend/tests/test_guarded_backup_tooling.py -v` -> **22 passed** (exit 0).
 - **UNVERIFIED (Windows VM):** Windows service restart timing around staged restore + USB flash drive unplug/reconnect behavior under Windows.
 - **Open questions:** None.
+
+## Slice L5 — "Connect Other Devices" page
+
+- **Files changed:**
+  - `backend/local/network.py` (`psutil.net_if_addrs()` LAN IPv4 discovery excluding loopback/link-local/unspecified/multicast/reserved, prioritizing physical/RFC1918 LAN IPs, offline `data:image/svg+xml` QRs, `local.last_lan_ip` tracking & `acknowledge_lan_ip_change`)
+  - `backend/local/routers/network.py` (`/api/v1/local/network/devices` & `/api/v1/local/network/acknowledge-ip`)
+  - `backend/main.py` (mounts `local_network_router.router` ONLY when `is_local_edition()`)
+  - `backend/tests/test_local_l5_network.py`
+  - `frontend/src/local/ConnectDevicesPage.jsx`, `frontend/src/local/ConnectDevicesPage.test.jsx`
+  - `frontend/src/pages/Settings.jsx` (added `devices` / `ربط الأجهزة` tab when `isLocalEdition()`)
+  - `frontend/src/local/LocalStatusBanners.jsx` (added IP-change banner linking to `/settings?tab=devices`)
+  - `frontend/src/local/SetupWizardPage.jsx` (added compact Connect Devices widget on completion view)
+- **Phase 0 / Code Evidence:**
+  - `backend/local/network.py:29-145` filters IPv4 interfaces with `ipaddress.IPv4Address`, generates offline SVG QR via `backend/local/qr.py`, persists `local.last_lan_ip` via `backend/local/state.py`.
+  - `frontend/src/local/ConnectDevicesPage.jsx:5-26,75-185` displays live URLs, copy button, offline QR `<img>`, IP-change banner, and Arabic clinic LAN setup checklist (Ethernet, sleep off, router DHCP reservation, Private TCP 8080 firewall).
+- **Tests + Results:**
+  - `ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov backend/tests/test_local_l5_network.py -v` -> **3 passed** (exit 0).
+  - `cd frontend && npx vitest run src/local/ConnectDevicesPage.test.jsx src/local/SetupWizardPage.test.jsx` -> **2 files, 3 passed** (exit 0).
+- **UNVERIFIED (Windows VM):** 2nd PC / tablet browser login over plain HTTP on real clinic LAN router, Windows Firewall Private profile enforcement.
+- **Open questions:** None.
