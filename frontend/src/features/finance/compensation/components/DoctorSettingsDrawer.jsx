@@ -27,12 +27,14 @@ export default function DoctorSettingsDrawer({
 
     const [commissionPercent, setCommissionPercent] = useState('');
     const [fixedSalary, setFixedSalary] = useState('');
+    const [perAppointmentFee, setPerAppointmentFee] = useState('');
     const [formError, setFormError] = useState('');
 
     useEffect(() => {
         if (doctor) {
             setCommissionPercent(String(doctor.commission_percent || 0));
             setFixedSalary(String(doctor.fixed_salary || 0));
+            setPerAppointmentFee(String(doctor.per_appointment_fee ?? 0));
             setFormError('');
         }
     }, [doctor]);
@@ -53,11 +55,17 @@ export default function DoctorSettingsDrawer({
             return;
         }
 
+        const fee = parseFloat(perAppointmentFee);
+        if (Number.isNaN(fee) || fee < 0) {
+            setFormError(t('finance.compensation.fee_invalid', 'قيمة أتعاب الجلسة يجب أن تكون أكبر من أو تساوي صفر'));
+            return;
+        }
+
         try {
             await onSave({
                 commission_percent: commission,
                 fixed_salary: salary,
-                per_appointment_fee: 0,
+                per_appointment_fee: fee,
             });
             onClose();
         } catch (err) {
@@ -168,6 +176,29 @@ export default function DoctorSettingsDrawer({
                             />
                             <p className="text-[11px] text-text-secondary">
                                 {t('finance.compensation.salary_desc', 'مبلغ ثابت يضاف لمستحقات الطبيب شهرياً')}
+                            </p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <label htmlFor="doctor-per-appointment-fee" className="flex items-center gap-1.5 text-xs font-bold text-text-primary">
+                                <DollarSign className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                <span>{t('finance.compensation.per_appointment_fee', 'أتعاب الجلسة (جنيه)')} *</span>
+                            </label>
+                            <input
+                                id="doctor-per-appointment-fee"
+                                type="number"
+                                required
+                                min="0"
+                                step="1"
+                                inputMode="decimal"
+                                dir="ltr"
+                                value={perAppointmentFee}
+                                onChange={(e) => setPerAppointmentFee(e.target.value)}
+                                placeholder="0.00"
+                                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-mono text-text-primary transition-all focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
+                            />
+                            <p className="text-[11px] text-text-secondary">
+                                {t('finance.compensation.fee_desc', 'مبلغ ثابت يضاف لمستحقات الطبيب عن كل جلسة')}
                             </p>
                         </div>
                     </form>

@@ -12,8 +12,13 @@ const GeneralSettings = ({ currentUser, loadUserInfo, setMessage }) => {
             const newUsername = e.target.username.value;
             const newEmail = e.target.email.value;
             const newPassword = e.target.password.value;
+            const currentPassword = e.target.current_password.value;
             if (!newUsername) return;
             if (newPassword) {
+                if (!currentPassword) {
+                    setMessage({ type: 'error', text: t('settings.general.current_password_required') });
+                    return;
+                }
                 const policyError = passwordPolicyError(newPassword, newUsername);
                 if (policyError) {
                     setMessage({ type: 'error', text: t(`auth.register.errors.${policyError}`) });
@@ -24,11 +29,13 @@ const GeneralSettings = ({ currentUser, loadUserInfo, setMessage }) => {
                 await api.updateProfile({
                     username: newUsername,
                     email: newEmail || undefined,
-                    password: newPassword || undefined
+                    password: newPassword || undefined,
+                    current_password: newPassword ? currentPassword : undefined
                 });
                 setMessage({ type: 'success', text: t('settings.general.success') });
                 loadUserInfo();
                 e.target.password.value = '';
+                e.target.current_password.value = '';
             } catch (err) {
                 setMessage({ type: 'error', text: err.response?.data?.detail || t('settings.general.error') });
             }
@@ -51,6 +58,16 @@ const GeneralSettings = ({ currentUser, loadUserInfo, setMessage }) => {
                     defaultValue={currentUser?.email || ''}
                     className="w-full p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 transition-all font-bold"
                     dir="ltr"
+                />
+            </div>
+            <div className="space-y-2">
+                <label className="text-sm font-bold text-slate-700 dark:text-slate-300">{t('settings.general.current_password')}</label>
+                <input
+                    name="current_password"
+                    type="password"
+                    placeholder="••••••••"
+                    autoComplete="current-password"
+                    className="w-full p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 transition-all font-bold"
                 />
             </div>
             <div className="space-y-2">

@@ -2,6 +2,12 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- `fix(security)` (2026-12-06, `fix/upgrade-dateparser-safety`): upgraded transitive `dateparser` `1.4.2` → `1.5.1` in `uv.lock` to resolve the 6 Safety ReDoS advisories (`SFTY-20261104-*`); `pyproject.toml` and all unrelated packages remain unchanged.
+  - Verification: `uv lock --check` + `uv sync --frozen`, `.github/scripts/run_safety_check.py` (`0 vulnerabilities reported`, 9 ignored per policy, exit 0), dependency compatibility smoke check (`DEP_SMOKE_OK`), `ruff check --config ruff.toml backend` (`All checks passed!`), and `test_ci_workflow_contracts.py` + `test_http_dependency_security.py` + `test_runtime_package_and_worker_smoke.py` (`44 passed`, 0 failed).
+
+- P0 security batch (2026-12-05, `fix/p0-security-batch`): compensation save no longer zeroes per_appointment_fee (drawer field, existing value preserved); /2fa/verify checks the server-generated secret + 5/min limits on /2fa/*; password change requires current password (profile + super-admin); deprecated registration query params removed (JSON body only); rate limiting defaults to enforce.
+  - Verification: frontend compensation tests 6/6 + finance subset 21/21, ESLint 0 errors; backend regression tests 27/27 passed locally (2FA, password re-auth, register, config modes).
+
 - Bilingual landing polish & UX upgrade (2026-12-04, `feat/landing-page-polish`): upgraded `/ar` and `/en` (`ar/index.html`, `en/index.html`, `landing.css`, `marketing.css`, `Composition.tsx`) with Zero-JS mobile drawer, WCAG AA contrast/Cairo RTL letter-spacing fixes, compact Hero + `.hero-proof` check-list, static Before/After comparison replacing marquee, edge-bleed Bento, dark clinical navy split-layout Studio inspector + `.screen-points`, and mobile `<=640px` sticky CTA bar.
   - Verification: ESLint (0 warnings), `design:guardrails` (0 new violations), Vite/PWA build, `verify-marketing-artifacts.mjs` (`landing.css` 8.74 KiB gzip, `marketing.css` 6.45 KiB gzip), `marketingStatic.test.js` (32 passed), and `playwright.marketing.config.ts` (173 passed, 2 expected `desktop-no-js` skips, 0 failed across 320–1440px; `0px` overflow) PASS; PR → `staging` CI pending.
 

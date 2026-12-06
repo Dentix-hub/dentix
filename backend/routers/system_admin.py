@@ -15,7 +15,7 @@ from backend.core.permissions import Permission, require_permission, Role  # noq
 from backend.database import get_async_db
 from backend import models, schemas
 from ..schemas import system_log as schema_system
-from ..auth import get_password_hash
+from ..auth import get_password_hash, verify_password
 from ..services.admin_service import AdminService
 from ..services.security_service import SecurityService
 from ..services.auth_service import AuthService
@@ -63,6 +63,8 @@ class AdminProfileUpdate(BaseModel):
     username: str | None = Field(default=None, max_length=150)
     email: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=128)
+    # Required when changing the super-admin's own password.
+    current_password: str | None = Field(default=None, max_length=128)
 
     model_config = ConfigDict(extra="ignore")
 
@@ -102,6 +104,12 @@ async def update_super_admin_profile(
             has_changes = True
 
     if profile_data.password and profile_data.password.strip():
+        # A stolen live session alone must not be enough to lock the owner
+        # out: changing the password requires proving the current one.
+        if not profile_data.current_password or not profile_data.current_password.strip():
+            raise HTTPException(status_code=400, detail="Current password is required to change your password")
+        if not verify_password(profile_data.current_password, user.hashed_password):
+            raise HTTPException(status_code=401, detail="Current password is incorrect")
         validate_password(profile_data.password, username=user.username)
         user.hashed_password = get_password_hash(profile_data.password)
         has_changes = True

@@ -188,6 +188,7 @@ describe('Finance Doctor Compensation V2', () => {
                 doctor_name: 'د. أحمد سمير',
                 commission_percent: 30,
                 fixed_salary: 2000,
+                per_appointment_fee: 150,
             };
 
             render(
@@ -206,6 +207,9 @@ describe('Finance Doctor Compensation V2', () => {
             const commInput = screen.getByDisplayValue('30');
             fireEvent.change(commInput, { target: { value: '45' } });
 
+            const feeInput = screen.getByDisplayValue('150');
+            fireEvent.change(feeInput, { target: { value: '200' } });
+
             const saveBtn = screen.getByText('حفظ التعديلات');
             fireEvent.click(saveBtn);
 
@@ -213,9 +217,80 @@ describe('Finance Doctor Compensation V2', () => {
                 expect(onSave).toHaveBeenCalledWith({
                     commission_percent: 45,
                     fixed_salary: 2000,
-                    per_appointment_fee: 0,
+                    per_appointment_fee: 200,
                 });
             });
+        });
+
+        it('preserves the existing per-appointment fee when it is left untouched', async () => {
+            const onSave = vi.fn().mockResolvedValue({});
+            const onClose = vi.fn();
+            const doctor = {
+                doctor_id: 10,
+                doctor_name: 'د. أحمد سمير',
+                commission_percent: 30,
+                fixed_salary: 2000,
+                per_appointment_fee: 150,
+            };
+
+            render(
+                <DoctorSettingsDrawer
+                    doctor={doctor}
+                    isOpen={true}
+                    onClose={onClose}
+                    onSave={onSave}
+                    isSaving={false}
+                />
+            );
+
+            const commInput = screen.getByDisplayValue('30');
+            fireEvent.change(commInput, { target: { value: '45' } });
+
+            const saveBtn = screen.getByText('حفظ التعديلات');
+            fireEvent.click(saveBtn);
+
+            await waitFor(() => {
+                expect(onSave).toHaveBeenCalledWith({
+                    commission_percent: 45,
+                    fixed_salary: 2000,
+                    per_appointment_fee: 150,
+                });
+            });
+        });
+
+        it('rejects a negative per-appointment fee', async () => {
+            const onSave = vi.fn().mockResolvedValue({});
+            const onClose = vi.fn();
+            const doctor = {
+                doctor_id: 10,
+                doctor_name: 'د. أحمد سمير',
+                commission_percent: 30,
+                fixed_salary: 2000,
+                per_appointment_fee: 150,
+            };
+
+            render(
+                <DoctorSettingsDrawer
+                    doctor={doctor}
+                    isOpen={true}
+                    onClose={onClose}
+                    onSave={onSave}
+                    isSaving={false}
+                />
+            );
+
+            const feeInput = screen.getByDisplayValue('150');
+            fireEvent.change(feeInput, { target: { value: '-5' } });
+
+            // Submit the form directly: a click on the save button is blocked
+            // by the input's native min="0" validation before handleSubmit runs,
+            // so dispatch the submit event to exercise the JS validation.
+            fireEvent.submit(document.getElementById('doctor-settings-form'));
+
+            await waitFor(() => {
+                expect(screen.getByRole('alert')).toBeDefined();
+            });
+            expect(onSave).not.toHaveBeenCalled();
         });
     });
 });

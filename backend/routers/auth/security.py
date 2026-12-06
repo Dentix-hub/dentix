@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend import models, schemas
 from .dependencies import get_async_db, get_current_user
+from backend.core.limiter import limiter
 from backend.services.auth_service import AuthService
 import pyotp
 import qrcode
@@ -15,7 +16,9 @@ router = APIRouter()
 # NOTE: no "/auth" segment here — main.py already mounts this router under
 # f"{API_V1_STR}/auth". Duplicating it produced /api/v1/auth/auth/2fa/*.
 @router.post("/2fa/setup")
+@limiter.limit("5/minute")
 async def setup_2fa(
+    request: Request,
     current_user: models.User = Depends(get_current_user), db: AsyncSession = Depends(get_async_db)
 ):
     """Generate a secret for 2FA setup."""
@@ -40,19 +43,30 @@ async def setup_2fa(
 
 
 @router.post("/2fa/verify")
+@limiter.limit("5/minute")
 async def verify_2fa_setup(
     payload: schemas.TwoFactorVerifyRequest,
+    request: Request,
     current_user: models.User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
-    """Confirm 2FA setup with a code (JSON body)."""
-    totp = pyotp.TOTP(payload.secret)
+    """Confirm 2FA setup with a code (JSON body).
+
+    The code is verified against the server-generated secret saved by
+    /2fa/setup (current_user.otp_secret). A client-supplied secret is never
+    trusted: without this check 2FA could be "enabled" against an
+    attacker-chosen secret.
+    """
+    if not current_user.otp_secret:
+        raise HTTPException(status_code=400, detail="2FA setup not started. Please start setup first.")
+    if payload.secret != current_user.otp_secret:
+        raise HTTPException(status_code=400, detail="Invalid secret")
+    totp = pyotp.TOTP(current_user.otp_secret)
     if not totp.verify(payload.code):
         raise HTTPException(status_code=400, detail="Invalid Code")
 
-    # Enable 2FA
+    # Enable 2FA (the server-generated secret is already stored)
     current_user.is_2fa_enabled = True
-    current_user.otp_secret = payload.secret  # Persist if not already
 
     # REVOKE ALL SESSIONS when 2FA is enabled (security best practice)
     revoked_count = await AuthService.revoke_all_user_sessions(db, current_user.id)
@@ -67,7 +81,9 @@ async def verify_2fa_setup(
 
 
 @router.delete("/2fa/disable")
+@limiter.limit("5/minute")
 async def disable_2fa(
+    request: Request,
     current_user: models.User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):

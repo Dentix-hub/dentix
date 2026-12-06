@@ -18,6 +18,20 @@ def register(client, headers, username, **extra):
     }, headers=headers)
 
 
+def test_register_rejects_password_as_query_param(client, admin_headers):
+    """Regression: the deprecated registration path accepted the password as a
+    URL query parameter (where it can land in logs, proxies and history).
+    Query-only registration must be rejected; JSON-body registration works."""
+    res = client.post(
+        "/api/v1/users/register?username=query_user&password=Valid%23Pass89!XyZ",
+        headers=admin_headers,
+    )
+    assert res.status_code == 422
+
+    ok = register(client, admin_headers, "body_user")
+    assert ok.status_code == 200, ok.text
+
+
 def test_multiple_no_email_users_register_and_login(client, admin_headers, db_session):
     for username, extra in (("أحمد ", {}), ("فاطمة", {"email": "  "})):
         response = register(client, admin_headers, username, **extra)

@@ -52,6 +52,10 @@ class UserUpdate(BaseModel):
     full_name: Optional[str] = None
     email: Optional[str] = None
     password: Optional[str] = None
+    # Required when the caller changes their OWN password (PUT /users/me and
+    # the super-admin profile). Admins resetting ANOTHER user's password
+    # (PUT /users/{user_id}) do not supply it.
+    current_password: Optional[str] = None
     role: Optional[str] = None
     permissions: Optional[str] = None
     patient_visibility_mode: Optional[str] = None

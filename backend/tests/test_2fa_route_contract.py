@@ -59,3 +59,67 @@ def test_2fa_verify_rejects_missing_body_fields(client, admin_headers):
         headers=admin_headers,
     )
     assert res.status_code == 422
+
+
+def test_2fa_verify_rejects_client_supplied_secret(client, admin_headers, db_session, admin_user):
+    """A code for an attacker-chosen secret must not enable 2FA.
+
+    Regression: verify_2fa_setup used to build the TOTP from the client-sent
+    secret, so 2FA could be "enabled" against any secret the caller chose.
+    The code must be checked against the server-generated secret saved by
+    /2fa/setup.
+    """
+    setup_res = client.post("/api/v1/auth/2fa/setup", headers=admin_headers)
+    assert setup_res.status_code == 200
+    server_secret = setup_res.json()["secret"]
+
+    attacker_secret = pyotp.random_base32()
+    assert attacker_secret != server_secret
+    attacker_code = pyotp.TOTP(attacker_secret).now()
+
+    res = client.post(
+        "/api/v1/auth/2fa/verify",
+        json={"code": attacker_code, "secret": attacker_secret},
+        headers=admin_headers,
+    )
+    assert res.status_code == 400
+
+    db_session.refresh(admin_user)
+    assert admin_user.is_2fa_enabled is False
+    assert admin_user.otp_secret == server_secret
+
+
+def test_2fa_verify_rejects_when_setup_not_started(client, admin_headers, db_session, admin_user):
+    """Verify without a prior /2fa/setup (no server secret stored) must fail."""
+    assert admin_user.otp_secret is None
+
+    any_secret = pyotp.random_base32()
+    code = pyotp.TOTP(any_secret).now()
+    res = client.post(
+        "/api/v1/auth/2fa/verify",
+        json={"code": code, "secret": any_secret},
+        headers=admin_headers,
+    )
+    assert res.status_code == 400
+
+    db_session.refresh(admin_user)
+    assert admin_user.is_2fa_enabled is False
+
+
+def test_2fa_verify_keeps_server_secret(client, admin_headers, db_session, admin_user):
+    """A successful verify keeps the server-generated secret (never the client's)."""
+    setup_res = client.post("/api/v1/auth/2fa/setup", headers=admin_headers)
+    assert setup_res.status_code == 200
+    server_secret = setup_res.json()["secret"]
+
+    code = pyotp.TOTP(server_secret).now()
+    verify_res = client.post(
+        "/api/v1/auth/2fa/verify",
+        json={"code": code, "secret": server_secret},
+        headers=admin_headers,
+    )
+    assert verify_res.status_code == 200
+
+    db_session.refresh(admin_user)
+    assert admin_user.is_2fa_enabled is True
+    assert admin_user.otp_secret == server_secret
