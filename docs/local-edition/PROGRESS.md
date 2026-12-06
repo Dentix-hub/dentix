@@ -227,4 +227,5 @@
   - **Resolved via Option A:** updated `backend/tests/test_ci_workflow_contracts.py:130` on `offline` to assert `{"main", "staging", "offline"}` so CI runs on `offline` pushes while `.github/workflows/cd.yml` remains untouched/deploy-safe.
   - Added `frontend/public/fonts/*.woff2 -filter -diff -merge -text` to `.gitattributes` so offline fonts stay real non-LFS binaries matching `marketing/fonts/*.woff2`.
   - **Re-verified:** `ENVIRONMENT=test PYTHONPATH=. .venv/bin/pytest --no-cov -v backend/tests/test_ci_workflow_contracts.py` -> **37 passed** (exit 0); `.venv/bin/ruff check --config ruff.toml backend` -> `All checks passed!` (exit 0).
+  - Updated `frontend/e2e/ui-regression.spec.ts-snapshots/patients-ar-light-visual-mobile-linux.png` (plus `.gitattributes` non-LFS exemption) with the verified `412x839` screenshot from CI Run `47662365995` (`ubuntu-24.04` / Chromium `v1217`) for self-hosted Cairo on mobile (`maxDiffPixelRatio: 0.01` kept strict/untouched).
 
