@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
-from backend.core.permissions import Permission, require_permission, Role  # noqa: F401 — used by guards below; explicit re-import is the regression guard for 2026-06-19 system_logs NameError on deployed staging
+from backend.core.permissions import Permission, require_permission, Role, require_super_admin  # noqa: F401 — used by guards below; explicit re-import is the regression guard for 2026-06-19 system_logs NameError on deployed staging
 
 from backend.database import get_async_db
 from backend import models, schemas
@@ -26,14 +26,6 @@ from backend.services.finance_report_service import sanitize_csv_text
 
 
 logger = logging.getLogger(__name__)
-
-
-def require_super_admin(
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
-):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return current_user
 
 
 router = APIRouter(

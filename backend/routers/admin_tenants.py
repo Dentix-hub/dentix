@@ -18,7 +18,7 @@ from backend.services.subscription_renewal_service import (
     renew_subscription,
 )
 from backend.services.commercial_action_service import CommercialActionService
-from backend.core.permissions import Role, Permission, require_permission
+from backend.core.permissions import Role, Permission, require_permission, require_super_admin
 from backend.core.response import success_response, StandardResponse
 from starlette.requests import Request
 
@@ -30,13 +30,6 @@ router = APIRouter(
     tags=["Admin Tenants"],
     responses={404: {"description": "Not found"}},
 )
-
-
-# Dependency
-def require_super_admin(current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return current_user
 
 
 @router.get("", response_model=StandardResponse[List[schemas.Tenant]])

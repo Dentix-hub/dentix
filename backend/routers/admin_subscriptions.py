@@ -5,7 +5,7 @@ from backend import models, schemas
 from backend.database import get_async_db
 from backend.services.subscription_service import SubscriptionService
 from backend.services.reconciliation_service import ReconciliationService
-from backend.core.permissions import Role, Permission, require_permission
+from backend.core.permissions import require_super_admin
 from backend.core.response import success_response, StandardResponse
 
 
@@ -14,13 +14,6 @@ router = APIRouter(
     tags=["Admin Subscriptions"],
     responses={404: {"description": "Not found"}},
 )
-
-
-# Dependency
-def require_super_admin(current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return current_user
 
 
 # Plans

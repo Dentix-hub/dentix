@@ -11,17 +11,9 @@ logger = logging.getLogger(__name__)
 from .. import models, schemas
 from ..tasks.email_flows import send_connection_email_flow
 from .auth import get_current_user, get_async_db
-from ..core.permissions import Permission, Role, require_permission
+from ..core.permissions import require_super_admin
 
 router = APIRouter(prefix="/support", tags=["Support & Feedback"])
-
-
-def require_super_admin(
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
-):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Super Admin access required")
-    return current_user
 
 
 @router.post("/feedback", response_model=schemas.SupportMessage)
