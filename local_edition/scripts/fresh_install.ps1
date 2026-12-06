@@ -81,6 +81,9 @@ try {
     Copy-Item -Force $WinSW $PgServiceExe
     & $PgServiceExe install
     if ($LASTEXITCODE -ne 0) { throw "Failed to install DentixPostgres service" }
+    $PgSvc = Get-CimInstance -ClassName Win32_Service -Filter "Name='DentixPostgres'"
+    $ChangeRes = Invoke-CimMethod -InputObject $PgSvc -MethodName Change -Arguments @{ StartName = "NT AUTHORITY\NetworkService"; StartPassword = "" }
+    if ($ChangeRes.ReturnValue -ne 0) { throw "Failed to configure DentixPostgres account (code $($ChangeRes.ReturnValue))" }
     & $PgServiceExe start
     if ($LASTEXITCODE -ne 0) { throw "Failed to start DentixPostgres service" }
 
