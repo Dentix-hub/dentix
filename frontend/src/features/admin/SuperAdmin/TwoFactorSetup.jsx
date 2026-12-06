@@ -2,7 +2,7 @@ import { useState } from 'react';
 import logger from '@/utils/logger';
 import { api } from '@/api';
 import { Shield, Smartphone, Check, X, Copy, AlertCircle } from 'lucide-react';
-import { toast, ConfirmDialog } from '@/shared/ui';
+import { toast, Modal, Button } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 
 export default function TwoFactorSetup({ isEnabled, onToggle }) {
@@ -14,6 +14,8 @@ export default function TwoFactorSetup({ isEnabled, onToggle }) {
     const [loading, setLoading] = useState(false);
     const [showConfirm, setShowConfirm] = useState(false);
     const [disableConfirmOpen, setDisableConfirmOpen] = useState(false);
+    const [disablePassword, setDisablePassword] = useState('');
+    const [disableCode, setDisableCode] = useState('');
 
     const startSetup = async () => {
         setLoading(true);
@@ -71,15 +73,31 @@ export default function TwoFactorSetup({ isEnabled, onToggle }) {
     };
 
     const handleDisableClick = () => {
+        setDisablePassword('');
+        setDisableCode('');
         setDisableConfirmOpen(true);
     };
 
+    const closeDisableModal = () => {
+        setDisableConfirmOpen(false);
+        setDisablePassword('');
+        setDisableCode('');
+    };
+
     const confirmDisable2FA = async () => {
+        const trimmedPassword = disablePassword;
+        const trimmedCode = disableCode.trim();
+        if (!trimmedPassword && trimmedCode.length !== 6) {
+            return;
+        }
         setLoading(true);
         try {
-            await api.delete('/api/v1/auth/2fa/disable');
+            const payload = trimmedCode.length === 6
+                ? { code: trimmedCode }
+                : { password: trimmedPassword };
+            await api.delete('/api/v1/auth/2fa/disable', { data: payload });
             toast.success(t('super_admin.two_factor.disable_success') || 'تم تعطيل التحقق بخطوتين');
-            setDisableConfirmOpen(false);
+            closeDisableModal();
             if (onToggle) onToggle(false);
         } catch (err) {
             logger.error('2FA disable failed:', err);
@@ -248,18 +266,60 @@ export default function TwoFactorSetup({ isEnabled, onToggle }) {
                 </div>
             )}
 
-            {/* Confirm Dialog for Disabling 2FA */}
-            <ConfirmDialog
+            {/* Confirm Modal for Disabling 2FA (requires password or active TOTP code) */}
+            <Modal
                 isOpen={disableConfirmOpen}
-                onClose={() => setDisableConfirmOpen(false)}
-                onConfirm={confirmDisable2FA}
+                onClose={closeDisableModal}
                 title={t('super_admin.two_factor.disable_confirm_title') || 'تأكيد تعطيل التحقق بخطوتين'}
-                message={t('super_admin.two_factor.disable_confirm_msg') || 'هل أنت متأكد من تعطيل التحقق بخطوتين؟ هذا سيقلل من أمان حسابك.'}
-                confirmText={t('common.confirm') || 'تأكيد'}
-                cancelText={t('common.cancel') || 'إلغاء'}
-                variant="danger"
-                isLoading={loading}
-            />
+                maxWidth="max-w-sm"
+            >
+                <div className="space-y-4">
+                    <p className="text-type-body text-text-secondary">
+                        {t('super_admin.two_factor.disable_confirm_msg') || 'هل أنت متأكد من تعطيل التحقق بخطوتين؟ هذا سيقلل من أمان حسابك.'}
+                    </p>
+                    <div className="space-y-2">
+                        <label htmlFor="two_factor_disable_password" className="block text-xs font-bold text-text-primary">
+                            {t('super_admin.two_factor.disable_password_label') || 'كلمة المرور الحالية'}
+                        </label>
+                        <input
+                            id="two_factor_disable_password"
+                            type="password"
+                            autoComplete="current-password"
+                            placeholder="••••••••"
+                            value={disablePassword}
+                            onChange={(e) => setDisablePassword(e.target.value)}
+                            className="w-full p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 outline-none text-sm"
+                        />
+                    </div>
+                    <div className="space-y-2">
+                        <label htmlFor="two_factor_disable_code" className="block text-xs font-bold text-text-primary">
+                            {t('super_admin.two_factor.disable_code_label') || 'أو رمز التحقق الحالي (6 أرقام)'}
+                        </label>
+                        <input
+                            id="two_factor_disable_code"
+                            type="text"
+                            maxLength="6"
+                            placeholder="000000"
+                            value={disableCode}
+                            onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, ''))}
+                            className="w-full p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 outline-none text-center font-mono tracking-widest text-sm"
+                        />
+                    </div>
+                    <div className="flex justify-end gap-3 pt-2">
+                        <Button variant="ghost" onClick={closeDisableModal} disabled={loading}>
+                            {t('common.cancel') || 'إلغاء'}
+                        </Button>
+                        <Button
+                            variant="danger"
+                            isLoading={loading}
+                            disabled={loading || (!disablePassword && disableCode.trim().length !== 6)}
+                            onClick={confirmDisable2FA}
+                        >
+                            {t('common.confirm') || 'تأكيد'}
+                        </Button>
+                    </div>
+                </div>
+            </Modal>
         </div>
     );
 }

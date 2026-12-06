@@ -3216,7 +3216,9 @@
       "enabled_desc": "Two-factor authentication is currently enabled on your account providing maximum security.",
       "disable_btn": "Disable Two-Factor",
       "disable_confirm_title": "Confirm Disabling Two-Factor",
-      "disable_confirm_msg": "Are you sure you want to disable two-factor authentication? This reduces account security."
+      "disable_confirm_msg": "Are you sure you want to disable two-factor authentication? This reduces account security.",
+      "disable_password_label": "Current password",
+      "disable_code_label": "Or current 6-digit code"
     },
     "communications": {
       "loading": "Loading communications...",

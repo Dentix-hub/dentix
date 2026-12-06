@@ -28,6 +28,12 @@ class TwoFactorVerifyRequest(BaseModel):
     secret: str
 
 
+class TwoFactorDisableRequest(BaseModel):
+    """JSON body contract for disabling 2FA with password or current TOTP."""
+    password: Optional[str] = None
+    code: Optional[str] = None
+
+
 class User(BaseModel):
     id: Optional[int] = None
     username: str
