@@ -108,7 +108,7 @@ def _delete_temp_file(filepath: str) -> None:
 @router.get("/backup/status", response_model=StandardResponse[dict])
 async def get_backup_status(
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE)),
 ):
     """Get backup status for the current tenant."""
     if not current_user.tenant:
@@ -173,7 +173,7 @@ async def get_backup_auth_url(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE)),
 ):
     """Use browser-bound attempts for clinics; retain the platform flow."""
     if current_user.role != Role.SUPER_ADMIN.value:
@@ -186,7 +186,7 @@ async def get_backup_auth_url(
 
 @router.post("/backup/callback", response_model=StandardResponse[dict])
 async def backup_auth_callback_post(
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE)),
 ):
     """Old code-only callbacks cannot prove browser-bound OAuth state."""
     raise HTTPException(status_code=409, detail="يرجى إعادة ربط Google باستخدام التطبيق المحدّث")
@@ -275,7 +275,7 @@ async def backup_auth_callback_get(
 async def trigger_manual_backup(
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE)),
 ):
     """Queue an idempotent clinic archive upload; success is reported by status."""
     from backend.routers.clinic_google import _admin
@@ -295,7 +295,7 @@ async def trigger_manual_backup(
 async def update_backup_schedule(
     frequency: str = Form(...),
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE)),
 ):
     """Update tenant backup schedule frequency.
 
@@ -328,7 +328,7 @@ async def update_backup_schedule(
 
 @router.get("/backup/download")
 async def download_backup(
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE)),
 ):
     """Download a full database backup over HTTP is permanently disabled."""
     raise HTTPException(
@@ -340,7 +340,7 @@ async def download_backup(
 @router.post("/backup/upload", response_model=StandardResponse[dict])
 async def upload_backup(
     file: UploadFile = File(...),
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE)),
 ):
     """Old clients must use the reviewed preview and confirmation flow."""
     if (file.filename or "").lower().endswith(".sql"):
@@ -361,7 +361,7 @@ def build_content_disposition(ascii_filename: str, utf8_filename: str) -> str:
 @router.get("/backup/export")
 async def export_tenant_backup(
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE)),
 ):
     """Export only the current tenant's data as JSON."""
     if not current_user.tenant:
@@ -395,7 +395,7 @@ async def export_tenant_backup(
 @router.get("/backup/export-xlsx")
 async def export_tenant_backup_xlsx(
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE)),
 ):
     """Export the current tenant's data as an Excel (.xlsx) workbook."""
     tenant_id = getattr(current_user, "tenant_id", None) or (current_user.tenant.id if getattr(current_user, "tenant", None) else None)

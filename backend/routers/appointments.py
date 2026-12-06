@@ -15,7 +15,7 @@ import logging
 
 from .. import schemas, crud
 from backend.database import get_async_db
-from backend.core.permissions import Permission, require_permission
+from backend.core.permissions import Permission, require_permission, require_super_admin
 from backend.core.exceptions import TenantException
 from backend.core.limiter import limiter
 from backend.core.response import success_response, StandardResponse
@@ -145,7 +145,7 @@ async def read_appointments(
 @router.get("/debug-errors")
 async def get_debug_errors(
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_super_admin),
 ):
     """Retrieve last 10 system errors for debugging."""
     stmt = select(SystemError).order_by(SystemError.created_at.desc()).limit(10)

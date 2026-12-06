@@ -194,7 +194,7 @@ async def delete_patient(
 async def delete_patient_permanently(
     patient_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_permission(Permission.PATIENT_HARD_DELETE)),
 ):
     result = await db.execute(
         select(models.Patient).where(
@@ -206,12 +206,13 @@ async def delete_patient_permanently(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     patient_name = patient.name
-    res = await crud.delete_patient_permanently(db, patient_id, tenant_id=current_user.tenant_id)
+    patient_data = schemas.Patient.model_validate(patient)
+    await crud.delete_patient_permanently(db, patient_id, tenant_id=current_user.tenant_id)
     log_admin_action(
         db=db, admin_user=current_user, action="hard_delete", entity_type="patient",
         entity_id=patient_id, details=f"PERMANENTLY deleted patient {patient_name} and all data",
     )
-    return success_response(data=res, message="Patient hard-deleted successfully")
+    return success_response(data=patient_data, message="Patient hard-deleted successfully")
 
 
 @router.get(

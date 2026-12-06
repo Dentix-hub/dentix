@@ -315,7 +315,7 @@ async def get_tenant_users(
 async def purge_deleted_patients(
     tenant_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_permission(Permission.PATIENT_HARD_DELETE)),
 ):
     """Permanently remove soft-deleted patients for a specific tenant."""
     # Security: If not super_admin, must belong to the tenant
