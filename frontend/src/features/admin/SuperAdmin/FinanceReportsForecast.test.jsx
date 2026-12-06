@@ -1,12 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import FinanceReports from './FinanceReports';
 import { api } from '@/api';
 
+const mockT = (key) => key;
+const mockI18n = { language: 'en' };
+
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key) => key,
-        i18n: { language: 'en' },
+        t: mockT,
+        i18n: mockI18n,
     }),
 }));
 
@@ -91,5 +94,69 @@ describe('FinanceReports Forecast & Null-Safety MS-12', () => {
             expect(screen.getByText('Invalid Active Clinic')).toBeInTheDocument();
             expect(screen.getByText('12,500')).toBeInTheDocument();
         });
+    });
+
+    it('neutralizes CSV formula injection payloads (=1+1 and @SUM(A1)) in exported blobs', async () => {
+        api.get.mockResolvedValueOnce({
+            data: {
+                success: true,
+                data: {
+                    monthly_forecast: 9000,
+                    overdue_clinics: [
+                        {
+                            id: 1,
+                            name: '@SUM(A1)',
+                            expiry_date: '2026-01-01',
+                            days_overdue: 5,
+                            plan_name: 'Pro',
+                        },
+                    ],
+                    churn_risks: [],
+                    revenue_by_plan: [{ name: '=1+1', value: 500 }],
+                    growth_trends: [],
+                },
+            },
+        });
+
+        const capturedBlobs = [];
+        const originalCreateObjectURL = URL.createObjectURL;
+        const originalRevokeObjectURL = URL.revokeObjectURL;
+        URL.createObjectURL = vi.fn((blob) => {
+            capturedBlobs.push(blob);
+            return `blob:mock-${capturedBlobs.length}`;
+        });
+        URL.revokeObjectURL = vi.fn();
+        const anchorClickSpy = vi
+            .spyOn(HTMLAnchorElement.prototype, 'click')
+            .mockImplementation(() => {});
+
+        try {
+            render(<FinanceReports />);
+
+            expect(await screen.findByText('@SUM(A1)')).toBeInTheDocument();
+
+            fireEvent.click(screen.getByRole('button', { name: 'Export Revenue by Plan' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Export Overdue Clinics' }));
+
+            expect(capturedBlobs).toHaveLength(2);
+            const readBlobText = (blob) =>
+                typeof blob.text === 'function'
+                    ? blob.text()
+                    : new Promise((resolve, reject) => {
+                          const reader = new FileReader();
+                          reader.onload = () => resolve(String(reader.result || ''));
+                          reader.onerror = reject;
+                          reader.readAsText(blob);
+                      });
+            const planCsv = await readBlobText(capturedBlobs[0]);
+            const overdueCsv = await readBlobText(capturedBlobs[1]);
+
+            expect(planCsv).toContain("'=1+1,500");
+            expect(overdueCsv).toContain("'@SUM(A1),2026-01-01,5");
+        } finally {
+            URL.createObjectURL = originalCreateObjectURL;
+            URL.revokeObjectURL = originalRevokeObjectURL;
+            anchorClickSpy.mockRestore();
+        }
     });
 });

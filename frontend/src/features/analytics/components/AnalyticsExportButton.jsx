@@ -3,6 +3,7 @@ import { FileSpreadsheet, Printer } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getAllProceduresFinancials } from '@/api/financials';
 import { toast } from '@/shared/ui';
+import { buildCsvContent } from '@/shared/utils/csv';
 
 export default function AnalyticsExportButton() {
     const { i18n } = useTranslation();
@@ -25,15 +26,15 @@ export default function AnalyticsExportButton() {
                 ? ['اسم الإجراء', 'السعر (ج.م)', 'التكلفة الفعليه (AI)', 'هامش الربح (%)', 'عدد المواد']
                 : ['Procedure Name', 'Price (EGP)', 'Cost (AI)', 'Profit Margin (%)', 'Materials Count'];
 
-            const rows = data.map(item => [
-                `"${item.name || ''}"`,
+            const rows = data.map((item) => [
+                item.name || '',
                 item.price || 0,
                 item.cost || 0,
                 `${item.margin_percent || 0}%`,
-                item.materials_count || 0
+                item.materials_count || 0,
             ]);
 
-            const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+            const csvContent = buildCsvContent(headers, rows);
             const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
