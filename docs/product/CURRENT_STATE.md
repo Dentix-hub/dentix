@@ -2,6 +2,9 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- `fix(security,finance)` (2026-12-06, `fix/tab-audit-pr1-confirmed-fixes`, PR-1): omitted `per_appointment_fee` from `DoctorSettingsDrawer` save payload so existing per-appointment fees stay preserved, required verified `current_password` on `PUT /api/v1/users/me` password changes (plus `GeneralSettings` field & AR/EN keys), and restricted `support` inbox endpoints (`GET`/`PUT status`/`DELETE`) to `super_admin`.
+  - Verification: Backend targeted `pytest` (`33 passed`, 0 failed, exit 0 across `test_users_me_standardized`, `test_optional_user_email`, `test_support_rbac`, `test_compensation_patch_preserve_fee`, `test_finance_truth_service`), `ruff check --config ruff.toml` (`All checks passed!`, exit 0), Frontend `vitest run` (`3` files / `11 passed`, exit 0), `eslint --max-warnings 0` (exit 0), `npm run design:guardrails` (`0` new violations, exit 0), and i18n JSON parse (`I18N_JSON_OK`); committed locally, PR → `staging` awaiting approval.
+
 - `fix(security)` (2026-12-06, `fix/upgrade-dateparser-safety`): upgraded transitive `dateparser` `1.4.2` → `1.5.1` in `uv.lock` to resolve the 6 Safety ReDoS advisories (`SFTY-20261104-*`); `pyproject.toml` and all unrelated packages remain unchanged.
   - Verification: `uv lock --check` + `uv sync --frozen`, `.github/scripts/run_safety_check.py` (`0 vulnerabilities reported`, 9 ignored per policy, exit 0), dependency compatibility smoke check (`DEP_SMOKE_OK`), `ruff check --config ruff.toml backend` (`All checks passed!`), and `test_ci_workflow_contracts.py` + `test_http_dependency_security.py` + `test_runtime_package_and_worker_smoke.py` (`44 passed`, 0 failed).
 

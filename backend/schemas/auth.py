@@ -58,6 +58,10 @@ class UserUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
+class UserProfileUpdate(UserUpdate):
+    current_password: Optional[str] = None
+
+
 class UserRegisterRequest(BaseModel):
     """JSON body contract for tenant admin user registration."""
 

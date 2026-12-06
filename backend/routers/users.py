@@ -47,7 +47,7 @@ def _validate_tenant_role(role: str | None) -> None:
 # --- User Profile ---
 @router.put("/me", response_model=StandardResponse[schemas.User])
 async def update_user_me(
-    user_update: schemas.UserUpdate,
+    user_update: schemas.UserProfileUpdate,
     current_user: models.User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
@@ -67,6 +67,18 @@ async def update_user_me(
         user.email = user_update.email
 
     if user_update.password:
+        if not user_update.current_password:
+            raise HTTPException(
+                status_code=400,
+                detail="Current password is required to change password",
+            )
+        if not user.hashed_password or not auth.verify_password(
+            user_update.current_password, user.hashed_password
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Current password is incorrect",
+            )
         validate_password(user_update.password, username=user.username)
         user.hashed_password = auth.get_password_hash(user_update.password)
         password_changed = True

@@ -11,9 +11,17 @@ logger = logging.getLogger(__name__)
 from .. import models, schemas
 from ..tasks.email_flows import send_connection_email_flow
 from .auth import get_current_user, get_async_db
-from ..core.permissions import Permission, require_permission
+from ..core.permissions import Permission, Role, require_permission
 
 router = APIRouter(prefix="/support", tags=["Support & Feedback"])
+
+
+def require_super_admin(
+    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+):
+    if current_user.role != Role.SUPER_ADMIN.value:
+        raise HTTPException(status_code=403, detail="Super Admin access required")
+    return current_user
 
 
 @router.post("/feedback", response_model=schemas.SupportMessage)
@@ -65,9 +73,9 @@ async def create_feedback(
 @router.get("/messages", response_model=List[schemas.SupportMessage])
 async def get_feedback_messages(
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))
+    current_user: models.User = Depends(require_super_admin),
 ):
-    """Retrieve feedback messages (Admin+ only)."""
+    """Retrieve feedback messages (Super Admin only)."""
 
     result = await db.execute(
         select(models.SupportMessage)
@@ -98,9 +106,9 @@ async def update_message_status(
     msg_id: int,
     status: str,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    """Update message status (read/archived)."""
+    """Update message status (read/archived, Super Admin only)."""
 
     result = await db.execute(
         select(models.SupportMessage)
@@ -119,9 +127,9 @@ async def update_message_status(
 async def delete_support_message(
     msg_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    """Delete a support message (Admin+ only)."""
+    """Delete a support message (Super Admin only)."""
 
     result = await db.execute(
         select(models.SupportMessage)

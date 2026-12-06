@@ -903,6 +903,9 @@
     "general": {
       "username": "Username",
       "email": "Email",
+      "current_password": "Current Password",
+      "current_password_hint": "Required only when setting a new password",
+      "current_password_required": "Please enter your current password to set a new password",
       "new_password": "New Password",
       "password_hint": "Leave empty if unchanged",
       "save": "Save Changes",
