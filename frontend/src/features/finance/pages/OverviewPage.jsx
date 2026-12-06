@@ -66,7 +66,7 @@ export default function OverviewPage() {
     const exportSummary = () => exportFinanceSummary({
         start_date: from,
         end_date: to,
-        locale: i18n.language === 'ar' ? 'ar' : 'en',
+        locale: i18n.language?.startsWith('ar') ? 'ar' : 'en',
     });
 
     return (

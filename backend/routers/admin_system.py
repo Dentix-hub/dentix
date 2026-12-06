@@ -1,19 +1,18 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from ..core.response import success_response, error_response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
-from typing import List
+from typing import Annotated, List
 import os
 import json
 from datetime import datetime
 
 from backend import models, schemas
 from backend.database import get_async_db
-from backend.core.permissions import Role
+from backend.core.permissions import require_super_admin
 from backend.utils.audit_logger import log_admin_action
-from backend.core.permissions import Permission, require_permission
 from backend.services.backup_service import run_backup_task
 from backend.services.auth_service import AuthService
 from backend.routers.settings import _create_backup_oauth_state
@@ -22,7 +21,6 @@ from backend.services.secret_service import (
     SENSITIVE_SYSTEM_SETTING_KEYS,
     decrypt_secret,
 )
-from backend.routers.admin_features import get_super_admin
 from backend.services.clinical_drift_observer_service import ClinicalDriftObserverService
 
 router = APIRouter(
@@ -42,18 +40,12 @@ def get_drive_client():
     return _drive_client
 
 
-def require_super_admin(current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return current_user
-
-
 @router.get("/users", response_model=List[schemas.UserAdminView])
 async def get_global_users(
     search_query: str = None,
     role: str = None,
-    skip: int = 0,
-    limit: int = 50,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     current_user: models.User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_async_db),
 ):
@@ -267,7 +259,7 @@ async def download_backup(
                 "id": t.id,
                 "name": t.name,
                 "domain": t.domain,
-                "plan_id": t.subscription_plan_id,
+                "plan_id": t.plan_id,
                 "is_active": t.is_active,
             }
             yield f"    {json.dumps(data)}" + (",\n" if i < len(tenants) - 1 else "\n")
@@ -382,7 +374,7 @@ async def get_clinical_drift(
     limit_patients: int = 500,
     after_patient_id: int = 0,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(get_super_admin),
+    current_user: models.User = Depends(require_super_admin),
 ):
     """
     Read-only clinical drift and mapping error observer endpoint (G16-M04, G16-M05).

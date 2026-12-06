@@ -3,19 +3,19 @@ Appointments Router
 Handles appointment scheduling and management.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm.exc import StaleDataError
 from pydantic import TypeAdapter
-from typing import List
+from typing import Annotated, List
 import os
 from datetime import datetime, timezone
 import logging
 
 from .. import schemas, crud
 from backend.database import get_async_db
-from backend.core.permissions import Permission, require_permission
+from backend.core.permissions import Permission, require_permission, require_super_admin
 from backend.core.exceptions import TenantException
 from backend.core.limiter import limiter
 from backend.core.response import success_response, StandardResponse
@@ -90,8 +90,8 @@ async def create_appointment(
 )
 async def read_appointments(
     request: Request,
-    skip: int = 0,
-    limit: int = 100,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
     cursor: str = None,
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.APPOINTMENT_READ)),
@@ -145,7 +145,7 @@ async def read_appointments(
 @router.get("/debug-errors")
 async def get_debug_errors(
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: schemas.User = Depends(require_super_admin),
 ):
     """Retrieve last 10 system errors for debugging."""
     stmt = select(SystemError).order_by(SystemError.created_at.desc()).limit(10)

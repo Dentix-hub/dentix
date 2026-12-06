@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next';
 import SmartLearningModal from './components/SmartLearningModal';
 import TrackSessionModal from './components/TrackSessionModal';
 import MaterialDetailsModal from './components/MaterialDetailsModal';
-import { toast } from '@/shared/ui';
+import { ConfirmDialog, toast } from '@/shared/ui';
 
 const ITEMS_PER_PAGE = 25;
 
@@ -36,6 +36,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
     const [sessionModal, setSessionModal] = useState({ open: false, mode: 'OPEN', material: null, session: null });
     const [expandedActionsId, setExpandedActionsId] = useState(null);
     const [currentPage, setCurrentPage] = useState(1);
+    const [deleteTarget, setDeleteTarget] = useState(null);
 
     const { data: stockItems, isLoading, error } = useQuery({
         queryKey: ['inventory-stock'],
@@ -128,12 +129,10 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
             toast.error(t('inventory.messages.delete_requires_empty'));
             return;
         }
-        if (window.confirm(t('inventory.messages.delete_confirm', { name: item.material_name }))) {
-            deleteMutation.mutate(item.material_id);
-        }
+        setDeleteTarget(item);
     };
 
-    const getCategoryLabel = (item) => i18n.language === 'ar' ? item.category_name_ar : item.category_name_en;
+    const getCategoryLabel = (item) => i18n.language?.startsWith('ar') ? item.category_name_ar : item.category_name_en;
     const getMaterialTypeLabel = (item) => item.material_type === 'DIVISIBLE'
         ? t('inventory.types.divisible')
         : t('inventory.types.indivisible');
@@ -519,6 +518,19 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                     session={sessionModal.session}
                 />
             )}
+            <ConfirmDialog
+                isOpen={Boolean(deleteTarget)}
+                onClose={() => setDeleteTarget(null)}
+                onConfirm={() => {
+                    if (!deleteTarget) return;
+                    return deleteMutation.mutateAsync(deleteTarget.material_id);
+                }}
+                title={t('common.confirm', 'تأكيد')}
+                message={t('inventory.messages.delete_confirm', { name: deleteTarget?.material_name || '' })}
+                confirmText={t('common.delete', 'حذف')}
+                cancelText={t('common.cancel', 'إلغاء')}
+                variant="danger"
+            />
         </div>
     );
 };

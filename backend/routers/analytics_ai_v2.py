@@ -1,9 +1,9 @@
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from ..core.response import success_response, error_response
 from sqlalchemy import func, desc, case, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -423,8 +423,8 @@ async def update_ai_governance(
 
 @router.get("/logs")
 async def get_ai_logs(
-    page: int = 1,
-    limit: int = 20,
+    page: Annotated[int, Query(ge=1)] = 1,
+    limit: Annotated[int, Query(ge=1, le=200)] = 20,
     trace_id: Optional[str] = None,
     status: Optional[str] = None,
     db: AsyncSession = Depends(get_async_db),

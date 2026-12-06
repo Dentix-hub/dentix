@@ -30,7 +30,7 @@ function formatMonthLabel(monthKey, isRtl) {
 
 const AdminCharts = memo(function AdminCharts({ stats }) {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     // Process Revenue Data with formatted labels
     const revenueData = Object.entries(stats?.monthly_revenue || {})

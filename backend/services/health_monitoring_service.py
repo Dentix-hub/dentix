@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from .. import models
@@ -18,7 +18,7 @@ class HealthMonitoringService:
         alerts = []
 
         # 1. Critical Errors (Last 24h)
-        yesterday = datetime.now() - timedelta(days=1)
+        yesterday = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=1)
         critical_errors_stmt = select(func.count(models.SystemError.id)).where(
             models.SystemError.created_at >= yesterday,
             models.SystemError.level == models.ErrorLevel.CRITICAL.value
@@ -57,7 +57,18 @@ class HealthMonitoringService:
         )
         latest_backup = (await db.execute(latest_backup_stmt)).scalars().first()
 
-        if not latest_backup or (datetime.now(datetime.UTC) - latest_backup.completed_at).days > 1:
+        now_utc = datetime.now(timezone.utc)
+        if latest_backup and latest_backup.completed_at is not None:
+            completed_at = latest_backup.completed_at
+            if completed_at.tzinfo is None:
+                completed_at = completed_at.replace(tzinfo=timezone.utc)
+            else:
+                completed_at = completed_at.astimezone(timezone.utc)
+            backup_stale = (now_utc - completed_at).days > 1
+        else:
+            backup_stale = True
+
+        if backup_stale:
             score -= 20
             alerts.append({
                 "severity": "critical",
@@ -68,7 +79,7 @@ class HealthMonitoringService:
         return {
             "score": max(score, 0),
             "alerts": alerts,
-            "timestamp": datetime.now().isoformat()
+            "timestamp": now_utc.isoformat()
         }
 
     @staticmethod

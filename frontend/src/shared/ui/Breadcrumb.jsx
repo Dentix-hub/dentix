@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 export default function Breadcrumb({ items }) {
     const { i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar' || document.documentElement.dir === 'rtl';
+    const isRtl = i18n.language?.startsWith('ar') || document.documentElement.dir === 'rtl';
     const Separator = isRtl ? ChevronLeft : ChevronRight;
 
     return (

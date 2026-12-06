@@ -494,6 +494,7 @@ class SavedMedicationBase(BaseModel):
     strength: Optional[str] = None
     frequency: Optional[str] = None
     duration: Optional[str] = None
+    default_dose: Optional[str] = None
     notes: Optional[str] = None
 
 

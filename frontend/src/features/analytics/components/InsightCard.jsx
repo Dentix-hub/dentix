@@ -30,7 +30,7 @@ const TYPE_STYLES = {
 
 export default function InsightCard({ type = 'opportunity', title, body, actionLabel, onAction }) {
     const { i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const style = TYPE_STYLES[type] || TYPE_STYLES.opportunity;
     const Icon = style.icon;
 

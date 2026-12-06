@@ -1,6 +1,9 @@
 import { api } from './apiClient';
 
-export const getUsers = () => api.get('/api/v1/users');
+export const getUsers = (params) =>
+    params && Object.keys(params).length > 0
+        ? api.get('/api/v1/users', { params })
+        : api.get('/api/v1/users');
 export const updateFcmToken = (token) => api.post('/api/v1/users/me/fcm-token', { token });
 export const getDoctors = () => api.get('/api/v1/users/doctors');
 export const registerUser = (data) =>

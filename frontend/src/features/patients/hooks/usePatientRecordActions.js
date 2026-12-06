@@ -1,4 +1,4 @@
-import { useCallback, useContext } from 'react';
+import { useCallback, useContext, useState } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { invalidatePatientClinicalQueries } from '../utils/invalidatePatientClinicalQueries';
 import { toast } from '@/shared/ui';
@@ -32,6 +32,7 @@ export function usePatientRecordActions({
     getInitialTreatment,
 }) {
     const queryClient = useContext(QueryClientContext);
+    const [pendingConfirm, setPendingConfirm] = useState(null);
 
     const handleFileUpload = useCallback(async (event) => {
         const file = event.target?.files?.[0];
@@ -61,16 +62,21 @@ export function usePatientRecordActions({
         }
     }, [id, refetchAttachments, queryClient, t]);
 
-    const handleDeleteAttachment = useCallback(async (attachmentId) => {
-        if (!window.confirm('Delete this file?')) return;
-        try {
-            await deleteAttachment(attachmentId);
-            refetchAttachments();
-            queryClient?.invalidateQueries?.({ queryKey: ['patient', id, 'attachments'] });
-        } catch {
-            // Preserve existing silent attachment-delete failure behavior.
-        }
-    }, [id, refetchAttachments, queryClient]);
+    const handleDeleteAttachment = useCallback((attachmentId) => {
+        setPendingConfirm({
+            title: t('common.confirm', 'Confirm'),
+            message: t('patient_details.alerts.delete_file_confirm', 'Delete this file?'),
+            action: async () => {
+                try {
+                    await deleteAttachment(attachmentId);
+                    refetchAttachments();
+                    queryClient?.invalidateQueries?.({ queryKey: ['patient', id, 'attachments'] });
+                } catch {
+                    // Preserve existing silent attachment-delete failure behavior.
+                }
+            },
+        });
+    }, [id, refetchAttachments, queryClient, t]);
 
     const handleSavePatient = useCallback(async (updatedData) => {
         try {
@@ -157,16 +163,21 @@ export function usePatientRecordActions({
         setIsTreatmentSheetOpen(true);
     }, [patient, setEditingTreatmentId, setNewTreatment, setIsTreatmentSheetOpen]);
 
-    const handleDeleteTreatment = useCallback(async (treatmentId) => {
-        if (!window.confirm(t('patient_details.alerts.delete_treatment_confirm'))) return;
-        try {
-            await deleteTreatment(treatmentId);
-            await Promise.all([refetchHistory(), refetchWorkspace()]);
-            invalidatePatientClinicalQueries(queryClient, id);
-            toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
-        } catch (error) {
-            toast.error(error.response?.data?.detail || t('patient_details.alerts.delete_treatment_fail'));
-        }
+    const handleDeleteTreatment = useCallback((treatmentId) => {
+        setPendingConfirm({
+            title: t('common.confirm', 'Confirm'),
+            message: t('patient_details.alerts.delete_treatment_confirm'),
+            action: async () => {
+                try {
+                    await deleteTreatment(treatmentId);
+                    await Promise.all([refetchHistory(), refetchWorkspace()]);
+                    invalidatePatientClinicalQueries(queryClient, id);
+                    toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
+                } catch (error) {
+                    toast.error(error.response?.data?.detail || t('patient_details.alerts.delete_treatment_fail'));
+                }
+            },
+        });
     }, [refetchHistory, refetchWorkspace, t, queryClient, id]);
 
     const handleRemoveWorkItemOrTreatment = useCallback(async (item) => {
@@ -190,14 +201,19 @@ export function usePatientRecordActions({
         }
     }, [id, refetchHistory, refetchWorkspace, t, queryClient]);
 
-    const handleDeletePayment = useCallback(async (paymentId) => {
-        if (!window.confirm(t('patient_details.alerts.delete_payment_confirm'))) return;
-        try {
-            await deletePaymentMutate({ paymentId, patientId: parseInt(id, 10) });
-            toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
-        } catch (error) {
-            toast.error(error.response?.data?.detail || t('patient_details.alerts.delete_payment_fail'));
-        }
+    const handleDeletePayment = useCallback((paymentId) => {
+        setPendingConfirm({
+            title: t('common.confirm', 'Confirm'),
+            message: t('patient_details.alerts.delete_payment_confirm'),
+            action: async () => {
+                try {
+                    await deletePaymentMutate({ paymentId, patientId: parseInt(id, 10) });
+                    toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
+                } catch (error) {
+                    toast.error(error.response?.data?.detail || t('patient_details.alerts.delete_payment_fail'));
+                }
+            },
+        });
     }, [id, deletePaymentMutate, t]);
 
     const handlePrintInvoice = useCallback(() => {
@@ -220,6 +236,14 @@ export function usePatientRecordActions({
         }
     }, [id, setIsRxModalOpen, t]);
 
+    const closePendingConfirm = useCallback(() => {
+        setPendingConfirm(null);
+    }, []);
+
+    const executePendingConfirm = useCallback(async () => {
+        await pendingConfirm?.action?.();
+    }, [pendingConfirm]);
+
     return {
         handleFileUpload,
         handleDeleteAttachment,
@@ -233,5 +257,8 @@ export function usePatientRecordActions({
         handleDeletePayment,
         handlePrintInvoice,
         handlePrintRx,
+        pendingConfirm,
+        closePendingConfirm,
+        executePendingConfirm,
     };
 }

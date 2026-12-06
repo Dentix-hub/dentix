@@ -6,16 +6,16 @@ Split from admin_system.py (B3.1).
 """
 
 import logging
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from typing import List
+from typing import Annotated, List
 from datetime import datetime, timedelta
 
 from backend import models, schemas
 from backend.core.response import success_response, StandardResponse
 from backend.database import get_async_db
-from backend.core.permissions import Role, Permission, require_permission
+from backend.core.permissions import require_super_admin
 
 logger = logging.getLogger(__name__)
 
@@ -27,19 +27,11 @@ router = APIRouter(
 )
 
 
-def require_super_admin(
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
-):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return current_user
-
-
 # --- Audit Logs ---
 @router.get("/audit-logs", response_model=StandardResponse[List[schemas.AuditLog]])
 async def get_audit_logs(
-    skip: int = 0,
-    limit: int = 50,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     tenant_id: int = None,
     user_id: int = None,
     action: str = None,

@@ -14,20 +14,39 @@ vi.mock('react-i18next', () => ({
     }),
 }));
 
-vi.mock('react-router-dom', () => ({
-    useSearchParams: () => [new URLSearchParams(), vi.fn()],
+const searchParamsState = vi.hoisted(() => ({
+    current: new URLSearchParams(),
+    setSearchParams: vi.fn((updater) => {
+        if (typeof updater === 'function') {
+            searchParamsState.current = updater(searchParamsState.current);
+        } else {
+            searchParamsState.current = new URLSearchParams(updater);
+        }
+    }),
 }));
+
+vi.mock('react-router-dom', () => ({
+    useSearchParams: () => [searchParamsState.current, searchParamsState.setSearchParams],
+}));
+
+vi.mock('@/features/appointments/FollowUpDashboard', () => ({
+    default: () => <div data-testid="follow-up-dashboard" />,
+}));
+
+const mockDoctors = vi.hoisted(() => [
+    { id: 10, name: 'Dr. Smith' },
+]);
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
     const actual = await importOriginal();
     return {
         ...actual,
-        useQuery: () => ({ data: [{ id: 10, name: 'Dr. Smith' }], isLoading: false }),
+        useQuery: () => ({ data: mockDoctors, isLoading: false }),
     };
 });
 
 vi.mock('@/api/admin', () => ({
-    getDoctors: vi.fn().mockResolvedValue({ data: [{ id: 10, name: 'Dr. Smith' }] }),
+    getDoctors: vi.fn(() => Promise.resolve({ data: [...mockDoctors] })),
 }));
 
 vi.mock('@/auth/useAuth', () => ({
@@ -118,6 +137,7 @@ vi.mock('@/hooks/usePatients', () => ({
 describe('Appointments Page', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        searchParamsState.current = new URLSearchParams();
         mockUpdateMutateAsync.mockResolvedValue({ data: { success: true } });
     });
 
@@ -266,5 +286,59 @@ describe('Appointments Page', () => {
                 expect.anything()
             );
         });
+    });
+
+    it('renders full_name doctor options from /api/v1/users/doctors in edit modal', async () => {
+        mockDoctors.splice(0, mockDoctors.length, { id: 25, full_name: 'د. عمر عادل' });
+        try {
+            render(<Appointments />);
+            fireEvent.click(screen.getByTestId('calendar-event-1'));
+            const dialog = screen.getByRole('dialog');
+            expect(
+                await within(dialog).findByRole('option', { name: 'د. عمر عادل' })
+            ).toBeInTheDocument();
+        } finally {
+            mockDoctors.splice(0, mockDoctors.length, { id: 10, name: 'Dr. Smith' });
+        }
+    });
+
+    it('supports ?view= deep links for list, board, and follow-ups', () => {
+        searchParamsState.current = new URLSearchParams('view=board');
+        const { unmount } = render(<Appointments />);
+        expect(screen.queryByTestId('weekly-calendar')).not.toBeInTheDocument();
+        expect(screen.getByText('Patient A')).toBeInTheDocument();
+        unmount();
+
+        searchParamsState.current = new URLSearchParams('view=list');
+        const { unmount: unmountList } = render(<Appointments />);
+        expect(screen.getAllByLabelText('appointments.actions.edit').length).toBeGreaterThan(0);
+        unmountList();
+
+        searchParamsState.current = new URLSearchParams('view=follow-ups');
+        render(<Appointments />);
+        expect(screen.getByTestId('follow-up-dashboard')).toBeInTheDocument();
+    });
+
+    it('updates ?view= when switching views while preserving unrelated query params', () => {
+        searchParamsState.current = new URLSearchParams('filter=today');
+        render(<Appointments />);
+
+        fireEvent.click(screen.getByTitle('appointments.view.board'));
+
+        expect(searchParamsState.setSearchParams).toHaveBeenCalled();
+        expect(searchParamsState.current.get('view')).toBe('board');
+        expect(searchParamsState.current.get('filter')).toBe('today');
+    });
+
+    it('opens modal on ?view=list&action=new and strips action while preserving view=list', async () => {
+        searchParamsState.current = new URLSearchParams('view=list&action=new');
+        render(<Appointments />);
+
+        expect(screen.getByText('appointments.form.title')).toBeInTheDocument();
+        await waitFor(() => {
+            expect(searchParamsState.setSearchParams).toHaveBeenCalled();
+        });
+        expect(searchParamsState.current.get('action')).toBeNull();
+        expect(searchParamsState.current.get('view')).toBe('list');
     });
 });

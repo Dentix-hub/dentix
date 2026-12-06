@@ -24,7 +24,7 @@ import DoctorSettingsDrawer from '../compensation/components/DoctorSettingsDrawe
 export default function DoctorDetailPage() {
     const { doctorId } = useParams();
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const { canConfigFinance } = useFinancePermissions();
 
     const {

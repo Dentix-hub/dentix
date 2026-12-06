@@ -22,7 +22,7 @@ export default function FinancialTrendChart({
     className = '',
 }) {
     const { t, i18n } = useTranslation();
-    const isArabic = i18n.language === 'ar';
+    const isArabic = i18n.language?.startsWith('ar');
 
     // Format timeline dates for chart display
     const formattedData = timeline.map((item) => {

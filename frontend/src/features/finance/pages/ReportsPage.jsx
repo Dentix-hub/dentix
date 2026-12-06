@@ -94,7 +94,7 @@ function ReliabilityBadge({ status, confidence, t }) {
 export default function ReportsPage() {
     const { t, i18n } = useTranslation();
     const location = useLocation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const locale = isRtl ? 'ar' : 'en';
     const [exporting, setExporting] = useState(null);
     const [exportError, setExportError] = useState('');
