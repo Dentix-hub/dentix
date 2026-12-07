@@ -155,4 +155,46 @@ describe('SystemPage Profile and Backup Truthfulness (MS-18, MS-20, MS-32)', () 
         expect(replaceSpy).toHaveBeenCalledWith({}, document.title, '/admin/settings');
         replaceSpy.mockRestore();
     });
+
+    it('requires current password only when changing password and surfaces backend errors', async () => {
+        render(<SystemPage />);
+
+        expect(await screen.findByText('super_admin.system.title')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'super_admin.system.tabs.profile' }));
+
+        const usernameInput = screen.getByLabelText('super_admin.profile.username_label');
+        const currentPasswordInput = screen.getByLabelText('super_admin.profile.current_password_label');
+        const passwordInput = screen.getByLabelText('super_admin.profile.password_label');
+
+        // Not required when only username is typed
+        fireEvent.change(usernameInput, { target: { value: 'renamed_admin' } });
+        expect(currentPasswordInput).not.toBeRequired();
+
+        // Required when new password is typed
+        fireEvent.change(usernameInput, { target: { value: '' } });
+        fireEvent.change(passwordInput, { target: { value: 'NewStrongPass99!' } });
+        expect(currentPasswordInput).toBeRequired();
+
+        // Submitting form without current password shows localized error and does not call api.put
+        const form = passwordInput.closest('form');
+        fireEvent.submit(form);
+        expect(toast.error).toHaveBeenCalledWith('super_admin.profile.current_password_required');
+        expect(api.put).not.toHaveBeenCalled();
+
+        // Entering wrong current password sends payload and surfaces backend detail
+        api.put.mockRejectedValueOnce({
+            response: { data: { detail: 'Current password is incorrect' } },
+        });
+        fireEvent.change(currentPasswordInput, { target: { value: 'wrong-pass' } });
+        fireEvent.click(screen.getByRole('button', { name: 'super_admin.profile.save_changes' }));
+        fireEvent.click(screen.getByRole('button', { name: 'common.confirm' }));
+
+        await waitFor(() => {
+            expect(api.put).toHaveBeenCalledWith('/api/v1/admin/system/profile', {
+                password: 'NewStrongPass99!',
+                current_password: 'wrong-pass',
+            });
+            expect(toast.error).toHaveBeenCalledWith('Current password is incorrect');
+        });
+    });
 });
