@@ -144,6 +144,13 @@ def test_wrappers_winsw_and_inno_setup_invariants():
     assert "runascurrentuser" not in non_comment_iss
     assert "RawText: AnsiString;" in iss
     assert r"C:\ProgramData\DENTIX\config\.env" in iss
+    assert r"SetupIconFile={#StageDir}\dentix.ico" in iss
+    assert r'IconFilename: "{app}\dentix.ico"' in iss
+    assert "DisableWelcomePage=yes" in iss
+    assert "DisableReadyPage=yes" in iss
+
+    open_cmd = (REPO_ROOT / "local_edition" / "scripts" / "wrappers" / "open_dentix.cmd").read_text(encoding="utf-8")
+    assert "/api/v1/health" in open_cmd
 
     build_ps1 = (REPO_ROOT / "local_edition" / "scripts" / "build_package.ps1").read_text(encoding="utf-8")
     assert r"..\app" in build_ps1
@@ -152,6 +159,8 @@ def test_wrappers_winsw_and_inno_setup_invariants():
     fresh_ps1 = (REPO_ROOT / "local_edition" / "scripts" / "fresh_install.ps1").read_text(encoding="utf-8")
     assert "--pwfile" in fresh_ps1
     assert r"NT AUTHORITY\NetworkService" in fresh_ps1
+    assert "-Profile Any" in fresh_ps1
+    assert "-RemoteAddress LocalSubnet" in fresh_ps1
     assert "*S-1-5-18" in fresh_ps1
     assert "*S-1-5-20" in fresh_ps1
     assert "*S-1-5-32-544" in fresh_ps1
@@ -175,6 +184,8 @@ def test_stage_app_packages_clean_tree_and_pyc(tmp_path):
     )
     assert (staged / "backend" / "main.py").is_file()
     assert (staged / "frontend_dist" / "index.html").is_file()
+    assert (staged / "dentix.ico").is_file()
+    assert (staged / "dentix.ico").stat().st_size > 0
     assert (staged / "LOCAL_BUILD_MANIFEST.json").is_file()
     assert not (staged / "backend" / "tests").exists()
     assert not (staged / "backend" / "ci_tests").exists()

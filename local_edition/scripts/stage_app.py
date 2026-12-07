@@ -27,6 +27,25 @@ def _ignore_files(_src: str, names: list[str]) -> set[str]:
     return ignored
 
 
+def _generate_dentix_ico(repo_root: Path, dest_ico: Path) -> bool:
+    """Build a multi-resolution dentix.ico from frontend/public/icons when available."""
+    from PIL import Image
+
+    for candidate in (
+        repo_root / "frontend" / "public" / "icons" / "icon-512.png",
+        repo_root / "frontend" / "public" / "icons" / "icon-192.png",
+    ):
+        if candidate.is_file():
+            with Image.open(candidate) as img:
+                img.convert("RGBA").save(
+                    dest_ico,
+                    format="ICO",
+                    sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+                )
+            return True
+    return False
+
+
 def _dir_sha256_manifest(root: Path) -> dict[str, str]:
     manifest: dict[str, str] = {}
     for file_path in sorted(root.rglob("*")):
@@ -78,6 +97,8 @@ def stage_local_app(
     compileall.compile_dir(str(out_dir / "scripts"), quiet=1, force=True)
     if (out_dir / "rls").is_dir():
         compileall.compile_dir(str(out_dir / "rls"), quiet=1, force=True)
+
+    _generate_dentix_ico(repo_root, out_dir / "dentix.ico")
 
     manifest = {
         "app_version": app_version,

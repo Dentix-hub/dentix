@@ -24,12 +24,17 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+DisableWelcomePage=yes
+DisableReadyPage=yes
 DisableProgramGroupPage=yes
+SetupIconFile={#StageDir}\dentix.ico
+UninstallDisplayIcon={app}\dentix.ico
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
+Source: "{#StageDir}\dentix.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\python\*"; DestDir: "{app}\python"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\postgres\*"; DestDir: "{app}\postgres"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\winsw\*"; DestDir: "{app}\winsw"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -40,11 +45,11 @@ Source: "{#StageDir}\app\*"; DestDir: "{app}\app"; Check: IsFreshInstall; Flags:
 Source: "{#StageDir}\app\*"; DestDir: "{app}\app.new"; Check: not IsFreshInstall; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\DENTIX\Open DENTIX"; Filename: "{app}\scripts\open_dentix.cmd"
-Name: "{autoprograms}\DENTIX\Restart DENTIX"; Filename: "{app}\scripts\restart_dentix.cmd"
+Name: "{autoprograms}\DENTIX\Open DENTIX"; Filename: "{app}\scripts\open_dentix.cmd"; IconFilename: "{app}\dentix.ico"; Comment: "Open DENTIX Clinic System"; Flags: runminimized
+Name: "{autoprograms}\DENTIX\Restart DENTIX"; Filename: "{app}\scripts\restart_dentix.cmd"; IconFilename: "{app}\dentix.ico"
 Name: "{autoprograms}\DENTIX\Reset Owner Password"; Filename: "{app}\scripts\reset_owner_password.cmd"
 Name: "{autoprograms}\DENTIX\Export Support Logs"; Filename: "{app}\scripts\export_support_logs.cmd"
-Name: "{autodesktop}\DENTIX"; Filename: "{app}\scripts\open_dentix.cmd"
+Name: "{autodesktop}\DENTIX"; Filename: "{app}\scripts\open_dentix.cmd"; IconFilename: "{app}\dentix.ico"; Comment: "Open DENTIX Clinic System"; Flags: runminimized
 
 [Run]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\fresh_install.ps1"" -InstallRoot ""{app}"""; Check: IsFreshInstall; Flags: waituntilterminated
@@ -97,9 +102,5 @@ begin
   if not IsFreshInstall() then
   begin
     MsgBox('Detected existing DENTIX installation. Upgrading code in Program Files while keeping all clinic data and keys in C:\ProgramData\DENTIX intact.', mbInformation, MB_OK);
-  end
-  else
-  begin
-    MsgBox('ملاحظة هامة قبل التثبيت: لضمان استمرار عمل أجهزة الاستقبال والأطباء دون انقطاع، يرجى إيقاف وضع السكون (Sleep / Hibernate) من إعدادات الطاقة في Windows على جهاز العيادة الرئيسي.', mbInformation, MB_OK);
   end;
 end;

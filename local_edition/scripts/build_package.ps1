@@ -55,6 +55,10 @@ if (Test-Path $PthFile) {
     --version $Version
 if ($LASTEXITCODE -ne 0) { throw "stage_app.py failed" }
 
+$StagedIco = Join-Path $StageRoot "app\dentix.ico"
+if (-not (Test-Path $StagedIco)) { throw "Missing dentix.ico in staged app" }
+Copy-Item -Force $StagedIco (Join-Path $StageRoot "dentix.ico")
+
 # 4. Copy stripped PostgreSQL 16 binaries (exclude pgAdmin/StackBuilder/docs) + WinSW + wrappers + services
 $PgTarget = Join-Path $StageRoot "postgres"
 New-Item -ItemType Directory -Force -Path $PgTarget | Out-Null

@@ -27,6 +27,7 @@ def test_discover_lan_ipv4_filters_and_prioritizes():
         "zero": [_addr("0.0.0.0")],
         "mcast": [_addr("224.0.0.1")],
         "vEthernet (WSL)": [_addr("172.25.16.1")],
+        "VirtualBox Host-Only Network": [_addr("192.168.56.1")],
         "Ethernet": [_addr("192.168.1.50")],
         "eth1": [_addr("10.0.0.12")],
     }
@@ -37,9 +38,9 @@ def test_discover_lan_ipv4_filters_and_prioritizes():
     assert "0.0.0.0" not in ips
     assert "224.0.0.1" not in ips
     assert "::1" not in ips
-    # Non-virtual private interfaces come before virtual WSL adapter
+    # Non-virtual private interfaces come before virtual adapters (WSL / VirtualBox)
     assert ips[0] == "192.168.1.50"
-    assert set(ips) == {"192.168.1.50", "10.0.0.12", "172.25.16.1"}
+    assert set(ips) == {"192.168.1.50", "10.0.0.12", "172.25.16.1", "192.168.56.1"}
 
 
 def test_ip_change_detection_and_acknowledge(monkeypatch):

@@ -114,13 +114,14 @@ if ($LASTEXITCODE -ne 0) { throw "Failed to install DentixApp service" }
 & $AppServiceExe start
 if ($LASTEXITCODE -ne 0) { throw "Failed to start DentixApp service" }
 
-# 7. Private-profile inbound Windows Firewall rule for TCP 8080
+# 7. Inbound Windows Firewall rule for clinic LAN devices (LocalSubnet on Any profile so Public/Private Wi-Fi both work safely)
 $RuleName = "DENTIX Local Edition (LAN $LocalPort)"
-if (-not (Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue)) {
-    New-NetFirewallRule -DisplayName $RuleName `
-        -Direction Inbound -Protocol TCP -LocalPort $LocalPort `
-        -Profile Private -Action Allow | Out-Null
+if (Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue) {
+    Remove-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue
 }
+New-NetFirewallRule -DisplayName $RuleName `
+    -Direction Inbound -Protocol TCP -LocalPort $LocalPort `
+    -Profile Any -RemoteAddress LocalSubnet -Action Allow | Out-Null
 
 # 8. Warn about Windows sleep/hibernate settings on Clinic Server PC
 Write-Warning "[DENTIX] يرجى التأكد من إيقاف وضع السكون (Sleep / Hibernate) في إعدادات الطاقة لنظام Windows حتى لا يتوقف النظام عن أجهزة الاستقبال والأطباء."

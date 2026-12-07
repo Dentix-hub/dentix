@@ -18,10 +18,18 @@ _VIRTUAL_IFACE_HINTS = (
     "veth",
     "virbr",
     "vmnet",
+    "vmware",
     "vbox",
+    "virtualbox",
     "vethernet",
     "wsl",
     "hyper-v",
+    "tailscale",
+    "zerotier",
+    "wireguard",
+    "openvpn",
+    "tap-windows",
+    "bluetooth",
     "loopback",
 )
 
