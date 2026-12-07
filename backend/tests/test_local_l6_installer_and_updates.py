@@ -126,6 +126,9 @@ def test_wrappers_winsw_and_inno_setup_invariants():
     app_xml = (REPO_ROOT / "local_edition" / "services" / "DentixApp.xml").read_text(encoding="utf-8")
     assert r'name="DENTIX_ENV_FILE" value="C:\ProgramData\DENTIX\config\.env"' in app_xml
     assert "<depend>DentixPostgres</depend>" in app_xml
+    assert r"python\python.exe</executable>" in app_xml
+    assert "-m backend.local.service_main</arguments>" in app_xml
+    assert "cmd.exe" not in app_xml.lower()
 
     pg_xml = (REPO_ROOT / "local_edition" / "services" / "DentixPostgres.xml").read_text(encoding="utf-8")
     assert r"postgres\bin\postgres.exe</executable>" in pg_xml
@@ -449,3 +452,37 @@ print("L6_FRESH_ROLES_OK")
             _sudo_psql(f"DROP ROLE IF EXISTS {sys_role};")
         except Exception:
             pass
+
+
+def test_service_main_aborts_on_startup_failure_and_runs_uvicorn_on_success(monkeypatch):
+    import sys
+    from backend.local import service_main
+
+    uvicorn_calls: list[tuple[tuple, dict]] = []
+
+    def spy_uvicorn(*args, **kwargs):
+        uvicorn_calls.append((args, kwargs))
+
+    subproc_cmds: list[list[str]] = []
+
+    def fail_startup(cmd, check=False):
+        subproc_cmds.append(cmd)
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(service_main.subprocess, "run", fail_startup)
+    monkeypatch.setattr(service_main.uvicorn, "run", spy_uvicorn)
+
+    assert service_main.main() == 1
+    assert subproc_cmds == [[sys.executable, "-m", "backend.local.startup"]]
+    assert uvicorn_calls == []
+
+    def ok_startup(cmd, check=False):
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setenv("LOCAL_PORT", "8091")
+    monkeypatch.setattr(service_main.subprocess, "run", ok_startup)
+
+    assert service_main.main() == 0
+    assert uvicorn_calls == [
+        (("backend.main:app",), {"host": "0.0.0.0", "port": 8091, "workers": 1})
+    ]

@@ -3,8 +3,9 @@
   <name>DENTIX Local Clinic Server</name>
   <description>DENTIX Local Edition FastAPI application server on port 8080.</description>
   <depend>DentixPostgres</depend>
-  <executable>cmd.exe</executable>
-  <arguments>/c "C:\Program Files\DENTIX\scripts\run_dentix_app.cmd"</arguments>
+  <executable>C:\Program Files\DENTIX\python\python.exe</executable>
+  <arguments>-m backend.local.service_main</arguments>
+  <stoptimeout>20 sec</stoptimeout>
   <workingdirectory>C:\Program Files\DENTIX\app</workingdirectory>
   <env name="DENTIX_ENV_FILE" value="C:\ProgramData\DENTIX\config\.env"/>
   <env name="DENTIX_DATA_DIR" value="C:\ProgramData\DENTIX"/>
