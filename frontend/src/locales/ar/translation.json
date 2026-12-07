@@ -696,14 +696,19 @@
     "billing": {
       "tabs": {
         "invoices": "سجل التكاليف العلاجية",
-        "payments": "سجل المدفوعات"
+        "payments": "سجل المدفوعات",
+        "adjustments": "تسويات الحساب"
       },
       "add_payment": "+ إضافة دفعة",
       "print_invoice": "طباعة كشف حساب",
       "stats": {
         "total_treatments": "إجمالي العلاجات",
         "paid": "المدفوع",
-        "remaining": "المتبقي"
+        "remaining": "المتبقي",
+        "credit_balance": "رصيد دائن للمريض",
+        "general_discount_badge": "خصم عام: {{amount}}",
+        "refund_badge": "مسترد: {{amount}}",
+        "transfer_net_badge": "صافي التحويلات: {{amount}}"
       },
       "invoices_title": "سجل التكاليف العلاجية",
       "procedure_count": "{{count}} إجراء",
@@ -737,6 +742,62 @@
           "amount": "المبلغ",
           "status": "الحالة",
           "actions": "الإجراءات"
+        }
+      },
+      "adjustments": {
+        "discount_btn": "خصم عام",
+        "refund_btn": "رد مبلغ",
+        "transfer_btn": "تحويل رصيد",
+        "title": "تسويات حساب المريض",
+        "empty": "لا توجد تسويات حساب مسجلة",
+        "void_btn": "إلغاء",
+        "voided_badge": "ملغي",
+        "counterparty_prefix": "مع: {{name}}",
+        "doctor_prefix": "د. {{name}}",
+        "amount": "المبلغ",
+        "doctor": "نسبة الطبيب في العمولة (اختياري)",
+        "source_doctor": "طبيب الحساب المحوِّل (اختياري)",
+        "destination_doctor": "طبيب الحساب المستلم (اختياري)",
+        "no_doctor": "بدون / توزيع نسبي",
+        "destination_patient": "المريض المستلم للرصيد",
+        "date": "التاريخ والوقت",
+        "notes": "السبب / ملاحظات",
+        "notes_placeholder": "ملاحظة اختيارية لسجل المراجعة...",
+        "max_invoiced_label": "الحد الأقصى للخصم العام المتاح",
+        "max_paid_label": "صافي المدفوعات المتاحة",
+        "success_saved": "تم حفظ تسوية الحساب بنجاح",
+        "void_success": "تم إلغاء تسوية الحساب بنجاح",
+        "void_confirm_title": "تأكيد إلغاء تسوية الحساب",
+        "void_confirm_desc": "هل أنت متأكد من إلغاء هذه التسوية؟ سيتم إلغاء طرفي التحويل معاً في حالة التحويلات بين المرضى.",
+        "void_reason_label": "سبب الإلغاء (اختياري)",
+        "void_reason_placeholder": "أدخل سبب الإلغاء...",
+        "types": {
+          "general_discount": "خصم عام على الحساب",
+          "refund": "رد مبلغ نقدي للمريض",
+          "transfer_out": "تحويل رصيد صادر",
+          "transfer_in": "تحويل رصيد وارد"
+        },
+        "table": {
+          "type": "النوع",
+          "amount": "المبلغ",
+          "doctor": "الطبيب",
+          "counterparty": "الحساب المقابل",
+          "date": "التاريخ",
+          "notes": "ملاحظات",
+          "actions": "تحكم"
+        },
+        "modal": {
+          "discount_title": "تطبيق خصم عام على حساب المريض",
+          "refund_title": "تسجيل رد مبلغ نقدي للمريض",
+          "transfer_title": "تحويل رصيد مدفوع لمريض آخر"
+        },
+        "errors": {
+          "invalid_amount": "يرجى إدخال مبلغ أكبر من صفر",
+          "exceeds_cap": "المبلغ يتجاوز الرصيد المتاح المسموح به لهذا المريض",
+          "destination_required": "يرجى اختيار المريض المستلم",
+          "same_patient": "لا يمكن تحويل الرصيد إلى نفس المريض",
+          "save_failed": "فشل حفظ تسوية الحساب",
+          "void_failed": "فشل إلغاء تسوية الحساب"
         }
       }
     },
@@ -3796,7 +3857,9 @@
       "no_payments_in_period": "لا توجد دفعات في الفترة المختارة",
       "treatment_history": "حركات العلاج والخصم",
       "no_treatments_in_period": "لا توجد خدمات علاجية في الفترة المختارة",
-      "discount": "خصم"
+      "discount": "خصم",
+      "credit_balance": "رصيد دائن للمريض",
+      "adjustments": "تسويات الحساب"
     },
     "team": {
       "navigation": "التنقل داخل قسم الفريق"
@@ -4395,9 +4458,13 @@
     "tooth_general": "عام",
     "gross_total": "الإجمالي",
     "discount_total": "إجمالي الخصم",
+    "general_discount_total": "منه خصم عام",
     "net_total": "الصافي",
     "paid_total": "المدفوع",
+    "refund_total": "المبالغ المستردة",
+    "transfer_net": "صافي تحويلات الرصيد",
     "remaining_total": "المتبقي",
+    "credit_balance": "رصيد دائن للمريض",
     "clinic_address": "عنوان العيادة:",
     "clinic_phone": "تليفون:",
     "currency_egp": "ج.م"

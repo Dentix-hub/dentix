@@ -12,3 +12,20 @@ export const deletePayment = (id) => api.delete(`/api/v1/payments/${id}`);
 export const getExpenses = (params) => (params && Object.keys(params).length > 0 ? api.get('/api/v1/expenses', { params }) : api.get('/api/v1/expenses'));
 export const createExpense = (data) => api.post('/api/v1/expenses', data);
 export const deleteExpense = (id) => api.delete(`/api/v1/expenses/${id}`);
+
+export const getPatientAccountAdjustments = (patientId, includeVoided = false) =>
+    api.get(
+        `/api/v1/patient-adjustments/patient/${patientId}`,
+        includeVoided ? { params: { include_voided: true } } : undefined,
+    );
+export const createPatientGeneralDiscount = (data) =>
+    api.post('/api/v1/patient-adjustments/discount', data);
+export const createPatientRefund = (data) =>
+    api.post('/api/v1/patient-adjustments/refund', data);
+export const createPatientCreditTransfer = (data) =>
+    api.post('/api/v1/patient-adjustments/transfer', data);
+export const voidPatientAccountAdjustment = (adjustmentId, reason) =>
+    api.delete(
+        `/api/v1/patient-adjustments/${adjustmentId}`,
+        reason ? { params: { reason } } : undefined,
+    );

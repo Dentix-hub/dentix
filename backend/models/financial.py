@@ -14,7 +14,7 @@ from .base import (
     Index,
     datetime,
 )
-from sqlalchemy import CheckConstraint, column
+from sqlalchemy import CheckConstraint, column, text
 from rls.schemas import Permissive, ConditionArg, Command
 
 
@@ -148,3 +148,68 @@ class LabPayment(Base):
 
     laboratory = relationship("Laboratory", back_populates="payments")
     lab_order = relationship("LabOrder", back_populates="payments")
+
+
+class PatientAccountAdjustment(Base):
+    """Patient-level general discount, refund, or atomic credit transfer ledger row."""
+
+    __tablename__ = "patient_account_adjustments"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_patient_account_adjustments_amount_positive"),
+        CheckConstraint(
+            "adjustment_type IN ('general_discount', 'refund', 'transfer_out', 'transfer_in')",
+            name="ck_patient_account_adjustments_type_valid",
+        ),
+        CheckConstraint(
+            "counterparty_patient_id IS NULL OR counterparty_patient_id <> patient_id",
+            name="ck_patient_account_adjustments_no_self_transfer",
+        ),
+        CheckConstraint(
+            "(adjustment_type IN ('transfer_out', 'transfer_in') AND counterparty_patient_id IS NOT NULL "
+            "AND transfer_group_id IS NOT NULL AND transfer_group_id <> '') "
+            "OR (adjustment_type IN ('general_discount', 'refund') AND counterparty_patient_id IS NULL "
+            "AND transfer_group_id IS NULL)",
+            name="ck_patient_account_adjustments_transfer_fields",
+        ),
+        Index("ix_patient_acct_adj_tenant_patient_date", "tenant_id", "patient_id", "date"),
+        Index("ix_patient_acct_adj_tenant_type_date", "tenant_id", "adjustment_type", "date"),
+        Index("ix_patient_acct_adj_tenant_transfer_group", "tenant_id", "transfer_group_id"),
+    )
+
+    __rls_policies__ = [
+        Permissive(
+            condition_args=[ConditionArg(comparator_name="tenant_id", type=Integer)],
+            cmd=[Command.select, Command.update, Command.delete, Command.insert],
+            custom_expr=lambda x: column("tenant_id") == x,
+        )
+    ]
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False, index=True)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
+    adjustment_type = Column(String(32), nullable=False, index=True)
+    amount = Column(Numeric(14, 2), nullable=False)
+    doctor_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    counterparty_patient_id = Column(Integer, ForeignKey("patients.id"), nullable=True, index=True)
+    transfer_group_id = Column(String(36), nullable=True, index=True)
+    date = Column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
+        index=True,
+    )
+    notes = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    is_voided = Column(Boolean, nullable=False, default=False, server_default=text("false"), index=True)
+    voided_at = Column(DateTime, nullable=True)
+    voided_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    void_reason = Column(Text, nullable=True)
+    created_at = Column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
+    )
+
+    patient = relationship("Patient", foreign_keys=[patient_id])
+    counterparty_patient = relationship("Patient", foreign_keys=[counterparty_patient_id])
+    doctor = relationship("User", foreign_keys=[doctor_id])
