@@ -317,6 +317,7 @@ describe('Appointments Page', () => {
         searchParamsState.current = new URLSearchParams('view=follow-ups');
         render(<Appointments />);
         expect(screen.getByTestId('follow-up-dashboard')).toBeInTheDocument();
+        expect(screen.queryByTestId('reception-next-visit-queue')).not.toBeInTheDocument();
     });
 
     it('updates ?view= when switching views while preserving unrelated query params', () => {

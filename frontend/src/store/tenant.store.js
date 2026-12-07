@@ -2,6 +2,17 @@ import { create } from 'zustand';
 import logger from '@/utils/logger';
 import { api } from '@/api';
 
+const resolveCapability = (capabilities, canonicalKey, legacyKey) => {
+    if (!capabilities || typeof capabilities !== 'object') return undefined;
+    if (Object.prototype.hasOwnProperty.call(capabilities, canonicalKey)) {
+        return capabilities[canonicalKey];
+    }
+    if (legacyKey && Object.prototype.hasOwnProperty.call(capabilities, legacyKey)) {
+        return capabilities[legacyKey];
+    }
+    return undefined;
+};
+
 export const useTenantStore = create((set, get) => ({
     tenant: null,
     entitlements: null,
@@ -28,6 +39,8 @@ export const useTenantStore = create((set, get) => ({
             }
         }
 
+        const capabilities = entitlementsData.capabilities || {};
+
         // Direct clinical/appointment/billing operational capabilities
         if (entitlementsData.can_read_clinical || entitlementsData.can_write_clinical) {
             features['PATIENTS'] = true;
@@ -35,19 +48,24 @@ export const useTenantStore = create((set, get) => ({
         if (entitlementsData.can_create_appointments || entitlementsData.can_read_clinical) {
             features['APPOINTMENTS'] = true;
         }
-        if (entitlementsData.can_write_billable || entitlementsData.capabilities?.BILLING?.effective_allowed) {
-            features['BILLING'] = true;
-        }
-        if (entitlementsData.capabilities?.LABORATORIES?.effective_allowed) {
-            features['LABORATORIES'] = true;
-            features['LAB_INTEGRATION'] = true;
-        }
-        if (entitlementsData.capabilities?.INVENTORY?.effective_allowed) {
-            features['INVENTORY'] = true;
-        }
+        const billingCap = resolveCapability(capabilities, 'billing', 'BILLING');
+        const isBillingAllowed = Boolean(entitlementsData.can_write_billable || billingCap?.effective_allowed);
+        features['BILLING'] = isBillingAllowed;
+        features['billing'] = isBillingAllowed;
+
+        const labsCap = resolveCapability(capabilities, 'laboratories', 'LABORATORIES');
+        const isLabsAllowed = Boolean(labsCap?.effective_allowed);
+        features['LABORATORIES'] = isLabsAllowed;
+        features['LAB_INTEGRATION'] = isLabsAllowed;
+        features['laboratories'] = isLabsAllowed;
+
+        const inventoryCap = resolveCapability(capabilities, 'inventory', 'INVENTORY');
+        const isInventoryAllowed = Boolean(inventoryCap?.effective_allowed);
+        features['INVENTORY'] = isInventoryAllowed;
+        features['inventory'] = isInventoryAllowed;
+
         // Map canonical server capability 'ai_insights' (or legacy 'AI_ASSISTANT' when 'ai_insights' is absent)
         // gated strictly by capacities.ai.is_enabled === true (fail-closed on missing/denied snapshot)
-        const capabilities = entitlementsData.capabilities || {};
         const hasCanonicalAi = Object.prototype.hasOwnProperty.call(capabilities, 'ai_insights');
         const aiCapability = hasCanonicalAi ? capabilities.ai_insights : capabilities.AI_ASSISTANT;
         const isAiAllowed = aiCapability?.effective_allowed === true && entitlementsData.capacities?.ai?.is_enabled === true;
@@ -55,12 +73,16 @@ export const useTenantStore = create((set, get) => ({
         if (hasCanonicalAi) {
             features['ai_insights'] = isAiAllowed;
         }
-        if (entitlementsData.capabilities?.EXPORT_REPORTS?.effective_allowed) {
-            features['EXPORT_REPORTS'] = true;
-        }
-        if (entitlementsData.capabilities?.TENANT_BACKUPS?.effective_allowed) {
-            features['TENANT_BACKUPS'] = true;
-        }
+
+        const exportCap = resolveCapability(capabilities, 'export_reports', 'EXPORT_REPORTS');
+        const isExportAllowed = Boolean(exportCap?.effective_allowed);
+        features['EXPORT_REPORTS'] = isExportAllowed;
+        features['export_reports'] = isExportAllowed;
+
+        const backupsCap = resolveCapability(capabilities, 'tenant_backups', 'TENANT_BACKUPS');
+        const isBackupsAllowed = Boolean(backupsCap?.effective_allowed);
+        features['TENANT_BACKUPS'] = isBackupsAllowed;
+        features['tenant_backups'] = isBackupsAllowed;
 
         set({ entitlements: entitlementsData, features });
     },
@@ -106,7 +128,7 @@ export const useTenantStore = create((set, get) => ({
     updateTenant: async (data) => {
         set({ loading: true });
         try {
-            const res = await api.put('/settings/tenant', data);
+            const res = await api.put('/api/v1/settings/tenant', data);
             set({ tenant: res.data, loading: false });
             return res.data;
         } catch (err) {
@@ -167,7 +189,13 @@ const deriveFeatures = (planName) => {
             'BILLING': true,
         };
     }
-    if (normalizedPlan === 'premium' || normalizedPlan === 'enterprise' || normalizedPlan === 'professional') {
+    if (
+        normalizedPlan === 'essential' ||
+        normalizedPlan === 'business' ||
+        normalizedPlan === 'premium' ||
+        normalizedPlan === 'enterprise' ||
+        normalizedPlan === 'professional'
+    ) {
         return {
             ...baseline,
             'BILLING': true,

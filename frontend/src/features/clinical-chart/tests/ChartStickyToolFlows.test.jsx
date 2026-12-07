@@ -47,7 +47,7 @@ vi.mock('@/features/clinical-chart/components/QuickTreatmentSheet', () => ({
         isOpen ? (
             <div data-testid="treatment-modal">
                 <span data-testid="treatment-modal-tooth">{initialData?.tooth_number}</span>
-                <span data-testid="treatment-modal-procedure">{initialData?.procedure_name}</span>
+                <span data-testid="treatment-modal-procedure">{initialData?.procedure || initialData?.procedure_name}</span>
                 <span data-testid="treatment-modal-surface">{initialData?.surface}</span>
             </div>
         ) : null,
@@ -157,7 +157,7 @@ describe('S10 — Tooth-First Flow, Procedure-First Flow & Sticky Tool Mode (G8-
         mockTenantFeatures = ['clinical_vnext_native_writes'];
     });
 
-    it('G8-M03: Tooth-First Flow <= 2 clicks (select tooth -> click launcher action)', async () => {
+    it('G8-M03: Tooth-First Flow <= 2 clicks (select tooth -> click procedure card opens QuickTreatmentSheet immediately)', async () => {
         const { container } = renderPatientDetails();
 
         // 1. Click tooth 16 on chart to select it
@@ -169,20 +169,16 @@ describe('S10 — Tooth-First Flow, Procedure-First Flow & Sticky Tool Mode (G8-
         expect(screen.getByTestId('chairside-selection-bar')).toBeInTheDocument();
         expect(screen.getByTestId('chart-quick-action-launcher')).toBeInTheDocument();
 
-        // 2. Click a whole-tooth procedure (e.g. Crown: PROS_CROWN)
-        // With Tooth 16 selected, clicking Crown applies in 1 click (<= 2 clicks total)
+        // 2. Click a whole-tooth procedure (e.g. Crown: PROS_CROWN) -> opens treatment sheet immediately in 2 clicks total
         const crownCard = screen.getByTestId('chart-quick-action-item-PROS_CROWN');
         fireEvent.click(crownCard);
 
         await waitFor(() => {
-            expect(api.createPatientClinicalProcedure).toHaveBeenCalledWith(
-                '123',
-                expect.objectContaining({
-                    code: 'PROS_CROWN',
-                    targets: [{ tooth_key: '16', target_kind: 'tooth' }],
-                })
-            );
+            expect(screen.getByTestId('treatment-modal')).toBeInTheDocument();
         });
+        expect(screen.getByTestId('treatment-modal-tooth')).toHaveTextContent('UR6');
+        expect(screen.getByTestId('treatment-modal-procedure')).toHaveTextContent('Dental Crown');
+        expect(api.createPatientClinicalProcedure).not.toHaveBeenCalled();
     });
 
     it('G8-M04: Procedure-First Flow (activate tool first -> click tooth on chart to apply)', async () => {

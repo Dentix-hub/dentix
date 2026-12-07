@@ -1150,6 +1150,7 @@
       "confirm_removal": "Confirm Removal",
       "billing_only_tag": "Billing only — not shown on chart/plan",
       "all_procedures": "All Procedures",
+      "findings_section": "Clinical Findings",
       "show_all_procedures": "Show all ({{count}})",
       "show_less": "Show less",
       "no_clinic_procedures": "No clinic procedures configured.",
@@ -4457,6 +4458,10 @@
     "add_modal_title": "Add New Service",
     "service_name": "Service Name",
     "service_price": "Price (EGP)",
-    "save": "Save"
+    "save": "Save",
+    "requires_lab_label": "Requires Dental Lab",
+    "requires_lab_hint": "Automatically opens lab order and accounting options when recording this procedure",
+    "requires_lab_canonical_note": "This standard procedure supports lab orders and accounting automatically.",
+    "lab_badge": "Lab"
   }
 }
