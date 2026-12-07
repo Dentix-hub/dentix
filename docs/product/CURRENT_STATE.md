@@ -2,6 +2,8 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- `fix(security)` (2026-12-06, `fix/superadmin-followup`, local-first over `origin/staging` @ `354d1fa1`): required `current_password` + session revocation on super-admin password change (`system_admin.py`, `SystemPage.jsx`, ar/en i18n), added audit logging with sensitive-value redaction to `PUT /api/v1/admin/settings/{key}`, added shared client-side CSV formula sanitizer (`shared/utils/csv.js`) across all 3 CSV builders, and retired `GET /api/v1/admin/backup` (`410 Gone`).
+
 - `fix(audit)` (2026-12-06, `fix/tab-audit-full-plan`, Tab Plan v2 `PR-1`..`PR-18` + review fixes): hardened RBAC/2FA (`/setup` overwrite guard)/IP-blocks/uploads/impersonation/`system_admin`, fixed finance/clinical/settings/UX/RTL/i18n/pagination (`Load More` on Users), eliminated N+1s (`autoescape` LIKE search & cancelled lab exclusion in doctor stats), deleted 8 orphans, and split 4 monoliths; stronger-model review completed.
   - Verification: Backend `ruff` & `bandit -lll` (0 high, exit 0), full `pytest` (`2308 passed, 342 skipped` PG-only without `TEST_DATABASE_URL`, runs in `HIGH_RISK` PR CI) + review-fix `pytest` (`43 passed, 1 skipped`, exit 0); Frontend `eslint --max-warnings 0`, `design:guardrails --diff-base=origin/staging` (0 new), `npm run build` + PWA baseline (all exit 0), full `vitest` (`209/210` files) then post-fix `vitest` (`10/10` files/`54` tests) & review-fix `vitest` (`3/3` files/`15` tests, exit 0); pushed for 1 PR → `staging`.
 
