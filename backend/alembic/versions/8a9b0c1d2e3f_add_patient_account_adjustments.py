@@ -179,8 +179,10 @@ def upgrade() -> None:
             """
         )
         for col_name, parent_table, allow_null in PARENT_TENANT_RELATIONS:
-            trg_name = f"trg_{TABLE_NAME}_{col_name}_parent_tenant"
+            trg_name = f"trg_paa_{col_name}_parent_tenant"
+            legacy_trg = f"trg_{TABLE_NAME}_{col_name}_parent_tenant"
             allow_str = "true" if allow_null else "false"
+            op.execute(f'DROP TRIGGER IF EXISTS "{legacy_trg}" ON "{TABLE_NAME}"')
             op.execute(f'DROP TRIGGER IF EXISTS "{trg_name}" ON "{TABLE_NAME}"')
             op.execute(
                 f'''CREATE TRIGGER "{trg_name}"
@@ -197,8 +199,10 @@ def downgrade() -> None:
 
     if is_postgres and _table_exists(TABLE_NAME):
         for col_name, _, _ in PARENT_TENANT_RELATIONS:
-            trg_name = f"trg_{TABLE_NAME}_{col_name}_parent_tenant"
+            trg_name = f"trg_paa_{col_name}_parent_tenant"
+            legacy_trg = f"trg_{TABLE_NAME}_{col_name}_parent_tenant"
             op.execute(f'DROP TRIGGER IF EXISTS "{trg_name}" ON "{TABLE_NAME}"')
+            op.execute(f'DROP TRIGGER IF EXISTS "{legacy_trg}" ON "{TABLE_NAME}"')
         op.execute(f'DROP POLICY IF EXISTS "{TABLE_NAME}_tenant_policy" ON "{TABLE_NAME}"')
 
     if _table_exists(TABLE_NAME):

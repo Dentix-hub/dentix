@@ -552,6 +552,8 @@ def _child_tenant_trigger_name(table: str, child_key: str) -> str:
         return "trg_material_sessions_patient_tenant"
     if table in ("tooth_status", "prescriptions", "attachments", "material_sessions", "stock_movements") and child_key in ("patient_id", "stock_item_id"):
         return f"trg_{table}_parent_tenant"
+    if table == "patient_account_adjustments":
+        return f"trg_paa_{child_key}_parent_tenant"
     return f"trg_{table}_{child_key}_parent_tenant"
 
 

@@ -855,6 +855,10 @@ def test_schema_and_migration_contracts():
     assert "ENABLE ROW LEVEL SECURITY" in text
     assert "FORCE ROW LEVEL SECURITY" in text
     assert "{TABLE_NAME}_tenant_policy" in text
+    assert "trg_paa_{col_name}_parent_tenant" in text
+
+    from backend.scripts.preflight_migrations import _child_tenant_trigger_name
+
     for fk_col in (
         "patient_id",
         "counterparty_patient_id",
@@ -863,3 +867,6 @@ def test_schema_and_migration_contracts():
         "voided_by_user_id",
     ):
         assert fk_col in text
+        trg_name = _child_tenant_trigger_name("patient_account_adjustments", fk_col)
+        assert trg_name == f"trg_paa_{fk_col}_parent_tenant"
+        assert len(trg_name.encode("utf-8")) <= 63

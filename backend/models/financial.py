@@ -196,6 +196,7 @@ class PatientAccountAdjustment(Base):
         DateTime,
         nullable=False,
         default=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
+        server_default=text("CURRENT_TIMESTAMP"),
         index=True,
     )
     notes = Column(Text, nullable=True)
@@ -208,6 +209,7 @@ class PatientAccountAdjustment(Base):
         DateTime,
         nullable=False,
         default=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
+        server_default=text("CURRENT_TIMESTAMP"),
     )
 
     patient = relationship("Patient", foreign_keys=[patient_id])
