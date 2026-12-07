@@ -17,6 +17,7 @@ import {
     adaptProvidersReport,
     adaptProfitabilityReport,
 } from '../utils/reportAdapters';
+import { buildCsvContent } from '@/shared/utils/csv';
 
 const REPORT_PAGE_SIZE = 200;
 export const REPORT_TYPES = ['summary', 'collections', 'expenses', 'providers', 'profitability'];
@@ -165,18 +166,7 @@ export function useReports() {
     });
 
     const exportToCsv = (filename, headers, rows) => {
-        const csvRows = [];
-        csvRows.push(headers.join(','));
-
-        rows.forEach((row) => {
-            const escaped = row.map((val) => {
-                const str = String(val ?? '').replace(/"/g, '""');
-                return `"${str}"`;
-            });
-            csvRows.push(escaped.join(','));
-        });
-
-        const csvContent = '\uFEFF' + csvRows.join('\n');
+        const csvContent = buildCsvContent(headers, rows, { alwaysQuoteRows: true });
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
