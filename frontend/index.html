@@ -28,61 +28,138 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
-  </head>
-  <body>
-    <div id="root">
-      <noscript>
-        <div style="font-family: Cairo, system-ui, -apple-system, sans-serif; text-align: center; padding: 40px 20px; line-height: 1.6; background: #0f172a; color: #f8fafc; min-height: 100vh;">
-          <h1 style="font-size: 28px; margin-bottom: 8px;">Dentix</h1>
-          <p style="color: #94a3b8; margin-bottom: 24px;">Dentix — برنامج إدارة عيادات الأسنان &bull; Dental Clinic Management Software</p>
-          <nav style="display: flex; gap: 16px; justify-content: center; flex-wrap: wrap;">
-            <a href="/ar" style="color: #0ea5e9; font-weight: 600; text-decoration: none;">العربية (الرئيسية)</a>
-            <span style="color: #475569;">|</span>
-            <a href="/en" style="color: #0ea5e9; font-weight: 600; text-decoration: none;">English (Home)</a>
-            <span style="color: #475569;">|</span>
-            <a href="/ar/terms" style="color: #94a3b8; text-decoration: none;">الشروط والأحكام</a>
-            <span style="color: #475569;">|</span>
-            <a href="/ar/privacy" style="color: #94a3b8; text-decoration: none;">سياسة الخصوصية</a>
-          </nav>
-        </div>
-      </noscript>
-    </div>
     <script>
-      // Script load error recovery for stale PWA cache generations
-      window.addEventListener('error', function(event) {
-        var root = document.getElementById('root');
-        var target = event.target;
-        if (target && target.tagName === 'SCRIPT' && root && !root.hasChildNodes()) {
-          try {
-            var reloaded = sessionStorage.getItem('dentix:script-recovery');
-            if (!reloaded) {
-              sessionStorage.setItem('dentix:script-recovery', '1');
-              var swCleanup = ('serviceWorker' in navigator)
-                ? navigator.serviceWorker.getRegistrations().then(function(regs) {
-                    return Promise.all(regs.map(function(r) { return r.unregister(); }));
-                  }).catch(function() {})
-                : Promise.resolve();
-              var cacheCleanup = ('caches' in window)
-                ? caches.keys().then(function(keys) {
-                    return Promise.all(keys.filter(function(k) {
-                      return k.indexOf('dentix-') === 0 || k.indexOf('workbox-') === 0;
-                    }).map(function(k) { return caches.delete(k); }));
-                  }).catch(function() {})
-                : Promise.resolve();
-              Promise.all([swCleanup, cacheCleanup]).finally(function() {
-                window.location.reload();
-              });
-              return;
+      // Stale-deployment recovery for cached PWA shells / chunks before React mounts.
+      (function() {
+        var COOLDOWN_MS = 30000;
+        var RECOVERY_KEY = 'dentix:script-recovery';
+        var recovering = false;
+
+        function isAppUnmounted(root) {
+          if (!root) return true;
+          for (var i = 0; i < root.children.length; i++) {
+            if (root.children[i].tagName !== 'NOSCRIPT') {
+              return false;
             }
-          } catch(e) {}
+          }
+          return true;
+        }
+
+        function isStaleBuildAsset(target) {
+          if (!target || !target.tagName) return false;
+          var tag = target.tagName.toUpperCase();
+          var rawUrl = '';
+          if (tag === 'SCRIPT') {
+            rawUrl = target.src || (target.getAttribute && target.getAttribute('src')) || '';
+          } else if (tag === 'LINK') {
+            var rel = (target.rel || (target.getAttribute && target.getAttribute('rel')) || '').toLowerCase();
+            var relTokens = rel.split(/\s+/);
+            if (relTokens.indexOf('stylesheet') === -1 && relTokens.indexOf('modulepreload') === -1) {
+              return false;
+            }
+            rawUrl = target.href || (target.getAttribute && target.getAttribute('href')) || '';
+          } else {
+            return false;
+          }
+          if (!rawUrl) return false;
+          try {
+            var parsed = new URL(rawUrl, window.location.origin);
+            if (parsed.origin !== window.location.origin) return false;
+            if (tag === 'SCRIPT') {
+              return parsed.pathname.indexOf('/assets/') === 0 || parsed.pathname.indexOf('/src/') === 0;
+            }
+            return parsed.pathname.indexOf('/assets/') === 0;
+          } catch (e) {
+            return false;
+          }
+        }
+
+        function performReload() {
+          if (typeof window.__dentixReload === 'function') {
+            window.__dentixReload();
+          } else {
+            window.location.reload();
+          }
+        }
+
+        function purgeAndReload() {
+          var swCleanup = ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function')
+            ? navigator.serviceWorker.getRegistrations().then(function(regs) {
+                return Promise.all(regs.map(function(r) { return r.unregister(); }));
+              }).catch(function() {})
+            : Promise.resolve();
+          var cacheCleanup = ('caches' in window && typeof window.caches.keys === 'function')
+            ? window.caches.keys().then(function(keys) {
+                return Promise.all(keys.filter(function(k) {
+                  return k.indexOf('dentix-') === 0 || k.indexOf('workbox-') === 0;
+                }).map(function(k) { return window.caches.delete(k); }));
+              }).catch(function() {})
+            : Promise.resolve();
+          return Promise.all([swCleanup, cacheCleanup]).then(performReload, performReload);
+        }
+
+        window.__dentixRecoverReload = purgeAndReload;
+
+        function renderRecoveryUi() {
+          var root = document.getElementById('root');
+          if (!root || !isAppUnmounted(root)) return;
           root.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;flex-direction:column;font-family:Cairo,sans-serif;background:#0f172a;color:#f8fafc;padding:20px;text-align:center;">'
             + '<h2 style="margin-bottom:8px;">يتوفر تحديث جديد للتطبيق</h2>'
             + '<p style="color:#94a3b8;margin-bottom:16px;">تم نشر نسخة جديدة. يرجى إعادة التحميل للمتابعة.</p>'
-            + '<button onclick="if(\'caches\' in window){caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n);}));}).finally(function(){location.reload();});}else{location.reload();}" style="background:#0ea5e9;color:white;border:none;padding:10px 24px;border-radius:12px;font-size:16px;font-weight:bold;cursor:pointer;">تحديث التطبيق</button>'
+            + '<button type="button" onclick="window.__dentixRecoverReload()" style="background:#0ea5e9;color:white;border:none;padding:10px 24px;border-radius:12px;font-size:16px;font-weight:bold;cursor:pointer;">تحديث التطبيق</button>'
             + '</div>';
         }
-      }, true);
+
+        window.addEventListener('error', function(event) {
+          if (recovering) return;
+          var target = event && event.target;
+          if (!isStaleBuildAsset(target)) return;
+          var root = document.getElementById('root');
+          if (!isAppUnmounted(root)) return;
+
+          recovering = true;
+          var attempted = false;
+          try {
+            var now = Date.now();
+            var prev = sessionStorage.getItem(RECOVERY_KEY);
+            var prevTs = prev === null ? NaN : Number(prev);
+            if (!prevTs || isNaN(prevTs) || prevTs < 0 || (now - prevTs) > COOLDOWN_MS) {
+              sessionStorage.setItem(RECOVERY_KEY, String(now));
+              attempted = true;
+            }
+          } catch (e) {}
+
+          if (attempted) {
+            purgeAndReload();
+            return;
+          }
+
+          if (document.getElementById('root')) {
+            renderRecoveryUi();
+          } else {
+            document.addEventListener('DOMContentLoaded', renderRecoveryUi, { once: true });
+          }
+        }, true);
+      })();
     </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      <div style="font-family: Cairo, system-ui, -apple-system, sans-serif; text-align: center; padding: 40px 20px; line-height: 1.6; background: #0f172a; color: #f8fafc; min-height: 100vh;">
+        <h1 style="font-size: 28px; margin-bottom: 8px;">Dentix</h1>
+        <p style="color: #94a3b8; margin-bottom: 24px;">Dentix — برنامج إدارة عيادات الأسنان &bull; Dental Clinic Management Software</p>
+        <nav style="display: flex; gap: 16px; justify-content: center; flex-wrap: wrap;">
+          <a href="/ar" style="color: #0ea5e9; font-weight: 600; text-decoration: none;">العربية (الرئيسية)</a>
+          <span style="color: #475569;">|</span>
+          <a href="/en" style="color: #0ea5e9; font-weight: 600; text-decoration: none;">English (Home)</a>
+          <span style="color: #475569;">|</span>
+          <a href="/ar/terms" style="color: #94a3b8; text-decoration: none;">الشروط والأحكام</a>
+          <span style="color: #475569;">|</span>
+          <a href="/ar/privacy" style="color: #94a3b8; text-decoration: none;">سياسة الخصوصية</a>
+        </nav>
+      </div>
+    </noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

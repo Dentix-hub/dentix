@@ -2,6 +2,9 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- `fix(pwa)` (2026-12-08, `fix/stale-pwa-white-screen-recovery`, zero DB migrations): moved inline `<noscript>` outside `<div id="root">`, relocated stale-asset recovery listener into `<head>` (covering `<script>`/`<link rel="stylesheet|modulepreload">`, ignoring non-origin/post-mount failures, adding 30s cooldown + fallback reload UI), and isolated `sw.js` precache `caches.match()` lookups to `{ cacheName: PRECACHE_CACHE }` / `RUNTIME_ASSET_CACHE` with `503` catch on fallback `fetch()`.
+  - Verification: vitest (`5 files / 72 passed` incl. `indexHtmlRecovery.test.js` & `sw.contract.test.js`), `eslint --max-warnings 0`, `design:guardrails`, `npm run build` + `verify-marketing-artifacts.mjs`, `pwa-artifact-report.mjs`, and `verify-stale-deployment-recovery.mjs` PASS (exit 0).
+
 - `feat(admin)` (2026-12-08, `feat/cloud-to-local-migration-export`, zero DB migrations): added SuperAdmin Cloud-to-Local `.dmig` v1 encrypted migration exporter (`local_migration_bundle.py`, `local_migration_export.py`), password-confirmed & audited `POST /api/v1/admin/tenants/{tenant_id}/export-for-local` (`admin_tenants.py`, CORS `expose_headers` in `main.py`), and `TenantDetailPanel.jsx` export modal (one-time transfer key + Drive/Cloudinary SSRF-guarded attachment collection).
   - Verification: backend pytest (`24 passed` across export/RBAC/impersonation), `ruff` PASS, `bandit -lll` PASS (0 issues), vitest (`TenantDetailPanel.test.jsx` `6 passed`), `eslint --max-warnings 0`, `design:guardrails`, and `npm run build` PASS (exit 0).
 
