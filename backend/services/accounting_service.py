@@ -20,6 +20,9 @@ from backend import models
 from backend.services.accounting_service_pre_hire_proration import (
     AccountingService as PreviousAccountingService,
 )
+from backend.services.patient_account_adjustment_service import (
+    PatientAccountAdjustmentService,
+)
 from backend.services.tenant_time_service import get_tenant_timezone
 from backend.utils.tenant_time import resolve_timezone
 
@@ -510,6 +513,16 @@ class AccountingService(PreviousAccountingService):
             )
         ).scalar_one_or_none()
 
+        breakdown = await PatientAccountAdjustmentService(
+            self.db, self.tenant_id
+        ).get_patient_adjustment_breakdown(
+            patient_id,
+            start=normalized_start if (normalized_start and normalized_end) else None,
+            end=normalized_end if (normalized_start and normalized_end) else None,
+        )
+        total_invoiced = total_invoiced - breakdown["general_discounts"]
+        total_paid = total_paid + breakdown["cash_delta"]
+
         return {
             "patient_id": patient_id,
             "file_number": patient.file_number or patient_id,
@@ -519,6 +532,11 @@ class AccountingService(PreviousAccountingService):
             "total_paid": total_paid,
             "outstanding_balance": max(0.0, total_invoiced - total_paid),
             "period_balance": total_invoiced - total_paid,
+            "credit_balance": max(0.0, total_paid - total_invoiced),
+            "general_discounts": breakdown["general_discounts"],
+            "refunds": breakdown["refunds"],
+            "transfers_net": breakdown["transfers_net"],
+            "adjustments": breakdown["adjustments"],
             "payment_history": payment_history,
             "treatment_history": treatment_history,
             "next_due_date": (

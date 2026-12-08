@@ -20,6 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend import models
 from backend.core.money import as_decimal, quantize_money
 from backend.services.accounting_service import AccountingService
+from backend.services.patient_account_adjustment_service import (
+    active_adjustment_filter,
+    cash_delta_amount_expr,
+    general_discount_amount_expr,
+    query_adjustment_summary_totals,
+)
 from backend.services.tenant_time_service import get_tenant_timezone
 from backend.utils.audit_logger import log_admin_action
 from backend.utils.tenant_time import tenant_day_utc_bounds_naive, tenant_local_date
@@ -226,9 +232,29 @@ class FinanceSummaryService:
             .group_by(models.Payment.patient_id)
             .subquery()
         )
+        adjustments = (
+            select(
+                models.PatientAccountAdjustment.patient_id.label("patient_id"),
+                func.sum(general_discount_amount_expr()).label("general_discounts"),
+                func.sum(cash_delta_amount_expr()).label("cash_delta"),
+            )
+            .join(models.Patient, models.PatientAccountAdjustment.patient_id == models.Patient.id)
+            .where(
+                models.Patient.tenant_id == self.tenant_id,
+                models.Patient.is_deleted == False,  # noqa: E712
+                models.PatientAccountAdjustment.tenant_id == self.tenant_id,
+                active_adjustment_filter(),
+            )
+            .group_by(models.PatientAccountAdjustment.patient_id)
+            .subquery()
+        )
 
-        invoiced = func.coalesce(treatments.c.invoiced, 0)
-        paid = func.coalesce(payments.c.paid, 0)
+        invoiced = func.coalesce(treatments.c.invoiced, 0) - func.coalesce(
+            adjustments.c.general_discounts, 0
+        )
+        paid = func.coalesce(payments.c.paid, 0) + func.coalesce(
+            adjustments.c.cash_delta, 0
+        )
         balance = invoiced - paid
         positive_balance = case((balance > 0, balance), else_=0)
 
@@ -237,6 +263,7 @@ class FinanceSummaryService:
             .select_from(models.Patient)
             .outerjoin(treatments, treatments.c.patient_id == models.Patient.id)
             .outerjoin(payments, payments.c.patient_id == models.Patient.id)
+            .outerjoin(adjustments, adjustments.c.patient_id == models.Patient.id)
             .where(
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
@@ -312,9 +339,17 @@ class FinanceSummaryService:
         gross, discounts, treatment_count, unique_patients = (
             await self.db.execute(stmt)
         ).one()
+        adj = await query_adjustment_summary_totals(
+            self.db,
+            self.tenant_id,
+            patient_id=patient_id,
+            start=period.utc_start,
+            end=period.utc_end_exclusive,
+            end_exclusive=True,
+        )
         return (
             quantize_money(as_decimal(gross)),
-            quantize_money(as_decimal(discounts)),
+            quantize_money(as_decimal(discounts) + adj["general_discounts"]),
             int(treatment_count or 0),
             int(unique_patients or 0),
         )
@@ -337,7 +372,15 @@ class FinanceSummaryService:
         )
         if patient_id is not None:
             stmt = stmt.where(models.Payment.patient_id == patient_id)
-        return quantize_money(as_decimal((await self.db.execute(stmt)).scalar()))
+        adj = await query_adjustment_summary_totals(
+            self.db,
+            self.tenant_id,
+            patient_id=patient_id,
+            start=period.utc_start,
+            end=period.utc_end_exclusive,
+            end_exclusive=True,
+        )
+        return quantize_money(as_decimal((await self.db.execute(stmt)).scalar()) + adj["cash_delta"])
 
     async def _valid_appointment_count(
         self,

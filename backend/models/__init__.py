@@ -34,7 +34,7 @@ from .clinical import (
     ProcedureChartStyle,
     TreatmentSession,
 )
-from .financial import Payment, Expense, SalaryPayment, LabPayment
+from .financial import Payment, Expense, SalaryPayment, LabPayment, PatientAccountAdjustment
 from .price_list import PriceList, PriceListItem, InsuranceProvider, PriceListType
 from .system import (
     AuditLog,

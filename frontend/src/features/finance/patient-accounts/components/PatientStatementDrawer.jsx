@@ -40,6 +40,7 @@ export default function PatientStatementDrawer({
 
     const resolvedPatient = data || patient;
     const allTimeDebt = Number(resolvedPatient?.all_time_outstanding ?? 0);
+    const creditBalance = Number(resolvedPatient?.credit_balance ?? 0);
     const totalInvoiced = Number(resolvedPatient?.total_invoiced ?? 0);
     const totalPaid = Number(resolvedPatient?.total_paid ?? 0);
     const periodBalance = Number(
@@ -52,6 +53,9 @@ export default function PatientStatementDrawer({
         : [];
     const treatmentHistory = Array.isArray(resolvedPatient?.treatment_history)
         ? resolvedPatient.treatment_history
+        : [];
+    const adjustments = Array.isArray(resolvedPatient?.adjustments)
+        ? resolvedPatient.adjustments
         : [];
 
     const formatDate = (value) => {
@@ -125,6 +129,12 @@ export default function PatientStatementDrawer({
                             <p className="text-[11px] text-text-secondary">
                                 {t('finance.receivables.debt_desc', 'إجمالي المبالغ غير المسددة عبر جميع الفترات العلاجية')}
                             </p>
+                            {creditBalance > 0 && (
+                                <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
+                                    <span>{t('finance.receivables.credit_balance', 'رصيد دائن للمريض')}</span>
+                                    <Money amount={creditBalance} size="xs" />
+                                </div>
+                            )}
                         </div>
 
                         <div className="space-y-3">
@@ -217,6 +227,33 @@ export default function PatientStatementDrawer({
                                 </div>
                             </section>
                         </div>
+
+                        {adjustments.length > 0 && (
+                            <section className="space-y-2" aria-labelledby="patient-statement-adjustments-heading">
+                                <h4 id="patient-statement-adjustments-heading" className="border-b border-border pb-2 text-sm font-bold text-text-primary">
+                                    {t('finance.receivables.adjustments', 'تسويات الحساب')}
+                                </h4>
+                                <div className="max-h-56 space-y-2 overflow-y-auto">
+                                    {adjustments.map((adj) => (
+                                        <div key={`adj-${adj.id}`} className="flex items-start justify-between gap-3 rounded-xl border border-border bg-surface-subtle p-3">
+                                            <div className="space-y-0.5">
+                                                <p className="text-xs font-bold text-text-primary">
+                                                    {t(`patientDetails.billing.adjustments.types.${adj.adjustment_type}`, adj.adjustment_type)}
+                                                </p>
+                                                <span className="block text-[11px] font-mono text-text-secondary">{formatDate(adj.date)}</span>
+                                                {(adj.doctor_name || adj.counterparty_patient_name) && (
+                                                    <p className="text-[11px] text-text-secondary">
+                                                        {[adj.doctor_name, adj.counterparty_patient_name].filter(Boolean).join(' • ')}
+                                                    </p>
+                                                )}
+                                                {adj.notes && <p className="text-[11px] text-text-secondary">{adj.notes}</p>}
+                                            </div>
+                                            <Money amount={adj.amount} size="xs" />
+                                        </div>
+                                    ))}
+                                </div>
+                            </section>
+                        )}
 
                         <div className="flex items-center justify-between rounded-xl border border-border bg-surface-subtle p-4">
                             <div className="space-y-0.5">

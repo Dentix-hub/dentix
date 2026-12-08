@@ -17,6 +17,12 @@ from sqlalchemy import func, or_, select
 from backend import models
 from backend.core.permissions import DOCTOR_ROLES
 from backend.services.accounting_service_legacy import AccountingService as LegacyAccountingService
+from backend.services.patient_account_adjustment_service import (
+    apply_doctor_cash_adjustments,
+    patient_has_period_adjustment_expr,
+    query_adjustment_summary_totals,
+    query_doctor_general_discounts,
+)
 from backend.services.tenant_time_service import get_tenant_timezone
 from backend.utils.tenant_time import resolve_timezone, tenant_day_utc_bounds_naive
 
@@ -124,7 +130,7 @@ class AccountingService(LegacyAccountingService):
         if patient_id:
             stmt = stmt.where(models.Treatment.patient_id == patient_id)
         rows = (await self.db.execute(stmt.group_by(models.Treatment.doctor_id))).all()
-        return {
+        stats = {
             row.doctor_id: {
                 "treatment_count": int(row.treatment_count or 0),
                 "gross_cost": float(row.gross_cost or 0.0),
@@ -133,6 +139,28 @@ class AccountingService(LegacyAccountingService):
             }
             for row in rows
         }
+        doc_discounts = await query_doctor_general_discounts(
+            self.db,
+            self.tenant_id,
+            start,
+            end,
+            doctor_ids,
+            patient_id=patient_id,
+        )
+        for doc_id, disc in doc_discounts.items():
+            disc_f = float(disc)
+            entry = stats.setdefault(
+                doc_id,
+                {
+                    "treatment_count": 0,
+                    "gross_cost": 0.0,
+                    "total_discount": 0.0,
+                    "revenue": 0.0,
+                },
+            )
+            entry["total_discount"] += disc_f
+            entry["revenue"] -= disc_f
+        return stats
 
     async def get_lab_costs_by_doctor(
         self, start: datetime, end: datetime, doctor_ids: List[int], patient_id: Optional[int] = None
@@ -170,7 +198,16 @@ class AccountingService(LegacyAccountingService):
         )
         if patient_id:
             stmt = stmt.where(models.Treatment.patient_id == patient_id)
-        return float((await self.db.execute(stmt)).scalar() or 0.0)
+        adj = await query_adjustment_summary_totals(
+            self.db,
+            self.tenant_id,
+            patient_id=patient_id,
+            start=start,
+            end=end,
+        )
+        return float((await self.db.execute(stmt)).scalar() or 0.0) - float(
+            adj["general_discounts"]
+        )
 
     async def get_total_collected(self, start: datetime, end: datetime, patient_id: Optional[int] = None) -> float:
         start, end = await self._normalize_utc_range(start, end)
@@ -187,7 +224,14 @@ class AccountingService(LegacyAccountingService):
         )
         if patient_id:
             stmt = stmt.where(models.Payment.patient_id == patient_id)
-        return float((await self.db.execute(stmt)).scalar() or 0.0)
+        adj = await query_adjustment_summary_totals(
+            self.db,
+            self.tenant_id,
+            patient_id=patient_id,
+            start=start,
+            end=end,
+        )
+        return float((await self.db.execute(stmt)).scalar() or 0.0) + float(adj["cash_delta"])
 
     async def get_total_expenses(self, start: datetime, end: datetime) -> float:
         start_date, end_date = await self._local_dates_for_range(start, end)
@@ -300,6 +344,17 @@ class AccountingService(LegacyAccountingService):
                 direct[doctor_id] += value
             else:
                 unassigned[pat_id] += value
+
+        await apply_doctor_cash_adjustments(
+            self.db,
+            self.tenant_id,
+            start,
+            end,
+            user_ids,
+            direct,
+            unassigned,
+            patient_id=patient_id,
+        )
 
         allocated: Dict[int, float] = defaultdict(float)
         for pat_id, amount in unassigned.items():
@@ -450,6 +505,11 @@ class AccountingService(LegacyAccountingService):
                                 models.Payment.date >= normalized_start,
                                 models.Payment.date <= normalized_end,
                             )
+                        ),
+                        patient_has_period_adjustment_expr(
+                            self.tenant_id,
+                            normalized_start,
+                            normalized_end,
                         ),
                     ),
                 ).limit(1)

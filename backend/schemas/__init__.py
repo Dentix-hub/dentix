@@ -212,6 +212,13 @@ from .billing import (
     InvoicePayment,
     InvoiceTotals,
     PatientInvoice,
+    PatientDiscountCreate,
+    PatientRefundCreate,
+    PatientCreditTransferCreate,
+    PatientAccountAdjustmentVoid,
+    PatientAccountAdjustmentOut,
+    PatientAccountSummaryOut,
+    PatientAccountAdjustmentsResponse,
 )
 
 # Auth

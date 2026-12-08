@@ -539,6 +539,8 @@ app.include_router(password_reset.router, prefix=f"{API_V1_STR}/auth")
 app.include_router(appointments.router, prefix=API_V1_STR)
 app.include_router(users.router, prefix=API_V1_STR)
 app.include_router(payments.router, prefix=API_V1_STR)
+from backend.routers import patient_adjustments
+app.include_router(patient_adjustments.router, prefix=API_V1_STR)
 app.include_router(expenses.router, prefix=API_V1_STR)
 app.include_router(laboratories.router, prefix=API_V1_STR)
 app.include_router(settings.router, prefix=API_V1_STR)

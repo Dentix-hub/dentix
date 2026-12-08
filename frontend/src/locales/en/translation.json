@@ -696,14 +696,19 @@
     "billing": {
       "tabs": {
         "invoices": "Treatment Costs",
-        "payments": "Payments Record"
+        "payments": "Payments Record",
+        "adjustments": "Account Adjustments"
       },
       "add_payment": "+ Add Payment",
       "print_invoice": "Print Statement",
       "stats": {
         "total_treatments": "Total Treatments",
         "paid": "Paid",
-        "remaining": "Remaining"
+        "remaining": "Remaining",
+        "credit_balance": "Credit Balance",
+        "general_discount_badge": "General discount: {{amount}}",
+        "refund_badge": "Refunded: {{amount}}",
+        "transfer_net_badge": "Transfers net: {{amount}}"
       },
       "invoices_title": "Treatment Costs Record",
       "procedure_count": "{{count}} procedure",
@@ -737,6 +742,62 @@
           "amount": "Amount",
           "status": "Status",
           "actions": "Actions"
+        }
+      },
+      "adjustments": {
+        "discount_btn": "General Discount",
+        "refund_btn": "Refund",
+        "transfer_btn": "Transfer Credit",
+        "title": "Patient Account Adjustments",
+        "empty": "No account adjustments recorded",
+        "void_btn": "Void",
+        "voided_badge": "Voided",
+        "counterparty_prefix": "With: {{name}}",
+        "doctor_prefix": "Dr. {{name}}",
+        "amount": "Amount",
+        "doctor": "Doctor Commission Attribution (Optional)",
+        "source_doctor": "Source Doctor (Optional)",
+        "destination_doctor": "Destination Doctor (Optional)",
+        "no_doctor": "None / Proportional",
+        "destination_patient": "Destination Patient (Recipient)",
+        "date": "Date & Time",
+        "notes": "Reason / Notes",
+        "notes_placeholder": "Optional explanation for audit log...",
+        "max_invoiced_label": "Maximum Discountable Invoiced Balance",
+        "max_paid_label": "Available Net Paid Balance",
+        "success_saved": "Account adjustment saved successfully",
+        "void_success": "Account adjustment voided successfully",
+        "void_confirm_title": "Void Account Adjustment",
+        "void_confirm_desc": "Are you sure you want to void this adjustment? Paired transfers will be voided together on both accounts.",
+        "void_reason_label": "Void Reason (Optional)",
+        "void_reason_placeholder": "Enter reason...",
+        "types": {
+          "general_discount": "General Discount",
+          "refund": "Cash Refund",
+          "transfer_out": "Credit Transfer Out",
+          "transfer_in": "Credit Transfer In"
+        },
+        "table": {
+          "type": "Type",
+          "amount": "Amount",
+          "doctor": "Doctor",
+          "counterparty": "Other Patient",
+          "date": "Date",
+          "notes": "Notes",
+          "actions": "Actions"
+        },
+        "modal": {
+          "discount_title": "Apply General Account Discount",
+          "refund_title": "Record Patient Cash Refund",
+          "transfer_title": "Transfer Credit to Another Patient"
+        },
+        "errors": {
+          "invalid_amount": "Please enter an amount greater than zero",
+          "exceeds_cap": "Amount exceeds the allowed limit for this patient account",
+          "destination_required": "Please select the destination patient",
+          "same_patient": "Cannot transfer credit to the same patient",
+          "save_failed": "Failed to save account adjustment",
+          "void_failed": "Failed to void account adjustment"
         }
       }
     },
@@ -3820,7 +3881,9 @@
       "no_payments_in_period": "No payments recorded in this period",
       "treatment_history": "Treatments & Discounts",
       "no_treatments_in_period": "No treatments recorded in this period",
-      "discount": "Discount"
+      "discount": "Discount",
+      "credit_balance": "Credit Balance",
+      "adjustments": "Account Adjustments"
     },
     "team": {
       "navigation": "Team compensation navigation"
@@ -4399,9 +4462,13 @@
     "tooth_general": "General",
     "gross_total": "Gross Total",
     "discount_total": "Total Discount",
+    "general_discount_total": "Incl. General Discount",
     "net_total": "Net Total",
     "paid_total": "Paid",
+    "refund_total": "Refunded",
+    "transfer_net": "Credit Transfers Net",
     "remaining_total": "Remaining",
+    "credit_balance": "Credit Balance",
     "clinic_address": "Clinic Address:",
     "clinic_phone": "Phone:",
     "currency_egp": "EGP"
