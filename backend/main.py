@@ -659,7 +659,13 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Trace-ID", "Accept", "Idempotency-Key", "X-CSRF-Token"],
-    expose_headers=["Server-Timing", "X-Trace-ID"],
+    expose_headers=[
+        "Server-Timing",
+        "X-Trace-ID",
+        "Content-Disposition",
+        "X-Dentix-Transfer-Key",
+        "X-Dentix-Migration-Summary",
+    ],
 )
 
 

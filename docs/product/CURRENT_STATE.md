@@ -2,6 +2,9 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- `feat(admin)` (2026-12-08, `feat/cloud-to-local-migration-export`, zero DB migrations): added SuperAdmin Cloud-to-Local `.dmig` v1 encrypted migration exporter (`local_migration_bundle.py`, `local_migration_export.py`), password-confirmed & audited `POST /api/v1/admin/tenants/{tenant_id}/export-for-local` (`admin_tenants.py`, CORS `expose_headers` in `main.py`), and `TenantDetailPanel.jsx` export modal (one-time transfer key + Drive/Cloudinary SSRF-guarded attachment collection).
+  - Verification: backend pytest (`24 passed` across export/RBAC/impersonation), `ruff` PASS, `bandit -lll` PASS (0 issues), vitest (`TenantDetailPanel.test.jsx` `6 passed`), `eslint --max-warnings 0`, `design:guardrails`, and `npm run build` PASS (exit 0).
+
 - `feat(finance)` (2026-12-07, `feat/patient-account-adjustments-batch2`): added `patient_account_adjustments` ledger (Alembic `8a9b0c1d2e3f` with FORCE RLS & 5 parent-tenant triggers), admin/super_admin/manager-only `Permission.PATIENT_ACCOUNT_ADJUST`, `/api/v1/patient-adjustments/*` APIs, unified integration across all 6 financial read engines, and PatientBilling/Drawer/PrintInvoice AR/EN UI.
   - Verification: `alembic heads` (`8a9b0c1d2e3f`), targeted pytest (`66 passed` across adjustments/RBAC/RLS/archive/finance suites + `24 passed` billing/tenant-scope CI fix), `ruff` PASS, vitest (`3 files / 29 passed`), `eslint --max-warnings 0`, `design:guardrails`, and `npm run build` PASS (exit 0).
 
