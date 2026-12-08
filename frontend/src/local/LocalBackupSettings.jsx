@@ -24,6 +24,16 @@ export default function LocalBackupSettings({ setMessage }) {
     const [staging, setStaging] = useState(false);
     const [stagedResult, setStagedResult] = useState(null);
 
+    // Cloud -> Local .dmig migration import state
+    const [migFile, setMigFile] = useState(null);
+    const [migTransferKey, setMigTransferKey] = useState('');
+    const [migPreview, setMigPreview] = useState(null);
+    const [migPassword, setMigPassword] = useState('');
+    const [migConfirmText, setMigConfirmText] = useState('');
+    const [migBusy, setMigBusy] = useState(false);
+    const [migError, setMigError] = useState('');
+    const [migResult, setMigResult] = useState(null);
+
     const loadStatus = useCallback(async () => {
         try {
             const res = await api.get('/api/v1/local/backups/status');
@@ -166,6 +176,61 @@ export default function LocalBackupSettings({ setMessage }) {
         await navigator.clipboard?.writeText(recoveryInfo.backup_encryption_key);
         setCopiedRecoveryKey(true);
         setTimeout(() => setCopiedRecoveryKey(false), 2000);
+    };
+
+    const handleMigrationPreview = async (e) => {
+        e.preventDefault();
+        if (!migFile || !migTransferKey.trim()) return;
+        setMigBusy(true);
+        setMigError('');
+        setMigPreview(null);
+        setMigResult(null);
+        try {
+            const fd = new FormData();
+            fd.append('file', migFile);
+            fd.append('transfer_key', migTransferKey.trim());
+            const res = await api.post('/api/v1/local/migrations/preview', fd, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+            });
+            setMigPreview(res.data?.data ?? res.data);
+        } catch (err) {
+            const detail = err?.response?.data?.detail || 'فشل فحص ملف النقل (.dmig)';
+            setMigError(detail);
+            setMessage?.({ type: 'error', text: detail });
+        } finally {
+            setMigBusy(false);
+        }
+    };
+
+    const handleMigrationImport = async (e) => {
+        e.preventDefault();
+        if (!migFile || !migTransferKey.trim() || !migPassword || !migConfirmText.trim()) return;
+        setMigBusy(true);
+        setMigError('');
+        try {
+            const fd = new FormData();
+            fd.append('file', migFile);
+            fd.append('transfer_key', migTransferKey.trim());
+            fd.append('password', migPassword);
+            fd.append('confirm_text', migConfirmText.trim());
+            const res = await api.post('/api/v1/local/migrations/import', fd, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+            });
+            setMigResult(res.data?.data ?? res.data);
+            setMigPreview(null);
+            setMigPassword('');
+            setMigConfirmText('');
+            setMessage?.({
+                type: 'success',
+                text: res.data?.message || 'تم استيراد بيانات العيادة بنجاح',
+            });
+        } catch (err) {
+            const detail = err?.response?.data?.detail || 'فشل استيراد ملف النقل (.dmig)';
+            setMigError(detail);
+            setMessage?.({ type: 'error', text: detail });
+        } finally {
+            setMigBusy(false);
+        }
     };
 
     return (
@@ -393,6 +458,135 @@ export default function LocalBackupSettings({ setMessage }) {
                 {stagedResult && (
                     <div className="rounded-lg bg-emerald-50 p-3 text-xs font-bold text-emerald-800">
                         تم تجهيز الاستعادة ({stagedResult.alembic_revision}). يرجى تشغيل اختصار Restart DENTIX من قائمة Start لإتمام الاستعادة.
+                    </div>
+                )}
+            </div>
+
+            {/* Cloud -> Local (.dmig) Migration Importer */}
+            <div className="rounded-xl border border-indigo-200 bg-white p-4 space-y-4 dark:bg-slate-800 dark:border-indigo-900/40">
+                <div>
+                    <h4 className="text-sm font-extrabold text-indigo-800 dark:text-indigo-300">
+                        نقل بيانات عيادة من النسخة الأونلاين (.dmig)
+                    </h4>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                        اختر ملف النقل المُصدّر من لوحة الأونلاين وأدخل مفتاح النقل لنقل المرضى والحسابات والأشعة وحسابات الفريق كاملة.
+                    </p>
+                </div>
+
+                <form onSubmit={handleMigrationPreview} className="space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+                        <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-indigo-300 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100">
+                            <Upload size={15} />
+                            <span>{migFile ? migFile.name : 'اختيار ملف النقل (.dmig)'}</span>
+                            <input
+                                type="file"
+                                accept=".dmig"
+                                disabled={migBusy}
+                                onChange={(e) => {
+                                    setMigFile(e.target.files?.[0] || null);
+                                    setMigPreview(null);
+                                    setMigResult(null);
+                                    setMigError('');
+                                }}
+                                className="hidden"
+                            />
+                        </label>
+                        <input
+                            dir="ltr"
+                            value={migTransferKey}
+                            onChange={(e) => setMigTransferKey(e.target.value)}
+                            placeholder="مفتاح النقل (Transfer Key)"
+                            disabled={migBusy}
+                            className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono dark:border-slate-700 dark:bg-slate-900"
+                        />
+                    </div>
+                    <button
+                        type="submit"
+                        disabled={migBusy || !migFile || !migTransferKey.trim()}
+                        className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                        {migBusy ? 'جاري الفحص...' : 'فحص ملف النقل (معاينة)'}
+                    </button>
+                </form>
+
+                {migError && (
+                    <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+                        {migError}
+                    </div>
+                )}
+
+                {migPreview && (
+                    <form onSubmit={handleMigrationImport} className="space-y-3 rounded-xl bg-indigo-50/70 p-4 border border-indigo-200 text-xs dark:bg-indigo-950/30 dark:border-indigo-800">
+                        <div className="font-extrabold text-indigo-900 dark:text-indigo-200">
+                            معاينة العيادة: {migPreview.clinic_name}
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <div className="rounded-lg bg-white p-2 dark:bg-slate-800">
+                                <span className="text-slate-500 block">المرضى</span>
+                                <strong className="text-sm">{migPreview.counts?.patients ?? 0}</strong>
+                            </div>
+                            <div className="rounded-lg bg-white p-2 dark:bg-slate-800">
+                                <span className="text-slate-500 block">العلاجات</span>
+                                <strong className="text-sm">{migPreview.counts?.treatments ?? 0}</strong>
+                            </div>
+                            <div className="rounded-lg bg-white p-2 dark:bg-slate-800">
+                                <span className="text-slate-500 block">المدفوعات</span>
+                                <strong className="text-sm">{migPreview.counts?.payments ?? 0}</strong>
+                            </div>
+                            <div className="rounded-lg bg-white p-2 dark:bg-slate-800">
+                                <span className="text-slate-500 block">الصور المرفقة</span>
+                                <strong className="text-sm">
+                                    {migPreview.attachments_summary?.downloaded ?? 0} / {migPreview.attachments_summary?.total ?? 0}
+                                </strong>
+                            </div>
+                        </div>
+                        {migPreview.seat_warning && (
+                            <div className="rounded-lg bg-amber-100 px-3 py-2 font-bold text-amber-900">
+                                {migPreview.seat_warning}
+                            </div>
+                        )}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                                required
+                                type="password"
+                                value={migPassword}
+                                onChange={(e) => setMigPassword(e.target.value)}
+                                placeholder="كلمة مرور المدير المحلي الحالية"
+                                className="rounded-lg border px-3 py-2 dark:bg-slate-900 dark:border-slate-700"
+                            />
+                            <input
+                                required
+                                value={migConfirmText}
+                                onChange={(e) => setMigConfirmText(e.target.value)}
+                                placeholder="اكتب: استيراد أو IMPORT"
+                                className="rounded-lg border px-3 py-2 dark:bg-slate-900 dark:border-slate-700"
+                            />
+                        </div>
+                        <button
+                            type="submit"
+                            disabled={migBusy}
+                            className="rounded-lg bg-emerald-600 px-4 py-2 font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                            {migBusy ? 'جاري الاستيراد...' : 'تأكيد واستيراد كل البيانات الآن'}
+                        </button>
+                    </form>
+                )}
+
+                {migResult && (
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs text-emerald-900 space-y-2">
+                        <p className="font-extrabold">
+                            تم استيراد عيادة &quot;{migResult.clinic_name}&quot; بنجاح (المرضى: {migResult.counts?.patients ?? 0}، الصور المستعادة: {migResult.attachments_restored ?? 0}).
+                        </p>
+                        <p>
+                            يرجى تسجيل الدخول الآن باستخدام اسم المستخدم وكلمة المرور الخاصة بالعيادة من النسخة الأونلاين.
+                        </p>
+                        <button
+                            type="button"
+                            onClick={() => window.location.assign('/login')}
+                            className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white hover:bg-emerald-800"
+                        >
+                            تسجيل الدخول بحساب العيادة المستورد
+                        </button>
                     </div>
                 )}
             </div>
