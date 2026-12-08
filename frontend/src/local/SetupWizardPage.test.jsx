@@ -56,7 +56,7 @@ describe('L3b SetupWizardPage', () => {
                 data: {
                     data: {
                         request_code: 'DNTX1-TEST-REQ',
-                        whatsapp_url: 'https://wa.me/201201301415',
+                        whatsapp_url: 'https://wa.me/201010285288',
                         qr_svg: 'data:image/svg+xml;base64,PHN2Zy8+',
                         license_status: { can_write: false },
                     },

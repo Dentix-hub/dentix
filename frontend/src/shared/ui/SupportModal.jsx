@@ -109,7 +109,7 @@ export default function SupportModal({ isOpen, onClose, isDarkMode }) {
                                 </div>
                             </div>
                             <a
-                                href="https://wa.me/201201301415" // Replace with actual WhatsApp number
+                                href="https://wa.me/201010285288"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="w-full py-4 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl font-bold flex items-center justify-center gap-3 shadow-xl shadow-emerald-500/20 transition-all hover:scale-[1.02] active:scale-95"

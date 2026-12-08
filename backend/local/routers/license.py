@@ -18,7 +18,7 @@ router = APIRouter(prefix="/local/license", tags=["Local Licensing"])
 
 
 def _support_whatsapp_url(request_code: str) -> str:
-    number = os.getenv("SUPPORT_WHATSAPP", "201201301415").strip().lstrip("+")
+    number = os.getenv("SUPPORT_WHATSAPP", "201010285288").strip().lstrip("+")
     text = f"مرحباً، أرغب في تفعيل نسخة DENTIX المحلية.\nكود الطلب:\n{request_code}"
     return f"https://wa.me/{number}?text={quote(text)}"
 

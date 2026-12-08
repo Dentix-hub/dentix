@@ -10,8 +10,8 @@ export default function Support() {
     const [form, setForm] = useState({ subject: '', message: '', priority: 'normal' });
     const [error, setError] = useState('');
     const [supportInfo, setSupportInfo] = useState({
-        phone: '+20 120 130 1415',
-        whatsapp: '201201301415',
+        phone: '+20 101 028 5288',
+        whatsapp: '201010285288',
         email: 'support@dentix.com',
         working_hours: '9:00 AM - 10:00 PM'
     });
@@ -23,8 +23,8 @@ export default function Support() {
                 const data = res?.data?.data || res?.data;
                 if (data) {
                     setSupportInfo({
-                        phone: data.support_phone || '+20 120 130 1415',
-                        whatsapp: data.support_whatsapp || '201201301415',
+                        phone: data.support_phone || '+20 101 028 5288',
+                        whatsapp: data.support_whatsapp || '201010285288',
                         email: data.support_email || 'support@dentix.com',
                         working_hours: data.support_working_hours || (i18n.language?.startsWith('ar') ? '9:00 ص - 10:00 م' : '9:00 AM - 10:00 PM')
                     });

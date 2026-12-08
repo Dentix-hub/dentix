@@ -33,6 +33,7 @@ def test_local_setup_wizard_happy_path_and_security_gates(tmp_path):
         "OWNER_DATABASE_URL",
         "BACKUP_SOURCE_DATABASE_URL",
         "TEST_DATABASE_URL",
+        "SUPPORT_WHATSAPP",
     ):
         env.pop(var, None)
 
@@ -159,6 +160,7 @@ with TestClient(app) as owner_client, TestClient(app) as second_device:
     info_data = info.json()["data"]
     assert info_data["request_code"].startswith("DNTX1-")
     assert info_data["qr_svg"].startswith("data:image/svg+xml;base64,")
+    assert info_data["whatsapp_url"].startswith("https://wa.me/201010285288?text=")
 
     # Cannot complete before license & recovery confirmation
     assert owner_client.post("/api/v1/local/setup/complete", headers=headers).status_code == 400

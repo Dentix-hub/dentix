@@ -545,3 +545,16 @@ def test_windows_hardware_provider_caches_powershell_calls(monkeypatch):
         assert counts == {"guid": 2, "smbios": 2, "disk": 2}
     finally:
         clear_hardware_fingerprint_cache()
+
+
+def test_support_whatsapp_url_defaults_to_official_number(monkeypatch):
+    from backend.local.routers.license import _support_whatsapp_url
+
+    monkeypatch.delenv("SUPPORT_WHATSAPP", raising=False)
+    default_url = _support_whatsapp_url("DNTX1-TEST")
+    assert default_url.startswith("https://wa.me/201010285288?text=")
+    assert "DNTX1-TEST" in default_url
+
+    monkeypatch.setenv("SUPPORT_WHATSAPP", "+201999999999")
+    override_url = _support_whatsapp_url("DNTX1-TEST")
+    assert override_url.startswith("https://wa.me/201999999999?text=")
