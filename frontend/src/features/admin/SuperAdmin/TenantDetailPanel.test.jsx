@@ -4,11 +4,13 @@ import TenantDetailPanel from './TenantDetailPanel';
 
 const apiMocks = vi.hoisted(() => ({
     apiGet: vi.fn(),
+    apiPost: vi.fn(),
 }));
 
 vi.mock('@/api', () => ({
     api: {
         get: apiMocks.apiGet,
+        post: apiMocks.apiPost,
     },
 }));
 
@@ -178,6 +180,39 @@ describe('TenantDetailPanel impersonation contract and UI safety', () => {
         expect(screen.getByRole('button', { name: 'إيقاف تجاري' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'تعطيل أمني' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'جدولة' })).toBeInTheDocument();
+    });
+
+    it('exports a Cloud-to-Local .dmig bundle and displays the one-time transfer key', async () => {
+        const summaryB64 = btoa(
+            JSON.stringify({
+                counts: { patients: 42, treatments: 95, payments: 31, users: 4 },
+                attachments_summary: { total: 5, downloaded: 5, missing: 0, skipped: 0 },
+            })
+        );
+        apiMocks.apiPost.mockResolvedValueOnce({
+            data: new Blob(['DMIG'], { type: 'application/octet-stream' }),
+            headers: {
+                'x-dentix-transfer-key': 'TEST_TRANSFER_KEY_ABC123',
+                'x-dentix-migration-summary': summaryB64,
+            },
+        });
+
+        render(<TenantDetailPanel tenantId={10} onClose={mockOnClose} onImpersonate={mockOnImpersonate} />);
+        await screen.findByText('Dental Plus');
+
+        fireEvent.click(screen.getByRole('button', { name: 'تصدير بيانات العيادة للأوفلاين' }));
+        const pwdInput = await screen.findByLabelText('كلمة مرور المدير العام (للتأكيد الأمني)');
+        fireEvent.change(pwdInput, { target: { value: 'superpass123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'إنشاء وتنزيل ملف النقل (.dmig)' }));
+
+        expect(await screen.findByText('TEST_TRANSFER_KEY_ABC123')).toBeInTheDocument();
+        expect(apiMocks.apiPost).toHaveBeenCalledWith(
+            '/api/v1/admin/tenants/10/export-for-local',
+            { password: 'superpass123', include_attachments: true },
+            { responseType: 'blob' }
+        );
+        expect(screen.getByText('42')).toBeInTheDocument();
+        expect(screen.getByText('5 / 5')).toBeInTheDocument();
     });
 });
 
