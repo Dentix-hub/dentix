@@ -3300,7 +3300,8 @@
       "reason_min_placeholder": "اكتب سبب الإجراء هنا (5 أحرف على الأقل)...",
       "action_suspend_title": "إيقاف الاشتراك تجارياً",
       "action_security_title": "تعطيل العيادة أمنياً (طوارئ)",
-      "action_reactivate_title": "إعادة تفعيل العيادة"
+      "action_reactivate_title": "إعادة تفعيل العيادة",
+      "local_export_title": "تصدير للنسخة المحلية (Offline .dmig)"
     },
     "two_factor": {
       "invalid_setup_payload": "بيانات إعداد المصادقة الثنائية غير صحيحة",
