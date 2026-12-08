@@ -34,6 +34,7 @@
       );
       if (interacted && !stage.classList.contains('has-interacted')) {
         stage.classList.add('has-interacted');
+        stage.style.setProperty('--compare-p', '1');
       }
     }
 
@@ -53,9 +54,10 @@
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       dragging = true;
       stage.classList.add('is-dragging');
+      stage.style.setProperty('--compare-p', '1');
       try {
         stage.setPointerCapture(e.pointerId);
-      } catch (_) {
+      } catch {
         /* ignore synthetic events without active pointer */
       }
       if (e.target !== handle) handle.focus({ preventScroll: true });
@@ -81,7 +83,7 @@
         if (stage.hasPointerCapture(e.pointerId)) {
           stage.releasePointerCapture(e.pointerId);
         }
-      } catch (_) {
+      } catch {
         /* ignore */
       }
     }
@@ -181,7 +183,7 @@
 
   function initSpotlight() {
     if (!finePointer || reducedMotion) return;
-    const cards = document.querySelectorAll('.bento-card, .ops-item, .channel-card, .compare-card');
+    const cards = document.querySelectorAll('.story-stage, .channels-banner, .closing-card');
     for (const card of cards) {
       card.classList.add('has-spotlight');
       let raf = 0;
@@ -244,8 +246,163 @@
     });
   }
 
+  function initHeroChapters() {
+    if (reducedMotion) return;
+    const reel = document.querySelector('.hero-reel');
+    if (!reel || typeof reel.getAnimations !== 'function') return;
+
+    const chapters = reel.querySelectorAll('.reel-chapter[data-chapter]');
+    for (const chapter of chapters) {
+      chapter.addEventListener('click', () => {
+        const idx = Number(chapter.getAttribute('data-chapter'));
+        if (!Number.isFinite(idx)) return;
+        const targetMs = idx * 4000 + 800;
+        for (const anim of reel.getAnimations({ subtree: true })) {
+          anim.currentTime = targetMs;
+        }
+      });
+    }
+  }
+
+  function initScrollChoreography() {
+    const hero = document.querySelector('.hero-section');
+    const compareStage = document.querySelector('.compare-stage');
+    const showcaseFrame = document.querySelector('.showcase-frame');
+    const closingCard = document.querySelector('.closing-card');
+    const story = document.querySelector('[data-story]');
+    const desktopMql = window.matchMedia('(min-width: 961px)');
+
+    let activeStep = 0;
+    let jumpLockUntil = 0;
+    const steps = story ? story.querySelectorAll('.story-step[data-step]') : [];
+    const frames = story ? story.querySelectorAll('.story-frame[data-frame]') : [];
+    const dots = story ? story.querySelectorAll('.story-dot[data-story-jump]') : [];
+
+    function setStoryStep(nextIndex) {
+      activeStep = clamp(nextIndex, 0, Math.max(0, steps.length - 1));
+      if (!story) return;
+      story.dataset.activeStep = String(activeStep);
+      story.style.setProperty('--story-p', ((activeStep + 1) / steps.length).toFixed(2));
+      for (let i = 0; i < steps.length; i++) {
+        steps[i].classList.toggle('is-active', i === activeStep);
+      }
+      for (let i = 0; i < frames.length; i++) {
+        frames[i].classList.toggle('is-active', i === activeStep);
+        frames[i].classList.toggle('is-past', i < activeStep);
+      }
+      for (let i = 0; i < dots.length; i++) {
+        const current = i === activeStep;
+        dots[i].classList.toggle('is-active', current);
+        dots[i].setAttribute('aria-pressed', current ? 'true' : 'false');
+      }
+    }
+
+    if (!reducedMotion) {
+      if (hero) hero.classList.add('is-scroll-enhanced');
+      if (compareStage) compareStage.classList.add('is-scroll-enhanced');
+      if (showcaseFrame) showcaseFrame.classList.add('is-scroll-enhanced');
+      if (closingCard) closingCard.classList.add('is-scroll-enhanced');
+    }
+
+    function syncStoryMode() {
+      if (!story) return;
+      const enhanced = desktopMql.matches && !reducedMotion;
+      story.classList.toggle('is-enhanced', enhanced);
+      if (enhanced) setStoryStep(activeStep);
+    }
+
+    if (story && steps.length) {
+      syncStoryMode();
+      for (let i = 0; i < dots.length; i++) {
+        dots[i].addEventListener('click', () => {
+          const target = Number(dots[i].getAttribute('data-story-jump'));
+          if (!Number.isFinite(target)) return;
+          jumpLockUntil = performance.now() + 650;
+          setStoryStep(target);
+          steps[target]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      }
+      for (let i = 0; i < steps.length; i++) {
+        steps[i].addEventListener('click', (e) => {
+          if (!story.classList.contains('is-enhanced')) return;
+          if (e.target.closest('a')) return;
+          jumpLockUntil = performance.now() + 650;
+          setStoryStep(i);
+          steps[i].scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      }
+    }
+
+    let raf = 0;
+
+    function updateScroll() {
+      raf = 0;
+      const vh = window.innerHeight || 900;
+      document.body.classList.toggle('is-scrolled', window.scrollY > 340);
+
+      if (reducedMotion) return;
+
+      if (hero) {
+        const heroP = clamp(window.scrollY / 360, 0, 1);
+        hero.style.setProperty('--hero-p', heroP.toFixed(3));
+      }
+
+      if (compareStage) {
+        const forceFlat =
+          compareStage.classList.contains('is-dragging') ||
+          compareStage.classList.contains('has-interacted');
+        const cTop = compareStage.getBoundingClientRect().top;
+        const cP = forceFlat ? 1 : clamp((vh * 1.02 - cTop) / (vh * 0.4), 0, 1);
+        compareStage.style.setProperty('--compare-p', cP.toFixed(3));
+      }
+
+      if (showcaseFrame) {
+        const sTop = showcaseFrame.getBoundingClientRect().top;
+        const sP = clamp((vh - sTop) / (vh * 0.28), 0, 1);
+        showcaseFrame.style.setProperty('--studio-p', sP.toFixed(3));
+      }
+
+      if (closingCard) {
+        const lTop = closingCard.getBoundingClientRect().top;
+        const lP = clamp((vh - lTop) / (vh * 0.28), 0, 1);
+        closingCard.style.setProperty('--closing-p', lP.toFixed(3));
+      }
+
+      if (story && story.classList.contains('is-enhanced') && steps.length) {
+        if (performance.now() >= jumpLockUntil) {
+          let next = 0;
+          for (let i = 0; i < steps.length; i++) {
+            if (steps[i].getBoundingClientRect().top <= vh * 0.58) next = i;
+          }
+          if (next !== activeStep) setStoryStep(next);
+        }
+        const sRect = story.getBoundingClientRect();
+        const span = Math.max(1, sRect.height - vh * 0.5);
+        const rawP = clamp(-sRect.top / span, 0, 1);
+        story.style.setProperty('--story-tilt', `${((0.5 - rawP) * 2.2).toFixed(2)}deg`);
+      }
+    }
+
+    function scheduleUpdate() {
+      if (!raf) raf = window.requestAnimationFrame(updateScroll);
+    }
+
+    if (typeof desktopMql.addEventListener === 'function') {
+      desktopMql.addEventListener('change', () => {
+        syncStoryMode();
+        scheduleUpdate();
+      });
+    }
+
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    updateScroll();
+  }
+
   initCompareSlider();
   initSlidingTabs();
   initSpotlight();
   initHeroDepth();
+  initHeroChapters();
+  initScrollChoreography();
 })();
