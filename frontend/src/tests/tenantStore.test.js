@@ -317,7 +317,7 @@ describe('tenant store commercial controls (PR-10)', () => {
     it('supports essential and business launch plan baseline derivation while keeping AI fail-closed', async () => {
         const { useTenantStore } = await import('@/store/tenant.store');
 
-        for (const plan of ['essential', 'business']) {
+        for (const plan of ['essential', 'business', 'local', 'clinic', 'center']) {
             useTenantStore.getState().clearTenant();
             useTenantStore.getState().setTenant({ id: 302, plan });
             const state = useTenantStore.getState();

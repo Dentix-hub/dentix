@@ -24,7 +24,7 @@ from backend.core.commercial_registry import (
     LAUNCH_PLAN_SPECS,
     canonicalize_plan_name,
 )
-from backend.core.config import get_subscription_enforcement_mode, is_ai_disabled
+from backend.core.config import get_subscription_enforcement_mode, is_ai_disabled, is_local_edition
 from backend.services.assistant_rollout_service import get_assistant_rollout_snapshot
 from backend.services.commercial_decision import (
     CommercialDecisionEngine,
@@ -146,6 +146,123 @@ async def build_tenant_entitlement_diagnostics(
     if is_ai_disabled():
         emergency_restrictions.add("ai_insights")
     ai_rollout_snapshot = await get_assistant_rollout_snapshot(db, tenant_id)
+
+    if is_local_edition():
+        from backend.local.licensing.policy import LocalLicensePolicy
+
+        lic_status = LocalLicensePolicy.evaluate_status()
+        local_state_map = {
+            "active": "ACTIVE",
+            "trial": "TRIAL",
+            "hw_mismatch_grace": "GRACE",
+            "clock_warning": "GRACE",
+        }
+        effective_local_status = local_state_map.get(lic_status.state, "EXPIRED")
+        local_tier = lic_status.tier
+        local_plan_ar = (
+            "النسخة المحلية — مركز"
+            if local_tier == "center"
+            else ("النسخة المحلية — عيادة" if local_tier == "clinic" else "النسخة المحلية")
+        )
+        local_plan_en = (
+            "Local Edition — Center"
+            if local_tier == "center"
+            else ("Local Edition — Clinic" if local_tier == "clinic" else "Local Edition")
+        )
+        local_caps: Dict[str, Dict[str, Any]] = {}
+        for cap_key, defn in CAPABILITY_REGISTRY.items():
+            if cap_key == "ai_insights":
+                local_caps[cap_key] = {
+                    "key": cap_key,
+                    "display_name_ar": defn.display_name_ar,
+                    "display_name_en": defn.display_name_en,
+                    "is_sellable": defn.is_sellable,
+                    "commercial_grant": False,
+                    "effective_allowed": False,
+                    "proposed_allowed": False,
+                    "runtime_allowed": False,
+                    "is_shadow": False,
+                    "is_discrepancy": False,
+                    "reason_code": CommercialReasonCode.EMERGENCY_RESTRICTION_ACTIVE.value,
+                    "explanation_ar": "الذكاء الاصطناعي غير مفعل في النسخة المحلية.",
+                    "explanation_en": "AI Assistant is disabled in Local Edition.",
+                    "enforcement_status": "enforced",
+                    "source": "emergency_restriction",
+                }
+            else:
+                dec = LocalLicensePolicy.evaluate_capability(
+                    tenant=tenant,
+                    capability=cap_key,
+                    operation="write_business",
+                    status=lic_status,
+                )
+                local_caps[cap_key] = {
+                    "key": cap_key,
+                    "display_name_ar": defn.display_name_ar,
+                    "display_name_en": defn.display_name_en,
+                    "is_sellable": defn.is_sellable,
+                    "commercial_grant": dec.commercial_grant,
+                    "effective_allowed": dec.allowed,
+                    "proposed_allowed": dec.proposed_allowed,
+                    "runtime_allowed": dec.allowed,
+                    "is_shadow": False,
+                    "is_discrepancy": False,
+                    "reason_code": dec.reason_code.value,
+                    "explanation_ar": dec.explanation_ar,
+                    "explanation_en": dec.explanation_en,
+                    "enforcement_status": "enforced",
+                    "source": "local_license" if dec.allowed else "not_granted",
+                }
+
+        return {
+            "tenant_id": tenant.id,
+            "tenant_name": tenant.name,
+            "domain": tenant.domain,
+            "is_active": tenant.is_active,
+            "is_hard_disabled": not tenant.is_active,
+            "timezone": getattr(tenant, "timezone", "Africa/Cairo") or "Africa/Cairo",
+            "plan_id": tenant.plan_id,
+            "plan_name": local_tier or "local",
+            "plan_display_name_ar": local_plan_ar,
+            "plan_display_name_en": local_plan_en,
+            "future_plan_id": None,
+            "future_plan_start_date": None,
+            "raw_subscription_status": lic_status.state,
+            "effective_subscription_status": effective_local_status,
+            "subscription_end_date": lic_status.expires_at,
+            "grace_period_until": None,
+            "is_past_end": lic_status.state == "trial_expired_readonly",
+            "is_in_grace": lic_status.state == "hw_mismatch_grace",
+            "policy_revision": getattr(tenant, "policy_revision", 1) or 1,
+            "enforcement_mode": "enforce",
+            "is_shadow": False,
+            "can_read_clinical": True,
+            "can_write_clinical": bool(lic_status.can_write),
+            "can_write_billable": bool(lic_status.can_write),
+            "can_create_appointments": bool(lic_status.can_write),
+            "capacities": {
+                "seats": {
+                    "limit": seat_limit,
+                    "used": active_users_count,
+                    "remaining": remaining_seats,
+                    "unit": "active_login_accounts",
+                    "is_exhausted": bool(seat_limit is not None and active_users_count >= seat_limit),
+                },
+                "ai": {
+                    "historical_diagnostic_count": historical_ai_log_count,
+                    "historical_diagnostic_label": "Old AILog request count for today; historical diagnostics only",
+                    **ai_usage,
+                    **ai_rollout_snapshot,
+                    "is_enabled": False,
+                    "daily_limit": 0,
+                    "quota_ledger_source": ai_usage["quota_source"],
+                    "quota_ledger_note": "Authoritative clinic-local reservation ledger",
+                    "window_reset": ai_usage.get("end_utc") or "clinic_local_midnight",
+                },
+            },
+            "capabilities": local_caps,
+            "configuration_warnings": [],
+        }
 
     for cap_key, defn in CAPABILITY_REGISTRY.items():
         decision = CommercialDecisionEngine.evaluate_capability(

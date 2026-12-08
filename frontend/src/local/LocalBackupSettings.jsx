@@ -30,6 +30,7 @@ export default function LocalBackupSettings({ setMessage }) {
     const [migPreview, setMigPreview] = useState(null);
     const [migPassword, setMigPassword] = useState('');
     const [migConfirmText, setMigConfirmText] = useState('');
+    const [migPreserveAdmin, setMigPreserveAdmin] = useState(true);
     const [migBusy, setMigBusy] = useState(false);
     const [migError, setMigError] = useState('');
     const [migResult, setMigResult] = useState(null);
@@ -213,6 +214,7 @@ export default function LocalBackupSettings({ setMessage }) {
             fd.append('transfer_key', migTransferKey.trim());
             fd.append('password', migPassword);
             fd.append('confirm_text', migConfirmText.trim());
+            fd.append('preserve_local_admin', migPreserveAdmin ? 'true' : 'false');
             const res = await api.post('/api/v1/local/migrations/import', fd, {
                 headers: { 'Content-Type': 'multipart/form-data' },
             });
@@ -562,6 +564,22 @@ export default function LocalBackupSettings({ setMessage }) {
                                 className="rounded-lg border px-3 py-2 dark:bg-slate-900 dark:border-slate-700"
                             />
                         </div>
+                        <label className="flex items-start gap-2 rounded-lg bg-white/80 dark:bg-slate-900/60 border border-indigo-200 dark:border-indigo-800 px-3 py-2 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={migPreserveAdmin}
+                                onChange={(e) => setMigPreserveAdmin(e.target.checked)}
+                                className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                            />
+                            <span className="space-y-0.5">
+                                <span className="block font-bold text-slate-900 dark:text-white">
+                                    الاحتفاظ بحساب المدير المحلي الحالي (عدم تغييره لمدير النسخة الأونلاين)
+                                </span>
+                                <span className="block text-[11px] text-slate-600 dark:text-slate-300">
+                                    عند التفعيل، تظل مسجلاً بنفس اسم المستخدم وكلمة المرور المحلية الحالية، ويتم نقل المرضى والحسابات والأشعة والطاقم بالكامل.
+                                </span>
+                            </span>
+                        </label>
                         <button
                             type="submit"
                             disabled={migBusy}
@@ -577,16 +595,33 @@ export default function LocalBackupSettings({ setMessage }) {
                         <p className="font-extrabold">
                             تم استيراد عيادة &quot;{migResult.clinic_name}&quot; بنجاح (المرضى: {migResult.counts?.patients ?? 0}، الصور المستعادة: {migResult.attachments_restored ?? 0}).
                         </p>
-                        <p>
-                            يرجى تسجيل الدخول الآن باستخدام اسم المستخدم وكلمة المرور الخاصة بالعيادة من النسخة الأونلاين.
-                        </p>
-                        <button
-                            type="button"
-                            onClick={() => window.location.assign('/login')}
-                            className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white hover:bg-emerald-800"
-                        >
-                            تسجيل الدخول بحساب العيادة المستورد
-                        </button>
+                        {migResult.relogin_required === false ? (
+                            <>
+                                <p>
+                                    تم الاحتفاظ بحساب المدير المحلي الحالي كما هو؛ يمكنك العودة للوحة التحكم واستخدام كل البيانات المستوردة مباشرة.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => window.location.assign('/')}
+                                    className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white hover:bg-emerald-800"
+                                >
+                                    العودة للوحة التحكم وتحديث البيانات
+                                </button>
+                            </>
+                        ) : (
+                            <>
+                                <p>
+                                    يرجى تسجيل الدخول الآن باستخدام اسم المستخدم وكلمة المرور الخاصة بالعيادة من النسخة الأونلاين.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => window.location.assign('/login')}
+                                    className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white hover:bg-emerald-800"
+                                >
+                                    تسجيل الدخول بحساب العيادة المستورد
+                                </button>
+                            </>
+                        )}
                     </div>
                 )}
             </div>

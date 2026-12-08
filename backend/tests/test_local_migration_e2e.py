@@ -555,12 +555,274 @@ def test_local_migration_http_endpoints_and_guards(
         imp = client.post(
             "/api/v1/local/migrations/import",
             files={"file": ("mig.dmig", bundle_bytes, "application/octet-stream")},
-            data={"transfer_key": transfer_key, "password": "adminpass123", "confirm_text": "استيراد"},
+            data={
+                "transfer_key": transfer_key,
+                "password": "adminpass123",
+                "confirm_text": "استيراد",
+                "preserve_local_admin": "false",
+            },
             headers=admin_headers,
         )
         assert imp.status_code == 200, imp.text
         assert imp.json()["data"]["relogin_required"] is True
+        assert imp.json()["data"]["preserved_local_admin"] is False
         assert Permission.SYSTEM_CONFIG is not None
     finally:
         if not mounted:
             main_module.app.router.routes[:] = orig_routes
+
+
+@pytest.mark.asyncio
+async def test_local_edition_entitlement_diagnostics_without_plan_id(monkeypatch, async_db_session):
+    from backend.local.licensing.policy import LocalLicensePolicy, LocalLicenseStatus
+    from backend.schemas.tenant import TenantEntitlementDiagnosticsResponse
+    from backend.services.entitlement_diagnostics_service import build_tenant_entitlement_diagnostics
+
+    tenant = models.Tenant(name="Local Migrated Clinic", is_active=True, plan="free", plan_id=None)
+    async_db_session.add(tenant)
+    await async_db_session.flush()
+
+    monkeypatch.setenv("DENTIX_EDITION", "local")
+
+    active_clinic = LocalLicenseStatus(
+        state="active",
+        can_write=True,
+        can_read_clinical=True,
+        seats=4,
+        tier="clinic",
+        license_type="perpetual",
+        customer="Local Migrated Clinic",
+        license_id="lic-local-1",
+        issued_at="2026-12-08T00:00:00Z",
+        updates_until="2027-12-08T00:00:00Z",
+        expires_at=None,
+        single_component_changed=False,
+        hw_matches=3,
+        grace_days_remaining=None,
+        clock_rollback_detected=False,
+        message_ar="الترخيص مفعّل ويعمل بشكل طبيعي",
+        message_en="License is active.",
+    )
+    monkeypatch.setattr(LocalLicensePolicy, "evaluate_status", classmethod(lambda cls, **kw: active_clinic))
+
+    diag = await build_tenant_entitlement_diagnostics(async_db_session, tenant.id)
+    validated = TenantEntitlementDiagnosticsResponse.model_validate(diag)
+    assert validated.plan_name == "clinic"
+    assert validated.effective_subscription_status == "ACTIVE"
+    assert validated.configuration_warnings == []
+    for cap_key in ("clinical", "billing", "laboratories", "inventory", "export_reports", "tenant_backups"):
+        assert diag["capabilities"][cap_key]["effective_allowed"] is True
+    assert diag["capabilities"]["ai_insights"]["effective_allowed"] is False
+
+    center_trial = LocalLicenseStatus(**{**active_clinic.to_dict(), "state": "trial", "tier": "center", "license_type": "trial", "seats": 15, "expires_at": "2027-01-01T00:00:00Z"})
+    monkeypatch.setattr(LocalLicensePolicy, "evaluate_status", classmethod(lambda cls, **kw: center_trial))
+    diag_center = await build_tenant_entitlement_diagnostics(async_db_session, tenant.id)
+    assert TenantEntitlementDiagnosticsResponse.model_validate(diag_center).effective_subscription_status == "TRIAL"
+    assert diag_center["plan_name"] == "center"
+    assert diag_center["capabilities"]["laboratories"]["effective_allowed"] is True
+
+    expired = LocalLicenseStatus(**{**active_clinic.to_dict(), "state": "trial_expired_readonly", "can_write": False})
+    monkeypatch.setattr(LocalLicensePolicy, "evaluate_status", classmethod(lambda cls, **kw: expired))
+    diag_expired = await build_tenant_entitlement_diagnostics(async_db_session, tenant.id)
+    assert TenantEntitlementDiagnosticsResponse.model_validate(diag_expired).effective_subscription_status == "EXPIRED"
+    assert diag_expired["capabilities"]["laboratories"]["effective_allowed"] is False
+    assert diag_expired["can_read_clinical"] is True
+
+
+def test_local_migration_http_preserve_local_admin_keeps_session_and_enables_labs(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.orm import sessionmaker
+
+    import backend.local.migration_import as mig_mod
+    from backend.core.tenancy import reset_current_tenant_id, set_current_tenant_id
+    from backend.database import get_async_db
+    from backend.local.licensing.policy import LocalLicensePolicy, LocalLicenseStatus
+    from backend.local.routers import migration as local_migration_router
+    from backend.routers import settings as settings_router
+    from backend.routers import users as users_router
+
+    db_file = tmp_path / "unified_local.db"
+    sync_url = f"sqlite:///{db_file}"
+    async_url = f"sqlite+aiosqlite:///{db_file}"
+
+    sync_engine = create_engine(sync_url, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(sync_engine)
+    SessionSync = sessionmaker(bind=sync_engine)
+    with SessionSync() as s:
+        local_tenant = models.Tenant(name="عيادتي المحلية", is_active=True, plan="local", plan_id=None)
+        s.add(local_tenant)
+        s.flush()
+        local_admin = models.User(
+            id=1,
+            username="eslam_local",
+            email="eslam.local@clinic.test",
+            full_name="إسلام المحلي",
+            hashed_password=auth.get_password_hash("LocalPass123!"),
+            role="admin",
+            tenant_id=local_tenant.id,
+            is_active=True,
+        )
+        s.add(local_admin)
+        s.commit()
+
+    async_engine = create_async_engine(async_url, connect_args={"check_same_thread": False})
+    AsyncSessionLocal = async_sessionmaker(async_engine, expire_on_commit=False)
+
+    async def _override_async_db():
+        async with AsyncSessionLocal() as session:
+            yield session
+
+    monkeypatch.setenv("DENTIX_EDITION", "local")
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("DATABASE_URL", sync_url)
+    monkeypatch.setenv("SYSTEM_DATABASE_URL", sync_url)
+    monkeypatch.setattr(mig_mod, "create_local_backup", lambda *a, **kw: tmp_path / "bak.dbak")
+
+    active_status = LocalLicenseStatus(
+        state="active",
+        can_write=True,
+        can_read_clinical=True,
+        seats=10,
+        tier="clinic",
+        license_type="perpetual",
+        customer="عيادتي المحلية",
+        license_id="lic-http-1",
+        issued_at="2026-12-08T00:00:00Z",
+        updates_until="2027-12-08T00:00:00Z",
+        expires_at=None,
+        single_component_changed=False,
+        hw_matches=3,
+        grace_days_remaining=None,
+        clock_rollback_detected=False,
+        message_ar="الترخيص مفعّل ويعمل بشكل طبيعي",
+        message_en="License is active.",
+    )
+    monkeypatch.setattr(LocalLicensePolicy, "evaluate_status", classmethod(lambda cls, **kw: active_status))
+
+    # Bundle exported from cloud clinic with plan="free", a different admin (owning patient/treatment FKs),
+    # and a secondary doctor who also happens to hold local_admin's email (collision must be cleared).
+    tables = {name: [] for name in MIGRATION_TABLES}
+    tables["tenants"] = [{"id": 88, "name": "عيادة الأونلاين", "is_active": True, "plan": "free", "plan_id": 9}]
+    tables["users"] = [
+        {
+            "id": 5,
+            "username": "cloud_owner",
+            "email": "cloud@online.test",
+            "full_name": "مدير الأونلاين",
+            "hashed_password": auth.get_password_hash("CloudPass123!"),
+            "role": "admin",
+            "tenant_id": 88,
+            "is_active": True,
+            "is_deleted": False,
+        },
+        {
+            "id": 6,
+            "username": "cloud_doc",
+            "email": "eslam.local@clinic.test",
+            "full_name": "دكتور الأونلاين",
+            "hashed_password": auth.get_password_hash("DocPass123!"),
+            "role": "doctor",
+            "tenant_id": 88,
+            "is_active": True,
+            "is_deleted": False,
+        },
+    ]
+    tables["patients"] = [
+        {"id": 10, "name": "مريض منقول", "phone": "01055556666", "tenant_id": 88, "created_by_user_id": 5}
+    ]
+    tables["treatments"] = [
+        {
+            "id": 20,
+            "patient_id": 10,
+            "doctor_id": 5,
+            "tooth_number": 16,
+            "diagnosis": "Caries",
+            "treatment_type": "Filling",
+            "status": "completed",
+            "cost": "600.00",
+            "tenant_id": 88,
+        }
+    ]
+
+    transfer_key = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
+    bundle_bytes = pack_migration_bundle(
+        database_payload={"tables": tables, "attachment_manifest": {}, "branding_manifest": {}},
+        files={},
+        header_meta={
+            "alembic_revision": "unknown",
+            "created_at": "2026-12-08T19:00:00Z",
+            "source_tenant_id": 88,
+            "clinic_name": "عيادة الأونلاين",
+            "counts": {"patients": 1, "treatments": 1, "users": 2},
+            "attachments_summary": {"total": 0, "downloaded": 0, "missing": 0, "skipped": 0},
+            "warnings": [],
+        },
+        transfer_key_b64=transfer_key,
+    )
+
+    isolated_app = FastAPI()
+
+    @isolated_app.middleware("http")
+    async def _bind_local_tenant(request, call_next):
+        set_current_tenant_id(1)
+        try:
+            return await call_next(request)
+        finally:
+            reset_current_tenant_id()
+
+    isolated_app.include_router(local_migration_router.router, prefix="/api/v1")
+    isolated_app.include_router(settings_router.router, prefix="/api/v1")
+    isolated_app.include_router(users_router.router, prefix="/api/v1")
+    isolated_app.dependency_overrides[get_async_db] = _override_async_db
+
+    initial_token = auth.create_access_token({"sub": "eslam_local", "role": "admin", "tenant_id": 1})
+    try:
+        with TestClient(isolated_app) as test_client:
+            imp = test_client.post(
+                "/api/v1/local/migrations/import",
+                files={"file": ("clinic.dmig", bundle_bytes, "application/octet-stream")},
+                data={"transfer_key": transfer_key, "password": "LocalPass123!", "confirm_text": "استيراد"},
+                headers={"Authorization": f"Bearer {initial_token}"},
+            )
+            assert imp.status_code == 200, imp.text
+            data = imp.json()["data"]
+            assert data["preserved_local_admin"] is True
+            assert data["relogin_required"] is False
+            assert data["preserved_admin_username"] == "eslam_local"
+            assert "preserved_admin_email_collision_cleared" in data["warnings"]
+            assert "access_token" in imp.cookies
+
+            # Subsequent requests with the returned cookie work immediately (no Authorization header needed)
+            me_resp = test_client.get("/api/v1/users/me")
+            assert me_resp.status_code == 200, me_resp.text
+            me_user = me_resp.json()["data"]
+            assert me_user["username"] == "eslam_local"
+            assert me_user["role"] == "admin"
+            assert me_user["tenant"]["plan"] == "clinic"
+
+            ent_resp = test_client.get("/api/v1/settings/entitlements")
+            assert ent_resp.status_code == 200, ent_resp.text
+            ent = ent_resp.json()["data"]
+            assert ent["plan_name"] == "clinic"
+            assert ent["capabilities"]["laboratories"]["effective_allowed"] is True
+            assert ent["capabilities"]["inventory"]["effective_allowed"] is True
+            assert ent["capabilities"]["ai_insights"]["effective_allowed"] is False
+
+        with SessionSync() as s:
+            users_by_name = {u.username: u for u in s.execute(select(models.User)).scalars().all()}
+            assert set(users_by_name.keys()) == {"eslam_local", "cloud_owner", "cloud_doc"}
+            assert users_by_name["eslam_local"].role == "admin"
+            assert users_by_name["eslam_local"].is_active is True
+            assert auth.verify_password("LocalPass123!", users_by_name["eslam_local"].hashed_password)
+            assert users_by_name["cloud_owner"].role == "doctor"
+            assert users_by_name["cloud_owner"].is_active is False
+            assert users_by_name["cloud_doc"].email is None
+            # Patient/treatment FKs to cloud_owner remain intact
+            tr = s.execute(select(models.Treatment)).scalars().first()
+            assert tr.doctor_id == users_by_name["cloud_owner"].id
+    finally:
+        sync_engine.dispose()
+        import asyncio
+        asyncio.run(async_engine.dispose())

@@ -190,6 +190,9 @@ const deriveFeatures = (planName) => {
         };
     }
     if (
+        normalizedPlan === 'local' ||
+        normalizedPlan === 'clinic' ||
+        normalizedPlan === 'center' ||
         normalizedPlan === 'essential' ||
         normalizedPlan === 'business' ||
         normalizedPlan === 'premium' ||
