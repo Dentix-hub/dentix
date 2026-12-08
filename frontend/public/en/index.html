@@ -87,7 +87,7 @@
         <div class="nav-actions">
           <a class="btn-lang" href="/ar" hreflang="ar" lang="ar" aria-label="التبديل إلى العربية">العربية</a>
           <a class="nav-login" href="/login">Log in</a>
-          <a class="btn btn-primary" href="/register">Create Clinic Account</a>
+          <a class="btn btn-nav-cta" href="/register">Create Clinic Account</a>
           <details class="nav-drawer">
             <summary class="nav-menu-btn" aria-label="Open menu">
               <svg class="ico icon-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
@@ -115,13 +115,13 @@
           <h1 class="hero-title">Run a calmer clinic. <span>Focus on your patients.</span></h1>
           <p class="hero-description">Appointments, patient files, tooth charting, and daily payments in one clean workspace your whole team picks up on day one.</p>
           <div class="hero-cta-group">
-            <a class="btn btn-primary btn-lg" href="/register">Create Clinic Account<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-            <a class="btn btn-secondary btn-lg" href="#features">Explore all screens<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></a>
+            <a class="btn btn-primary btn-hero" href="/register">Create Clinic Account<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+            <a class="btn btn-secondary btn-lg" href="#features">Explore all screens</a>
           </div>
           <ul class="hero-proof" aria-label="Quick start highlights">
-            <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Runs in any browser</li>
+            <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Dental chart, visits &amp; finances</li>
             <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Arabic &amp; English per user</li>
-            <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Installable PWA</li>
+            <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Runs in any browser or PWA</li>
           </ul>
         </div>
 
@@ -140,19 +140,19 @@
             <img class="reel-slide reel-slide-4" src="/marketing/screens/finance-en.webp" width="1440" height="1000" alt="Real Dentix financial management screen" decoding="async">
           </div>
           <div class="reel-chapters" aria-hidden="true">
-            <div class="reel-chapter reel-chapter-1">
+            <div class="reel-chapter reel-chapter-1" data-chapter="0">
               <span class="reel-chapter-title">Dental chart</span>
               <span class="reel-track"><span class="reel-bar-fill"></span></span>
             </div>
-            <div class="reel-chapter reel-chapter-2">
+            <div class="reel-chapter reel-chapter-2" data-chapter="1">
               <span class="reel-chapter-title">Appointments</span>
               <span class="reel-track"><span class="reel-bar-fill"></span></span>
             </div>
-            <div class="reel-chapter reel-chapter-3">
+            <div class="reel-chapter reel-chapter-3" data-chapter="2">
               <span class="reel-chapter-title">Patient records</span>
               <span class="reel-track"><span class="reel-bar-fill"></span></span>
             </div>
-            <div class="reel-chapter reel-chapter-4">
+            <div class="reel-chapter reel-chapter-4" data-chapter="3">
               <span class="reel-chapter-title">Finances</span>
               <span class="reel-track"><span class="reel-bar-fill"></span></span>
             </div>
@@ -168,7 +168,7 @@
       <div class="container">
         <div class="compare-showcase">
           <div class="compare-head">
-            <h2 class="compare-lead">From paper notebooks and WhatsApp chaos… to one calm clinic day.</h2>
+            <h2 class="compare-lead">From paper notebooks and WhatsApp chaos to one calm clinic day</h2>
             <p class="compare-sub">Drag the divider to compare fragmented clinic handoffs against Dentix’s live weekly schedule.</p>
           </div>
 
@@ -181,7 +181,7 @@
                   <span translate="no">dentixs.app</span>
                   <span translate="no">Dentix</span>
                 </div>
-                <img class="compare-after-img" src="/marketing/screens/appointments-en.webp" width="1440" height="1000" alt="Dentix clean live weekly appointment schedule" loading="lazy" decoding="async">
+                <img class="compare-after-img" src="/marketing/screens/appointments-en.webp" width="1440" height="1000" alt="Dentix clean live weekly appointment schedule" decoding="async">
               </div>
             </div>
 
@@ -236,75 +236,75 @@
             <span class="compare-hint" aria-hidden="true">Drag to compare</span>
           </div>
         </div>
-
-        <div class="compare-grid">
-          <article class="compare-card compare-card-before">
-            <span class="compare-badge compare-badge-before">Before Dentix</span>
-            <h3>Running the clinic on notebooks and chat</h3>
-            <ul class="compare-list">
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg><span>Appointments scattered across reception notebooks and WhatsApp messages.</span></li>
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg><span>Tooth history and past visits depend on memory or paper folders.</span></li>
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg><span>End-of-day totals and doctor dues reconciled manually in spreadsheets.</span></li>
-            </ul>
-          </article>
-
-          <article class="compare-card compare-card-after">
-            <span class="compare-badge compare-badge-after">With Dentix</span>
-            <h3>Same clinic — every detail in one place</h3>
-            <ul class="compare-list">
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>One live weekly calendar and waiting queue shared by the whole team.</span></li>
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>Visual dental chart, visit notes, and printable Rx in one patient file.</span></li>
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>Daily collections, patient balances, expenses, and doctor dues always current.</span></li>
-            </ul>
-          </article>
-        </div>
       </div>
     </section>
 
-    <!-- Act 3: Real-UI Spotlight Bento (Zero Fake Widgets) -->
+    <!-- Act 3: Sticky 3D Scrollytelling Showcase (Zero Duplicate Cards) -->
     <section class="section section-light" id="how-it-works">
       <div class="container">
         <div class="section-head">
-          <h2>Every role in the clinic sees exactly what they need.</h2>
+          <h2>Every role in the clinic sees exactly what they need</h2>
           <p>Reception, chairside doctors, and practice owners work off the same live records without paper handoffs.</p>
         </div>
 
-        <div class="bento-grid">
-          <article class="bento-card">
-            <div>
-              <div class="bento-meta">01 · Reception</div>
+        <div class="story-layout" data-story data-active-step="0">
+          <div class="story-steps">
+            <article class="story-step is-active" data-step="0">
+              <span class="story-kicker">01 · Reception</span>
               <h3>Keep bookings and waiting patients moving</h3>
               <p>Book visits, mark arrivals, and have the patient’s record open before they walk into the treatment room.</p>
-              <a class="inline-link" href="/en/appointments-finance">Scheduling &amp; finance guide<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-            </div>
-            <div class="bento-shot bento-shot-bottom">
-              <img src="/marketing/screens/appointments-en.webp" width="1440" height="1000" alt="Close-up of the Dentix weekly appointment calendar" decoding="sync">
-            </div>
-          </article>
+              <a class="inline-link" href="/en/appointments-finance">Scheduling &amp; finance guide</a>
+              <div class="story-mobile-shot">
+                <img src="/marketing/screens/appointments-en.webp" width="1440" height="1000" alt="Close-up of the Dentix weekly appointment calendar" decoding="async">
+              </div>
+            </article>
 
-          <article class="bento-card">
-            <div>
-              <div class="bento-meta">02 · Chairside</div>
+            <article class="story-step" data-step="1">
+              <span class="story-kicker">02 · Chairside</span>
               <h3>Tooth charting and visit history</h3>
               <p>Record findings and treatments directly on the tooth, and print prescriptions straight from the visit.</p>
-              <a class="inline-link" href="/en/dental-patient-records">Patient record guide<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-            </div>
-            <div class="bento-shot bento-shot-bottom">
-              <img src="/marketing/screens/chart-en.webp" width="1440" height="1000" alt="Close-up of the real Dentix dental chart" decoding="sync">
-            </div>
-          </article>
+              <a class="inline-link" href="/en/dental-patient-records">Patient record guide</a>
+              <div class="story-mobile-shot">
+                <img src="/marketing/screens/chart-en.webp" width="1440" height="1000" alt="Close-up of the real Dentix dental chart" decoding="async">
+              </div>
+            </article>
 
-          <article class="bento-card bento-card-wide">
-            <div>
-              <div class="bento-meta">03 · Practice owner</div>
+            <article class="story-step" data-step="2">
+              <span class="story-kicker">03 · Practice owner</span>
               <h3>Finances and doctor dues without spreadsheets</h3>
               <p>Collections, remaining patient balances, expenses, lab obligations, and doctor commissions stay accurate throughout the month.</p>
-              <a class="inline-link" href="/en/dental-clinic-management-software">Practice management guide<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+              <a class="inline-link" href="/en/dental-clinic-management-software">Practice management guide</a>
+              <div class="story-mobile-shot">
+                <img src="/marketing/screens/finance-en.webp" width="1440" height="1000" alt="Close-up of the real Dentix financial overview screen" decoding="async">
+              </div>
+            </article>
+          </div>
+
+          <div class="story-visual">
+            <div class="story-stage">
+              <div class="story-chrome">
+                <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span translate="no">dentixs.app</span>
+                <div class="story-dots" role="group" aria-label="Jump to product screen">
+                  <button type="button" class="story-dot is-active" data-story-jump="0" aria-label="View reception appointments screen" aria-pressed="true">01</button>
+                  <button type="button" class="story-dot" data-story-jump="1" aria-label="View dental chart screen" aria-pressed="false">02</button>
+                  <button type="button" class="story-dot" data-story-jump="2" aria-label="View clinic finances screen" aria-pressed="false">03</button>
+                </div>
+              </div>
+              <div class="story-progress-track" aria-hidden="true"><span class="story-progress-bar"></span></div>
+              <div class="story-viewport">
+                <div class="story-frame is-active" data-frame="0">
+                  <img src="/marketing/screens/appointments-en.webp" width="1440" height="1000" alt="Dentix weekly appointment calendar interface" decoding="async">
+                </div>
+                <div class="story-frame" data-frame="1">
+                  <img src="/marketing/screens/chart-en.webp" width="1440" height="1000" alt="Dentix clinical dental chart interface" decoding="async">
+                </div>
+                <div class="story-frame" data-frame="2">
+                  <img src="/marketing/screens/finance-en.webp" width="1440" height="1000" alt="Dentix clinic finance and doctor dues interface" decoding="async">
+                </div>
+              </div>
             </div>
-            <div class="bento-shot bento-shot-finance">
-              <img src="/marketing/screens/finance-en.webp" width="1440" height="1000" alt="Close-up of the real Dentix financial overview screen" decoding="sync">
-            </div>
-          </article>
+          </div>
         </div>
 
         <div class="ops-row">
@@ -336,7 +336,7 @@
     <section class="section section-studio" id="features">
       <div class="container">
         <div class="section-head section-head-center">
-          <h2>Explore every screen at full resolution.</h2>
+          <h2>Explore every screen at full resolution</h2>
           <p>Switch between screens or click any screenshot to open and zoom it to 1440px.</p>
         </div>
 
@@ -452,35 +452,16 @@
         </fieldset>
 
         <div class="channels-wrap" id="channels">
-          <h3 class="channels-heading">Video tutorials &amp; official Dentix channels</h3>
-          <div class="channels-grid">
-            <a class="channel-card channel-youtube" href="https://www.youtube.com/playlist?list=PLZuw61AKifXQ" target="_blank" rel="noopener noreferrer">
-              <div class="channel-top">
-                <span class="channel-badge" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5a2.7 2.7 0 0 0-1.9 1.9C2 8.9 2 12 2 12s0 3.1.4 4.8a2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.4-1.7.4-4.8.4-4.8s0-3.1-.4-4.8zM10 15.2V8.8l5.5 3.2-5.5 3.2z"/></svg></span>
-                <h4>Tutorials on YouTube</h4>
+          <a class="channels-banner" href="https://www.youtube.com/playlist?list=PLZuw61AKifXQ" target="_blank" rel="noopener noreferrer">
+            <div class="channels-banner-lead">
+              <span class="channel-badge" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5a2.7 2.7 0 0 0-1.9 1.9C2 8.9 2 12 2 12s0 3.1.4 4.8a2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.4-1.7.4-4.8.4-4.8s0-3.1-.4-4.8zM10 15.2V8.8l5.5 3.2-5.5 3.2z"/></svg></span>
+              <div>
+                <h3>Short video walkthroughs for every screen on YouTube</h3>
+                <p>Watch step-by-step clinic setup, appointment scheduling, and dental charting in minutes.</p>
               </div>
-              <p>Step-by-step video walkthroughs covering clinic setup and every main Dentix screen.</p>
-              <span class="channel-cta">Watch tutorial playlist<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
-            </a>
-
-            <a class="channel-card channel-facebook" href="https://www.facebook.com/profile.php?id=61586735714862" target="_blank" rel="noopener noreferrer">
-              <div class="channel-top">
-                <span class="channel-badge" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 21v-8.2h2.8l.4-3.2h-3.2V7.5c0-.9.3-1.6 1.6-1.6h1.7V3.1c-.3 0-1.3-.1-2.5-.1-2.5 0-4.1 1.5-4.1 4.2v2.4H7.5v3.2h2.7V21h3.3z"/></svg></span>
-                <h4>Dentix on Facebook</h4>
-              </div>
-              <p>Follow product updates, clinic workflow tips, and message our team on the official page.</p>
-              <span class="channel-cta">Open Facebook page<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
-            </a>
-
-            <a class="channel-card channel-instagram" href="https://www.instagram.com/dentix_eg/" target="_blank" rel="noopener noreferrer">
-              <div class="channel-top">
-                <span class="channel-badge" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="20" x="2" y="2" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" x2="17.51" y1="6.5" y2="6.5"/></svg></span>
-                <h4>Dentix on Instagram</h4>
-              </div>
-              <p>Quick visual highlights showing scheduling, patient charting, and daily clinic tools.</p>
-              <span class="channel-cta">Follow on Instagram<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
-            </a>
-          </div>
+            </div>
+            <span class="channels-banner-cta">Watch tutorials<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
         </div>
 
         <section class="viewer" id="zoom-chart" popover aria-labelledby="zoom-title-chart">
@@ -562,13 +543,13 @@
       <div class="container">
         <div class="closing-card">
           <div class="closing-copy">
-            <h2>Try Dentix in your clinic today.</h2>
+            <h2>Try Dentix in your clinic today</h2>
             <p>Open your clinic account in two minutes, or message us on WhatsApp if you want a quick walkthrough.</p>
           </div>
           <div class="closing-actions">
-            <a class="btn btn-white btn-lg" href="/register">Create Clinic Account<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+            <a class="btn btn-white btn-hero" href="/register">Create Clinic Account<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
             <a class="btn btn-dark-whatsapp btn-lg" href="https://wa.me/201010285288" target="_blank" rel="noopener noreferrer">Chat on WhatsApp</a>
-            <a class="closing-plans-link" href="/en/plans">Plans<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+            <a class="closing-plans-link" href="/en/plans">Plans</a>
           </div>
         </div>
       </div>

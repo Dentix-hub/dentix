@@ -144,4 +144,74 @@ for (const language of ['ar', 'en']) {
       expect(await page.locator('main').evaluate(main => main.getAnimations({ subtree: true }).length)).toBe(0);
     }
   });
+
+  test(`sticky 3D scrollytelling advances steps on desktop JS and falls back inline on mobile/no-JS (${language})`, async ({ page, javaScriptEnabled }, testInfo) => {
+    await page.goto(`/${language}/index.html`);
+    const story = page.locator('[data-story]');
+
+    const isDesktopViewport = testInfo.project.name.startsWith('desktop');
+    if (javaScriptEnabled && isDesktopViewport) {
+      await page.evaluate(() => {
+        const s0 = document.querySelector('.story-step[data-step="0"]')!.getBoundingClientRect().top + window.scrollY;
+        window.scrollTo(0, s0 - window.innerHeight * 0.25);
+      });
+      await expect(story).toHaveClass(/is-enhanced/);
+      await expect(story).toHaveAttribute('data-active-step', '0');
+
+      const stage = story.locator('.story-stage');
+      await expect(stage).toBeVisible();
+
+      for (const idx of [0, 1, 2]) {
+        const dot = stage.locator(`.story-dot[data-story-jump="${idx}"]`);
+        await dot.click();
+        await expect(story).toHaveAttribute('data-active-step', String(idx));
+        await expect(story.locator(`.story-step[data-step="${idx}"]`)).toHaveClass(/is-active/);
+        await expect(story.locator(`.story-frame[data-frame="${idx}"]`)).toHaveClass(/is-active/);
+
+        const frameImg = story.locator(`.story-frame[data-frame="${idx}"] img`);
+        await expect.poll(() => frameImg.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(1440);
+      }
+
+      // Verify actual scroll progression (0 -> 2 -> 0) after dot jump lock expires
+      await page.waitForTimeout(700);
+      await page.evaluate(() => {
+        const s2 = document.querySelector('.story-step[data-step="2"]')!.getBoundingClientRect().top + window.scrollY;
+        window.scrollTo(0, s2 - window.innerHeight * 0.35);
+      });
+      await expect(story).toHaveAttribute('data-active-step', '2');
+
+      await page.evaluate(() => {
+        const s0 = document.querySelector('.story-step[data-step="0"]')!.getBoundingClientRect().top + window.scrollY;
+        window.scrollTo(0, s0 - window.innerHeight * 0.25);
+      });
+      await expect(story).toHaveAttribute('data-active-step', '0');
+    } else {
+      await story.scrollIntoViewIfNeeded();
+      await expect(story.locator('.story-visual')).toBeHidden();
+      const shots = story.locator('.story-mobile-shot');
+      await expect(shots).toHaveCount(3);
+      for (let i = 0; i < 3; i++) {
+        await shots.nth(i).scrollIntoViewIfNeeded();
+        await expect(shots.nth(i)).toBeVisible();
+      }
+    }
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+  });
+
+  test(`scroll choreography updates header CTA & hero depth and respects reduced motion (${language})`, async ({ page, javaScriptEnabled }) => {
+    await page.goto(`/${language}/index.html`);
+    if (javaScriptEnabled) {
+      await page.evaluate(() => window.scrollTo(0, 620));
+      await expect(page.locator('body')).toHaveClass(/is-scrolled/);
+      await expect.poll(async () => {
+        const val = await page.locator('.hero-section').evaluate(el => getComputedStyle(el).getPropertyValue('--hero-p').trim());
+        return Number(val);
+      }).toBe(1);
+    }
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`/${language}/index.html`);
+    expect(await page.locator('main').evaluate(main => main.getAnimations({ subtree: true }).length)).toBe(0);
+  });
 }
