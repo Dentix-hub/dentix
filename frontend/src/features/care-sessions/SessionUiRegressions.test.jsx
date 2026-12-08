@@ -38,3 +38,33 @@ it('preserves independent procedures even if a legacy row ID equals a native ID'
     render(<ClinicalChartInspector copy={{}} title="Tooth" selection={{ toothKey: '46' }} workItems={[{ id: 10, kind: 'procedure', code: 'ENDO_RCT', status: 'planned', targets: [{ tooth_key: '46' }] }]} treatments={[{ id: 10, tooth_number: '46', procedure: 'RCT' }]} toothState={{ procedures: [] }} />);
     expect(within(screen.getByTestId('inspector-items-list')).getAllByRole('listitem')).toHaveLength(2);
 });
+
+it('deduplicates legacy-<id> fallback work item and matching treatment/tooth-status visuals into one entry', () => {
+    render(
+        <ClinicalChartInspector
+            copy={{}}
+            title="Tooth"
+            selection={{ toothKey: '46' }}
+            workItems={[
+                {
+                    id: 'legacy-50',
+                    kind: 'procedure',
+                    code: 'ENDO_RCT',
+                    status: 'planned',
+                    provenance: 'legacy_fallback',
+                    targets: [{ tooth_key: '46' }],
+                },
+            ]}
+            treatments={[{ id: 50, tooth_number: 46, procedure: 'حشو عصب' }]}
+            toothState={{
+                procedures: [
+                    { visualId: 've-legacy-wi-50', code: 'ENDO_RCT' },
+                    { visualId: 've-legacy-ts-9', code: 'ENDO_RCT' },
+                ],
+            }}
+        />
+    );
+    const items = within(screen.getByTestId('inspector-items-list')).getAllByRole('listitem');
+    expect(items).toHaveLength(1);
+    expect(screen.getByTestId('inspector-item-50')).toHaveTextContent('حشو عصب');
+});

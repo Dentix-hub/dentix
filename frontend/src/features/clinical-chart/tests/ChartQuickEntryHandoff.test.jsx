@@ -182,13 +182,10 @@ describe('U1 & S36: Chart Quick Entry Hand-off & Multi-State Flows', () => {
         const tooth16 = getTooth(container, '16');
         fireEvent.click(tooth16);
 
-        // Click Composite procedure card
+        // Click Composite procedure card -> opens QuickTreatmentSheet immediately (no surface-prompt popover)
         const compositeCard = screen.getByTestId('chart-quick-action-item-REST_COMPOSITE');
         fireEvent.click(compositeCard);
-
-        // Surface prompt opens -> confirm default 'O'
-        expect(screen.getByTestId('surface-prompt-popover')).toBeInTheDocument();
-        fireEvent.click(screen.getByTestId('confirm-action-button'));
+        expect(screen.queryByTestId('surface-prompt-popover')).not.toBeInTheDocument();
 
         // QuickTreatmentSheet is now open with exact clinic name
         await waitFor(() => {
@@ -231,34 +228,30 @@ describe('U1 & S36: Chart Quick Entry Hand-off & Multi-State Flows', () => {
         expect(postBody.tooth_number).toBe(16);
     });
 
-    it('6. Flow A: with canonical code dispatches to G7 endpoint; with code=null falls back to Flow B QuickTreatmentSheet', async () => {
+    it('6. Direct procedure card clicks always open QuickTreatmentSheet even when clinical_vnext_native_writes is ON', async () => {
         // Native writes ON
         mockTenantFeatures = ['clinical_vnext_native_writes'];
         const { container } = renderPatientDetails();
 
-        // 6a: Canonical code item -> dispatches to G7 native endpoint
+        // 6a: Canonical procedure card -> opens QuickTreatmentSheet immediately with smart default 'O' (not Flow A)
         const tooth16 = getTooth(container, '16');
         fireEvent.click(tooth16);
 
         const compositeCard = screen.getByTestId('chart-quick-action-item-REST_COMPOSITE');
         fireEvent.click(compositeCard);
 
-        // Confirm surface prompt
-        fireEvent.click(screen.getByTestId('confirm-action-button'));
-
         await waitFor(() => {
-            expect(api.createPatientClinicalProcedure).toHaveBeenCalledWith(
-                '101',
-                expect.objectContaining({
-                    code: 'REST_COMPOSITE',
-                    targets: expect.arrayContaining([
-                        expect.objectContaining({ tooth_key: '16', target_kind: 'surface', surface_code: 'O' }),
-                    ]),
-                })
+            expect(screen.getByTestId('quick-treatment-sheet')).toBeInTheDocument();
+            expect(screen.getByTestId('quick-treatment-sheet-procedure-name')).toHaveTextContent(
+                'حشو كومبوزيت -- Composite Filling Class I'
             );
         });
+        expect(screen.getByTestId('quick-treatment-surface-chip-O')).toBeInTheDocument();
+        expect(api.createPatientClinicalProcedure).not.toHaveBeenCalled();
 
-        // 6b: Custom procedure with code=null -> falls back to Flow B QuickTreatmentSheet (R01/PD02)
+        // Close sheet, then test custom procedure with code=null -> also opens QuickTreatmentSheet
+        fireEvent.click(screen.getByTestId('quick-treatment-cancel-button'));
+
         const customCard = screen.getByTestId('chart-quick-action-item-proc:2');
         fireEvent.click(customCard);
 

@@ -210,6 +210,22 @@ describe('NextVisitQueue Component', () => {
         fireEvent.click(handoffTab);
         expect(screen.getByRole('option', { name: /Dr\. Sarah Specialist/i })).toBeInTheDocument();
     });
+
+    it('starts collapsed when defaultCollapsed=true and expands on toggle click', () => {
+        render(<NextVisitQueue requests={mockRequests} defaultCollapsed={true} />);
+
+        const toggleBtn = screen.getByTestId('nvr-collapse-toggle');
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.getByTestId('nvr-pending-badge')).toHaveTextContent('2 pending');
+        expect(screen.queryByTestId('next-visit-request-card-101')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('nvr-filter-requested')).not.toBeInTheDocument();
+
+        fireEvent.click(toggleBtn);
+
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByTestId('next-visit-request-card-101')).toBeInTheDocument();
+        expect(screen.getByTestId('nvr-filter-requested')).toBeInTheDocument();
+    });
 });
 
 describe('Appointments Page Next-Visit Queue Integration (G11-M05, G11-M08)', () => {
@@ -219,11 +235,16 @@ describe('Appointments Page Next-Visit Queue Integration (G11-M05, G11-M08)', ()
         vi.clearAllMocks();
     });
 
-    it('pre-fills booking modal when Book Appointment is clicked on a request card', async () => {
+    it('renders queue collapsed by default on Appointments and pre-fills booking modal after expanding', async () => {
         render(<Appointments />);
 
-        // 1. Verify queue is mounted on Appointments page
+        // 1. Verify queue is mounted collapsed by default on Appointments page
         expect(screen.getByTestId('reception-next-visit-queue')).toBeInTheDocument();
+        expect(screen.getByTestId('nvr-collapse-toggle')).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByTestId('schedule-request-btn-101')).not.toBeInTheDocument();
+
+        // Expand queue to triage requests
+        fireEvent.click(screen.getByTestId('nvr-collapse-toggle'));
 
         // 2. Click Book Appointment on Tariq's request (45 min, Tooth 46 RCT)
         const bookBtn = screen.getByTestId('schedule-request-btn-101');
@@ -242,6 +263,7 @@ describe('Appointments Page Next-Visit Queue Integration (G11-M05, G11-M08)', ()
 
     it('enforces G11-M08: never auto-books an appointment without user action', async () => {
         render(<Appointments />);
+        fireEvent.click(screen.getByTestId('nvr-collapse-toggle'));
 
         // Seeing the request in the queue does NOT call schedule mutation
         expect(mockScheduleMutate).not.toHaveBeenCalled();
@@ -270,6 +292,7 @@ describe('Appointments Page Next-Visit Queue Integration (G11-M05, G11-M08)', ()
 
     it('calls cancelRequestMutation when receptionist dismisses a request', async () => {
         render(<Appointments />);
+        fireEvent.click(screen.getByTestId('nvr-collapse-toggle'));
 
         const dismissBtn = screen.getByTestId('dismiss-request-btn-101');
         fireEvent.click(dismissBtn);

@@ -162,3 +162,47 @@ def test_insurance_list_returns_address_notes_and_put_preserves_omitted(
     assert updated.contact_phone == "01000009999"
     assert updated.address == "15 Tahrir St, Cairo"
     assert updated.notes == "VIP network"
+
+
+def test_custom_procedure_prosthodontic_category_enables_and_clears_requires_lab(
+    client, db_session, test_tenant, admin_headers
+):
+    from backend.cache import invalidate_cache
+
+    create_resp = client.post(
+        "/api/v1/procedures",
+        json={
+            "name": "Custom Zircon Crown",
+            "price": 3200.0,
+            "category": "prosthodontic",
+        },
+        headers=admin_headers,
+    )
+    assert create_resp.status_code == 200, create_resp.text
+    created_proc = create_resp.json()["data"]
+    proc_id = created_proc["id"]
+
+    invalidate_cache("_get_cached_procedures")
+    list_resp = client.get("/api/v1/procedures", headers=admin_headers)
+    assert list_resp.status_code == 200, list_resp.text
+    listed = next(p for p in list_resp.json() if p["id"] == proc_id)
+    assert listed["category"] == "prosthodontic"
+    assert listed["requires_lab"] is True
+
+    update_resp = client.put(
+        f"/api/v1/procedures/{proc_id}",
+        json={
+            "name": "Custom Zircon Crown",
+            "price": 3200.0,
+            "category": None,
+        },
+        headers=admin_headers,
+    )
+    assert update_resp.status_code == 200, update_resp.text
+
+    invalidate_cache("_get_cached_procedures")
+    list_after = client.get("/api/v1/procedures", headers=admin_headers)
+    assert list_after.status_code == 200, list_after.text
+    listed_after = next(p for p in list_after.json() if p["id"] == proc_id)
+    assert listed_after["category"] is None
+    assert listed_after["requires_lab"] is False

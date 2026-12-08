@@ -66,7 +66,6 @@ const TreatmentHistory = lazy(() => import('@/features/patients/PatientTabs/Trea
 const PatientFiles = lazy(() => import('@/features/patients/PatientTabs/PatientFiles'));
 const PatientBilling = lazy(() => import('@/features/patients/PatientTabs/PatientBilling'));
 const LabOrdersTab = lazy(() => import('@/features/lab/LabOrdersTab'));
-const PatientTimeline = lazy(() => import('@/features/patients/PatientTabs/PatientTimeline'));
 
 const EMPTY_ARRAY = [];
 
@@ -206,7 +205,8 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
-    const requestedTab = searchParams.get('tab') || 'chart';
+    const rawRequestedTab = searchParams.get('tab') || 'chart';
+    const requestedTab = rawRequestedTab === 'timeline' ? 'chart' : rawRequestedTab;
     const [activeTab, setActiveTab] = useState(requestedTab);
 
     useEffect(() => {
@@ -624,18 +624,18 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
 
     const { data: history = EMPTY_ARRAY, refetch: refetchHistory } = usePatientTreatments(
         id,
-        (activeTab === 'chart' || activeTab === 'history' || activeTab === 'billing' || activeTab === 'timeline' || activeTab === 'labs')
+        (activeTab === 'chart' || activeTab === 'history' || activeTab === 'billing' || activeTab === 'labs')
     );
     const { data: payments = EMPTY_ARRAY } = usePatientPayments(
         id,
-        (activeTab === 'chart' || activeTab === 'billing' || activeTab === 'timeline')
+        (activeTab === 'chart' || activeTab === 'billing')
     );
     const {
         data: attachments = EMPTY_ARRAY,
         isLoading: attachmentsLoading,
         refetch: refetchAttachments,
         isPollingStalled: isAttachmentsPollingStalled,
-    } = usePatientAttachments(id, activeTab === 'files' || activeTab === 'timeline');
+    } = usePatientAttachments(id, activeTab === 'files');
 
     const { mutateAsync: createPaymentMutate } = useCreatePayment();
     const { mutateAsync: deletePaymentMutate } = useDeletePayment();
@@ -697,10 +697,13 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         const primaryTooth = toothKeys?.[0] || resolvedActiveTooth;
         if (!primaryTooth) return false;
 
-        // Flow A: When clinical_vnext_native_writes is enabled, dispatch to G7 endpoints.
-        // R01/PD02: Native writes require a canonical code. If item.code is null (custom clinic procedure),
-        // fall back to Flow B (legacy modal) because native writes without a legacy Treatment are invisible to billing.
-        if (isNativeWritesEnabled && (item.kind === 'finding' || Boolean(item.code))) {
+        // Flow A: When clinical_vnext_native_writes is enabled, findings and sticky-tool painting
+        // dispatch to G7 native endpoints. Direct procedure card clicks open Flow B (QuickTreatmentSheet)
+        // immediately with tooth/surfaces/pricing/BOM/lab fields prefilled.
+        if (
+            isNativeWritesEnabled &&
+            (item.kind === 'finding' || (Boolean(actionData.fromStickyTool) && Boolean(item.code)))
+        ) {
             try {
                 const isFinding = item.kind === 'finding';
                 if (isFinding) {
@@ -908,7 +911,6 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                     onChange={handleTabChange}
                     tabs={[
                         { id: 'chart', label: t('patients.tabs.chart'), icon: '🦷' },
-                        { id: 'timeline', label: t('patients.tabs.timeline', 'الجدول الزمني'), icon: '📅' },
                         { id: 'history', label: t('patients.tabs.history'), icon: '📝' },
                         { id: 'billing', label: t('patients.tabs.billing'), icon: '💰' },
                         { id: 'files', label: t('patients.tabs.files'), icon: '📁' },
@@ -980,16 +982,6 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                                 activeOverlayPhaseId={activeOverlayPhaseId}
                                 handlePerformPlanItem={handlePerformPlanItem}
                                 isNativeWritesEnabled={isNativeWritesEnabled}
-                            />
-                        )}
-
-                        {activeTab === 'timeline' && (
-                            <PatientTimeline
-                                history={history}
-                                payments={payments}
-                                labOrders={labOrders}
-                                attachments={attachments}
-                                t={t}
                             />
                         )}
 

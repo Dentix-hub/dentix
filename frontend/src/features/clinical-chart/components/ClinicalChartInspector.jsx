@@ -58,6 +58,18 @@ export default function ClinicalChartInspector({
         if (!toothKey) return [];
         const itemsMap = new Map();
         const representedLegacyIds = new Set();
+        const treatmentsForTooth = (treatments || []).filter(
+            (tr) => tr.status !== 'cancelled' && String(tr.tooth_number) === toothKey
+        );
+        const treatmentsById = new Map(
+            treatmentsForTooth.map((tr) => [String(tr.id), tr])
+        );
+        const legacyWorkItemByTreatmentId = new Map();
+
+        const sameSortedSurfaces = (a = [], b = []) => {
+            const norm = (arr) => [...arr].map(String).sort().join(',');
+            return norm(a) === norm(b);
+        };
 
         // 1. From workItems
         (workItems || []).forEach((wi) => {
@@ -68,6 +80,16 @@ export default function ClinicalChartInspector({
                 (t) => String(t.tooth_key || t.toothKey) === toothKey
             );
             if (targetsThisTooth.length > 0 || (wi.tooth_number && String(wi.tooth_number) === toothKey)) {
+                const legacyMatch = /^legacy-(\d+)$/.exec(String(wi.id));
+                if (legacyMatch && treatmentsById.has(legacyMatch[1])) {
+                    // Defer to the matching treatment row so legacy_fallback work items do not duplicate tr-<id>.
+                    legacyWorkItemByTreatmentId.set(legacyMatch[1], wi);
+                    return;
+                }
+                if (legacyMatch) {
+                    representedLegacyIds.add(legacyMatch[1]);
+                }
+
                 const id = wi.id;
                 const surfaces = targetsThisTooth.filter((t) => t.surface_code).map((t) => t.surface_code);
 
@@ -80,6 +102,7 @@ export default function ClinicalChartInspector({
 
                 itemsMap.set(`wi-${id}`, {
                     id,
+                    workItemId: id,
                     uniqueKey: `wi-${id}`,
                     sourceType: 'work_item',
                     kind: wi.kind || 'procedure',
@@ -98,43 +121,71 @@ export default function ClinicalChartInspector({
             }
         });
 
-        // 2. From treatments (legacy / fallback)
-        (treatments || []).forEach((tr) => {
-            if (tr.status === 'cancelled') return;
-            if (String(tr.tooth_number) === toothKey) {
-                representedLegacyIds.add(String(tr.id));
-                const id = tr.id;
-                const surfaces = Array.isArray(tr.surfaces)
-                    ? tr.surfaces
-                    : (tr.surface ? tr.surface.split('').filter(Boolean) : []);
-                if (!tr.work_item_id || !itemsMap.has(`wi-${tr.work_item_id}`)) {
-                    const linkedLab = (labOrders || []).find((lo) => lo.treatment_id === id || String(lo.tooth_number) === String(toothKey));
-                    const labStatus = linkedLab ? mapLabOrderStatus(linkedLab.status) : 'unmapped';
-                    const isLabReady = labStatus === 'lab_ready';
-                    const shade = linkedLab?.shade || null;
-                    const material = linkedLab?.material || null;
-
-                    itemsMap.set(`tr-${id}`, {
-                        id,
-                        uniqueKey: `tr-${id}`,
-                        sourceType: 'treatment',
-                        kind: 'treatment',
-                        code: tr.procedure || tr.code,
-                        name: tr.procedure || tr.code,
-                        status: tr.status,
-                        surfaces,
-                        cost: tr.cost,
-                        paid: tr.paid,
-                        sessions: tr.sessions,
-                        labOrderId: linkedLab?.id || null,
-                        labStatus,
-                        isLabReady,
-                        shade,
-                        material,
-                        raw: tr,
-                    });
-                }
+        // 2. From treatments (legacy / fallback or enrichment of linked native work_item)
+        treatmentsForTooth.forEach((tr) => {
+            representedLegacyIds.add(String(tr.id));
+            const id = tr.id;
+            const surfaces = Array.isArray(tr.surfaces)
+                ? tr.surfaces
+                : (tr.surface ? tr.surface.split('').filter(Boolean) : []);
+            const linkedKey = tr.work_item_id ? `wi-${tr.work_item_id}` : null;
+            if (linkedKey && itemsMap.has(linkedKey)) {
+                const existing = itemsMap.get(linkedKey);
+                const linkedLab = (labOrders || []).find(
+                    (lo) => lo.work_item_id === existing.id || lo.treatment_id === id
+                );
+                const mergedLabStatus = linkedLab ? mapLabOrderStatus(linkedLab.status) : existing.labStatus;
+                itemsMap.set(linkedKey, {
+                    ...existing,
+                    treatmentId: id,
+                    name: tr.procedure || existing.name,
+                    surfaces: existing.surfaces?.length ? existing.surfaces : surfaces,
+                    cost: tr.cost,
+                    paid: tr.paid,
+                    sessions: tr.sessions,
+                    labOrderId: linkedLab?.id || existing.labOrderId,
+                    labStatus: mergedLabStatus,
+                    isLabReady: mergedLabStatus === 'lab_ready' || existing.isLabReady,
+                    shade: linkedLab?.shade || existing.shade,
+                    material: linkedLab?.material || existing.material,
+                });
+                return;
             }
+
+            const legacyWi = legacyWorkItemByTreatmentId.get(String(id));
+            const linkedLab = (labOrders || []).find(
+                (lo) =>
+                    lo.treatment_id === id ||
+                    (legacyWi?.lab_order_id && lo.id === legacyWi.lab_order_id) ||
+                    String(lo.tooth_number) === String(toothKey)
+            );
+            const labStatus = linkedLab
+                ? mapLabOrderStatus(linkedLab.status)
+                : (legacyWi?.lab_status || 'unmapped');
+            const isLabReady = labStatus === 'lab_ready' || Boolean(legacyWi?.lab_ready);
+            const shade = linkedLab?.shade || legacyWi?.shade || null;
+            const material = linkedLab?.material || legacyWi?.material || null;
+
+            itemsMap.set(`tr-${id}`, {
+                id,
+                treatmentId: id,
+                uniqueKey: `tr-${id}`,
+                sourceType: 'treatment',
+                kind: legacyWi?.kind || 'treatment',
+                code: legacyWi?.code || tr.procedure || tr.code,
+                name: tr.procedure || tr.code,
+                status: tr.status,
+                surfaces,
+                cost: tr.cost,
+                paid: tr.paid,
+                sessions: tr.sessions,
+                labOrderId: linkedLab?.id || legacyWi?.lab_order_id || null,
+                labStatus,
+                isLabReady,
+                shade,
+                material,
+                raw: tr,
+            });
         });
 
         // 3. From toothState visual findings (if not already mapped)
@@ -142,8 +193,18 @@ export default function ClinicalChartInspector({
             const id = f.id ?? f.visualId ?? `${toothKey}-finding-${idx}`;
             const source = /^(ve-wi-)(\d+)$/.exec(String(f.visualId || ''));
             if (source && itemsMap.has(`wi-${source[2]}`)) return;
+            const surfaces = (f.targets || []).filter((t) => t.surfaceCode).map((t) => t.surfaceCode);
+            const isLegacyTs = /^ve-legacy-ts-(\d+)$/.test(String(f.visualId || ''));
+            if (isLegacyTs && f.code && [...itemsMap.values()].some((it) => it.code === f.code)) return;
+            const isEventVisual = /^ve-ev-(\d+)$/.test(String(f.visualId || ''));
+            if (
+                isEventVisual &&
+                f.code &&
+                [...itemsMap.values()].some((it) => it.code === f.code && sameSortedSurfaces(it.surfaces, surfaces))
+            ) {
+                return;
+            }
             if (![...itemsMap.values()].some((it) => String(it.id) === String(id) || String(it.uniqueKey) === `wi-${id}`)) {
-                const surfaces = (f.targets || []).filter((t) => t.surfaceCode).map((t) => t.surfaceCode);
                 itemsMap.set(`vis-${id}`, {
                     id,
                     uniqueKey: `vis-${id}`,
@@ -166,8 +227,18 @@ export default function ClinicalChartInspector({
             const legacySource = /^ve-legacy-wi-(\d+)$/.exec(String(p.visualId || ''));
             if (nativeSource && itemsMap.has(`wi-${nativeSource[1]}`)) return;
             if (legacySource && representedLegacyIds.has(legacySource[1])) return;
+            const surfaces = (p.targets || []).filter((t) => t.surfaceCode).map((t) => t.surfaceCode);
+            const isLegacyTs = /^ve-legacy-ts-(\d+)$/.test(String(p.visualId || ''));
+            if (isLegacyTs && p.code && [...itemsMap.values()].some((it) => it.code === p.code)) return;
+            const isEventVisual = /^ve-ev-(\d+)$/.test(String(p.visualId || ''));
+            if (
+                isEventVisual &&
+                p.code &&
+                [...itemsMap.values()].some((it) => it.code === p.code && sameSortedSurfaces(it.surfaces, surfaces))
+            ) {
+                return;
+            }
             if (![...itemsMap.values()].some((it) => String(it.id) === String(id) || String(it.uniqueKey) === `wi-${id}` || String(it.uniqueKey) === `tr-${id}`)) {
-                const surfaces = (p.targets || []).filter((t) => t.surfaceCode).map((t) => t.surfaceCode);
                 const linkedLab = (labOrders || []).find((lo) => lo.work_item_id === id || lo.treatment_id === id || String(lo.tooth_number) === String(toothKey));
                 const labStatus = linkedLab ? mapLabOrderStatus(linkedLab.status) : (p.lab_status || (p.isLabReady ? 'lab_ready' : 'unmapped'));
                 const isLabReady = labStatus === 'lab_ready' || Boolean(p.isLabReady || p.lab_ready);
@@ -206,7 +277,11 @@ export default function ClinicalChartInspector({
             (plan.phases || []).forEach((phase) => {
                 const hasItem = (phase.items || []).some((pi) => {
                     const piWorkItemId = pi.work_item_id || pi.work_item?.id;
-                    if (piWorkItemId && String(piWorkItemId) === String(item.id)) {
+                    if (
+                        piWorkItemId &&
+                        (String(piWorkItemId) === String(item.id) ||
+                            (item.workItemId && String(piWorkItemId) === String(item.workItemId)))
+                    ) {
                         return true;
                     }
                     if (
@@ -240,7 +315,11 @@ export default function ClinicalChartInspector({
 
         // Check completed sessions or payments
         const linkedPayments = (payments || []).filter(
-            (p) => String(p.treatment_id) === String(item.id) || String(p.work_item_id) === String(item.id)
+            (p) =>
+                String(p.treatment_id) === String(item.id) ||
+                (item.treatmentId && String(p.treatment_id) === String(item.treatmentId)) ||
+                String(p.work_item_id) === String(item.id) ||
+                (item.workItemId && String(p.work_item_id) === String(item.workItemId))
         );
         const paidAmount = Number(item.paid || 0) + linkedPayments.reduce((acc, p) => acc + Number(p.amount || 0), 0);
         const hasCompletedSessions = Number(item.sessions || 0) > 0 || item.status === 'Done' || item.status === 'completed';
@@ -381,7 +460,7 @@ export default function ClinicalChartInspector({
                                         </div>
 
                                         <div className="flex items-center gap-1.5 shrink-0">
-                                            {item.kind === 'procedure' && isLabRequiredProcedure(item.code) && (
+                                            {(item.kind === 'procedure' || item.kind === 'treatment') && isLabRequiredProcedure(item.code) && (
                                                 <button
                                                     type="button"
                                                     onClick={() => {

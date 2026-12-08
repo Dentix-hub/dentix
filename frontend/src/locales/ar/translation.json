@@ -1210,6 +1210,7 @@
       "confirm_removal": "تأكيد الحذف",
       "billing_only_tag": "للفوترة فقط — لا يظهر على المخطط/الخطة",
       "all_procedures": "جميع الإجراءات",
+      "findings_section": "التشخيصات السريرية",
       "show_all_procedures": "عرض الكل ({{count}})",
       "show_less": "عرض أقل",
       "no_clinic_procedures": "لا توجد إجراءات مضافة للعيادة.",
@@ -4527,6 +4528,10 @@
     "add_modal_title": "إضافة خدمة جديدة",
     "service_name": "اسم الخدمة",
     "service_price": "السعر (ج.م)",
-    "save": "حفظ"
+    "save": "حفظ",
+    "requires_lab_label": "خدمة مرتبطة بالمعمل",
+    "requires_lab_hint": "عند تفعيلها يفتح قسم طلب وحساب المعمل تلقائياً عند تسجيل هذا الإجراء للمريض",
+    "requires_lab_canonical_note": "هذا الإجراء القياسي يدعم طلبات وحسابات المعمل تلقائياً.",
+    "lab_badge": "معمل"
   }
 }

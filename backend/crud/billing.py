@@ -15,17 +15,26 @@ from .patient import get_patient
 logger = logging.getLogger(__name__)
 
 _BACKGROUND_TASKS: set[asyncio.Task] = set()
+_PRECOMPUTE_IN_FLIGHT: set[int] = set()
 
 
 def schedule_dashboard_precompute(tenant_id: int) -> asyncio.Task | None:
-    """Schedule background dashboard cache precomputation with strong task reference."""
+    """Schedule background dashboard cache precomputation with strong task reference and per-tenant deduplication."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return None
+    if tenant_id in _PRECOMPUTE_IN_FLIGHT:
+        return None
+    _PRECOMPUTE_IN_FLIGHT.add(tenant_id)
     task = loop.create_task(precompute_dashboard_cache(tenant_id=tenant_id))
     _BACKGROUND_TASKS.add(task)
-    task.add_done_callback(_BACKGROUND_TASKS.discard)
+
+    def _cleanup(done_task: asyncio.Task) -> None:
+        _BACKGROUND_TASKS.discard(done_task)
+        _PRECOMPUTE_IN_FLIGHT.discard(tenant_id)
+
+    task.add_done_callback(_cleanup)
     return task
 
 
