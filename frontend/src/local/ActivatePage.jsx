@@ -7,6 +7,7 @@ export default function ActivatePage() {
     const [requestInfo, setRequestInfo] = useState(null);
     const [copied, setCopied] = useState(false);
     const [uploading, setUploading] = useState(false);
+    const [activationCode, setActivationCode] = useState('');
     const [feedback, setFeedback] = useState(null);
 
     const loadAll = async () => {
@@ -53,6 +54,25 @@ export default function ActivatePage() {
         }
     };
 
+    const handleActivateCode = async (e) => {
+        e.preventDefault();
+        if (!activationCode.trim()) return;
+        setUploading(true);
+        setFeedback(null);
+        try {
+            const res = await api.post('/api/v1/local/license/activate-code', {
+                activation_code: activationCode.trim(),
+            });
+            setStatus(res.data?.data ?? res.data);
+            setActivationCode('');
+            setFeedback({ type: 'success', text: 'تم تفعيل الترخيص بنجاح' });
+        } catch (err) {
+            setFeedback({ type: 'error', text: err?.response?.data?.detail || 'فشل تفعيل كود الترخيص' });
+        } finally {
+            setUploading(false);
+        }
+    };
+
     return (
         <div dir="rtl" className="mx-auto max-w-2xl space-y-6 p-6">
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-800">
@@ -62,7 +82,7 @@ export default function ActivatePage() {
                     </div>
                     <div>
                         <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">تفعيل نسخة DENTIX المحلية</h1>
-                        <p className="text-sm text-slate-500">أرسل كود الطلب للدعم الفني ثم ارفع ملف الترخيص (.dlic)</p>
+                        <p className="text-sm text-slate-500">أرسل كود الطلب للدعم الفني ثم الصق كود التفعيل أو ارفع ملف الترخيص (.dlic)</p>
                     </div>
                 </div>
 
@@ -116,9 +136,32 @@ export default function ActivatePage() {
                     </div>
                 )}
 
-                <div className="mt-6 border-t pt-4">
+                <form onSubmit={handleActivateCode} className="mt-6 border-t pt-4 space-y-3">
+                    <label htmlFor="activate-page-code" className="block text-sm font-bold text-slate-700 dark:text-slate-200">
+                        لصق كود التفعيل (من واتساب)
+                    </label>
+                    <textarea
+                        id="activate-page-code"
+                        dir="ltr"
+                        rows={3}
+                        value={activationCode}
+                        onChange={(e) => setActivationCode(e.target.value)}
+                        placeholder="DLIC1-..."
+                        disabled={uploading}
+                        className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                    />
+                    <button
+                        type="submit"
+                        disabled={uploading || !activationCode.trim()}
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                        {uploading ? 'جاري التفعيل...' : 'تفعيل الآن'}
+                    </button>
+                </form>
+
+                <div className="mt-5 border-t pt-4">
                     <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-2">
-                        رفع ملف الترخيص (.dlic)
+                        أو رفع ملف الترخيص (.dlic)
                     </label>
                     <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-sky-700">
                         <Upload size={18} />

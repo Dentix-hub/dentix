@@ -22,7 +22,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from backend.local.licensing.request_code import decode_request_code  # noqa: E402
+from backend.local.licensing.activation_code import encode_activation_code  # noqa: E402
+from backend.local.licensing.request_code import (  # noqa: E402
+    decode_request_code,
+    extract_request_code,
+)
 from backend.local.licensing.verifier import (  # noqa: E402
     TIER_SEATS,
     canonical_payload_bytes,
@@ -88,7 +92,7 @@ def sign_license_document(
     if type_norm not in {"perpetual", "trial"}:
         raise ValueError(f"Unsupported license_type: {license_type}")
 
-    decoded = decode_request_code(request_code)
+    decoded = decode_request_code(extract_request_code(request_code))
     issued = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
 
     updates_iso: str | None = None
@@ -142,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
     p_sign.add_argument("--type", dest="license_type", choices=["perpetual", "trial"], required=True)
     p_sign.add_argument("--updates-until", help="ISO date/datetime for perpetual updates support")
     p_sign.add_argument("--trial-days", type=int, default=14)
-    p_sign.add_argument("--output", type=Path, required=True)
+    p_sign.add_argument("--output", type=Path, required=False, default=None)
 
     args = parser.parse_args(argv)
     if args.command == "gen-keypair":
@@ -159,9 +163,12 @@ def main(argv: list[str] | None = None) -> int:
         updates_until=args.updates_until,
         trial_days=args.trial_days,
     )
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"Signed license written to: {args.output}")
+    activation_code = encode_activation_code(doc)
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"Signed license written to: {args.output}")
+    print(f"Activation Code:\n{activation_code}")
     return 0
 
 

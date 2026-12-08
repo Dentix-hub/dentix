@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 from backend.local.licensing import keys as licensing_keys
+from backend.local.licensing.activation_code import decode_activation_code_to_dlic_bytes
 from backend.local.licensing.hardware import (
     HardwareFingerprintProvider,
     compute_hw_hashes,
@@ -483,6 +484,26 @@ class LocalLicensePolicy:
             public_key_b64=public_key_b64,
             provider=hw_provider,
             installation_id=inst_id,
+        )
+
+    @classmethod
+    def install_license_code(
+        cls,
+        activation_code: str,
+        *,
+        license_path: Path | None = None,
+        public_key_b64: str | None = None,
+        provider: HardwareFingerprintProvider | None = None,
+        installation_id: str | None = None,
+    ) -> LocalLicenseStatus:
+        """Decode a `DLIC1-...` text activation code (or raw `.dlic` JSON) and install it."""
+        raw_bytes = decode_activation_code_to_dlic_bytes(activation_code)
+        return cls.install_license_bytes(
+            raw_bytes,
+            license_path=license_path,
+            public_key_b64=public_key_b64,
+            provider=provider,
+            installation_id=installation_id,
         )
 
     @classmethod

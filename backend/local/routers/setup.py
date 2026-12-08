@@ -19,7 +19,7 @@ from backend.local.licensing.policy import LocalLicensePolicy, generate_request_
 from backend.local.licensing.verifier import LicenseFormatError
 from backend.local.qr import make_qr_svg_data_uri
 from backend.local.routers.backup import build_recovery_sheet_data
-from backend.local.routers.license import _support_whatsapp_url
+from backend.local.routers.license import ActivateCodeRequest, _support_whatsapp_url
 from backend.local.state import delete_local_setting, get_local_setting, set_local_setting
 from backend.routers.auth.dependencies import get_async_db, get_current_user, validate_password
 from backend.routers.auth.login import (
@@ -289,6 +289,27 @@ async def setup_activate_license(
 
     try:
         lic_status = LocalLicensePolicy.install_license_bytes(raw)
+    except LicenseFormatError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if lic_status.state not in {"active", "hw_mismatch_grace"}:
+        raise HTTPException(status_code=400, detail=lic_status.message_ar)
+
+    return success_response(
+        data=lic_status.to_dict(),
+        message="تم تفعيل الترخيص بنجاح",
+    )
+
+
+@router.post("/activate-code")
+async def setup_activate_license_by_code(
+    payload: ActivateCodeRequest,
+    current_user: models.User = Depends(_require_setup_owner),
+):
+    """Step 2: Verify and install a compact `DLIC1-...` text activation code during setup."""
+    del current_user
+    try:
+        lic_status = LocalLicensePolicy.install_license_code(payload.activation_code)
     except LicenseFormatError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

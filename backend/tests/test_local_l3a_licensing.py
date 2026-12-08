@@ -558,3 +558,175 @@ def test_support_whatsapp_url_defaults_to_official_number(monkeypatch):
     monkeypatch.setenv("SUPPORT_WHATSAPP", "+201999999999")
     override_url = _support_whatsapp_url("DNTX1-TEST")
     assert override_url.startswith("https://wa.me/201999999999?text=")
+
+
+def test_activation_code_roundtrip_whatsapp_and_tamper_rejected(
+    keypair_b64, sync_state_store, tmp_path, monkeypatch
+):
+    import re
+    from backend.local.licensing.activation_code import (
+        decode_activation_code_to_dlic_bytes,
+        encode_activation_code,
+    )
+
+    priv, pub_b64 = keypair_b64
+    inst_id = str(uuid.uuid4())
+    monkeypatch.setenv("DENTIX_INSTALLATION_ID", inst_id)
+    hw = FakeHardwareFingerprintProvider("MG-ACT-1", "SB-ACT-1", "DK-ACT-1")
+    req_code, _, _ = generate_request_code(installation_id=inst_id, provider=hw)
+
+    doc = sign_license_document(
+        private_key=priv,
+        request_code=req_code,
+        customer="عيادة النور لطب الأسنان",
+        tier="clinic",
+        license_type="perpetual",
+    )
+    code = encode_activation_code(doc)
+    assert code.startswith("DLIC1-")
+    assert re.fullmatch(r"DLIC1-[0-9A-Za-z]+", code)
+    assert len(code) < 600
+
+    # Roundtrip direct code, WhatsApp-wrapped message, line-wrapped code, and raw JSON
+    for candidate in (
+        code,
+        f"مرحباً، هذا كود التفعيل:\n{code}\nشكراً لك",
+        f"{code[:120]}\n  {code[120:240]}\n{code[240:]}",
+        json.dumps(doc, ensure_ascii=False),
+    ):
+        decoded_bytes = decode_activation_code_to_dlic_bytes(candidate)
+        parsed = parse_and_verify_dlic(decoded_bytes, public_key_b64=pub_b64)
+        assert parsed.customer == "عيادة النور لطب الأسنان"
+        assert parsed.license_id == doc["payload"]["license_id"]
+
+    # Tampered character must fail checksum / signature
+    tampered = code[:-3] + ("A" if code[-3] != "A" else "B") + code[-2:]
+    with pytest.raises(LicenseFormatError):
+        decode_activation_code_to_dlic_bytes(tampered)
+
+    # Install directly via LocalLicensePolicy.install_license_code
+    lic_path = tmp_path / "license.dlic"
+    installed = LocalLicensePolicy.install_license_code(
+        code,
+        license_path=lic_path,
+        public_key_b64=pub_b64,
+        provider=hw,
+    )
+    assert installed.state == "active"
+    assert installed.can_write is True
+    assert installed.customer == "عيادة النور لطب الأسنان"
+    assert lic_path.is_file()
+
+
+def test_extract_request_code_from_whatsapp_message(keypair_b64):
+    from backend.local.licensing.request_code import extract_request_code
+
+    priv, _ = keypair_b64
+    inst_id = str(uuid.uuid4())
+    hw = FakeHardwareFingerprintProvider("MG-WA-1", "SB-WA-1", "DK-WA-1")
+    req_code, _, _ = generate_request_code(installation_id=inst_id, provider=hw)
+
+    wa_msg = f"مرحباً، أرغب في تفعيل نسخة DENTIX المحلية.\nكود الطلب:\n{req_code}\nوشكراً"
+    assert extract_request_code(wa_msg) == req_code
+    doc = sign_license_document(
+        private_key=priv,
+        request_code=wa_msg,
+        customer="WA Clinic",
+        tier="center",
+        license_type="perpetual",
+    )
+    assert doc["payload"]["installation_id"] == inst_id
+
+
+def test_license_generator_ui_bundle_and_http_token_guard(tmp_path):
+    import threading
+    import urllib.error
+    import urllib.request
+    from backend.local.licensing.activation_code import decode_activation_code_to_dlic_bytes
+    from local_edition.tools.license_generator_ui import (
+        create_server,
+        generate_license_bundle,
+    )
+
+    priv_path = tmp_path / "priv.key"
+    pub_path = tmp_path / "pub.b64"
+    cmd_gen_keypair(priv_path, pub_path)
+    pub_b64 = pub_path.read_text(encoding="utf-8").strip()
+
+    inst_id = str(uuid.uuid4())
+    hw = FakeHardwareFingerprintProvider("MG-UI-1", "SB-UI-1", "DK-UI-1")
+    req_code, _, _ = generate_request_code(installation_id=inst_id, provider=hw)
+
+    out_dir = tmp_path / "licenses"
+    bundle = generate_license_bundle(
+        private_key_path=priv_path,
+        request_code_raw=f"طلب تفعيل:\n{req_code}",
+        customer="عيادة الأمل",
+        tier="clinic",
+        license_type="perpetual",
+        output_dir=out_dir,
+    )
+    assert bundle["activation_code"].startswith("DLIC1-")
+    assert Path(bundle["dlic_path"]).is_file()
+    ledger = Path(bundle["ledger_path"])
+    assert ledger.is_file()
+    ledger_bytes = ledger.read_bytes()
+    assert ledger_bytes.startswith(b"\xef\xbb\xbf")  # UTF-8 BOM for Excel Arabic support
+    assert "عيادة الأمل" in ledger.read_text(encoding="utf-8-sig")
+
+    server, token = create_server(
+        default_key_path=priv_path,
+        default_output_dir=out_dir,
+        port=0,
+    )
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # Unauthenticated GET / rejected 403
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/")
+        assert exc_info.value.code == 403
+
+        # Authenticated GET /?token=... serves Arabic RTL HTML UI
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/?token={token}") as resp:
+            assert resp.status == 200
+            html = resp.read().decode("utf-8")
+            assert "أداة إصدار التفعيل" in html
+
+        # Missing X-Signer-Token on POST /api/generate rejected 403
+        bad_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/generate",
+            data=json.dumps({"request_code": req_code, "customer": "X"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_info2:
+            urllib.request.urlopen(bad_req)
+        assert exc_info2.value.code == 403
+
+        # Valid X-Signer-Token generates a verifiable DLIC1 activation code
+        good_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/generate",
+            data=json.dumps({
+                "request_code": req_code,
+                "customer": "مركز الابتسامة",
+                "tier": "center",
+                "license_type": "perpetual",
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Signer-Token": token},
+            method="POST",
+        )
+        with urllib.request.urlopen(good_req) as resp2:
+            assert resp2.status == 200
+            res_body = json.loads(resp2.read().decode("utf-8"))
+        parsed = parse_and_verify_dlic(
+            decode_activation_code_to_dlic_bytes(res_body["activation_code"]),
+            public_key_b64=pub_b64,
+        )
+        assert parsed.customer == "مركز الابتسامة"
+        assert parsed.seats == 15
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

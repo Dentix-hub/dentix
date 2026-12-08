@@ -42,6 +42,7 @@ export default function SetupWizardPage({ onFinished }) {
     // Step 2: License Activation
     const [activationInfo, setActivationInfo] = useState(null);
     const [copiedCode, setCopiedCode] = useState(false);
+    const [activationCode, setActivationCode] = useState('');
 
     const loadActivationInfo = useCallback(async () => {
         try {
@@ -153,6 +154,25 @@ export default function SetupWizardPage({ onFinished }) {
             await completeAndFinishSetup();
         } catch (err) {
             setError(err?.response?.data?.detail || 'فشل التحقق من ملف الترخيص (.dlic).');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleActivateByCode = async (e) => {
+        e.preventDefault();
+        if (!activationCode.trim()) return;
+        setError('');
+        setBusy(true);
+        try {
+            const res = await api.post('/api/v1/local/setup/activate-code', {
+                activation_code: activationCode.trim(),
+            });
+            const licStatus = res.data?.data ?? res.data;
+            setActivationInfo((prev) => ({ ...(prev || {}), license_status: licStatus }));
+            await completeAndFinishSetup();
+        } catch (err) {
+            setError(err?.response?.data?.detail || 'فشل التحقق من كود التفعيل.');
         } finally {
             setBusy(false);
         }
@@ -345,7 +365,7 @@ export default function SetupWizardPage({ onFinished }) {
 
                     {step === 2 && (
                         <div className="space-y-5">
-                            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">الخطوة 2: تفعيل النسخة المحلية (.dlic)</h2>
+                            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">الخطوة 2: تفعيل النسخة المحلية</h2>
                             {activationInfo && (
                                 <>
                                     <div>
@@ -400,8 +420,38 @@ export default function SetupWizardPage({ onFinished }) {
                                     )}
                                 </>
                             )}
+                            <form onSubmit={handleActivateByCode} className="space-y-3 rounded-2xl border border-sky-200 bg-sky-50/50 p-4 dark:border-sky-800 dark:bg-sky-950/30">
+                                <label htmlFor="setup-activation-code" className="block text-sm font-bold text-slate-900 dark:text-white">
+                                    كود التفعيل (الصق الكود الذي وصلك على واتساب)
+                                </label>
+                                <textarea
+                                    id="setup-activation-code"
+                                    dir="ltr"
+                                    rows={3}
+                                    value={activationCode}
+                                    onChange={(e) => setActivationCode(e.target.value)}
+                                    placeholder="DLIC1-..."
+                                    disabled={busy}
+                                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                                />
+                                <button
+                                    type="submit"
+                                    disabled={busy || !activationCode.trim()}
+                                    className="w-full rounded-xl bg-sky-600 px-5 py-3 text-sm font-extrabold text-white hover:bg-sky-700 disabled:opacity-50"
+                                >
+                                    {busy ? 'جاري التحقق من التفعيل...' : 'تفعيل النسخة الآن'}
+                                </button>
+                            </form>
+                            <div className="relative py-1">
+                                <div className="absolute inset-0 flex items-center">
+                                    <div className="w-full border-t border-slate-200 dark:border-slate-700" />
+                                </div>
+                                <div className="relative flex justify-center text-xs">
+                                    <span className="bg-white px-3 font-bold text-slate-500 dark:bg-slate-900">أو رفع ملف ترخيص (.dlic)</span>
+                                </div>
+                            </div>
                             <div>
-                                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-sky-300 bg-sky-50 px-4 py-6 text-sm font-bold text-sky-800 hover:bg-sky-100">
+                                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-sky-300 bg-sky-50 px-4 py-4 text-sm font-bold text-sky-800 hover:bg-sky-100">
                                     <Upload size={20} />
                                     <span>{busy ? 'جاري التحقق من الترخيص...' : 'اختر ملف الترخيص (.dlic)'}</span>
                                     <input

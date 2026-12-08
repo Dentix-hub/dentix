@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+import re
 import uuid
 
 PREFIX = "DNTX1"
 FORMAT_VERSION = 0x01
+_REQUEST_CODE_RE = re.compile(r"DNTX1(?:[\s-]*[A-Z2-7]){60}", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -90,3 +92,12 @@ def decode_request_code(code: str) -> DecodedRequestCode:
         installation_id=installation_id,
         hw_hashes=hw_hashes,
     )
+
+
+def extract_request_code(raw: str) -> str:
+    """Extract a `DNTX1-...` Request Code from copied WhatsApp/clipboard text."""
+    text = raw or ""
+    match = _REQUEST_CODE_RE.search(text)
+    if match:
+        return match.group(0)
+    return text.strip()

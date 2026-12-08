@@ -244,3 +244,145 @@ print("L3B_ALL_OK")
     )
     assert proc.returncode == 0, f"Subprocess failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     assert "L3B_ALL_OK" in proc.stdout
+
+
+def test_local_setup_and_license_activate_via_text_code(tmp_path):
+    project_root = Path(__file__).resolve().parents[2]
+    py_bin = str(project_root / ".venv" / "bin" / "python")
+    db_file = tmp_path / "l3b_code_setup.db"
+    data_dir = tmp_path / "data"
+
+    env = os.environ.copy()
+    for var in (
+        "DATABASE_URL",
+        "SYSTEM_DATABASE_URL",
+        "MIGRATION_DATABASE_URL",
+        "OWNER_DATABASE_URL",
+        "BACKUP_SOURCE_DATABASE_URL",
+        "TEST_DATABASE_URL",
+        "SUPPORT_WHATSAPP",
+    ):
+        env.pop(var, None)
+
+    env.update(
+        {
+            "DENTIX_EDITION": "local",
+            "ENVIRONMENT": "production",
+            "ENABLE_IN_PROCESS_WORKERS": "false",
+            "GEOIP_ENABLED": "false",
+            "COOKIE_SECURE": "false",
+            "HSTS_ENABLED": "false",
+            "DATABASE_URL": f"sqlite:///{db_file}",
+            "SECRET_KEY": "l3b-code-test-secret-key-at-least-32-bytes",
+            "ENCRYPTION_KEY": "bXlfc2VjcmV0X2Zlcm5ldF9rZXlfMzJfYnl0ZXNfMDA=",
+            "DENTIX_BACKUP_ENCRYPTION_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+            "DENTIX_DATA_DIR": str(data_dir),
+            "DENTIX_INSTALLATION_ID": "22222222-3333-4444-8555-666666666666",
+            "PYTHONPATH": str(project_root),
+        }
+    )
+
+    script = f"""
+from pathlib import Path
+from cryptography.hazmat.primitives import serialization
+from fastapi.testclient import TestClient
+
+import backend.models  # noqa: F401
+from backend import database
+from backend.database import Base
+from backend.local.licensing.activation_code import encode_activation_code
+from backend.local.licensing.hardware import FakeHardwareFingerprintProvider
+import backend.local.licensing.keys as keys_mod
+import backend.local.licensing.policy as policy_mod
+from local_edition.tools.sign_license import cmd_gen_keypair, sign_license_document
+from backend.main import app
+
+Base.metadata.create_all(database.engine)
+
+kp_dir = Path({repr(str(tmp_path / 'keys'))})
+kp_dir.mkdir(parents=True, exist_ok=True)
+priv_path = kp_dir / "test_priv"
+pub_path = kp_dir / "test_pub.b64"
+cmd_gen_keypair(priv_path, pub_path)
+priv_key = serialization.load_pem_private_key(priv_path.read_bytes(), password=None)
+keys_mod.EMBEDDED_PUBLIC_KEY_B64 = pub_path.read_text(encoding="utf-8").strip()
+
+hw = FakeHardwareFingerprintProvider("MG-CODE-1", "SB-CODE-1", "DK-CODE-1")
+policy_mod.get_default_fingerprint_provider = lambda: hw
+
+with TestClient(app) as owner_client, TestClient(app) as second_device:
+    res1 = owner_client.post(
+        "/api/v1/local/setup/clinic",
+        json={{
+            "clinic_name": "عيادة الكود السريع",
+            "contact_phone": "01012345678",
+            "owner_full_name": "د. كريم حسن",
+            "owner_username": "karim_owner",
+            "owner_password": "ClinicOwner99!",
+        }},
+    )
+    assert res1.status_code == 201, res1.text
+    csrf = owner_client.cookies.get("csrf_token")
+    headers = {{"X-CSRF-Token": csrf}}
+
+    second_device.cookies.set("csrf_token", "dummy-csrf")
+    assert second_device.post(
+        "/api/v1/local/setup/activate-code",
+        json={{"activation_code": "DLIC1-INVALID"}},
+        headers={{"X-CSRF-Token": "dummy-csrf"}},
+    ).status_code == 401
+
+    assert owner_client.post(
+        "/api/v1/local/setup/activate-code",
+        json={{"activation_code": "DLIC1-INVALID"}},
+        headers=headers,
+    ).status_code == 400
+
+    info_data = owner_client.get("/api/v1/local/setup/activation-info").json()["data"]
+    doc = sign_license_document(
+        private_key=priv_key,
+        request_code=info_data["request_code"],
+        customer="عيادة الكود السريع",
+        tier="clinic",
+        license_type="perpetual",
+    )
+    text_code = encode_activation_code(doc)
+
+    ok_setup = owner_client.post(
+        "/api/v1/local/setup/activate-code",
+        json={{"activation_code": text_code}},
+        headers=headers,
+    )
+    assert ok_setup.status_code == 200, ok_setup.text
+    assert ok_setup.json()["data"]["state"] == "active"
+
+    comp = owner_client.post("/api/v1/local/setup/complete", headers=headers)
+    assert comp.status_code == 200, comp.text
+
+    # Regular admin license activation endpoint also accepts compact DLIC1 text codes and rejects invalid
+    bad_lic = owner_client.post(
+        "/api/v1/local/license/activate-code",
+        json={{"activation_code": "NOT-A-CODE"}},
+        headers=headers,
+    )
+    assert bad_lic.status_code == 400
+
+    ok_lic = owner_client.post(
+        "/api/v1/local/license/activate-code",
+        json={{"activation_code": text_code}},
+        headers=headers,
+    )
+    assert ok_lic.status_code == 200, ok_lic.text
+    assert ok_lic.json()["data"]["state"] == "active"
+
+print("L3B_CODE_OK")
+"""
+    proc = subprocess.run(
+        [py_bin, "-c", script],
+        env=env,
+        cwd=str(project_root),
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"Subprocess failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    assert "L3B_CODE_OK" in proc.stdout

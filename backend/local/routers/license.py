@@ -6,6 +6,7 @@ import os
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from pydantic import BaseModel, Field
 
 from backend import models
 from backend.core.permissions import Permission, require_permission
@@ -15,6 +16,10 @@ from backend.local.licensing.verifier import LicenseFormatError
 from backend.local.qr import make_qr_svg_data_uri
 
 router = APIRouter(prefix="/local/license", tags=["Local Licensing"])
+
+
+class ActivateCodeRequest(BaseModel):
+    activation_code: str = Field(..., min_length=1, max_length=16384)
 
 
 def _support_whatsapp_url(request_code: str) -> str:
@@ -61,6 +66,23 @@ async def activate_local_license(
 
     try:
         status = LocalLicensePolicy.install_license_bytes(raw)
+    except LicenseFormatError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return success_response(data=status.to_dict(), message="تم تفعيل الترخيص بنجاح")
+
+
+@router.post("/activate-code")
+async def activate_local_license_by_code(
+    payload: ActivateCodeRequest,
+    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+):
+    """Activate local license using a compact `DLIC1-...` text code (clinic admin only)."""
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="التفعيل متاح لمدير العيادة فقط")
+
+    try:
+        status = LocalLicensePolicy.install_license_code(payload.activation_code)
     except LicenseFormatError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
