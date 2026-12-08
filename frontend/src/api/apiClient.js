@@ -168,6 +168,15 @@ export async function purgeSessionAndRedirect(reason = 'session_expired', { redi
 let isRefreshing = false;
 let failedQueue = [];
 
+const clearStaleCsrfHeader = (config) => {
+    if (!config?.headers) return;
+    if (typeof config.headers.delete === 'function') {
+        config.headers.delete('X-CSRF-Token');
+    } else {
+        delete config.headers['X-CSRF-Token'];
+    }
+};
+
 const processQueue = (error, token = null) => {
     failedQueue.forEach(prom => {
         if (error) {
@@ -217,11 +226,42 @@ api.interceptors.response.use(
             logger.error('[API] Request failed:', error.response.status, originalRequest.url);
         }
 
-        // Handle 403 - CSRF token validation failed
-        if (error.response?.status === 403 && error.response?.data?.detail?.includes?.('CSRF')) {
-            logger.warn('[API] CSRF token validation failed, CSRF token may have expired');
-            // Could attempt to refresh the page or get a new CSRF token
-            // For now, just reject and let the UI handle it
+        // Handle 403 - CSRF token validation failed: perform one coordinated cookie refresh and retry
+        const isCsrfError =
+            error.response?.status === 403 &&
+            typeof error.response?.data?.detail === 'string' &&
+            error.response.data.detail.includes('CSRF');
+        if (isCsrfError && originalRequest && !originalRequest._csrfRetry && !isAuthRequest) {
+            logger.warn('[API] CSRF token validation failed, attempting one-time cookie refresh');
+            originalRequest._csrfRetry = true;
+            if (isRefreshing) {
+                return new Promise((resolve, reject) => {
+                    failedQueue.push({ resolve, reject });
+                }).then(() => {
+                    clearStaleCsrfHeader(originalRequest);
+                    return api(originalRequest);
+                });
+            }
+
+            isRefreshing = true;
+            try {
+                const response = await axios.post(`${API_URL}/api/v1/auth/refresh`, null, {
+                    withCredentials: true,
+                    timeout: 10000,
+                });
+                processQueue(null, response.data?.access_token);
+                clearStaleCsrfHeader(originalRequest);
+                return api(originalRequest);
+            } catch (refreshErr) {
+                processQueue(refreshErr, null);
+                return Promise.reject(error);
+            } finally {
+                isRefreshing = false;
+            }
+        }
+
+        if (isCsrfError) {
+            logger.warn('[API] CSRF token validation failed after retry');
             return Promise.reject(error);
         }
 

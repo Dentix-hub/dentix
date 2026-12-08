@@ -95,6 +95,7 @@ EXPECTED_TENANT_MODELS = {
     "AssistantExecution",
     "AssistantRequestRun",
     "AssistantDeletionRecord",
+    "PatientAccountAdjustment",
 }
 
 # Models filtered via parent FK join (no own tenant_id column needed)

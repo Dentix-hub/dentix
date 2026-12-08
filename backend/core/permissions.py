@@ -72,6 +72,7 @@ class Permission(str, Enum):
     PAYMENT_READ = "finance:payment:read"
     PAYMENT_CREATE = "finance:payment:create"
     PAYMENT_VOID = "finance:payment:void"
+    PATIENT_ACCOUNT_ADJUST = "finance:patient_account:adjust"
     EXPENSE_READ = "finance:expense:read"
     EXPENSE_MANAGE = "finance:expense:manage"
     PAYROLL_READ = "finance:payroll:read"
@@ -115,6 +116,7 @@ ROLE_PERMISSIONS: Dict[Role, Set[Permission]] = {
         Permission.PAYMENT_READ,
         Permission.PAYMENT_CREATE,
         Permission.PAYMENT_VOID,
+        Permission.PATIENT_ACCOUNT_ADJUST,
         Permission.EXPENSE_READ,
         Permission.EXPENSE_MANAGE,
         Permission.PAYROLL_READ,

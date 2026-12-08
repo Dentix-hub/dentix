@@ -15,6 +15,7 @@ from backend.core.permissions import Permission, require_permission, Role, requi
 from backend.database import get_async_db
 from backend import models, schemas
 from ..schemas import system_log as schema_system
+from .. import auth
 from ..auth import get_password_hash
 from ..services.admin_service import AdminService
 from ..services.security_service import SecurityService
@@ -55,6 +56,7 @@ class LogEntry(BaseModel):
 class AdminProfileUpdate(BaseModel):
     username: str | None = Field(default=None, max_length=150)
     email: str | None = Field(default=None, max_length=255)
+    current_password: str | None = Field(default=None, max_length=128)
     password: str | None = Field(default=None, max_length=128)
 
     model_config = ConfigDict(extra="ignore")
@@ -72,6 +74,7 @@ async def update_super_admin_profile(
         raise HTTPException(status_code=404, detail="المستخدم غير موجود")
 
     has_changes = False
+    password_changed = False
 
     if profile_data.username and profile_data.username.strip():
         new_username = profile_data.username.strip()
@@ -95,14 +98,37 @@ async def update_super_admin_profile(
             has_changes = True
 
     if profile_data.password and profile_data.password.strip():
+        if not profile_data.current_password:
+            raise HTTPException(
+                status_code=400,
+                detail="Current password is required to change password",
+            )
+        if not user.hashed_password or not auth.verify_password(
+            profile_data.current_password, user.hashed_password
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Current password is incorrect",
+            )
         validate_password(profile_data.password, username=user.username)
-        user.hashed_password = get_password_hash(profile_data.password)
+        user.hashed_password = auth.get_password_hash(profile_data.password)
         has_changes = True
+        password_changed = True
 
     if not has_changes:
         raise HTTPException(status_code=400, detail="لم يتم تقديم أي بيانات صالحة للتحديث")
 
     await db.commit()
+
+    if password_changed:
+        revoked_count = await AuthService.revoke_all_user_sessions(db, user.id)
+        if revoked_count > 0:
+            logger.info(
+                "Revoked %s sessions for user %s after password change",
+                revoked_count,
+                user.username,
+            )
+
     await db.refresh(user)
     return success_response(data=schemas.User.model_validate(user), message="تم تحديث الملف الشخصي بنجاح")
 

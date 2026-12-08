@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import logger from '@/utils/logger';
 import { getMaterials, getProcedureWeights, setProcedureWeight, deleteProcedureWeight } from '@/api/inventory';
 import * as api from '@/api';
-import { Package, X, Search, Plus, Edit2, Trash2 } from 'lucide-react';
+import { Package, X, Search, Plus, Edit2, Trash2, FlaskConical } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog, toast } from '@/shared/ui';
 import { useProcedures } from '@/shared/context/ProceduresContext';
@@ -12,6 +12,20 @@ import {
     suggestProcedureChartTemplate,
 } from '@/features/clinical-chart/domain/procedureChartAppearance';
 import ProcedureChartAppearanceControl from './ProcedureChartAppearanceControl';
+
+const LAB_CATEGORIES = new Set([
+    'prosthodontic',
+    'prosthetics',
+    'معامل وتركيبات',
+    'معامل وتركيبات خارجية',
+]);
+const CANONICAL_LAB_CODES = new Set([
+    'PROS_CROWN',
+    'PROS_BRIDGE',
+    'IMPLANT_CROWN',
+    'PROS_DENTURE',
+]);
+
 const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
     const { t } = useTranslation();
     const [materials, setMaterials] = useState([]);
@@ -154,7 +168,7 @@ const ProceduresSettings = ({ setMessage }) => {
     const { styles, savingByName, saveStyle, clearStyle } = useProcedureChartStyles();
     const [isProcModalOpen, setIsProcModalOpen] = useState(false);
     const [editingProc, setEditingProc] = useState(null);
-    const [newProc, setNewProc] = useState({ name: '', price: '' });
+    const [newProc, setNewProc] = useState({ name: '', price: '', requires_lab: false });
     const [newProcStyle, setNewProcStyle] = useState({
         template: NEW_PROCEDURE_DEFAULT_CHART_STYLE.template,
         color_key: NEW_PROCEDURE_DEFAULT_CHART_STYLE.color_key,
@@ -264,14 +278,25 @@ const ProceduresSettings = ({ setMessage }) => {
         }
     };
 
+    const isCanonicalLabProc = Boolean(
+        editingProc?.canonical_code && CANONICAL_LAB_CODES.has(editingProc.canonical_code)
+    );
+
     const handleSaveProcedure = async (e) => {
         e.preventDefault();
         try {
             const cleanName = String(newProc.name || '').trim();
             const payload = {
                 name: cleanName,
-                price: parseFloat(newProc.price) || 0
+                price: parseFloat(newProc.price) || 0,
             };
+            if (newProc.requires_lab) {
+                payload.category = 'prosthodontic';
+            } else if (editingProc) {
+                payload.category = (editingProc.category && !LAB_CATEGORIES.has(editingProc.category))
+                    ? editingProc.category
+                    : null;
+            }
             if (editingProc) {
                 await api.updateProcedure(editingProc.id, payload);
             } else {
@@ -285,7 +310,7 @@ const ProceduresSettings = ({ setMessage }) => {
                 });
             }
             setIsProcModalOpen(false);
-            setNewProc({ name: '', price: '' });
+            setNewProc({ name: '', price: '', requires_lab: false });
             setNewProcStyle({
                 template: NEW_PROCEDURE_DEFAULT_CHART_STYLE.template,
                 color_key: NEW_PROCEDURE_DEFAULT_CHART_STYLE.color_key,
@@ -313,7 +338,11 @@ const ProceduresSettings = ({ setMessage }) => {
     const openEditProc = (proc) => {
         if (proc && 'tenant_id' in proc && proc.tenant_id === null) return;
         setEditingProc(proc);
-        setNewProc({ name: proc.name, price: proc.price });
+        setNewProc({
+            name: proc.name,
+            price: proc.price,
+            requires_lab: Boolean(proc.requires_lab || LAB_CATEGORIES.has(proc.category)),
+        });
         const initialStyle = resolveInitialRowStyle(proc);
         setNewProcStyle({
             template: initialStyle.template || NEW_PROCEDURE_DEFAULT_CHART_STYLE.template,
@@ -338,7 +367,7 @@ const ProceduresSettings = ({ setMessage }) => {
                 <button
                     onClick={() => {
                         setEditingProc(null);
-                        setNewProc({ name: '', price: '' });
+                        setNewProc({ name: '', price: '', requires_lab: false });
                         setNewProcStyle({
                             template: NEW_PROCEDURE_DEFAULT_CHART_STYLE.template,
                             color_key: NEW_PROCEDURE_DEFAULT_CHART_STYLE.color_key,
@@ -371,8 +400,17 @@ const ProceduresSettings = ({ setMessage }) => {
                         >
                             <div className="flex justify-between items-center">
                                 <div>
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
                                         <h4 className="font-bold text-slate-800 dark:text-white">{proc.name}</h4>
+                                        {proc.requires_lab && (
+                                            <span
+                                                data-testid={`procedure-lab-badge-${proc.id}`}
+                                                className="inline-flex items-center gap-1 rounded-md bg-teal-50 px-2 py-0.5 text-xs font-bold text-teal-700 dark:bg-teal-900/30 dark:text-teal-300"
+                                            >
+                                                <FlaskConical size={12} aria-hidden="true" />
+                                                {t('procedures_settings.lab_badge', 'معمل')}
+                                            </span>
+                                        )}
                                         {isGlobalTemplate && (
                                             <span
                                                 data-testid={`global-procedure-badge-${proc.id}`}
@@ -458,6 +496,27 @@ const ProceduresSettings = ({ setMessage }) => {
                                     required
                                 />
                             </div>
+                            <label className="flex items-start gap-3 rounded-xl border border-teal-200 bg-teal-50/70 p-3.5 cursor-pointer dark:border-teal-800 dark:bg-teal-950/30">
+                                <input
+                                    type="checkbox"
+                                    data-testid="procedure-modal-requires-lab-checkbox"
+                                    checked={Boolean(newProc.requires_lab || isCanonicalLabProc)}
+                                    disabled={isCanonicalLabProc}
+                                    onChange={(e) => setNewProc({ ...newProc, requires_lab: e.target.checked })}
+                                    className="mt-0.5 h-4 w-4 rounded border-teal-400 text-teal-600 focus:ring-teal-500 disabled:opacity-60"
+                                />
+                                <div className="space-y-0.5">
+                                    <div className="flex items-center gap-1.5 text-sm font-bold text-teal-900 dark:text-teal-200">
+                                        <FlaskConical size={15} className="shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+                                        <span>{t('procedures_settings.requires_lab_label', 'خدمة مرتبطة بالمعمل')}</span>
+                                    </div>
+                                    <p className="text-xs text-teal-700 dark:text-teal-300">
+                                        {isCanonicalLabProc
+                                            ? t('procedures_settings.requires_lab_canonical_note', 'هذا الإجراء القياسي يدعم طلبات وحسابات المعمل تلقائياً.')
+                                            : t('procedures_settings.requires_lab_hint', 'عند تفعيلها يفتح قسم طلب وحساب المعمل تلقائياً عند تسجيل هذا الإجراء للمريض')}
+                                    </p>
+                                </div>
+                            </label>
                             <ProcedureChartAppearanceControl
                                 controlId="modal-new"
                                 template={newProcStyle.template}
