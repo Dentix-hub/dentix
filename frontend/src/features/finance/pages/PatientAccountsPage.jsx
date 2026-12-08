@@ -93,7 +93,7 @@ export default function PatientAccountsPage() {
     const exportAccounts = () => {
         const params = {
             outstanding_only: outstandingOnly,
-            locale: i18n.language === 'ar' ? 'ar' : 'en',
+            locale: i18n.language?.startsWith('ar') ? 'ar' : 'en',
         };
         if (fileNumber) params.patient_id = fileNumber;
         else if (search?.trim()) params.search = search.trim();

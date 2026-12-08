@@ -54,7 +54,7 @@ class ConfirmRestore(BaseModel):
 
 
 @router.get('/image-operations')
-async def image_operation_diagnostics(db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
+async def image_operation_diagnostics(db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
     from backend.services.image_backup_diagnostics import image_backup_diagnostics
     tenant_id = _clinic_admin(user)
     result = await image_backup_diagnostics(db, tenant_id)
@@ -63,7 +63,7 @@ async def image_operation_diagnostics(db: AsyncSession = Depends(get_async_db), 
 
 
 @router.get('/archive')
-async def download_clinic_archive(db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
+async def download_clinic_archive(db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
     tenant_id = _clinic_admin(user)
     key_id, keys, installation, limit = _archive_config()
     try:
@@ -90,7 +90,7 @@ async def download_clinic_archive(db: AsyncSession = Depends(get_async_db), user
 
 @router.post('/preview')
 @limiter.limit('5/minute')
-async def preview_clinic_restore(request: Request, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
+async def preview_clinic_restore(request: Request, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
     tenant_id = _clinic_admin(user)
     key_id, keys, installation, limit = _archive_config()
     raw = bytearray()
@@ -144,7 +144,7 @@ async def preview_clinic_restore(request: Request, db: AsyncSession = Depends(ge
 
 @router.post('/confirm')
 @limiter.limit('5/minute')
-async def confirm_clinic_restore(request: Request, payload: ConfirmRestore, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
+async def confirm_clinic_restore(request: Request, payload: ConfirmRestore, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
     tenant_id = _clinic_admin(user)
     if not user.hashed_password or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(status_code=403, detail='كلمة المرور الحالية غير صحيحة')
@@ -165,7 +165,7 @@ async def confirm_clinic_restore(request: Request, payload: ConfirmRestore, db: 
 
 
 @router.get('/operations/{operation_id}')
-async def clinic_restore_status(operation_id: str, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
+async def clinic_restore_status(operation_id: str, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
     tenant_id = _clinic_admin(user)
     operation = (await db.execute(select(models.TenantDataOperation).where(
         models.TenantDataOperation.tenant_id == tenant_id, models.TenantDataOperation.id == operation_id,

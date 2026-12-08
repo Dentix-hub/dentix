@@ -45,6 +45,7 @@ class Permission(str, Enum):
     PATIENT_READ = "patient:read"
     PATIENT_UPDATE = "patient:update"
     PATIENT_DELETE = "patient:delete"
+    PATIENT_HARD_DELETE = "patient:hard_delete"
     PATIENT_SEARCH = "patient:search"
     PATIENT_VIEW = "patient:read"
 
@@ -71,6 +72,7 @@ class Permission(str, Enum):
     PAYMENT_READ = "finance:payment:read"
     PAYMENT_CREATE = "finance:payment:create"
     PAYMENT_VOID = "finance:payment:void"
+    PATIENT_ACCOUNT_ADJUST = "finance:patient_account:adjust"
     EXPENSE_READ = "finance:expense:read"
     EXPENSE_MANAGE = "finance:expense:manage"
     PAYROLL_READ = "finance:payroll:read"
@@ -85,6 +87,7 @@ class Permission(str, Enum):
 
     # System
     SYSTEM_CONFIG = "system:config"
+    CLINIC_BACKUP_MANAGE = "clinic:backup:manage"
     AUDIT_READ = "audit:read"
 
     # AI Specific
@@ -113,6 +116,7 @@ ROLE_PERMISSIONS: Dict[Role, Set[Permission]] = {
         Permission.PAYMENT_READ,
         Permission.PAYMENT_CREATE,
         Permission.PAYMENT_VOID,
+        Permission.PATIENT_ACCOUNT_ADJUST,
         Permission.EXPENSE_READ,
         Permission.EXPENSE_MANAGE,
         Permission.PAYROLL_READ,
@@ -298,3 +302,20 @@ def _get_current_user_lazy():
         return get_current_user
     dep = _inner()
     return dep
+
+
+def __getattr__(name: str):
+    """Lazily build `require_super_admin` to avoid circular imports when `auth.dependencies` imports `Role`."""
+    if name == "require_super_admin":
+        from fastapi import Depends, HTTPException
+
+        def _require_super_admin(
+            current_user=Depends(require_permission(Permission.SYSTEM_CONFIG)),
+        ):
+            if getattr(current_user, "role", None) != Role.SUPER_ADMIN.value:
+                raise HTTPException(status_code=403, detail="Super Admin access required")
+            return current_user
+
+        globals()["require_super_admin"] = _require_super_admin
+        return _require_super_admin
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

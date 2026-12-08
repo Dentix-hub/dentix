@@ -380,7 +380,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
 
         with engine_empty.connect() as conn:
             rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert rev == "7f8a9b0c1d2e"
+            assert rev == "8a9b0c1d2e3f"
     finally:
         engine_empty.dispose()
 
@@ -407,7 +407,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
 
         with engine_existing.connect() as conn:
             rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert rev == "7f8a9b0c1d2e"
+            assert rev == "8a9b0c1d2e3f"
             assert conn.execute(text("SELECT COUNT(*) FROM patients WHERE id = 501")).scalar_one() == 1
             assert conn.execute(text("SELECT COUNT(*) FROM ai_logs WHERE id = 901")).scalar_one() == 1
             # Zero automatic backfill from ai_logs
@@ -421,7 +421,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
             assert "assistant_conversations" not in inspect(conn).get_table_names()
             assert conn.execute(text("SELECT COUNT(*) FROM ai_logs WHERE id = 901")).scalar_one() == 1
 
-        command.upgrade(cfg, "7f8a9b0c1d2e")
+        command.upgrade(cfg, "8a9b0c1d2e3f")
         assert preflight_migrations.run_migration_health_check() is True
         _assert_zero_migration_drift(existing_db_url)
     finally:

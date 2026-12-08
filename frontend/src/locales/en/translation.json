@@ -32,6 +32,7 @@
     "separator": ", ",
     "days": "Day",
     "retry": "Retry",
+    "load_more": "Load More",
     "saving": "Saving...",
     "confirm": "Confirm",
     "select_month": "Select month & year",
@@ -115,6 +116,11 @@
     "unassigned": "Unassigned"
   },
   "static": {
+    "unauthorized": {
+      "title": "Insufficient Permissions",
+      "message": "You do not have permission to access this page. Contact your clinic administrator if you believe this is an error.",
+      "home_button": "Back to Home"
+    },
     "not_found": {
       "title": "Page Not Found",
       "message": "Sorry, the page you are looking for does not exist or has been moved.",
@@ -548,7 +554,11 @@
     },
     "quick_add_title": "Quick Add New Patient",
     "quick_add_desc": "Enter the basic details to register this patient immediately.",
-    "years_short": "y"
+    "years_short": "y",
+    "timeline": {
+      "lab_order": "Lab Order",
+      "attachment": "Attachment Uploaded"
+    }
   },
   "patientDetails": {
     "treatment_history": {
@@ -591,6 +601,7 @@
         "pending": "Pending"
       },
       "title": "Lab Orders",
+      "load_error": "Failed to load lab orders",
       "add_order": "New Lab Order",
       "table": {
         "date": "Date",
@@ -685,14 +696,19 @@
     "billing": {
       "tabs": {
         "invoices": "Treatment Costs",
-        "payments": "Payments Record"
+        "payments": "Payments Record",
+        "adjustments": "Account Adjustments"
       },
       "add_payment": "+ Add Payment",
       "print_invoice": "Print Statement",
       "stats": {
         "total_treatments": "Total Treatments",
         "paid": "Paid",
-        "remaining": "Remaining"
+        "remaining": "Remaining",
+        "credit_balance": "Credit Balance",
+        "general_discount_badge": "General discount: {{amount}}",
+        "refund_badge": "Refunded: {{amount}}",
+        "transfer_net_badge": "Transfers net: {{amount}}"
       },
       "invoices_title": "Treatment Costs Record",
       "procedure_count": "{{count}} procedure",
@@ -726,6 +742,62 @@
           "amount": "Amount",
           "status": "Status",
           "actions": "Actions"
+        }
+      },
+      "adjustments": {
+        "discount_btn": "General Discount",
+        "refund_btn": "Refund",
+        "transfer_btn": "Transfer Credit",
+        "title": "Patient Account Adjustments",
+        "empty": "No account adjustments recorded",
+        "void_btn": "Void",
+        "voided_badge": "Voided",
+        "counterparty_prefix": "With: {{name}}",
+        "doctor_prefix": "Dr. {{name}}",
+        "amount": "Amount",
+        "doctor": "Doctor Commission Attribution (Optional)",
+        "source_doctor": "Source Doctor (Optional)",
+        "destination_doctor": "Destination Doctor (Optional)",
+        "no_doctor": "None / Proportional",
+        "destination_patient": "Destination Patient (Recipient)",
+        "date": "Date & Time",
+        "notes": "Reason / Notes",
+        "notes_placeholder": "Optional explanation for audit log...",
+        "max_invoiced_label": "Maximum Discountable Invoiced Balance",
+        "max_paid_label": "Available Net Paid Balance",
+        "success_saved": "Account adjustment saved successfully",
+        "void_success": "Account adjustment voided successfully",
+        "void_confirm_title": "Void Account Adjustment",
+        "void_confirm_desc": "Are you sure you want to void this adjustment? Paired transfers will be voided together on both accounts.",
+        "void_reason_label": "Void Reason (Optional)",
+        "void_reason_placeholder": "Enter reason...",
+        "types": {
+          "general_discount": "General Discount",
+          "refund": "Cash Refund",
+          "transfer_out": "Credit Transfer Out",
+          "transfer_in": "Credit Transfer In"
+        },
+        "table": {
+          "type": "Type",
+          "amount": "Amount",
+          "doctor": "Doctor",
+          "counterparty": "Other Patient",
+          "date": "Date",
+          "notes": "Notes",
+          "actions": "Actions"
+        },
+        "modal": {
+          "discount_title": "Apply General Account Discount",
+          "refund_title": "Record Patient Cash Refund",
+          "transfer_title": "Transfer Credit to Another Patient"
+        },
+        "errors": {
+          "invalid_amount": "Please enter an amount greater than zero",
+          "exceeds_cap": "Amount exceeds the allowed limit for this patient account",
+          "destination_required": "Please select the destination patient",
+          "same_patient": "Cannot transfer credit to the same patient",
+          "save_failed": "Failed to save account adjustment",
+          "void_failed": "Failed to void account adjustment"
         }
       }
     },
@@ -903,11 +975,31 @@
     "general": {
       "username": "Username",
       "email": "Email",
+      "current_password": "Current Password",
+      "current_password_hint": "Required only when setting a new password",
+      "current_password_required": "Please enter your current password to set a new password",
       "new_password": "New Password",
       "password_hint": "Leave empty if unchanged",
       "save": "Save Changes",
       "success": "Profile updated successfully",
       "error": "Update failed"
+    },
+    "security": {
+      "loading": "Loading security settings...",
+      "load_error": "Failed to load security settings",
+      "retry": "Retry",
+      "active_sessions": "Active Sessions",
+      "last_active": "Last active:",
+      "session_id": "Session #{{id}}",
+      "unknown_ip": "Unknown IP",
+      "logout_device": "Log out device",
+      "no_sessions": "No active sessions found.",
+      "revoke_confirm_title": "Revoke Session",
+      "revoke_confirm_msg": "Are you sure you want to log out this device?",
+      "revoke_confirm_btn": "Log out",
+      "revoke_cancel_btn": "Cancel",
+      "revoke_success": "Session terminated successfully",
+      "revoke_error": "Failed to terminate session"
     },
     "subscription": {
       "clinic_name": "Clinic Name",
@@ -917,7 +1009,22 @@
       "expiry_date": "Expiry Date",
       "unlimited": "Unlimited",
       "expired": "Expired",
-      "days_remaining": "{{count}} days remaining"
+      "days_remaining": "{{count}} days remaining",
+      "grace_period": "Grace period",
+      "status_label": "Subscription Status",
+      "capacities_title": "Plan Capacities & Quotas",
+      "seats_label": "User Seats",
+      "seats_usage": "{{used}} / {{limit}} active",
+      "seats_unlimited": "{{used}} active (Unlimited)",
+      "ai_quota_label": "AI Daily Quota",
+      "ai_quota_usage": "{{remaining}} / {{limit}} remaining today",
+      "ai_disabled": "Not included in current plan",
+      "capabilities_title": "Included Capabilities",
+      "capability_enabled": "Enabled",
+      "capability_locked": "Locked",
+      "policy_title": "Subscription & Medical Data Policy:",
+      "policy_read_access": "Patient records, treatments, and medical files remain permanently available for viewing.",
+      "policy_renewal": "Subscriptions are renewed exclusively by contacting platform administration and support."
     },
     "services": {
       "tabs": {
@@ -974,12 +1081,20 @@
       "disable": "Disable Notifications",
       "enable": "Enable Notifications",
       "denied_hint": "Notifications permission was blocked in browser settings. Please allow notifications from the address bar.",
-      "install_hint": "To receive push notifications on iOS, please add this app to your Home Screen first."
+      "install_hint": "To receive push notifications on iOS, please add this app to your Home Screen first.",
+      "state_subscribed": "Enabled on this device",
+      "state_not_subscribed": "Not enabled",
+      "state_permission_denied": "Permission blocked in browser settings",
+      "state_requires_install": "Requires Home Screen install (iOS)",
+      "state_stale": "Needs re-enable"
     }
   },
   "users": {
     "title": "User Management",
     "subtitle": "Add, remove users and manage permissions",
+    "loading": "Loading users...",
+    "load_error": "Failed to load users",
+    "empty": "No users found.",
     "add_new": "Add New User",
     "edit_user": "Edit User",
     "roles": {
@@ -1096,6 +1211,7 @@
       "confirm_removal": "Confirm Removal",
       "billing_only_tag": "Billing only — not shown on chart/plan",
       "all_procedures": "All Procedures",
+      "findings_section": "Clinical Findings",
       "show_all_procedures": "Show all ({{count}})",
       "show_less": "Show less",
       "no_clinic_procedures": "No clinic procedures configured.",
@@ -1123,7 +1239,8 @@
       "delete_payment_confirm": "Are you sure you want to delete this payment?",
       "delete_payment_fail": "Failed to delete payment",
       "rx_fail": "Failed to save/print prescription",
-      "upload_fail": "Failed to upload file"
+      "upload_fail": "Failed to upload file",
+      "delete_file_confirm": "Delete this file?"
     },
     "chart_error": "Failed to load clinical workspace and chart"
   },
@@ -1428,6 +1545,7 @@
       "add_button": "Add New Warehouse",
       "empty_title": "No warehouses added",
       "empty_desc": "Start by adding your first warehouse.",
+      "load_error": "Failed to load warehouses",
       "click_to_view": "Click to view",
       "delete_confirm": "Are you sure you want to delete warehouse \"{{name}}\"? This cannot be undone!",
       "delete_success": "Warehouse deleted successfully.",
@@ -1704,6 +1822,7 @@
         "allocate_button": "Link to Order",
         "deallocate_button": "Unlink",
         "confirm_deallocate": "Are you sure you want to unlink this payment? It will become an unallocated payment on account.",
+        "confirm_deallocate_btn": "Confirm Unlink",
         "allocate_modal": {
           "title": "Link Payment to Lab Order",
           "select_order_label": "Select Lab Order to Link",
@@ -2486,7 +2605,9 @@
       "purge_desc": "This action will permanently wipe all previously deleted patients to free up space. This cannot be undone.",
       "purge_confirm": "Are you absolutely sure? This will remove all soft-deleted patients forever.",
       "purge_success": "Database cleaned successfully."
-    }
+    },
+    "oauth_success": "Google Account linked successfully",
+    "oauth_error": "Failed to link Google Account"
   },
   "rx_settings": {
     "title": "Prescription Header",
@@ -2510,6 +2631,18 @@
       "dose": "Dose",
       "notes": "Notes",
       "empty": "No saved medications"
+    },
+    "messages": {
+      "header_saved": "Prescription header settings saved",
+      "save_failed": "Save failed",
+      "med_added": "Medication added",
+      "add_failed": "Failed to add",
+      "confirm_title": "Confirm Deletion",
+      "delete_confirm": "Are you sure you want to delete this item?",
+      "delete_btn": "Delete",
+      "cancel_btn": "Cancel",
+      "deleted": "Deleted",
+      "delete_failed": "Delete failed"
     }
   },
   "insurance": {
@@ -3213,7 +3346,9 @@
       "enabled_desc": "Two-factor authentication is currently enabled on your account providing maximum security.",
       "disable_btn": "Disable Two-Factor",
       "disable_confirm_title": "Confirm Disabling Two-Factor",
-      "disable_confirm_msg": "Are you sure you want to disable two-factor authentication? This reduces account security."
+      "disable_confirm_msg": "Are you sure you want to disable two-factor authentication? This reduces account security.",
+      "disable_password_label": "Current password",
+      "disable_code_label": "Or current 6-digit code"
     },
     "communications": {
       "loading": "Loading communications...",
@@ -3301,6 +3436,9 @@
       "username_label": "Username",
       "unchanged_placeholder": "Leave blank to keep unchanged",
       "email_label": "Email",
+      "current_password_label": "Current Password",
+      "current_password_placeholder": "Required when changing password",
+      "current_password_required": "Current password is required to change password",
       "password_label": "New Password",
       "save_changes": "Update Account",
       "confirm_title": "Confirm Profile Update",
@@ -3743,7 +3881,9 @@
       "no_payments_in_period": "No payments recorded in this period",
       "treatment_history": "Treatments & Discounts",
       "no_treatments_in_period": "No treatments recorded in this period",
-      "discount": "Discount"
+      "discount": "Discount",
+      "credit_balance": "Credit Balance",
+      "adjustments": "Account Adjustments"
     },
     "team": {
       "navigation": "Team compensation navigation"
@@ -4304,5 +4444,94 @@
     "tooltip_default": "Default template",
     "edit_version": "Edit Version",
     "customize": "Customize"
+  },
+  "print_invoice": {
+    "error_forbidden": "You do not have permission to view this financial invoice",
+    "error_load": "Failed to load invoice",
+    "loading": "Loading...",
+    "date": "Date:",
+    "invoice_number": "Invoice #:",
+    "patient_info": "Patient Details",
+    "patient_name": "Name:",
+    "patient_phone": "Phone:",
+    "col_procedure": "Procedure",
+    "col_date": "Date",
+    "col_cost": "Cost",
+    "col_discount": "Discount",
+    "col_net": "Net",
+    "tooth_general": "General",
+    "gross_total": "Gross Total",
+    "discount_total": "Total Discount",
+    "general_discount_total": "Incl. General Discount",
+    "net_total": "Net Total",
+    "paid_total": "Paid",
+    "refund_total": "Refunded",
+    "transfer_net": "Credit Transfers Net",
+    "remaining_total": "Remaining",
+    "credit_balance": "Credit Balance",
+    "clinic_address": "Clinic Address:",
+    "clinic_phone": "Phone:",
+    "currency_egp": "EGP"
+  },
+  "print_rx": {
+    "error_load": "Failed to load prescription data",
+    "loading": "Loading prescription data...",
+    "default_doctor": "Doctor Name",
+    "default_specialty": "Specialty",
+    "patient_name": "Patient Name:",
+    "date": "Date:",
+    "notes_title": "Additional Notes:",
+    "signature": "Doctor Signature",
+    "preview_notice": "Preview ready; the print dialog will open automatically.",
+    "reprint": "Print Again",
+    "close_window": "Close Window",
+    "back_to_patient": "Back to Patient"
+  },
+  "procedures_settings": {
+    "materials_title": "Materials for: {{name}}",
+    "materials_subtitle": "Configure consumable materials for this procedure",
+    "material_label": "Material",
+    "choose_material": "Select material...",
+    "quantity_label": "Quantity",
+    "no_materials": "No materials linked to this procedure",
+    "unknown_material": "Unknown material",
+    "deducts": "Deducts: {{weight}} {{unit}}",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "close": "Close",
+    "coverage_tip_prefix": "To analyze costs and material coverage, go to",
+    "coverage_tip_section": "Smart Analytics",
+    "add_material_fail": "Failed to add material",
+    "remove_material_confirm": "Are you sure you want to remove this material from the procedure?",
+    "remove_material_fail": "Failed to remove material",
+    "confirm_delete_title": "Confirm Deletion",
+    "style_saved": "Procedure chart appearance saved",
+    "style_save_fail": "Failed to save procedure appearance",
+    "style_restored": "Default procedure appearance restored",
+    "style_restore_fail": "Failed to restore default appearance",
+    "proc_updated": "Procedure updated successfully",
+    "proc_added": "Procedure added successfully",
+    "proc_save_fail": "An error occurred while saving",
+    "proc_delete_confirm": "Are you sure you want to delete this procedure?",
+    "proc_deleted": "Procedure deleted successfully",
+    "proc_delete_fail": "Delete failed",
+    "search_placeholder": "Search procedures...",
+    "add_btn": "Add",
+    "loading": "Loading...",
+    "global_badge": "Global Template (Read-only)",
+    "currency": "EGP",
+    "consumed_materials": "Consumed Materials",
+    "global_edit_title": "Global templates are read-only (chart appearance can be customized)",
+    "global_delete_title": "Global templates are read-only",
+    "edit": "Edit",
+    "edit_modal_title": "Edit Service",
+    "add_modal_title": "Add New Service",
+    "service_name": "Service Name",
+    "service_price": "Price (EGP)",
+    "save": "Save",
+    "requires_lab_label": "Requires Dental Lab",
+    "requires_lab_hint": "Automatically opens lab order and accounting options when recording this procedure",
+    "requires_lab_canonical_note": "This standard procedure supports lab orders and accounting automatically.",
+    "lab_badge": "Lab"
   }
 }

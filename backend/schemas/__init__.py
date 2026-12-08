@@ -212,6 +212,13 @@ from .billing import (
     InvoicePayment,
     InvoiceTotals,
     PatientInvoice,
+    PatientDiscountCreate,
+    PatientRefundCreate,
+    PatientCreditTransferCreate,
+    PatientAccountAdjustmentVoid,
+    PatientAccountAdjustmentOut,
+    PatientAccountSummaryOut,
+    PatientAccountAdjustmentsResponse,
 )
 
 # Auth
@@ -219,11 +226,14 @@ from .auth import (
     Token,
     TokenData,
     TwoFactorVerifyRequest,
+    TwoFactorDisableRequest,
     User,
     UserUpdate,
+    UserProfileUpdate,
     UserRegisterRequest,
     UserAdminView,
     LoginHistory,
+    UserSessionView,
     BlockedIP,
     FCMTokenUpdate,
 )
@@ -399,11 +409,14 @@ __all__ = [
     "Token",
     "TokenData",
     "TwoFactorVerifyRequest",
+    "TwoFactorDisableRequest",
     "User",
     "UserUpdate",
+    "UserProfileUpdate",
     "UserRegisterRequest",
     "UserAdminView",
     "LoginHistory",
+    "UserSessionView",
     "BlockedIP",
     "FCMTokenUpdate",
     # Push subscriptions

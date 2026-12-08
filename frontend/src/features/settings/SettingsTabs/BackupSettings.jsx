@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Database, Upload, Download, AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import * as api from '@/api';
+import { ConfirmDialog } from '@/shared/ui';
 import { useEditionStore } from '@/store/edition.store';
 import { isLocalEdition } from '@/local/edition';
 import LocalBackupSettings from '@/local/LocalBackupSettings';
@@ -16,6 +17,7 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
     const [backupOperation, setBackupOperation] = useState(null);
     const [driveBackups, setDriveBackups] = useState([]);
     const [nextPage, setNextPage] = useState(null);
+    const [purgeConfirmOpen, setPurgeConfirmOpen] = useState(false);
     const backupRequestKey = useRef(null);
 
     const readBlobText = async (blob) => {
@@ -240,8 +242,10 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
             setRestoring(false);
         }
     };
-    const handlePurge = async () => {
-        if (!window.confirm(t('backup.danger_zone.purge_confirm'))) return;
+    const handlePurge = () => {
+        setPurgeConfirmOpen(true);
+    };
+    const confirmPurge = async () => {
         try {
             await api.purgeDeletedPatients(currentUser.tenant_id);
             setMessage({ type: 'success', text: t('backup.danger_zone.purge_success') });
@@ -455,6 +459,16 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
                     </button>
                 </div>
             </div>
+            <ConfirmDialog
+                isOpen={purgeConfirmOpen}
+                onClose={() => setPurgeConfirmOpen(false)}
+                onConfirm={confirmPurge}
+                title={t('backup.danger_zone.title')}
+                message={t('backup.danger_zone.purge_confirm')}
+                confirmText={t('common.delete')}
+                cancelText={t('common.cancel', 'إلغاء')}
+                variant="danger"
+            />
         </div>
     );
 };

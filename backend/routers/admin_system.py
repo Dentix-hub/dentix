@@ -1,19 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from ..core.response import success_response, error_response
-from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
-from typing import List
+from typing import Annotated, List
 import os
-import json
-from datetime import datetime
 
 from backend import models, schemas
 from backend.database import get_async_db
-from backend.core.permissions import Role
+from backend.core.permissions import require_super_admin
 from backend.utils.audit_logger import log_admin_action
-from backend.core.permissions import Permission, require_permission
 from backend.services.backup_service import run_backup_task
 from backend.services.auth_service import AuthService
 from backend.routers.settings import _create_backup_oauth_state
@@ -22,7 +18,6 @@ from backend.services.secret_service import (
     SENSITIVE_SYSTEM_SETTING_KEYS,
     decrypt_secret,
 )
-from backend.routers.admin_features import get_super_admin
 from backend.services.clinical_drift_observer_service import ClinicalDriftObserverService
 
 router = APIRouter(
@@ -33,6 +28,25 @@ router = APIRouter(
 
 _drive_client = None
 
+_SENSITIVE_SETTING_KEY_MARKERS = (
+    "secret",
+    "token",
+    "password",
+    "passwd",
+    "credential",
+    "private",
+    "api_key",
+    "apikey",
+    "key",
+)
+
+
+def _is_sensitive_setting_key(key: str) -> bool:
+    lowered = key.lower()
+    return key in SENSITIVE_SYSTEM_SETTING_KEYS or any(
+        marker in lowered for marker in _SENSITIVE_SETTING_KEY_MARKERS
+    )
+
 
 def get_drive_client():
     global _drive_client
@@ -42,18 +56,12 @@ def get_drive_client():
     return _drive_client
 
 
-def require_super_admin(current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return current_user
-
-
 @router.get("/users", response_model=List[schemas.UserAdminView])
 async def get_global_users(
     search_query: str = None,
     role: str = None,
-    skip: int = 0,
-    limit: int = 50,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     current_user: models.User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_async_db),
 ):
@@ -158,13 +166,36 @@ async def update_system_setting(
         )
     res = await db.execute(select(models.SystemSetting).where(models.SystemSetting.key == key))
     setting = res.scalar_one_or_none()
-    if not setting:
+    is_sensitive = _is_sensitive_setting_key(key)
+
+    if setting is None:
+        action = "create"
+        old_value_payload = None
         setting = models.SystemSetting(key=key, value=setting_update.value)
         db.add(setting)
-        await db.commit()
-        await db.refresh(setting)
-        return setting
-    setting.value = setting_update.value
+    else:
+        action = "update"
+        old_value_payload = (
+            {"key": key, "value": "[REDACTED]"}
+            if is_sensitive
+            else {"key": key, "value": setting.value}
+        )
+        setting.value = setting_update.value
+
+    new_value_payload = (
+        {"key": key, "value": "[REDACTED]"}
+        if is_sensitive
+        else {"key": key, "value": setting_update.value}
+    )
+    log_admin_action(
+        db=db,
+        admin_user=current_user,
+        action=action,
+        entity_type="system_setting",
+        details=f"{'Created' if action == 'create' else 'Updated'} system setting '{key}'",
+        old_value=old_value_payload,
+        new_value=new_value_payload,
+    )
     await db.commit()
     await db.refresh(setting)
     return setting
@@ -252,46 +283,14 @@ async def disconnect_google_drive(
 @router.get("/backup")
 async def download_backup(
     current_user: models.User = Depends(require_super_admin),
-    db: AsyncSession = Depends(get_async_db),
 ):
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"smart_clinic_json_backup_{timestamp}.json"
-
-    async def iter_json(db_session: AsyncSession):
-        yield "{\n"
-        yield '  "tenants": [\n'
-        res_tenants = await db_session.execute(select(models.Tenant))
-        tenants = list(res_tenants.scalars().all())
-        for i, t in enumerate(tenants):
-            data = {
-                "id": t.id,
-                "name": t.name,
-                "domain": t.domain,
-                "plan_id": t.subscription_plan_id,
-                "is_active": t.is_active,
-            }
-            yield f"    {json.dumps(data)}" + (",\n" if i < len(tenants) - 1 else "\n")
-        yield "  ],\n"
-        yield '  "users": [\n'
-        res_users = await db_session.execute(select(models.User))
-        users = list(res_users.scalars().all())
-        for i, u in enumerate(users):
-            data = {
-                "id": u.id,
-                "username": u.username,
-                "email": u.email,
-                "role": u.role,
-                "tenant_id": u.tenant_id,
-                "is_active": u.is_active,
-            }
-            yield f"    {json.dumps(data)}" + (",\n" if i < len(users) - 1 else "\n")
-        yield "  ]\n"
-        yield "}"
-
-    return StreamingResponse(
-        iter_json(db),
-        media_type="application/json",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    raise HTTPException(
+        status_code=410,
+        detail=(
+            "Cross-tenant JSON backup download over HTTP has been retired. "
+            "Use the dedicated clinic backup flow (/api/v1/settings/backup/archive) "
+            "or super-admin Google Drive backup (/api/v1/admin/system/backup/google-upload)."
+        ),
     )
 
 
@@ -382,7 +381,7 @@ async def get_clinical_drift(
     limit_patients: int = 500,
     after_patient_id: int = 0,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(get_super_admin),
+    current_user: models.User = Depends(require_super_admin),
 ):
     """
     Read-only clinical drift and mapping error observer endpoint (G16-M04, G16-M05).

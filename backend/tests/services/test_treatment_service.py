@@ -1052,3 +1052,44 @@ class TestTreatmentClinicalSyncUpdateDelete:
         assert found_wi_1.id == 71
         assert found_wi_2.id == 72
         assert found_wi_1 != found_wi_2
+
+    async def test_get_treatments_resolves_work_item_id_from_clinical_event_provenance(
+        self, mock_db
+    ):
+        """crud.billing.get_treatments populates work_item_id & work_item_version_id from ClinicalEvent provenance."""
+        from backend.crud import billing as billing_crud
+
+        tr = models.Treatment(id=501, patient_id=9, tooth_number=16, procedure="Root Canal", tenant_id=1)
+        ev = models.ClinicalEvent(
+            id=801,
+            tenant_id=1,
+            patient_id=9,
+            work_item_id=77,
+            event_type="procedure_recorded",
+            payload={"treatment_id": 501},
+        )
+        wi = models.ClinicalWorkItem(
+            id=77,
+            tenant_id=1,
+            patient_id=9,
+            kind="procedure",
+            code="ENDO_RCT",
+            status="completed",
+            version_id=3,
+        )
+
+        tr_res = MagicMock()
+        tr_res.scalars.return_value.all.return_value = [tr]
+        mov_res = MagicMock()
+        mov_res.scalars.return_value.all.return_value = []
+        ev_res = MagicMock()
+        ev_res.scalars.return_value.all.return_value = [ev]
+        wi_res = MagicMock()
+        wi_res.scalars.return_value.all.return_value = [wi]
+
+        mock_db.execute = AsyncMock(side_effect=[tr_res, mov_res, ev_res, wi_res])
+
+        rows = await billing_crud.get_treatments(mock_db, patient_id=9, tenant_id=1)
+        assert len(rows) == 1
+        assert rows[0].work_item_id == 77
+        assert rows[0].work_item_version_id == 3

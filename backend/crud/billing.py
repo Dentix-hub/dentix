@@ -7,22 +7,34 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend import models, schemas
 from backend.core.permissions import DOCTOR_ROLES
 from backend.services.cache_service import invalidate_dashboard_cache
+from backend.services.patient_account_adjustment_service import (
+    query_adjustment_summary_totals,
+)
 from .patient import get_patient
 
 logger = logging.getLogger(__name__)
 
 _BACKGROUND_TASKS: set[asyncio.Task] = set()
+_PRECOMPUTE_IN_FLIGHT: set[int] = set()
 
 
 def schedule_dashboard_precompute(tenant_id: int) -> asyncio.Task | None:
-    """Schedule background dashboard cache precomputation with strong task reference."""
+    """Schedule background dashboard cache precomputation with strong task reference and per-tenant deduplication."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return None
+    if tenant_id in _PRECOMPUTE_IN_FLIGHT:
+        return None
+    _PRECOMPUTE_IN_FLIGHT.add(tenant_id)
     task = loop.create_task(precompute_dashboard_cache(tenant_id=tenant_id))
     _BACKGROUND_TASKS.add(task)
-    task.add_done_callback(_BACKGROUND_TASKS.discard)
+
+    def _cleanup(done_task: asyncio.Task) -> None:
+        _BACKGROUND_TASKS.discard(done_task)
+        _PRECOMPUTE_IN_FLIGHT.discard(tenant_id)
+
+    task.add_done_callback(_cleanup)
     return task
 
 
@@ -649,6 +661,23 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
     p_row = (await db.execute(payment_base)).first()
     total_received = float(p_row.total_received or 0.0)
     today_received = float(p_row.today_received or 0.0)
+
+    all_adj = await query_adjustment_summary_totals(
+        db,
+        tenant_id,
+        doctor_id=doctor_id,
+    )
+    today_adj = await query_adjustment_summary_totals(
+        db,
+        tenant_id,
+        start=today_start.replace(tzinfo=None),
+        doctor_id=doctor_id,
+    )
+    total_discounts += float(all_adj["general_discounts"])
+    total_revenue    = total_treatments - total_discounts
+    today_revenue   -= float(today_adj["general_discounts"])
+    total_received  += float(all_adj["cash_delta"])
+    today_received  += float(today_adj["cash_delta"])
 
     # ------------------------------------------------------------------
     # Query 3: Lab costs + Expenses — all-time and today

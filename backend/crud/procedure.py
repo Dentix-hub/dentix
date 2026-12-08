@@ -77,7 +77,7 @@ async def update_procedure(
     result = await db.execute(stmt)
     db_procedure = result.scalars().first()
     if db_procedure:
-        for key, value in procedure.model_dump().items():
+        for key, value in procedure.model_dump(exclude_unset=True).items():
             setattr(db_procedure, key, value)
         await db.commit()
         await db.refresh(db_procedure)

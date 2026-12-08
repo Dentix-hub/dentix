@@ -120,7 +120,7 @@ describe('TwoFactorSetup MS-19', () => {
         });
     });
 
-    it('disables 2FA via ConfirmDialog', async () => {
+    it('disables 2FA via confirmation modal using password or OTP code', async () => {
         const onToggle = vi.fn();
         api.delete.mockResolvedValueOnce({ data: { success: true } });
 
@@ -129,15 +129,42 @@ describe('TwoFactorSetup MS-19', () => {
         const disableBtn = screen.getByRole('button', { name: /super_admin.two_factor.disable_btn/ });
         fireEvent.click(disableBtn);
 
-        // Confirmation modal appears
+        // Confirmation modal appears and confirm stays disabled until credential is supplied
         expect(screen.getByText('super_admin.two_factor.disable_confirm_title')).toBeInTheDocument();
-
         const confirmBtn = screen.getByRole('button', { name: 'common.confirm' });
+        expect(confirmBtn).toBeDisabled();
+
+        fireEvent.change(screen.getByLabelText('super_admin.two_factor.disable_password_label'), {
+            target: { value: 'SecretPass123!' },
+        });
+        expect(confirmBtn).not.toBeDisabled();
         fireEvent.click(confirmBtn);
 
         await waitFor(() => {
-            expect(api.delete).toHaveBeenCalledWith('/api/v1/auth/2fa/disable');
+            expect(api.delete).toHaveBeenCalledWith('/api/v1/auth/2fa/disable', {
+                data: { password: 'SecretPass123!' },
+            });
             expect(toast.success).toHaveBeenCalledWith('super_admin.two_factor.disable_success');
+            expect(onToggle).toHaveBeenCalledWith(false);
+        });
+    });
+
+    it('supports disabling 2FA with current 6-digit OTP code', async () => {
+        const onToggle = vi.fn();
+        api.delete.mockResolvedValueOnce({ data: { success: true } });
+
+        render(<TwoFactorSetup isEnabled={true} onToggle={onToggle} />);
+
+        fireEvent.click(screen.getByRole('button', { name: /super_admin.two_factor.disable_btn/ }));
+        fireEvent.change(screen.getByLabelText('super_admin.two_factor.disable_code_label'), {
+            target: { value: '654321' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'common.confirm' }));
+
+        await waitFor(() => {
+            expect(api.delete).toHaveBeenCalledWith('/api/v1/auth/2fa/disable', {
+                data: { code: '654321' },
+            });
             expect(onToggle).toHaveBeenCalledWith(false);
         });
     });

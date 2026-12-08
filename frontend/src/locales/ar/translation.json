@@ -32,6 +32,7 @@
     "currency": "ج.م",
     "days": "يوم",
     "retry": "إعادة المحاولة",
+    "load_more": "تحميل المزيد",
     "saving": "جاري الحفظ...",
     "confirm": "تأكيد",
     "select_month": "اختر الشهر والسنة",
@@ -115,6 +116,11 @@
     "unassigned": "غير محدد"
   },
   "static": {
+    "unauthorized": {
+      "title": "صلاحيات غير كافية",
+      "message": "لا تملك صلاحية الوصول إلى هذه الصفحة. تواصل مع مسؤول العيادة إذا كنت تعتقد أن هذا خطأ.",
+      "home_button": "العودة للرئيسية"
+    },
     "not_found": {
       "title": "الصفحة غير موجودة",
       "message": "عذراً، الصفحة التي تبحث عنها غير موجودة أو تم نقلها.",
@@ -548,7 +554,11 @@
     },
     "quick_add_title": "العنوان",
     "quick_add_desc": "الوصف",
-    "years_short": "سنة"
+    "years_short": "سنة",
+    "timeline": {
+      "lab_order": "طلب معمل",
+      "attachment": "ملف مرفق"
+    }
   },
   "patientDetails": {
     "treatment_history": {
@@ -591,6 +601,7 @@
         "pending": "طلبات معلقة"
       },
       "title": "طلبات المعمل",
+      "load_error": "فشل تحميل طلبات المعمل",
       "add_order": "طلب تركيبة جديد",
       "table": {
         "date": "التاريخ",
@@ -685,14 +696,19 @@
     "billing": {
       "tabs": {
         "invoices": "سجل التكاليف العلاجية",
-        "payments": "سجل المدفوعات"
+        "payments": "سجل المدفوعات",
+        "adjustments": "تسويات الحساب"
       },
       "add_payment": "+ إضافة دفعة",
       "print_invoice": "طباعة كشف حساب",
       "stats": {
         "total_treatments": "إجمالي العلاجات",
         "paid": "المدفوع",
-        "remaining": "المتبقي"
+        "remaining": "المتبقي",
+        "credit_balance": "رصيد دائن للمريض",
+        "general_discount_badge": "خصم عام: {{amount}}",
+        "refund_badge": "مسترد: {{amount}}",
+        "transfer_net_badge": "صافي التحويلات: {{amount}}"
       },
       "invoices_title": "سجل التكاليف العلاجية",
       "procedure_count": "{{count}} إجراء",
@@ -726,6 +742,62 @@
           "amount": "المبلغ",
           "status": "الحالة",
           "actions": "الإجراءات"
+        }
+      },
+      "adjustments": {
+        "discount_btn": "خصم عام",
+        "refund_btn": "رد مبلغ",
+        "transfer_btn": "تحويل رصيد",
+        "title": "تسويات حساب المريض",
+        "empty": "لا توجد تسويات حساب مسجلة",
+        "void_btn": "إلغاء",
+        "voided_badge": "ملغي",
+        "counterparty_prefix": "مع: {{name}}",
+        "doctor_prefix": "د. {{name}}",
+        "amount": "المبلغ",
+        "doctor": "نسبة الطبيب في العمولة (اختياري)",
+        "source_doctor": "طبيب الحساب المحوِّل (اختياري)",
+        "destination_doctor": "طبيب الحساب المستلم (اختياري)",
+        "no_doctor": "بدون / توزيع نسبي",
+        "destination_patient": "المريض المستلم للرصيد",
+        "date": "التاريخ والوقت",
+        "notes": "السبب / ملاحظات",
+        "notes_placeholder": "ملاحظة اختيارية لسجل المراجعة...",
+        "max_invoiced_label": "الحد الأقصى للخصم العام المتاح",
+        "max_paid_label": "صافي المدفوعات المتاحة",
+        "success_saved": "تم حفظ تسوية الحساب بنجاح",
+        "void_success": "تم إلغاء تسوية الحساب بنجاح",
+        "void_confirm_title": "تأكيد إلغاء تسوية الحساب",
+        "void_confirm_desc": "هل أنت متأكد من إلغاء هذه التسوية؟ سيتم إلغاء طرفي التحويل معاً في حالة التحويلات بين المرضى.",
+        "void_reason_label": "سبب الإلغاء (اختياري)",
+        "void_reason_placeholder": "أدخل سبب الإلغاء...",
+        "types": {
+          "general_discount": "خصم عام على الحساب",
+          "refund": "رد مبلغ نقدي للمريض",
+          "transfer_out": "تحويل رصيد صادر",
+          "transfer_in": "تحويل رصيد وارد"
+        },
+        "table": {
+          "type": "النوع",
+          "amount": "المبلغ",
+          "doctor": "الطبيب",
+          "counterparty": "الحساب المقابل",
+          "date": "التاريخ",
+          "notes": "ملاحظات",
+          "actions": "تحكم"
+        },
+        "modal": {
+          "discount_title": "تطبيق خصم عام على حساب المريض",
+          "refund_title": "تسجيل رد مبلغ نقدي للمريض",
+          "transfer_title": "تحويل رصيد مدفوع لمريض آخر"
+        },
+        "errors": {
+          "invalid_amount": "يرجى إدخال مبلغ أكبر من صفر",
+          "exceeds_cap": "المبلغ يتجاوز الرصيد المتاح المسموح به لهذا المريض",
+          "destination_required": "يرجى اختيار المريض المستلم",
+          "same_patient": "لا يمكن تحويل الرصيد إلى نفس المريض",
+          "save_failed": "فشل حفظ تسوية الحساب",
+          "void_failed": "فشل إلغاء تسوية الحساب"
         }
       }
     },
@@ -903,11 +975,31 @@
     "general": {
       "username": "اسم المستخدم",
       "email": "البريد الإلكتروني",
+      "current_password": "كلمة المرور الحالية",
+      "current_password_hint": "مطلوبة فقط عند تعيين كلمة مرور جديدة",
+      "current_password_required": "يرجى إدخال كلمة المرور الحالية لتعيين كلمة مرور جديدة",
       "new_password": "كلمة المرور الجديدة",
       "password_hint": "اتركه فارغاً إذا لم ترد التغيير",
       "save": "حفظ التغييرات",
       "success": "تم تحديث البيانات بنجاح",
       "error": "فشل التحديث"
+    },
+    "security": {
+      "loading": "جاري تحميل إعدادات الأمان...",
+      "load_error": "فشل تحميل إعدادات الأمان",
+      "retry": "إعادة المحاولة",
+      "active_sessions": "الجلسات النشطة",
+      "last_active": "آخر نشاط:",
+      "session_id": "جلسة #{{id}}",
+      "unknown_ip": "عنوان IP غير معروف",
+      "logout_device": "تسجيل خروج",
+      "no_sessions": "لا توجد جلسات نشطة أخرى.",
+      "revoke_confirm_title": "إنهاء الجلسة",
+      "revoke_confirm_msg": "هل أنت متأكد من تسجيل خروج هذا الجهاز؟",
+      "revoke_confirm_btn": "تسجيل خروج",
+      "revoke_cancel_btn": "إلغاء",
+      "revoke_success": "تم إنهاء الجلسة بنجاح",
+      "revoke_error": "فشل قطع الاتصال بالجلسة"
     },
     "subscription": {
       "clinic_name": "اسم العيادة",
@@ -917,7 +1009,22 @@
       "expiry_date": "تاريخ الانتهاء",
       "unlimited": "غير محدود",
       "expired": "منتهي",
-      "days_remaining": "باقي {{count}} يوم"
+      "days_remaining": "باقي {{count}} يوم",
+      "grace_period": "فترة سماح",
+      "status_label": "حالة الاشتراك",
+      "capacities_title": "سعات وحصص الباقة",
+      "seats_label": "مقاعد المستخدمين",
+      "seats_usage": "{{used}} / {{limit}} مستخدم نشط",
+      "seats_unlimited": "{{used}} مستخدم نشط (غير محدود)",
+      "ai_quota_label": "الحصة اليومية للذكاء الاصطناعي",
+      "ai_quota_usage": "متبقي {{remaining}} من {{limit}} اليوم",
+      "ai_disabled": "غير مشمول في الباقة الحالية",
+      "capabilities_title": "المزايا المشمولة في الباقة",
+      "capability_enabled": "مفعّل",
+      "capability_locked": "غير مفعّل",
+      "policy_title": "سياسة الاشتراك والبيانات الطبية:",
+      "policy_read_access": "سجلات المرضى، العلاجات، والملفات الطبية متاحة للقراءة والاطلاع الدائم دون انقطاع.",
+      "policy_renewal": "يتم تجديد الاشتراكات حصرياً عبر التواصل المباشر مع إدارة المنظومة والدعم الفني."
     },
     "services": {
       "tabs": {
@@ -974,12 +1081,20 @@
       "disable": "تعطيل الإشعارات",
       "enable": "تفعيل الإشعارات",
       "denied_hint": "تم رفض إذن الإشعارات من إعدادات المتصفح. يرجى السماح بالإشعارات من شريط العنوان.",
-      "install_hint": "لتلقي الإشعارات على أجهزة iOS، يرجى إضافة التطبيق إلى الشاشة الرئيسية أولاً."
+      "install_hint": "لتلقي الإشعارات على أجهزة iOS، يرجى إضافة التطبيق إلى الشاشة الرئيسية أولاً.",
+      "state_subscribed": "التنبيهات مُفعّلة على هذا الجهاز",
+      "state_not_subscribed": "غير مُفعّلة",
+      "state_permission_denied": "الإذن محظور من إعدادات المتصفح",
+      "state_requires_install": "يتطلب تثبيت التطبيق على الشاشة الرئيسية (iOS)",
+      "state_stale": "بحاجة إلى إعادة تفعيل"
     }
   },
   "users": {
     "title": "إدارة المستخدمين",
     "subtitle": "إضافة وحذف المستخدمين وتحديد الصلاحيات",
+    "loading": "جاري تحميل المستخدمين...",
+    "load_error": "فشل تحميل المستخدمين",
+    "empty": "لا يوجد مستخدمون مسجلون.",
     "add_new": "إضافة مستخدم جديد",
     "edit_user": "تعديل المستخدم",
     "roles": {
@@ -1095,6 +1210,7 @@
       "confirm_removal": "تأكيد الحذف",
       "billing_only_tag": "للفوترة فقط — لا يظهر على المخطط/الخطة",
       "all_procedures": "جميع الإجراءات",
+      "findings_section": "التشخيصات السريرية",
       "show_all_procedures": "عرض الكل ({{count}})",
       "show_less": "عرض أقل",
       "no_clinic_procedures": "لا توجد إجراءات مضافة للعيادة.",
@@ -1123,7 +1239,8 @@
       "delete_payment_confirm": "هل أنت متأكد من حذف هذه الدفعة؟",
       "delete_payment_fail": "فشل حذف الدفعة",
       "rx_fail": "فشل حفظ/طباعة الروشتة",
-      "upload_fail": "فشل رفع الملف"
+      "upload_fail": "فشل رفع الملف",
+      "delete_file_confirm": "هل أنت متأكد من حذف هذا الملف؟"
     },
     "chart_error": "تعذر تحميل مساحة العمل ومخطط الأسنان السريري"
   },
@@ -1428,10 +1545,11 @@
       "add_button": "إضافة مخزن جديد",
       "empty_title": "لا توجد مخازن مضافة",
       "empty_desc": "ابدأ بإضافة مخزنك الأول.",
+      "load_error": "فشل تحميل المخازن",
       "click_to_view": "اضغط للعرض",
       "delete_confirm": "هل أنت متأكد من حذف المخزن \"{{name}}\"؟ لا يمكن التراجع عن هذا الإجراء!",
-      "delete_success": "تم حذف المريض بنجاح",
-      "delete_error": "فشل حذف المريض",
+      "delete_success": "تم حذف المخزن بنجاح",
+      "delete_error": "حدث خطأ أثناء حذف المخزن",
       "delete_fail": "فشل حذف المخزن",
       "add_success": "تم إضافة المخزن بنجاح",
       "add_fail": "فشل إضافة المخزن",
@@ -1704,6 +1822,7 @@
         "allocate_button": "ربط بطلب",
         "deallocate_button": "إلغاء الربط",
         "confirm_deallocate": "هل أنت متأكد من إلغاء ربط هذه الدفعة بالطلب؟ ستصبح دفعة على الحساب.",
+        "confirm_deallocate_btn": "تأكيد إلغاء الربط",
         "allocate_modal": {
           "title": "ربط الدفعة بطلب معمل",
           "select_order_label": "اختر الطلب المراد ربط الدفعة به",
@@ -2486,7 +2605,9 @@
     },
     "title": "النسخ الاحتياطي وحماية البيانات",
     "auto_backup_label": "تكرار النسخ الاحتياطي التلقائي",
-    "off": "إيقاف"
+    "off": "إيقاف",
+    "oauth_success": "تم ربط حساب Google بنجاح",
+    "oauth_error": "فشل ربط حساب Google"
   },
   "rx_settings": {
     "title": "إعدادات الروشتة",
@@ -2510,6 +2631,18 @@
       "dose": "الجرعة",
       "notes": "ملاحظات",
       "empty": "لا توجد أدوية محفوظة"
+    },
+    "messages": {
+      "header_saved": "تم حفظ إعدادات الروشتة",
+      "save_failed": "فشل الحفظ",
+      "med_added": "تم إضافة الدواء",
+      "add_failed": "فشل الإضافة",
+      "confirm_title": "تأكيد الحذف",
+      "delete_confirm": "هل أنت متأكد من الحذف؟",
+      "delete_btn": "حذف",
+      "cancel_btn": "إلغاء",
+      "deleted": "تم الحذف",
+      "delete_failed": "فشل الحذف"
     }
   },
   "command_palette": {
@@ -3193,7 +3326,9 @@
       "enabled_desc": "المصادقة الثنائية مفعلة حالياً على حسابك وتوفر أعلى درجات الأمان.",
       "disable_btn": "تعطيل المصادقة الثنائية",
       "disable_confirm_title": "تأكيد تعطيل المصادقة الثنائية",
-      "disable_confirm_msg": "هل أنت متأكد من رغبتك في تعطيل المصادقة الثنائية؟ سيؤدي ذلك لخفض أمان حسابك."
+      "disable_confirm_msg": "هل أنت متأكد من رغبتك في تعطيل المصادقة الثنائية؟ سيؤدي ذلك لخفض أمان حسابك.",
+      "disable_password_label": "كلمة المرور الحالية",
+      "disable_code_label": "أو رمز التحقق الحالي (6 أرقام)"
     },
     "communications": {
       "loading": "جاري تحميل المراسلات...",
@@ -3281,6 +3416,9 @@
       "username_label": "اسم المستخدم",
       "unchanged_placeholder": "اتركه فارغاً دون تغيير",
       "email_label": "البريد الإلكتروني",
+      "current_password_label": "كلمة المرور الحالية",
+      "current_password_placeholder": "مطلوبة عند تغيير كلمة المرور",
+      "current_password_required": "كلمة المرور الحالية مطلوبة لتغيير كلمة المرور",
       "password_label": "كلمة المرور الجديدة",
       "save_changes": "تحديث الحساب",
       "confirm_title": "تأكيد تحديث بيانات المشرف",
@@ -3723,7 +3861,9 @@
       "no_payments_in_period": "لا توجد دفعات في الفترة المختارة",
       "treatment_history": "حركات العلاج والخصم",
       "no_treatments_in_period": "لا توجد خدمات علاجية في الفترة المختارة",
-      "discount": "خصم"
+      "discount": "خصم",
+      "credit_balance": "رصيد دائن للمريض",
+      "adjustments": "تسويات الحساب"
     },
     "team": {
       "navigation": "التنقل داخل قسم الفريق"
@@ -4304,5 +4444,94 @@
     "tooltip_default": "قالب افتراضي",
     "edit_version": "تعديل الإصدار",
     "customize": "تخصيص"
+  },
+  "print_invoice": {
+    "error_forbidden": "لا تملك صلاحية عرض الفاتورة المالية",
+    "error_load": "تعذر تحميل الفاتورة",
+    "loading": "جاري التحميل...",
+    "date": "التاريخ:",
+    "invoice_number": "رقم الفاتورة:",
+    "patient_info": "بيانات المريض",
+    "patient_name": "الاسم:",
+    "patient_phone": "رقم الهاتف:",
+    "col_procedure": "الإجراء العلاجي",
+    "col_date": "التاريخ",
+    "col_cost": "التكلفة",
+    "col_discount": "الخصم",
+    "col_net": "الصافي",
+    "tooth_general": "عام",
+    "gross_total": "الإجمالي",
+    "discount_total": "إجمالي الخصم",
+    "general_discount_total": "منه خصم عام",
+    "net_total": "الصافي",
+    "paid_total": "المدفوع",
+    "refund_total": "المبالغ المستردة",
+    "transfer_net": "صافي تحويلات الرصيد",
+    "remaining_total": "المتبقي",
+    "credit_balance": "رصيد دائن للمريض",
+    "clinic_address": "عنوان العيادة:",
+    "clinic_phone": "تليفون:",
+    "currency_egp": "ج.م"
+  },
+  "print_rx": {
+    "error_load": "تعذر تحميل بيانات الوصفة",
+    "loading": "جاري تحميل بيانات الوصفة...",
+    "default_doctor": "اسم الطبيب",
+    "default_specialty": "التخصص",
+    "patient_name": "اسم المريض:",
+    "date": "التاريخ:",
+    "notes_title": "ملاحظات إضافية:",
+    "signature": "توقيع الطبيب",
+    "preview_notice": "انتهت المعاينة، سيتم فتح نافذة الطباعة تلقائياً.",
+    "reprint": "إعادة طباعة",
+    "close_window": "إغلاق النافذة",
+    "back_to_patient": "العودة للمريض"
+  },
+  "procedures_settings": {
+    "materials_title": "إدارة مواد: {{name}}",
+    "materials_subtitle": "تكوين المواد المستهلكة لهذا الإجراء",
+    "material_label": "المادة",
+    "choose_material": "اختر مادة...",
+    "quantity_label": "الكمية",
+    "no_materials": "لا توجد مواد مرتبطة بهذا الإجراء",
+    "unknown_material": "مادة غير معروفة",
+    "deducts": "يخصم: {{weight}} {{unit}}",
+    "delete": "حذف",
+    "cancel": "إلغاء",
+    "close": "إغلاق",
+    "coverage_tip_prefix": "لتحليل التكلفة واستهلاك المواد، انتقل إلى قسم",
+    "coverage_tip_section": "التحليلات الذكية",
+    "add_material_fail": "فشل إضافة المادة",
+    "remove_material_confirm": "هل أنت متأكد من إزالة هذه المادة من الإجراء؟",
+    "remove_material_fail": "فشل حذف المادة",
+    "confirm_delete_title": "تأكيد الحذف",
+    "style_saved": "تم حفظ مظهر الإجراء على المخطط بنجاح",
+    "style_save_fail": "فشل حفظ مظهر الإجراء",
+    "style_restored": "تم استعادة المظهر الافتراضي للإجراء",
+    "style_restore_fail": "فشل استعادة المظهر الافتراضي",
+    "proc_updated": "تم تعديل الإجراء بنجاح",
+    "proc_added": "تم إضافة الإجراء بنجاح",
+    "proc_save_fail": "حدث خطأ أثناء الحفظ",
+    "proc_delete_confirm": "هل أنت متأكد من حذف هذا الإجراء؟",
+    "proc_deleted": "تم حذف الإجراء بنجاح",
+    "proc_delete_fail": "فشل الحذف",
+    "search_placeholder": "بحث عن إجراء...",
+    "add_btn": "إضافة",
+    "loading": "جاري التحميل...",
+    "global_badge": "قالب عام (للقراءة فقط)",
+    "currency": "ج.م",
+    "consumed_materials": "المواد المستهلكة",
+    "global_edit_title": "القوالب العامة للقراءة فقط (يمكن تخصيص مظهر المخطط فقط)",
+    "global_delete_title": "القوالب العامة للقراءة فقط",
+    "edit": "تعديل",
+    "edit_modal_title": "تعديل الخدمة",
+    "add_modal_title": "إضافة خدمة جديدة",
+    "service_name": "اسم الخدمة",
+    "service_price": "السعر (ج.م)",
+    "save": "حفظ",
+    "requires_lab_label": "خدمة مرتبطة بالمعمل",
+    "requires_lab_hint": "عند تفعيلها يفتح قسم طلب وحساب المعمل تلقائياً عند تسجيل هذا الإجراء للمريض",
+    "requires_lab_canonical_note": "هذا الإجراء القياسي يدعم طلبات وحسابات المعمل تلقائياً.",
+    "lab_badge": "معمل"
   }
 }

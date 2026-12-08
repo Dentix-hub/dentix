@@ -28,6 +28,12 @@ class TwoFactorVerifyRequest(BaseModel):
     secret: str
 
 
+class TwoFactorDisableRequest(BaseModel):
+    """JSON body contract for disabling 2FA with password or current TOTP."""
+    password: Optional[str] = None
+    code: Optional[str] = None
+
+
 class User(BaseModel):
     id: Optional[int] = None
     username: str
@@ -56,6 +62,10 @@ class UserUpdate(BaseModel):
     permissions: Optional[str] = None
     patient_visibility_mode: Optional[str] = None
     is_active: Optional[bool] = None
+
+
+class UserProfileUpdate(UserUpdate):
+    current_password: Optional[str] = None
 
 
 class UserRegisterRequest(BaseModel):
@@ -93,6 +103,19 @@ class LoginHistory(BaseModel):
     user_agent: Optional[str] = None
     status: str
     created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UserSessionView(BaseModel):
+    id: int
+    ip_address: Optional[str] = None
+    user_agent: Optional[str] = None
+    device_info: Optional[str] = None
+    last_active_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    is_active: bool = True
+    created_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -4,17 +4,18 @@ from datetime import timezone
 import json
 import csv
 import io
-from typing import List, Literal
+from typing import Annotated, List, Literal
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
-from backend.core.permissions import Permission, require_permission, Role  # noqa: F401 — used by guards below; explicit re-import is the regression guard for 2026-06-19 system_logs NameError on deployed staging
+from backend.core.permissions import Permission, require_permission, Role, require_super_admin  # noqa: F401 — used by guards below; explicit re-import is the regression guard for 2026-06-19 system_logs NameError on deployed staging
 
 from backend.database import get_async_db
 from backend import models, schemas
 from ..schemas import system_log as schema_system
+from .. import auth
 from ..auth import get_password_hash
 from ..services.admin_service import AdminService
 from ..services.security_service import SecurityService
@@ -22,17 +23,10 @@ from ..services.auth_service import AuthService
 from .auth.dependencies import validate_password
 from backend.core.response import success_response, StandardResponse
 from backend.core.limiter import limiter
+from backend.services.finance_report_service import sanitize_csv_text
 
 
 logger = logging.getLogger(__name__)
-
-
-def require_super_admin(
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
-):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return current_user
 
 
 router = APIRouter(
@@ -62,6 +56,7 @@ class LogEntry(BaseModel):
 class AdminProfileUpdate(BaseModel):
     username: str | None = Field(default=None, max_length=150)
     email: str | None = Field(default=None, max_length=255)
+    current_password: str | None = Field(default=None, max_length=128)
     password: str | None = Field(default=None, max_length=128)
 
     model_config = ConfigDict(extra="ignore")
@@ -79,6 +74,7 @@ async def update_super_admin_profile(
         raise HTTPException(status_code=404, detail="المستخدم غير موجود")
 
     has_changes = False
+    password_changed = False
 
     if profile_data.username and profile_data.username.strip():
         new_username = profile_data.username.strip()
@@ -102,14 +98,37 @@ async def update_super_admin_profile(
             has_changes = True
 
     if profile_data.password and profile_data.password.strip():
+        if not profile_data.current_password:
+            raise HTTPException(
+                status_code=400,
+                detail="Current password is required to change password",
+            )
+        if not user.hashed_password or not auth.verify_password(
+            profile_data.current_password, user.hashed_password
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Current password is incorrect",
+            )
         validate_password(profile_data.password, username=user.username)
-        user.hashed_password = get_password_hash(profile_data.password)
+        user.hashed_password = auth.get_password_hash(profile_data.password)
         has_changes = True
+        password_changed = True
 
     if not has_changes:
         raise HTTPException(status_code=400, detail="لم يتم تقديم أي بيانات صالحة للتحديث")
 
     await db.commit()
+
+    if password_changed:
+        revoked_count = await AuthService.revoke_all_user_sessions(db, user.id)
+        if revoked_count > 0:
+            logger.info(
+                "Revoked %s sessions for user %s after password change",
+                revoked_count,
+                user.username,
+            )
+
     await db.refresh(user)
     return success_response(data=schemas.User.model_validate(user), message="تم تحديث الملف الشخصي بنجاح")
 
@@ -150,15 +169,12 @@ async def submit_frontend_log(
 
 @router.get("/logs", response_model=StandardResponse[List[schema_system.SystemError]])
 async def get_system_logs(
-    skip: int = 0,
-    limit: int = 50,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
     """Retrieve system logs from Database."""
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     stmt = (
         select(models.SystemError)
         .order_by(models.SystemError.created_at.desc())
@@ -174,12 +190,9 @@ async def get_system_logs(
 @router.delete("/logs/clear", response_model=StandardResponse[dict])
 async def clear_system_logs(
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
     """Delete all system logs."""
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     await db.execute(delete(models.SystemError))
     await db.commit()
     return success_response(message="All system logs cleared successfully")
@@ -189,12 +202,9 @@ async def clear_system_logs(
 async def delete_system_log(
     log_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
     """Delete a specific system log."""
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     res = await db.execute(select(models.SystemError).where(models.SystemError.id == log_id))
     log = res.scalar_one_or_none()
     if not log:
@@ -208,12 +218,9 @@ async def delete_system_log(
 @router.get("/logs/export")
 async def export_system_logs(
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
     """Export system logs as CSV."""
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     stmt = select(models.SystemError).order_by(models.SystemError.created_at.desc())
     res = await db.execute(stmt)
     logs = list(res.scalars().all())
@@ -230,18 +237,21 @@ async def export_system_logs(
     # Data
     for log in logs:
         writer.writerow([
-            log.id,
-            log.level,
-            log.source,
-            log.message,
-            log.path,
-            log.method,
-            log.user_id,
-            log.tenant_id,
-            log.ip_address,
-            log.user_agent,
-            log.created_at.isoformat() if log.created_at else "",
-            log.stack_trace
+            sanitize_csv_text(cell)
+            for cell in (
+                log.id,
+                log.level,
+                log.source,
+                log.message,
+                log.path,
+                log.method,
+                log.user_id,
+                log.tenant_id,
+                log.ip_address,
+                log.user_agent,
+                log.created_at.isoformat() if log.created_at else "",
+                log.stack_trace,
+            )
         ])
 
     output.seek(0)
@@ -284,11 +294,8 @@ async def restore_backup(
 async def archive_tenant(
     tenant_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     service = AdminService(db)
     tenant = await service.archive_tenant(tenant_id)
     if not tenant:
@@ -301,11 +308,8 @@ async def archive_tenant(
 async def restore_tenant(
     tenant_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     service = AdminService(db)
     tenant = await service.restore_tenant(tenant_id)
     if not tenant:
@@ -318,11 +322,8 @@ async def restore_tenant(
 async def permanently_delete_tenant(
     tenant_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     service = AdminService(db)
     try:
         success = await service.permanently_delete_tenant(tenant_id)
@@ -340,11 +341,8 @@ async def assign_tenant_plan(
     tenant_id: int,
     plan_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     from backend.services.subscription_assignment_service import assign_plan
 
     tenant = await assign_plan(db, tenant_id, plan_id, current_user)
@@ -357,13 +355,10 @@ async def assign_tenant_plan(
 async def get_tenant_users(
     tenant_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
     """Get all users for a specific tenant (Super Admin only)."""
     logger.debug("[get_tenant_users] tenant_id=%d, role=%s", tenant_id, current_user.role)
-
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
 
     res_tenant = await db.execute(
         select(models.Tenant)
@@ -410,11 +405,9 @@ async def reset_user_password(
     user_id: int,
     password_data: dict,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
     """Reset password for any user (Super Admin only)."""
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
     new_password = password_data.get("new_password")
     if not new_password:
         raise HTTPException(status_code=400, detail="Password is required")
@@ -455,12 +448,9 @@ async def reset_user_password(
 async def global_admin_search(
     q: str = Query(..., min_length=2),
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
     """Global search for Super Admin Command Palette."""
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     service = AdminService(db)
     results = await service.global_search(q)
     return success_response(data=results)
@@ -469,10 +459,8 @@ async def global_admin_search(
 @router.get("/security/stats", response_model=StandardResponse[dict])
 async def get_security_stats(
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
     stats = await SecurityService.get_security_stats(db)
     return success_response(data=stats)
 
@@ -481,19 +469,17 @@ async def get_security_stats(
 async def get_security_chart(
     days: int = 7,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
     chart = await SecurityService.get_login_attempts_chart(db, days)
     return success_response(data=chart)
 
 
 @router.get("/audit-logs", response_model=StandardResponse[dict])
 async def get_audit_logs(
-    skip: int = 0,
-    page: int = None,
-    limit: int = 50,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    page: Annotated[int | None, Query(ge=1)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     tenant_id: int = None,
     user_id: int = None,
     action: str = None,
@@ -501,11 +487,8 @@ async def get_audit_logs(
     start_date: datetime.datetime = None,
     end_date: datetime.datetime = None,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     if page is not None and page > 0:
         skip = (page - 1) * limit
 
@@ -530,11 +513,8 @@ async def export_audit_logs(
     start_date: datetime.datetime = None,
     end_date: datetime.datetime = None,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     filters = {
         "tenant_id": tenant_id,
         "user_id": user_id,
@@ -552,13 +532,16 @@ async def export_audit_logs(
 
     for log in logs:
         writer.writerow([
-            log["id"],
-            log["action"],
-            f"{log['entity_type']} #{log['entity_id']}",
-            log["performed_by_username"],
-            log["tenant_id"] if log["tenant_id"] is not None else "Global",
-            log["created_at"].isoformat() if log["created_at"] else "",
-            log["details"]
+            sanitize_csv_text(cell)
+            for cell in (
+                log["id"],
+                log["action"],
+                f"{log['entity_type']} #{log['entity_id']}",
+                log["performed_by_username"],
+                log["tenant_id"] if log["tenant_id"] is not None else "Global",
+                log["created_at"].isoformat() if log["created_at"] else "",
+                log["details"],
+            )
         ])
 
     output.seek(0)

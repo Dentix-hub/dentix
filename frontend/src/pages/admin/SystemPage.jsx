@@ -26,14 +26,14 @@ import { useTranslation } from 'react-i18next';
 
 export default function SystemPage() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const [activeTab, setActiveTab] = useState('settings');
     const [settings, setSettings] = useState([]);
     const [tenants, setTenants] = useState([]);
     const [loading, setLoading] = useState(true);
     const [is2faEnabled, setIs2faEnabled] = useState(false);
-    const [profileForm, setProfileForm] = useState({ username: '', email: '', password: '' });
+    const [profileForm, setProfileForm] = useState({ username: '', email: '', currentPassword: '', password: '' });
     const [updatingProfile, setUpdatingProfile] = useState(false);
     const [profileConfirmOpen, setProfileConfirmOpen] = useState(false);
     const [uploading, setUploading] = useState(false);
@@ -74,7 +74,17 @@ export default function SystemPage() {
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
+        const validTabs = ['commercial', 'settings', 'features', 'profile', 'backup', 'security', 'sessions'];
+        const requestedTab = params.get('tab');
         const status = params.get('backup_status');
+        const hasValidTab = Boolean(requestedTab && validTabs.includes(requestedTab));
+
+        if (hasValidTab) {
+            setActiveTab(requestedTab);
+        } else if (status) {
+            setActiveTab('backup');
+        }
+
         if (status) {
             if (status === 'success') {
                 toast.success(t('super_admin.backup.oauth_success'));
@@ -82,6 +92,9 @@ export default function SystemPage() {
                 const error = params.get('error') || t('super_admin.backup.oauth_failed');
                 toast.error(t('super_admin.backup.oauth_error', { status, error }));
             }
+        }
+
+        if (hasValidTab || status) {
             window.history.replaceState({}, document.title, window.location.pathname);
         }
     }, [t]);
@@ -97,6 +110,11 @@ export default function SystemPage() {
             return;
         }
 
+        if (password && !profileForm.currentPassword) {
+            toast.error(t('super_admin.profile.current_password_required'));
+            return;
+        }
+
         setProfileConfirmOpen(true);
     };
 
@@ -104,7 +122,10 @@ export default function SystemPage() {
         const payload = {};
         if (profileForm.username.trim()) payload.username = profileForm.username.trim();
         if (profileForm.email.trim()) payload.email = profileForm.email.trim();
-        if (profileForm.password.trim()) payload.password = profileForm.password.trim();
+        if (profileForm.password.trim()) {
+            payload.password = profileForm.password.trim();
+            payload.current_password = profileForm.currentPassword;
+        }
 
         setUpdatingProfile(true);
         try {
@@ -119,7 +140,7 @@ export default function SystemPage() {
                 });
             }
 
-            setProfileForm({ username: '', email: '', password: '' });
+            setProfileForm({ username: '', email: '', currentPassword: '', password: '' });
             setProfileConfirmOpen(false);
         } catch (error) {
             const detail = error.response?.data?.detail;
@@ -129,6 +150,7 @@ export default function SystemPage() {
                     ? detail.map((item) => item.msg || item).join(', ')
                     : (error.message || t('super_admin.profile.update_fail')));
             toast.error(message);
+            setProfileConfirmOpen(false);
         } finally {
             setUpdatingProfile(false);
         }
@@ -262,6 +284,21 @@ export default function SystemPage() {
                                     value={profileForm.email}
                                     onChange={(event) => setProfileForm({ ...profileForm, email: event.target.value })}
                                     placeholder={t('super_admin.profile.unchanged_placeholder')}
+                                />
+                            </div>
+                            <div>
+                                <label htmlFor="profile_current_password" className="block text-sm font-bold mb-2 text-slate-600 dark:text-slate-400">
+                                    {t('super_admin.profile.current_password_label')}
+                                </label>
+                                <input
+                                    id="profile_current_password"
+                                    type="password"
+                                    className="w-full p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-slate-800 dark:text-slate-200"
+                                    value={profileForm.currentPassword}
+                                    onChange={(event) => setProfileForm({ ...profileForm, currentPassword: event.target.value })}
+                                    placeholder={t('super_admin.profile.current_password_placeholder')}
+                                    autoComplete="current-password"
+                                    required={Boolean(profileForm.password.trim())}
                                 />
                             </div>
                             <div>

@@ -388,7 +388,7 @@ const Layout = () => {
 
                             if (isDesktop && isSidebarCollapsed) {
                                 return (
-                                    <Tooltip key={item.path} content={item.label} side={i18n.language === 'ar' ? 'left' : 'right'}>
+                                    <Tooltip key={item.path} content={item.label} side={i18n.language?.startsWith('ar') ? 'left' : 'right'}>
                                         {link}
                                     </Tooltip>
                                 );

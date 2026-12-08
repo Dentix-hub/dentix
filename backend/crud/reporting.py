@@ -15,6 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
 from backend.crud import reporting_legacy as _legacy
+from backend.services.patient_account_adjustment_service import (
+    query_adjustment_summary_totals,
+    query_patient_adjustment_totals_map,
+)
 from backend.utils.tenant_time import tenant_day_utc_bounds_naive
 
 
@@ -69,6 +73,18 @@ async def get_today_debtors(
     paid_stmt = _legacy._patient_scope(paid_stmt, doctor_patient_scope_id)
     paid_rows = (await db.execute(paid_stmt)).all()
     paid = {row.patient_id: float(row.total_paid or 0.0) for row in paid_rows}
+
+    adj_map = await query_patient_adjustment_totals_map(
+        db,
+        tenant_id,
+        start=utc_start,
+        end=utc_end,
+        end_exclusive=True,
+    )
+    for pid in list(costs):
+        if pid in adj_map:
+            costs[pid] = costs[pid] - float(adj_map[pid]["general_discounts"])
+            paid[pid] = paid.get(pid, 0.0) + float(adj_map[pid]["cash_delta"])
 
     debtor_ids = [
         patient_id
@@ -181,6 +197,25 @@ async def get_financial_stats(
     total_received = float(payment_row.total_received or 0.0)
     today_received = float(payment_row.today_received or 0.0)
 
+    all_adj = await query_adjustment_summary_totals(
+        db,
+        tenant_id,
+        patient_assigned_doctor_id=doctor_patient_scope_id,
+    )
+    today_adj = await query_adjustment_summary_totals(
+        db,
+        tenant_id,
+        start=utc_start,
+        end=utc_end,
+        end_exclusive=True,
+        patient_assigned_doctor_id=doctor_patient_scope_id,
+    )
+    total_discount += float(all_adj["general_discounts"])
+    total_revenue = total_cost - total_discount
+    today_revenue -= float(today_adj["general_discounts"])
+    total_received += float(all_adj["cash_delta"])
+    today_received += float(today_adj["cash_delta"])
+
     if doctor_patient_scope_id is None:
         lab_stmt = select(
             func.sum(models.LabPayment.amount).label("total_lab"),
@@ -221,6 +256,7 @@ async def get_financial_stats(
                 models.LabOrder.tenant_id == tenant_id,
                 models.Patient.tenant_id == tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                (models.LabOrder.status.is_(None)) | (models.LabOrder.status != "cancelled"),
             )
         )
         lab_stmt = _legacy._patient_scope(lab_stmt, doctor_patient_scope_id)

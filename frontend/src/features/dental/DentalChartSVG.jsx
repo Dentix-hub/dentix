@@ -475,7 +475,8 @@ export default memo(function DentalChartSVG({
     planOverlay = null,
     labStatusByTooth = null,
 }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+    const isRtl = Boolean(i18n?.language?.startsWith('ar'));
     const isMixedDentition = Array.isArray(toothOrder);
     const layout = createLegacyLayout(isPediatric);
     const mixedRows = isMixedDentition ? createMixedRows(toothOrder) : [];
@@ -601,7 +602,7 @@ export default memo(function DentalChartSVG({
                 </div>
             </div>
 
-            <div className="mt-10 flex flex-wrap justify-center gap-3 border-t border-slate-200 dark:border-slate-800 pt-5 text-sm sm:mt-12 sm:gap-6 sm:pt-6" dir="rtl">
+            <div className="mt-10 flex flex-wrap justify-center gap-3 border-t border-slate-200 dark:border-slate-800 pt-5 text-sm sm:mt-12 sm:gap-6 sm:pt-6" dir={isRtl ? 'rtl' : 'ltr'}>
                 {Object.entries(STATUS_STYLES).map(([status, statusStyle]) => (
                     <div key={status} className="flex min-h-8 items-center gap-2">
                         <div className="h-5 w-5 shrink-0 rounded-full border shadow-sm" style={{ backgroundColor: statusStyle.fill, borderColor: statusStyle.stroke, borderWidth: 2 }} aria-hidden="true" />

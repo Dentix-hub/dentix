@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import logger from '@/utils/logger';
 import { api } from '@/api';
 import UsersManager from '@/features/admin/SuperAdmin/UsersManager';
@@ -6,10 +6,37 @@ import { Users } from 'lucide-react';
 import { toast, ConfirmDialog } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 
+const USERS_PAGE_SIZE = 50;
+
+const extractUsersList = (payload) => {
+    if (Array.isArray(payload)) return payload;
+    if (payload && Array.isArray(payload.users)) return payload.users;
+    if (payload && Array.isArray(payload.data)) return payload.data;
+    return null;
+};
+
+const appendUniqueUsers = (prev, nextBatch) => {
+    const seen = new Set(prev.map((u) => u?.id).filter((id) => id !== undefined && id !== null));
+    const merged = [...prev];
+    for (const user of nextBatch) {
+        if (user?.id !== undefined && user?.id !== null) {
+            if (seen.has(user.id)) continue;
+            seen.add(user.id);
+        }
+        merged.push(user);
+    }
+    return merged;
+};
+
 export default function UsersPage() {
     const { t } = useTranslation();
+    const tRef = useRef(t);
+    tRef.current = t;
     const [globalUsers, setGlobalUsers] = useState([]);
     const [usersLoading, setUsersLoading] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [hasMoreUsers, setHasMoreUsers] = useState(false);
+    const [activeQuery, setActiveQuery] = useState('');
 
     // Confirmation dialog state
     const [confirmState, setConfirmState] = useState({
@@ -22,28 +49,59 @@ export default function UsersPage() {
     });
 
     const handleSearchUsers = useCallback(async (query = '') => {
+        const trimmed = typeof query === 'string' ? query.trim() : '';
         setUsersLoading(true);
+        setActiveQuery(trimmed);
         try {
             const params = {};
-            if (query && query.trim()) {
-                params.search_query = query.trim();
+            if (trimmed) {
+                params.search_query = trimmed;
             }
             const res = await api.get('/api/v1/admin/users', { params });
-            if (Array.isArray(res.data)) {
-                setGlobalUsers(res.data);
-            } else if (res.data && Array.isArray(res.data.users)) {
-                setGlobalUsers(res.data.users);
+            const list = extractUsersList(res.data);
+            if (list) {
+                setGlobalUsers(list);
+                setHasMoreUsers(list.length === USERS_PAGE_SIZE);
             } else {
                 logger.error("Unexpected API response format:", res.data);
                 setGlobalUsers([]);
+                setHasMoreUsers(false);
             }
         } catch (err) {
             logger.error(err);
-            toast.error(t('super_admin.users.search_fail', 'فشل البحث عن المستخدمين'));
+            setHasMoreUsers(false);
+            toast.error(tRef.current('super_admin.users.search_fail', 'فشل البحث عن المستخدمين'));
         } finally {
             setUsersLoading(false);
         }
-    }, [t]);
+    }, []);
+
+    const handleLoadMoreUsers = useCallback(async () => {
+        if (loadingMore) return;
+        setLoadingMore(true);
+        try {
+            const params = {
+                skip: globalUsers.length,
+                limit: USERS_PAGE_SIZE,
+            };
+            if (activeQuery) {
+                params.search_query = activeQuery;
+            }
+            const res = await api.get('/api/v1/admin/users', { params });
+            const list = extractUsersList(res.data);
+            if (list) {
+                setGlobalUsers((prev) => appendUniqueUsers(prev, list));
+                setHasMoreUsers(list.length === USERS_PAGE_SIZE);
+            } else {
+                setHasMoreUsers(false);
+            }
+        } catch (err) {
+            logger.error(err);
+            toast.error(tRef.current('super_admin.users.search_fail', 'فشل البحث عن المستخدمين'));
+        } finally {
+            setLoadingMore(false);
+        }
+    }, [activeQuery, globalUsers.length, loadingMore]);
 
     // Initial fetch on mount
     useEffect(() => {
@@ -99,6 +157,9 @@ export default function UsersPage() {
                 onSearch={handleSearchUsers}
                 onToggleStatus={handleToggleUserStatus}
                 loading={usersLoading}
+                hasMore={hasMoreUsers}
+                loadingMore={loadingMore}
+                onLoadMore={handleLoadMoreUsers}
             />
 
             {/* Shared Confirmation Dialog */}

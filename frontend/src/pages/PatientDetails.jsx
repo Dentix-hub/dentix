@@ -4,19 +4,11 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/auth/useAuth';
 import { useAuthStore } from '@/store/auth.store';
 import { useTenantStore } from '@/store/tenant.store';
-import ClinicalChartRenderer from '@/features/clinical-chart/components/ClinicalChartRenderer';
-import ChartStickyToolBanner from '@/features/clinical-chart/components/ChartStickyToolBanner';
-import ChartQuickActionLauncher from '@/features/clinical-chart/components/ChartQuickActionLauncher';
-import QuickTreatmentSheet from '@/features/clinical-chart/components/QuickTreatmentSheet';
 import { adaptWorkspaceSnapshotToRenderer } from '@/features/clinical-chart/adapters/workspaceSnapshotAdapter';
 import PatientInfoCard from '@/features/patients/PatientInfoCard';
 import { useProcedures } from '@/shared/context/ProceduresContext';
-import PrescriptionModal from '@/shared/ui/modals/PrescriptionModal';
-import PaymentModal from '@/shared/ui/modals/PaymentModal';
-import EditPatientModal from '@/features/patients/modals/EditPatientModal.jsx';
 import { recordOnboardingEvent } from '@/api/onboarding';
-import OnboardingTooltip from '@/features/onboarding/components/OnboardingTooltip';
-import { Breadcrumb, Button, Modal, TabGroup, toast } from '@/shared/ui';
+import { Breadcrumb, Button, TabGroup, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 import { useHotkeys } from 'react-hotkeys-hook';
 import {
@@ -45,17 +37,10 @@ import {
     isTerminalPatientIdentityError,
     purgePatientIdentityScopeCache,
 } from '@/hooks/usePatientIdentityAccess';
-import TreatmentPlansCard from '@/features/clinical-plans/TreatmentPlansCard';
-import {
-    CareSessionActiveBanner,
-    ContinueTreatmentCard,
-    GenericVisitWorkspace,
-    FinishCareSessionSheet,
-    useCareSessionDraft,
-} from '@/features/care-sessions';
+import { useCareSessionDraft } from '@/features/care-sessions';
 import { useTreatmentOperations } from '@/features/patients/hooks/useTreatmentOperations';
 import { usePatientClinicalWorkItems } from '@/features/patients/hooks/usePatientClinicalWorkItems';
-import { Baby, Sparkles, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 import { getTodayStr } from '../utils/toothUtils';
 import { formatApiError } from '@/utils/formatApiError';
@@ -74,16 +59,13 @@ import { usePatientPlanOverlay } from '@/features/patients/hooks/usePatientPlanO
 import { usePatientRecordActions } from '@/features/patients/hooks/usePatientRecordActions';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 import { buildTreatmentPrefill } from '@/features/patients/utils/buildTreatmentPrefill';
-import ClinicalWorkspaceStatusBanner from '@/features/patients/components/ClinicalWorkspaceStatusBanner';
-import PlanOverlayActiveBanner from '@/features/patients/components/PlanOverlayActiveBanner';
-import ChairsideSelectionBar from '@/features/patients/components/ChairsideSelectionBar';
-import AssistantLauncherButton from '@/features/ai/AssistantLauncherButton';
+import PatientChartTabPanel from '@/features/patients/components/PatientChartTabPanel';
+import PatientDetailsModals from '@/features/patients/components/PatientDetailsModals';
 
 const TreatmentHistory = lazy(() => import('@/features/patients/PatientTabs/TreatmentHistory'));
 const PatientFiles = lazy(() => import('@/features/patients/PatientTabs/PatientFiles'));
 const PatientBilling = lazy(() => import('@/features/patients/PatientTabs/PatientBilling'));
 const LabOrdersTab = lazy(() => import('@/features/lab/LabOrdersTab'));
-const PatientTimeline = lazy(() => import('@/features/patients/PatientTabs/PatientTimeline'));
 
 const EMPTY_ARRAY = [];
 
@@ -223,7 +205,8 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
-    const requestedTab = searchParams.get('tab') || 'chart';
+    const rawRequestedTab = searchParams.get('tab') || 'chart';
+    const requestedTab = rawRequestedTab === 'timeline' ? 'chart' : rawRequestedTab;
     const [activeTab, setActiveTab] = useState(requestedTab);
 
     useEffect(() => {
@@ -353,7 +336,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
 
     const { data: labOrders = EMPTY_ARRAY } = usePatientLabOrders(
         id,
-        (activeTab === 'chart' || activeTab === 'labs')
+        (activeTab === 'chart' || activeTab === 'labs' || activeTab === 'timeline')
     );
 
     const { data: activeCareSession, refetch: refetchActiveSession } = useActiveCareSession(id, {
@@ -641,11 +624,11 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
 
     const { data: history = EMPTY_ARRAY, refetch: refetchHistory } = usePatientTreatments(
         id,
-        (activeTab === 'chart' || activeTab === 'history' || activeTab === 'billing' || activeTab === 'timeline' || activeTab === 'labs')
+        (activeTab === 'chart' || activeTab === 'history' || activeTab === 'billing' || activeTab === 'labs')
     );
     const { data: payments = EMPTY_ARRAY } = usePatientPayments(
         id,
-        (activeTab === 'chart' || activeTab === 'billing' || activeTab === 'timeline')
+        (activeTab === 'chart' || activeTab === 'billing')
     );
     const {
         data: attachments = EMPTY_ARRAY,
@@ -686,6 +669,9 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         handleDeletePayment,
         handlePrintInvoice,
         handlePrintRx,
+        pendingConfirm,
+        closePendingConfirm,
+        executePendingConfirm,
     } = usePatientRecordActions({
         id,
         patient,
@@ -711,10 +697,13 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         const primaryTooth = toothKeys?.[0] || resolvedActiveTooth;
         if (!primaryTooth) return false;
 
-        // Flow A: When clinical_vnext_native_writes is enabled, dispatch to G7 endpoints.
-        // R01/PD02: Native writes require a canonical code. If item.code is null (custom clinic procedure),
-        // fall back to Flow B (legacy modal) because native writes without a legacy Treatment are invisible to billing.
-        if (isNativeWritesEnabled && (item.kind === 'finding' || Boolean(item.code))) {
+        // Flow A: When clinical_vnext_native_writes is enabled, findings and sticky-tool painting
+        // dispatch to G7 native endpoints. Direct procedure card clicks open Flow B (QuickTreatmentSheet)
+        // immediately with tooth/surfaces/pricing/BOM/lab fields prefilled.
+        if (
+            isNativeWritesEnabled &&
+            (item.kind === 'finding' || (Boolean(actionData.fromStickyTool) && Boolean(item.code)))
+        ) {
             try {
                 const isFinding = item.kind === 'finding';
                 if (isFinding) {
@@ -922,7 +911,6 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                     onChange={handleTabChange}
                     tabs={[
                         { id: 'chart', label: t('patients.tabs.chart'), icon: '🦷' },
-                        { id: 'timeline', label: t('patients.tabs.timeline', 'الجدول الزمني'), icon: '📅' },
                         { id: 'history', label: t('patients.tabs.history'), icon: '📝' },
                         { id: 'billing', label: t('patients.tabs.billing'), icon: '💰' },
                         { id: 'files', label: t('patients.tabs.files'), icon: '📁' },
@@ -933,247 +921,69 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                 <div className="mt-4 min-w-0 sm:mt-6 lg:mt-8">
                     <Suspense fallback={<TabSkeleton />}>
                         {activeTab === 'chart' && (
-                            <div className="min-w-0 space-y-4">
-                                <div className="flex min-w-0 flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                                    <div className="min-w-0">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <h3 className="break-words font-bold text-slate-800 dark:text-white">{t('patient_details.chart.title')}</h3>
-                                            {!workspaceLoading && !workspaceIsError && isSuperAdmin && (
-                                                <span
-                                                    data-testid="clinical-workspace-read-mode"
-                                                    data-read-mode={adaptedChart.readMode}
-                                                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                                                        adaptedChart.readMode === 'VNEXT_PRIMARY'
-                                                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300'
-                                                            : adaptedChart.readMode === 'SHADOW'
-                                                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
-                                                            : 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-300'
-                                                    }`}
-                                                >
-                                                    {t(`clinical.read_mode.${adaptedChart.readMode?.toLowerCase()}`, adaptedChart.readMode)}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <p className="mt-1 break-words text-xs text-slate-500 dark:text-slate-400">{t('patient_details.chart.subtitle')}</p>
-                                    </div>
-                                    <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
-                                        <button
-                                            type="button"
-                                            onClick={() => setIsPediatric(value => !value)}
-                                            className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${isPediatric ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-300' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}
-                                            title={t('patient_details.chart.pediatric_mode')}
-                                        >
-                                            <Baby size={16} className="shrink-0" aria-hidden="true" />
-                                            <span>{isPediatric ? t('patient_details.chart.child') : t('patient_details.chart.adult')}</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setIsMultiSelectMode(value => !value)}
-                                            aria-pressed={isMultiSelectMode}
-                                            data-testid="chart-multi-select-toggle"
-                                            className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${isMultiSelectMode ? 'border-blue-500 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-300 ring-2 ring-blue-500' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}
-                                        >
-                                            <span>{t('patient_details.chart.multi_select', 'Multi-Select')}</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setIsQuickLauncherOpen(value => !value)}
-                                            aria-pressed={isQuickLauncherOpen || !!activeStickyTool}
-                                            data-testid="chart-quick-tool-toggle"
-                                            className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${isQuickLauncherOpen || activeStickyTool ? 'border-blue-500 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-300 ring-2 ring-blue-500' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}
-                                            title={t('patient_details.chart.quick_tools', 'Quick Tools')}
-                                        >
-                                            <Sparkles size={16} className="shrink-0 text-amber-500" aria-hidden="true" />
-                                            <span>{t('patient_details.chart.quick_tools', 'Quick Tools')}</span>
-                                        </button>
-                                        {Number(id) > 0 && (
-                                            <AssistantLauncherButton
-                                                testId="patient-chart-assistant-launcher"
-                                                label={t('ai_chat.assist_here', 'Assistant')}
-                                                context={{
-                                                    kind: 'patient',
-                                                    patientId: Number(id),
-                                                    source: 'patient_chart',
-                                                    sourceRefs: [{ kind: 'patient', id: Number(id) }],
-                                                }}
-                                            />
-                                        )}
-                                        <button
-                                            type="button"
-                                            onClick={() => setIsToothSelectModalOpen(true)}
-                                            data-testid="header-advanced-entry-button"
-                                            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                                            title={t('patient_details.chart.advanced_entry_tooltip', 'Open classic treatment entry modal')}
-                                        >
-                                            <span>{t('patient_details.chart.advanced_entry', 'Advanced Entry')}</span>
-                                            <span className="sr-only">{t('patient_details.chart.new_treatment')}</span>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {!workspaceLoading && !workspaceIsError && (
-                                    <ClinicalWorkspaceStatusBanner adaptedChart={adaptedChart} t={t} />
-                                )}
-
-                                {workspaceLoading ? (
-                                    <TabSkeleton />
-                                ) : workspaceIsError ? (
-                                    <section
-                                        data-testid="clinical-workspace-error"
-                                        className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-700 sm:p-4"
-                                    >
-                                        <h4 className="font-bold">{t('patient_details.chart_error', 'Failed to load clinical workspace')}</h4>
-                                        <p className="mt-1 text-sm">{formatApiError(workspaceError, workspaceError?.message || t('patient_details.unknown_error'))}</p>
-                                        <button
-                                            type="button"
-                                            onClick={() => refetchWorkspace()}
-                                            className="mt-3 min-h-9 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-bold text-red-700 transition-colors hover:bg-red-50"
-                                        >
-                                            {t('patient_details.retry', 'Retry')}
-                                        </button>
-                                    </section>
-                                ) : (
-                                    <>
-                                        {careSessionDisabledNotice && (
-                                            <div
-                                                data-testid="care-session-disabled-notice"
-                                                className="mb-3 flex min-w-0 items-start justify-between gap-3 rounded-card border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 shadow-low"
-                                                role="alert"
-                                            >
-                                                <span className="font-medium">{careSessionDisabledNotice}</span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setCareSessionDisabledNotice(null)}
-                                                    className="text-amber-700 hover:text-amber-900 text-sm font-bold px-2 py-0.5 rounded"
-                                                    aria-label="Close"
-                                                >
-                                                    ✕
-                                                </button>
-                                            </div>
-                                        )}
-                                        {activeCareSession ? (
-                                            <div className="mb-3">
-                                                <CareSessionActiveBanner
-                                                    session={activeCareSession}
-                                                    onOpenWorkflow={() => setIsRctWorkflowOpen(true)}
-                                                    onOpenFinishSheet={() => setIsFinishSheetOpen(true)}
-                                                    patientId={id}
-                                                    autosaveIndicator={autosaveIndicator}
-                                                    t={t}
-                                                />
-                                            </div>
-                                        ) : resumableCareSession?.has_resumable ? (
-                                            <div className="mb-3">
-                                                <ContinueTreatmentCard
-                                                    resumableContext={resumableCareSession}
-                                                    onResumeTreatment={handleResumeTreatment}
-                                                    isResuming={startCareSessionMutation.isPending || transitionCareSessionMutation.isPending}
-                                                    t={t}
-                                                />
-                                            </div>
-                                        ) : null}
-                                        <div
-                                            onTouchStart={handleTouchStart}
-                                            onTouchMove={handleTouchMove}
-                                            onTouchEnd={handleTouchEnd}
-                                            onTouchCancel={handleTouchEnd}
-                                            className="space-y-3"
-                                        >
-                                            {activeStickyTool && (
-                                                <ChartStickyToolBanner
-                                                    activeTool={activeStickyTool}
-                                                    appliedCount={stickyAppliedCount}
-                                                    onExit={() => {
-                                                        setActiveStickyTool(null);
-                                                        setStickyAppliedCount(0);
-                                                    }}
-                                                    onSurfaceToggle={(surf) => {
-                                                        setActiveStickyTool((prev) => {
-                                                            if (!prev) return null;
-                                                            const exists = prev.surfaces?.includes(surf);
-                                                            const nextSurfaces = exists
-                                                                ? prev.surfaces.filter((s) => s !== surf)
-                                                                : [...(prev.surfaces || []), surf];
-                                                            return { ...prev, surfaces: nextSurfaces };
-                                                        });
-                                                    }}
-                                                />
-                                            )}
-                                            <PlanOverlayActiveBanner
-                                                planOverlay={planOverlay}
-                                                onToggleOverlay={handleTogglePlanOverlay}
-                                                t={t}
-                                            />
-                                            <OnboardingTooltip tipKey="chart_click_tip" content={t('onboarding.chart_click_tip')} side="top">
-                                                <ClinicalChartRenderer input={adaptedChart.rendererInput} />
-                                            </OnboardingTooltip>
-                                        </div>
-
-                                        {isQuickLauncherOpen && selectedTeeth.length === 0 && (
-                                            <div className="mt-3">
-                                                <ChartQuickActionLauncher
-                                                    selectedTeeth={[]}
-                                                    selectedSurfacesByTooth={{}}
-                                                    onAction={handleQuickLauncherAction}
-                                                    onActivateStickyTool={(tool) => {
-                                                        setActiveStickyTool(tool);
-                                                        setStickyAppliedCount(0);
-                                                    }}
-                                                    clinicProcedures={procedures}
-                                                    isLoading={proceduresLoading}
-                                                    onClose={() => setIsQuickLauncherOpen(false)}
-                                                />
-                                            </div>
-                                        )}
-
-                                        <ChairsideSelectionBar
-                                            selectedTeeth={selectedTeeth}
-                                            resolvedActiveTooth={resolvedActiveTooth}
-                                            setActiveToothKey={setActiveToothKey}
-                                            handleRemoveToothFromSelection={handleRemoveToothFromSelection}
-                                            isMultiSelectMode={isMultiSelectMode}
-                                            handleClearSelection={handleClearSelection}
-                                            handleRecordTreatmentFromSelection={handleRecordTreatmentFromSelection}
-                                            activeSurfaces={activeSurfaces}
-                                            handleToggleSurface={handleToggleSurface}
-                                            selectedSurfacesByTooth={selectedSurfacesByTooth}
-                                            handleQuickLauncherAction={handleQuickLauncherAction}
-                                            setActiveStickyTool={setActiveStickyTool}
-                                            setStickyAppliedCount={setStickyAppliedCount}
-                                            procedures={procedures}
-                                            proceduresLoading={proceduresLoading}
-                                            i18n={i18n}
-                                            t={t}
-                                            adaptedChart={adaptedChart}
-                                            workspaceSnapshot={workspaceSnapshot}
-                                            history={history}
-                                            treatmentPlans={treatmentPlans}
-                                            payments={payments}
-                                            labOrders={labOrders}
-                                            handleRemoveWorkItemOrTreatment={handleRemoveWorkItemOrTreatment}
-                                            activeCareSession={activeCareSession}
-                                            onStartRctSession={handleStartRctSession}
-                                            onOpenRctWorkflow={() => setIsRctWorkflowOpen(true)}
-                                            patientId={id}
-                                            attachments={attachments}
-                                        />
-                                    </>
-                                )}
-
-                                {isTreatmentPlansEnabled && (
-                                    <TreatmentPlansCard
-                                        patientId={id}
-                                        activeOverlayPlanId={activeOverlayPlanId}
-                                        activeOverlayPhaseId={activeOverlayPhaseId}
-                                        onToggleOverlay={handleTogglePlanOverlay}
-                                        onPerformItem={handlePerformPlanItem}
-                                        isNativeWritesEnabled={isNativeWritesEnabled}
-                                    />
-                                )}
-                            </div>
+                            <PatientChartTabPanel
+                                id={id}
+                                isPediatric={isPediatric}
+                                setIsPediatric={setIsPediatric}
+                                isMultiSelectMode={isMultiSelectMode}
+                                setIsMultiSelectMode={setIsMultiSelectMode}
+                                isQuickLauncherOpen={isQuickLauncherOpen}
+                                setIsQuickLauncherOpen={setIsQuickLauncherOpen}
+                                activeStickyTool={activeStickyTool}
+                                setActiveStickyTool={setActiveStickyTool}
+                                stickyAppliedCount={stickyAppliedCount}
+                                setStickyAppliedCount={setStickyAppliedCount}
+                                setIsToothSelectModalOpen={setIsToothSelectModalOpen}
+                                workspaceLoading={workspaceLoading}
+                                workspaceIsError={workspaceIsError}
+                                workspaceError={workspaceError}
+                                refetchWorkspace={refetchWorkspace}
+                                isSuperAdmin={isSuperAdmin}
+                                adaptedChart={adaptedChart}
+                                careSessionDisabledNotice={careSessionDisabledNotice}
+                                setCareSessionDisabledNotice={setCareSessionDisabledNotice}
+                                activeCareSession={activeCareSession}
+                                setIsRctWorkflowOpen={setIsRctWorkflowOpen}
+                                setIsFinishSheetOpen={setIsFinishSheetOpen}
+                                autosaveIndicator={autosaveIndicator}
+                                resumableCareSession={resumableCareSession}
+                                handleResumeTreatment={handleResumeTreatment}
+                                startCareSessionMutation={startCareSessionMutation}
+                                transitionCareSessionMutation={transitionCareSessionMutation}
+                                handleTouchStart={handleTouchStart}
+                                handleTouchMove={handleTouchMove}
+                                handleTouchEnd={handleTouchEnd}
+                                planOverlay={planOverlay}
+                                handleTogglePlanOverlay={handleTogglePlanOverlay}
+                                selectedTeeth={selectedTeeth}
+                                handleQuickLauncherAction={handleQuickLauncherAction}
+                                procedures={procedures}
+                                proceduresLoading={proceduresLoading}
+                                resolvedActiveTooth={resolvedActiveTooth}
+                                setActiveToothKey={setActiveToothKey}
+                                handleRemoveToothFromSelection={handleRemoveToothFromSelection}
+                                handleClearSelection={handleClearSelection}
+                                handleRecordTreatmentFromSelection={handleRecordTreatmentFromSelection}
+                                activeSurfaces={activeSurfaces}
+                                handleToggleSurface={handleToggleSurface}
+                                selectedSurfacesByTooth={selectedSurfacesByTooth}
+                                i18n={i18n}
+                                t={t}
+                                workspaceSnapshot={workspaceSnapshot}
+                                history={history}
+                                treatmentPlans={treatmentPlans}
+                                payments={payments}
+                                labOrders={labOrders}
+                                handleRemoveWorkItemOrTreatment={handleRemoveWorkItemOrTreatment}
+                                handleStartRctSession={handleStartRctSession}
+                                attachments={attachments}
+                                isTreatmentPlansEnabled={isTreatmentPlansEnabled}
+                                activeOverlayPlanId={activeOverlayPlanId}
+                                activeOverlayPhaseId={activeOverlayPhaseId}
+                                handlePerformPlanItem={handlePerformPlanItem}
+                                isNativeWritesEnabled={isNativeWritesEnabled}
+                            />
                         )}
-
-                        {activeTab === 'timeline' && <PatientTimeline history={history} payments={payments} t={t} />}
 
                         {activeTab === 'history' && (
                             <TreatmentHistory
@@ -1222,144 +1032,62 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                 </div>
             </section>
 
-            <EditPatientModal
-                isOpen={isEditPatientOpen}
-                onClose={() => setIsEditPatientOpen(false)}
-                onSave={handleSavePatient}
-                initialData={patient}
-            />
-
-            <QuickTreatmentSheet
-                isOpen={isTreatmentSheetOpen}
-                onClose={() => {
-                    setIsTreatmentSheetOpen(false);
-                    setEditingTreatmentId(null);
-                }}
-                onSave={handleSaveTreatment}
-                onRefetch={refetchClinicalData}
-                onOpenCareSessions={async () => {
-                    setIsTreatmentSheetOpen(false);
-                    const targetWorkItemId = newTreatment.work_item_id ?? newTreatment.clinical_work_item_id;
-                    const item = (workspaceSnapshot?.work_items || []).find((candidate) => candidate.id === targetWorkItemId);
-                    if (!item) {
-                        setActiveTab('history');
-                        return;
-                    }
-                    if (activeCareSession) {
-                        if (!(activeCareSession.procedures || []).some((procedure) => procedure.work_item_id === item.id)) {
-                            try {
-                                const { addCareSessionProcedure } = await import('@/api/patients');
-                                await addCareSessionProcedure(id, activeCareSession.id, item.id);
-                                await refetchActiveSession();
-                            } catch (error) {
-                                toast.error(
-                                    formatApiError(
-                                        error,
-                                        t('care_session.start_error', 'Failed to add procedure to active session')
-                                    )
-                                );
-                                return;
-                            }
-                        }
-                        setIsRctWorkflowOpen(true);
-                    } else {
-                        await handleResumeTreatment({ workItemId: item.id, procedureCode: item.code });
-                    }
-                }}
-                initialData={newTreatment}
-                isEditing={Boolean(editingTreatmentId)}
+            <PatientDetailsModals
+                id={id}
+                patient={patient}
+                isEditPatientOpen={isEditPatientOpen}
+                setIsEditPatientOpen={setIsEditPatientOpen}
+                handleSavePatient={handleSavePatient}
+                isTreatmentSheetOpen={isTreatmentSheetOpen}
+                setIsTreatmentSheetOpen={setIsTreatmentSheetOpen}
+                setEditingTreatmentId={setEditingTreatmentId}
+                handleSaveTreatment={handleSaveTreatment}
+                refetchClinicalData={refetchClinicalData}
+                newTreatment={newTreatment}
+                setNewTreatment={setNewTreatment}
+                workspaceSnapshot={workspaceSnapshot}
+                activeCareSession={activeCareSession}
+                refetchActiveSession={refetchActiveSession}
+                setActiveTab={setActiveTab}
+                setIsRctWorkflowOpen={setIsRctWorkflowOpen}
+                handleResumeTreatment={handleResumeTreatment}
+                editingTreatmentId={editingTreatmentId}
                 isNativeWritesEnabled={isNativeWritesEnabled}
                 procedures={procedures}
-                patient={patient}
                 selectedToothCondition={selectedToothCondition}
                 setSelectedToothCondition={setSelectedToothCondition}
                 selectedTeeth={selectedTeeth}
                 selectedSurfacesByTooth={selectedSurfacesByTooth}
-                onSelectionChange={setSelectedTeeth}
+                setSelectedTeeth={setSelectedTeeth}
+                isRxModalOpen={isRxModalOpen}
+                setIsRxModalOpen={setIsRxModalOpen}
+                handlePrintRx={handlePrintRx}
+                isPaymentModalOpen={isPaymentModalOpen}
+                setIsPaymentModalOpen={setIsPaymentModalOpen}
+                handleSavePayment={handleSavePayment}
+                isToothSelectModalOpen={isToothSelectModalOpen}
+                setIsToothSelectModalOpen={setIsToothSelectModalOpen}
+                adaptedModalChart={adaptedModalChart}
+                getInitialTreatment={getInitialTreatment}
+                isRctWorkflowOpen={isRctWorkflowOpen}
+                visitWorkItems={visitWorkItems}
+                handleUpdateStepStatus={handleUpdateStepStatus}
+                handleSaveObservation={handleSaveObservation}
+                setIsFinishSheetOpen={setIsFinishSheetOpen}
+                careSessionDraftData={careSessionDraftData}
+                updateCareSessionDraft={updateCareSessionDraft}
+                flushCareSessionDraft={flushCareSessionDraft}
+                hasUnsavedCareSessionDraft={hasUnsavedCareSessionDraft}
+                careSessionDraftStatus={careSessionDraftStatus}
+                resolveCareSessionDraftConflict={resolveCareSessionDraftConflict}
+                isFinishSheetOpen={isFinishSheetOpen}
+                handleFinishSession={handleFinishSession}
+                finishCareSessionMutation={finishCareSessionMutation}
+                pendingConfirm={pendingConfirm}
+                closePendingConfirm={closePendingConfirm}
+                executePendingConfirm={executePendingConfirm}
+                t={t}
             />
-
-            <PrescriptionModal
-                isOpen={isRxModalOpen}
-                onClose={() => setIsRxModalOpen(false)}
-                onPrint={handlePrintRx}
-            />
-
-            <PaymentModal
-                isOpen={isPaymentModalOpen}
-                onClose={() => setIsPaymentModalOpen(false)}
-                onAdd={handleSavePayment}
-            />
-
-            {isToothSelectModalOpen && (
-                <Modal
-                    isOpen={isToothSelectModalOpen}
-                    onClose={() => setIsToothSelectModalOpen(false)}
-                    title={t('patientDetails.chart.select_tooth')}
-                    size="lg"
-                >
-                    <div className="min-w-0 space-y-4">
-                        <ClinicalChartRenderer input={adaptedModalChart.rendererInput} />
-                        <div className="sticky bottom-0 z-10 -mx-3 border-t border-border bg-surface-elevated px-3 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-3 sm:-mx-4 sm:px-4">
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setNewTreatment({
-                                        ...getInitialTreatment(),
-                                        tooth_number: '',
-                                        prefill_source: 'tooth_picker_no_tooth',
-                                        selectedTeeth: [],
-                                        default_price_list_id: patient?.default_price_list_id,
-                                    });
-                                    setIsToothSelectModalOpen(false);
-                                    setIsTreatmentSheetOpen(true);
-                                }}
-                                className="min-h-11 w-full rounded-xl bg-slate-100 px-4 py-2.5 font-bold text-slate-600 transition-colors hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                            >
-                                {t('patient_details.chart.continue_no_tooth')}
-                            </button>
-                        </div>
-                    </div>
-                </Modal>
-            )}
-
-            {isRctWorkflowOpen && activeCareSession && (
-                <GenericVisitWorkspace
-                    session={activeCareSession}
-                    patient={patient}
-                    patientWorkItems={visitWorkItems}
-                    isOpen={isRctWorkflowOpen}
-                    onClose={() => setIsRctWorkflowOpen(false)}
-                    onUpdateStepStatus={handleUpdateStepStatus}
-                    onSaveObservation={handleSaveObservation}
-                    onOpenFinishSheet={() => {
-                        setIsRctWorkflowOpen(false);
-                        setIsFinishSheetOpen(true);
-                    }}
-                    draftData={careSessionDraftData}
-                    onDraftChange={updateCareSessionDraft}
-                    onFlushDraft={flushCareSessionDraft}
-                    hasUnsavedDraftChanges={hasUnsavedCareSessionDraft}
-                    careSessionDraftStatus={careSessionDraftStatus}
-                    resolveConflict={resolveCareSessionDraftConflict}
-                    refetchSession={refetchActiveSession}
-                    t={t}
-                />
-            )}
-
-            {isFinishSheetOpen && activeCareSession && (
-                <FinishCareSessionSheet
-                    isOpen={isFinishSheetOpen}
-                    onClose={() => setIsFinishSheetOpen(false)}
-                    session={activeCareSession}
-                    patientWorkItems={visitWorkItems}
-                    patientName={patient?.name || ''}
-                    onFinishSession={handleFinishSession}
-                    isFinishing={finishCareSessionMutation.isPending}
-                    draftData={careSessionDraftData}
-                    onDraftChange={updateCareSessionDraft}
-                    t={t}
-                />
-            )}
         </div>
     );
 }

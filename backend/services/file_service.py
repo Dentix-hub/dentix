@@ -219,6 +219,25 @@ def _verify_magic_bytes(header: bytes, extension: str, content_type: str):
 
     is_image = extension in _IMAGE_EXTENSIONS or content_type.startswith("image/")
 
+    # Enforce strict magic bytes for non-image document formats
+    strict_doc_prefixes = {
+        ".pdf": b"%PDF",
+        ".docx": b"PK",
+        ".xlsx": b"PK",
+        ".doc": b"\xd0\xcf\x11\xe0",
+        ".xls": b"\xd0\xcf\x11\xe0",
+    }
+    expected_prefix = strict_doc_prefixes.get(extension)
+    if expected_prefix is not None and not header.startswith(expected_prefix):
+        logger.warning(
+            "[FILE_SECURITY] Magic bytes mismatch for document extension '%s'",
+            extension,
+        )
+        raise HTTPException(
+            status_code=400,
+            detail="محتوى الملف لا يتطابق مع نوع الملف المُعلن",
+        )
+
     # Check known signatures
     for magic, expected_mime in MAGIC_BYTES.items():
         if header.startswith(magic):

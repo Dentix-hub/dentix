@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import PropTypes from 'prop-types';
 import { useTranslation } from 'react-i18next';
-import { Search, Star, X, Check, Clock, Sparkles, MousePointerClick } from 'lucide-react';
+import { Search, Star, X, Check, Clock, Sparkles, MousePointerClick, FlaskConical } from 'lucide-react';
 import { useAuthStore } from '@/store/auth.store';
 import { formatNumber } from '@/utils/formatters';
 import {
@@ -10,6 +10,8 @@ import {
     getSmartTargetKindAndSurfaces,
 } from '../domain/catalogDefinitions';
 import { resolveEffectiveProcedureChartBehavior } from '../domain/procedureChartAppearance';
+
+const INITIAL_VISIBLE_PROCEDURES = 12;
 
 const CATEGORY_LABELS = {
     restorative: { en: 'Restorative', ar: 'حشوات وترميم' },
@@ -42,7 +44,7 @@ export default function ChartQuickActionLauncher({
     const [searchQuery, setSearchQuery] = useState('');
     const [showAllProcedures, setShowAllProcedures] = useState(false);
 
-    // Initial favorites from localStorage; defaults to findings only
+    // Initial favorites from localStorage (starts empty by default; user stars preferred actions)
     const [favorites, setFavorites] = useState(() => {
         try {
             const stored = localStorage.getItem(favoritesStorageKey);
@@ -192,8 +194,9 @@ export default function ChartQuickActionLauncher({
 
         const smart = getSmartTargetKindAndSurfaces(item, activeToothKey, existingSurfaces);
 
-        // If surfaces are required and no surface was selected yet, prompt with smart default pre-selected
-        if (smart.requiresSurfacePrompt) {
+        // Procedures open QuickTreatmentSheet immediately with smart defaults prefilled;
+        // findings pause for surface confirmation when no surface was pre-selected.
+        if (item.kind === 'finding' && smart.requiresSurfacePrompt) {
             setSurfacePrompt({
                 item,
                 surfaces: smart.surfaces,
@@ -256,9 +259,11 @@ export default function ChartQuickActionLauncher({
             .filter(Boolean);
     }, [recents, actionsByKey]);
 
-    // Group procedure items by category for the default view (first 8 visible, with show all expander)
+    // Group procedure items by category for the default view (first 12 visible, with show all expander)
     const proceduresByCategory = useMemo(() => {
-        const visibleList = showAllProcedures ? procedureItems : procedureItems.slice(0, 8);
+        const visibleList = showAllProcedures
+            ? procedureItems
+            : procedureItems.slice(0, INITIAL_VISIBLE_PROCEDURES);
         const groups = new Map();
         visibleList.forEach((proc) => {
             const cat = proc.category || 'clinic';
@@ -272,6 +277,11 @@ export default function ChartQuickActionLauncher({
             items,
         }));
     }, [procedureItems, showAllProcedures]);
+
+    // Unstarred findings stay accessible in a compact strip below procedures (avoids duplicate testids if starred)
+    const unstarredFindings = useMemo(() => {
+        return findingItems.filter((item) => !favorites.includes(item.key));
+    }, [findingItems, favorites]);
 
     return (
         <div
@@ -503,8 +513,11 @@ export default function ChartQuickActionLauncher({
                                         : CATEGORY_LABELS[category]?.en || category;
                                     return (
                                         <div key={category} className="space-y-2">
-                                            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                                                {catLabel}
+                                            <div className="flex items-center gap-2">
+                                                <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                                    {catLabel}
+                                                </span>
+                                                <div className="h-px flex-1 bg-slate-100 dark:bg-slate-800" />
                                             </div>
                                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                                                 {items.map((item) => (
@@ -524,7 +537,7 @@ export default function ChartQuickActionLauncher({
                                     );
                                 })}
 
-                                {procedureItems.length > 8 && (
+                                {procedureItems.length > INITIAL_VISIBLE_PROCEDURES && (
                                     <div className="flex justify-center pt-1">
                                         <button
                                             type="button"
@@ -543,6 +556,36 @@ export default function ChartQuickActionLauncher({
                             </div>
                         )}
                     </div>
+
+                    {/* Compact Findings Strip */}
+                    {unstarredFindings.length > 0 && (
+                        <div
+                            data-testid="chart-quick-action-findings"
+                            className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800"
+                        >
+                            <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
+                                <span>
+                                    {isRtl
+                                        ? CATEGORY_LABELS.finding.ar
+                                        : t('patient_details.chart.findings_section', 'Clinical Findings')}
+                                </span>
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                {unstarredFindings.map((item) => (
+                                    <ActionCard
+                                        key={item.key}
+                                        item={item}
+                                        isFavorite={false}
+                                        onToggleFavorite={(e) => toggleFavorite(item.key, e)}
+                                        onActivateSticky={(e) => handleActivateSticky(item, e)}
+                                        onClick={() => handleActionClick(item)}
+                                        isRtl={isRtl}
+                                        t={t}
+                                    />
+                                ))}
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
         </div>
@@ -608,6 +651,15 @@ function ActionCard({
                             ? t('patient_details.chart.finding_badge', 'Finding')
                             : t('patient_details.chart.procedure_badge', 'Procedure')}
                     </span>
+                    {item.kind === 'procedure' && item.requires_lab && (
+                        <span
+                            data-testid={`procedure-lab-indicator-${testIdKey}`}
+                            title={t('procedures_settings.lab_badge', 'Dental Lab')}
+                            className="inline-flex items-center gap-0.5 rounded bg-teal-50 px-1.5 py-0.2 text-[10px] font-semibold text-teal-700 dark:bg-teal-900/30 dark:text-teal-300"
+                        >
+                            <FlaskConical className="h-3 w-3" aria-hidden="true" />
+                        </span>
+                    )}
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
                     {item.code && <span>{item.code}</span>}
