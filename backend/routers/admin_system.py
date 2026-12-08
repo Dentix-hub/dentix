@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from ..core.response import success_response, error_response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload
 from typing import Annotated, List
 import os
@@ -70,18 +70,27 @@ async def get_global_users(
         .where(models.User.is_deleted == False)  # noqa: E712
         .options(joinedload(models.User.tenant))
     )
-    if search_query:
-        search = f"%{search_query}%"
+    trimmed_search = search_query.strip() if isinstance(search_query, str) else ""
+    if trimmed_search:
+        q_lower = trimmed_search.lower()
         stmt = stmt.join(models.Tenant, isouter=True).where(
-            (models.User.username.ilike(search))
-            | (models.User.email.ilike(search))
-            | (models.Tenant.name.ilike(search))
+            or_(
+                func.lower(func.coalesce(models.User.username, "")).contains(
+                    q_lower, autoescape=True
+                ),
+                func.lower(func.coalesce(models.User.email, "")).contains(
+                    q_lower, autoescape=True
+                ),
+                func.lower(func.coalesce(models.Tenant.name, "")).contains(
+                    q_lower, autoescape=True
+                ),
+            )
         )
     if role and role != "all":
         stmt = stmt.where(models.User.role == role)
-    stmt = stmt.offset(skip).limit(limit)
+    stmt = stmt.order_by(models.User.id.asc()).offset(skip).limit(limit)
     res = await db.execute(stmt)
-    users = list(res.scalars().all())
+    users = list(res.scalars().unique().all())
     result = []
     for u in users:
         u_schema = schemas.UserAdminView.model_validate(u)

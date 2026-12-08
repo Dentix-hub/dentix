@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import logger from '@/utils/logger';
 import { api } from '@/api';
 import UsersManager from '@/features/admin/SuperAdmin/UsersManager';
@@ -30,6 +31,8 @@ const appendUniqueUsers = (prev, nextBatch) => {
 
 export default function UsersPage() {
     const { t } = useTranslation();
+    const [searchParams] = useSearchParams();
+    const urlSearch = searchParams.get('search') || '';
     const tRef = useRef(t);
     tRef.current = t;
     const [globalUsers, setGlobalUsers] = useState([]);
@@ -103,10 +106,10 @@ export default function UsersPage() {
         }
     }, [activeQuery, globalUsers.length, loadingMore]);
 
-    // Initial fetch on mount
+    // Initial fetch and URL ?search= sync
     useEffect(() => {
-        handleSearchUsers('');
-    }, [handleSearchUsers]);
+        handleSearchUsers(urlSearch);
+    }, [handleSearchUsers, urlSearch]);
 
     const handleToggleUserStatus = (userId, currentStatus) => {
         const actionVerb = currentStatus
@@ -154,6 +157,7 @@ export default function UsersPage() {
 
             <UsersManager
                 users={globalUsers}
+                initialSearch={urlSearch}
                 onSearch={handleSearchUsers}
                 onToggleStatus={handleToggleUserStatus}
                 loading={usersLoading}

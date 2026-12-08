@@ -6,8 +6,9 @@ Extracted from routers/admin.py to follow service layer pattern.
 """
 
 import logging
+from urllib.parse import quote
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete, func
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import joinedload
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
@@ -24,20 +25,50 @@ class AdminService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def get_all_tenants(self, skip: int = 0, limit: int = 100) -> List[models.Tenant]:
-        """Get all tenants with pagination.
+    async def get_all_tenants(
+        self,
+        skip: int = 0,
+        limit: int = 100,
+        search: Optional[str] = None,
+    ) -> List[models.Tenant]:
+        """Get all tenants with deterministic ordering, optional search, and pagination.
 
         Eager-loads subscription_plan to avoid MissingGreenlet when the
         Pydantic response schema (Tenant.subscription_plan) serializes
         the relationship post-await — async greenlet context is gone
         by then, so lazy access raises MissingGreenlet.
         """
-        stmt = (
-            select(models.Tenant)
-            .options(joinedload(models.Tenant.subscription_plan))
-            .offset(skip)
-            .limit(limit)
-        )
+        stmt = select(models.Tenant).options(joinedload(models.Tenant.subscription_plan))
+        trimmed = search.strip() if isinstance(search, str) else ""
+        if trimmed:
+            q_lower = trimmed.lower()
+            name_lower = func.lower(func.coalesce(models.Tenant.name, ""))
+            filters = [
+                name_lower.contains(q_lower, autoescape=True),
+                func.lower(func.coalesce(models.Tenant.domain, "")).contains(
+                    q_lower, autoescape=True
+                ),
+                func.lower(func.coalesce(models.Tenant.contact_phone, "")).contains(
+                    q_lower, autoescape=True
+                ),
+                func.lower(func.coalesce(models.Tenant.clinic_phone, "")).contains(
+                    q_lower, autoescape=True
+                ),
+            ]
+            if trimmed.isdigit():
+                filters.append(models.Tenant.id == int(trimmed))
+            stmt = stmt.where(or_(*filters)).order_by(
+                case(
+                    (name_lower == q_lower, 0),
+                    (name_lower.startswith(q_lower, autoescape=True), 1),
+                    else_=2,
+                ),
+                models.Tenant.id.asc(),
+            )
+        else:
+            stmt = stmt.order_by(models.Tenant.id.asc())
+
+        stmt = stmt.offset(skip).limit(limit)
         res = await self.db.execute(stmt)
         return list(res.scalars().unique().all())
 
@@ -321,45 +352,100 @@ class AdminService:
             raise e
 
     async def global_search(self, query: str) -> List[Dict[str, Any]]:
-        """Search across tenants, users, and admin functions."""
-        results = []
-        if not query or len(query) < 2:
+        """Search across all tenants, active users, and admin functions."""
+        results: List[Dict[str, Any]] = []
+        trimmed = query.strip() if isinstance(query, str) else ""
+        if len(trimmed) < 2:
             return results
 
-        # 1. Search Tenants
-        stmt = select(models.Tenant).where(
-            models.Tenant.name.ilike(f"%{query}%")
-            | models.Tenant.domain.ilike(f"%{query}%")
-        ).limit(5)
-        tenants = (await self.db.execute(stmt)).scalars().all()
+        q_lower = trimmed.lower()
+        name_lower = func.lower(func.coalesce(models.Tenant.name, ""))
+        tenant_filters = [
+            name_lower.contains(q_lower, autoescape=True),
+            func.lower(func.coalesce(models.Tenant.domain, "")).contains(
+                q_lower, autoescape=True
+            ),
+            func.lower(func.coalesce(models.Tenant.contact_phone, "")).contains(
+                q_lower, autoescape=True
+            ),
+            func.lower(func.coalesce(models.Tenant.clinic_phone, "")).contains(
+                q_lower, autoescape=True
+            ),
+        ]
+        if trimmed.isdigit():
+            tenant_filters.append(models.Tenant.id == int(trimmed))
+
+        tenant_stmt = (
+            select(models.Tenant)
+            .where(or_(*tenant_filters))
+            .order_by(
+                case(
+                    (name_lower == q_lower, 0),
+                    (name_lower.startswith(q_lower, autoescape=True), 1),
+                    else_=2,
+                ),
+                models.Tenant.id.asc(),
+            )
+            .limit(10)
+        )
+        tenants = (await self.db.execute(tenant_stmt)).scalars().all()
 
         for t in tenants:
+            domain_label = f"{t.domain}.dentix.com" if t.domain else "portal.dentix.com"
+            plan_label = f"خطة {t.plan or 'trial'}"
+            archived_suffix = " • مؤرشفة" if t.is_deleted else ""
             results.append(
                 {
-                    "type": "clinic",
+                    "type": "tenant",
                     "id": t.id,
-                    "title": t.name,
-                    "subtitle": t.domain or "بدون نطاق",
+                    "title": t.name or f"عيادة #{t.id}",
+                    "subtitle": f"{domain_label} • {plan_label}{archived_suffix}",
                     "url": f"/admin/tenants?id={t.id}",
                     "icon": "Building2",
                 }
             )
 
-        # 2. Search Users (Super Admin context)
-        stmt = select(models.User).where(
-            models.User.username.ilike(f"%{query}%")
-            | models.User.email.ilike(f"%{query}%")
-        ).limit(5)
-        users = (await self.db.execute(stmt)).scalars().all()
+        # 2. Search Active Users (Super Admin context)
+        username_lower = func.lower(func.coalesce(models.User.username, ""))
+        user_stmt = (
+            select(models.User)
+            .join(models.Tenant, isouter=True)
+            .options(joinedload(models.User.tenant))
+            .where(models.User.is_deleted == False)  # noqa: E712
+            .where(
+                or_(
+                    username_lower.contains(q_lower, autoescape=True),
+                    func.lower(func.coalesce(models.User.email, "")).contains(
+                        q_lower, autoescape=True
+                    ),
+                    func.lower(func.coalesce(models.Tenant.name, "")).contains(
+                        q_lower, autoescape=True
+                    ),
+                )
+            )
+            .order_by(
+                case(
+                    (username_lower == q_lower, 0),
+                    (username_lower.startswith(q_lower, autoescape=True), 1),
+                    else_=2,
+                ),
+                models.User.id.asc(),
+            )
+            .limit(10)
+        )
+        users = (await self.db.execute(user_stmt)).scalars().unique().all()
 
         for u in users:
+            search_token = u.username or u.email or ""
+            tenant_name = u.tenant.name if u.tenant else "System"
+            email_part = f" • {u.email}" if u.email else ""
             results.append(
                 {
                     "type": "user",
                     "id": u.id,
-                    "title": u.username or u.email,
-                    "subtitle": f"{u.role} - {u.email or ''}",
-                    "url": f"/admin/users?id={u.id}",
+                    "title": search_token,
+                    "subtitle": f"{u.role} • {tenant_name}{email_part}",
+                    "url": f"/admin/users?search={quote(search_token, safe='')}",
                     "icon": "User",
                 }
             )

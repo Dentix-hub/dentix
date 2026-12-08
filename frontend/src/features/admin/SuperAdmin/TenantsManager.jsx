@@ -1,23 +1,62 @@
-import { Edit3, Clock, Trash2, Key, CalendarPlus, RotateCcw } from 'lucide-react';
+import { useState } from 'react';
+import { Edit3, Clock, Trash2, Key, CalendarPlus, RotateCcw, Search, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-const TenantsManager = ({ 
-    tenants, 
-    plans, 
-    handlePlanChange, 
-    getDaysRemaining, 
-    handleArchiveTenant, 
-    handleRestoreTenant, 
-    handlePermanentDelete, 
+const TenantsManager = ({
+    tenants,
+    plans,
+    handlePlanChange,
+    getDaysRemaining,
+    handleArchiveTenant,
+    handleRestoreTenant,
+    handlePermanentDelete,
     onResetPassword,
     onManualRenew,
-    onSelectTenant
+    onSelectTenant,
+    onSearch,
+    searchLoading = false,
+    hasMore = false,
+    loadingMore = false,
+    onLoadMore,
 }) => {
     const { t, i18n } = useTranslation();
     const isRtl = i18n.language?.startsWith('ar');
+    const [searchTerm, setSearchTerm] = useState('');
+
+    const handleSearchSubmit = (e) => {
+        e.preventDefault();
+        if (onSearch) onSearch(searchTerm);
+    };
 
     return (
-        <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800 overflow-hidden" dir={isRtl ? 'rtl' : 'ltr'}>
+        <div className="space-y-6" dir={isRtl ? 'rtl' : 'ltr'}>
+            {onSearch && (
+                <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-white dark:bg-slate-900 p-4 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-800">
+                    <form
+                        onSubmit={handleSearchSubmit}
+                        className="flex items-center gap-2 w-full md:w-1/2 bg-slate-50 dark:bg-slate-800 p-2 rounded-xl border border-slate-200 dark:border-slate-700 focus-within:border-indigo-500 transition-all"
+                    >
+                        <Search className="text-slate-400 shrink-0 ms-2" size={18} />
+                        <input
+                            type="text"
+                            placeholder={t('super_admin.tenants.search_placeholder', 'ابحث باسم العيادة أو النطاق أو الهاتف...')}
+                            className="bg-transparent border-none outline-none w-full font-bold text-slate-700 dark:text-slate-200 placeholder-slate-400 text-start text-sm"
+                            value={searchTerm}
+                            onChange={(e) => setSearchTerm(e.target.value)}
+                        />
+                        <button
+                            type="submit"
+                            disabled={searchLoading}
+                            className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer"
+                        >
+                            {searchLoading && <Loader2 size={14} className="animate-spin" />}
+                            <span>{searchLoading ? t('common.searching', 'جاري البحث...') : t('super_admin.tenants.search_btn', 'بحث')}</span>
+                        </button>
+                    </form>
+                </div>
+            )}
+
+            <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800 overflow-hidden">
             <div className="overflow-x-auto min-w-full">
                 <table className="w-full text-start">
                     <thead>
@@ -157,12 +196,31 @@ const TenantsManager = ({
                         })}
                         {tenants.length === 0 && (
                             <tr>
-                                <td colSpan="6" className="p-10 text-center text-slate-400 font-bold">{t('super_admin.tenants.no_tenants', 'لا توجد عيادات مسجلة')}</td>
+                                <td colSpan="6" className="p-10 text-center text-slate-400 font-bold">
+                                    {searchTerm
+                                        ? t('super_admin.tenants.no_search_results', 'لم يتم العثور على عيادات تطابق البحث')
+                                        : t('super_admin.tenants.no_tenants', 'لا توجد عيادات مسجلة')}
+                                </td>
                             </tr>
                         )}
                     </tbody>
                 </table>
             </div>
+            </div>
+
+            {hasMore && onLoadMore && (
+                <div className="flex justify-center pt-2">
+                    <button
+                        type="button"
+                        onClick={onLoadMore}
+                        disabled={loadingMore}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-sm hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                        {loadingMore && <Loader2 size={16} className="animate-spin" />}
+                        <span>{loadingMore ? t('common.loading', 'جاري التحميل...') : t('common.load_more')}</span>
+                    </button>
+                </div>
+            )}
         </div>
     );
 };
