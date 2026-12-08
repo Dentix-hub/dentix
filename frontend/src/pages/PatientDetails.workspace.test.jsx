@@ -4,10 +4,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import PatientDetails from './PatientDetails';
 
-const { mockDeleteTreatment, mockUsePatientTreatments, mockAuthState } = vi.hoisted(() => ({
+const { mockDeleteTreatment, mockUsePatientTreatments, mockAuthState, mockSearchState } = vi.hoisted(() => ({
     mockDeleteTreatment: vi.fn(),
     mockUsePatientTreatments: vi.fn(),
     mockAuthState: { user: { role: 'super_admin' } },
+    mockSearchState: { search: '' },
 }));
 
 vi.mock('../api', async (importOriginal) => ({
@@ -46,7 +47,7 @@ vi.mock('react-router-dom', async (importOriginal) => {
     return {
         ...actual,
         useParams: () => ({ id: '123' }),
-        useSearchParams: () => [new URLSearchParams(), vi.fn()],
+        useSearchParams: () => [new URLSearchParams(mockSearchState.search), vi.fn()],
         useNavigate: () => vi.fn(),
     };
 });
@@ -140,6 +141,7 @@ const renderPatientDetails = () => {
 describe('PatientDetails Clinical Workspace Tab', () => {
     beforeEach(() => {
         mockAuthState.user = { role: 'super_admin' };
+        mockSearchState.search = '';
         Object.defineProperty(window.HTMLElement.prototype, 'scrollIntoView', {
             configurable: true,
             value: vi.fn(),
@@ -515,5 +517,32 @@ describe('PatientDetails Clinical Workspace Tab', () => {
                 refetchWorkspace: expect.any(Function),
             })
         );
+    });
+
+    it('does not render removed timeline tab and falls back ?tab=timeline deep link to chart', () => {
+        mockSearchState.search = '?tab=timeline';
+        mockUsePatientClinicalWorkspace.mockReturnValue({
+            data: {
+                schema_version: 1,
+                projection_id: 'cws-snap-123',
+                patient_id: 123,
+                tenant_id: 1,
+                read_mode: 'VNEXT_PRIMARY',
+                coverage: { teeth: 'COMPLETE', treatments: 'COMPLETE', sessions: 'COMPLETE' },
+                warnings: [],
+                teeth: {},
+                work_items: [],
+            },
+            isLoading: false,
+            isError: false,
+            error: null,
+            refetch: vi.fn(),
+        });
+
+        renderPatientDetails();
+
+        expect(screen.queryByText('patients.tabs.timeline')).not.toBeInTheDocument();
+        expect(screen.queryByText('الجدول الزمني')).not.toBeInTheDocument();
+        expect(screen.getByTestId('clinical-workspace-read-mode')).toBeInTheDocument();
     });
 });

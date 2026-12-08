@@ -49,7 +49,7 @@ vi.mock('@/features/clinical-chart/components/QuickTreatmentSheet', () => ({
         isOpen ? (
             <div data-testid="treatment-modal">
                 <span data-testid="treatment-modal-tooth">{initialData?.tooth_number}</span>
-                <span data-testid="treatment-modal-procedure">{initialData?.procedure_name}</span>
+                <span data-testid="treatment-modal-procedure">{initialData?.procedure || initialData?.procedure_name}</span>
                 <span data-testid="treatment-modal-surface">{initialData?.surface}</span>
             </div>
         ) : null,
@@ -458,7 +458,7 @@ describe('CARD S11: Consequence-Aware Remove, Click-Budget & Giant Modal De-emph
             expect(clickBudgetCounter).toBeLessThanOrEqual(4);
         });
 
-        it('completes single whole-tooth procedure entry in <= 3 clicks (1 click tooth + 1 click procedure = 2 clicks)', async () => {
+        it('opens QuickTreatmentSheet immediately on single whole-tooth procedure entry in <= 3 clicks (1 click tooth + 1 click procedure = 2 clicks)', async () => {
             const { container } = renderPatientDetails();
 
             let clickBudgetCounter = 0;
@@ -471,21 +471,18 @@ describe('CARD S11: Consequence-Aware Remove, Click-Budget & Giant Modal De-emph
             const tooth16 = getTooth(container, '16');
             clickWithBudget(tooth16);
 
-            // Click 2: Click Root Canal Treatment (ENDO_RCT whole-tooth smart default)
+            // Click 2: Click Root Canal Treatment (opens treatment sheet directly instead of silent Flow A save)
             const rctAction = screen.getByTestId('chart-quick-action-item-ENDO_RCT');
             clickWithBudget(rctAction);
 
             await waitFor(() => {
-                expect(api.createPatientClinicalProcedure).toHaveBeenCalledWith(
-                    '123',
-                    expect.objectContaining({
-                        code: 'ENDO_RCT',
-                        targets: expect.arrayContaining([expect.objectContaining({ tooth_key: '16', target_kind: 'tooth' })]),
-                    }),
-                );
+                expect(screen.getByTestId('treatment-modal')).toBeInTheDocument();
             });
+            expect(screen.getByTestId('treatment-modal-tooth')).toHaveTextContent('UR6');
+            expect(screen.getByTestId('treatment-modal-procedure')).toHaveTextContent('Root Canal Treatment');
+            expect(api.createPatientClinicalProcedure).not.toHaveBeenCalled();
 
-            // TELEMETRY ASSERTION: Whole-tooth procedure took EXACTLY 2 clicks (<= 3)
+            // TELEMETRY ASSERTION: Whole-tooth procedure handoff took EXACTLY 2 clicks (<= 3)
             expect(clickBudgetCounter).toBeLessThanOrEqual(3);
             expect(clickBudgetCounter).toBe(2);
         });

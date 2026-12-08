@@ -305,22 +305,13 @@ app.add_middleware(SecurityHeadersMiddleware)
 # 3. Tenant Middleware (CRITICAL for data isolation)
 app.add_middleware(TenantMiddleware)
 
-# 5. CORS (Must be outermost to handle all requests)
+# 5. Inner Error & Performance Middleware (CORS is registered last below so it wraps outermost)
 origins = get_cors_origins()
 logger.debug("[CONFIG] Loaded CORS Origins: %s", origins)
 # Add Middleware (Order matters: ErrorLogging should be high up to catch everything)
 from backend.core.perf_diagnostics import PerfDiagnosticsMiddleware
 app.add_middleware(PerfDiagnosticsMiddleware)
 app.add_middleware(ErrorLoggingMiddleware)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=get_cors_origins(),
-    allow_origin_regex=get_allow_origin_regex(),
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Trace-ID", "Accept", "Idempotency-Key", "X-CSRF-Token"],
-    expose_headers=["Server-Timing", "X-Trace-ID"],
-)
 
 # 6. CSRF Protection Middleware (for httpOnly cookie-based auth)
 from backend.routers.auth.login import _validate_csrf, _CSRF_COOKIE_NAME
@@ -656,6 +647,18 @@ for route in app.routes:
         route.path = ""
 
 Instrumentator().instrument(app).expose(app)
+
+# Register CORSMiddleware LAST so it is outermost in Starlette's LIFO middleware stack,
+# ensuring error responses from CSRF / HTTP middlewares still include CORS headers.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_cors_origins(),
+    allow_origin_regex=get_allow_origin_regex(),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Trace-ID", "Accept", "Idempotency-Key", "X-CSRF-Token"],
+    expose_headers=["Server-Timing", "X-Trace-ID"],
+)
 
 
 # --- Static File Serving Protection ---

@@ -266,4 +266,68 @@ describe('tenant store commercial controls (PR-10)', () => {
         expect(state.entitlements).toBeNull();
         expect(state.hasFeature('BILLING')).toBe(true);
     });
+
+    it('maps real backend lowercase capability keys (laboratories, inventory, export_reports, tenant_backups) to uppercase UI keys', async () => {
+        const { useTenantStore } = await import('@/store/tenant.store');
+        useTenantStore.getState().clearTenant();
+
+        useTenantStore.getState().setEntitlements({
+            tenant_id: 301,
+            plan_name: 'essential',
+            effective_subscription_status: 'active',
+            can_read_clinical: true,
+            can_write_clinical: true,
+            can_write_billable: true,
+            can_create_appointments: true,
+            capacities: {
+                seats: { limit: 2, used: 1, remaining: 1, is_exhausted: false },
+                ai: { is_enabled: true, daily_limit: 2, remaining_quota: 2 },
+            },
+            capabilities: {
+                clinical: { key: 'clinical', effective_allowed: true },
+                billing: { key: 'billing', effective_allowed: true },
+                laboratories: { key: 'laboratories', effective_allowed: true },
+                inventory: { key: 'inventory', effective_allowed: true },
+                export_reports: { key: 'export_reports', effective_allowed: true },
+                tenant_backups: { key: 'tenant_backups', effective_allowed: true },
+                ai_insights: { key: 'ai_insights', effective_allowed: true },
+            },
+        });
+
+        const state = useTenantStore.getState();
+        expect(state.hasFeature('LABORATORIES')).toBe(true);
+        expect(state.hasFeature('LAB_INTEGRATION')).toBe(true);
+        expect(state.hasFeature('INVENTORY')).toBe(true);
+        expect(state.hasFeature('EXPORT_REPORTS')).toBe(true);
+        expect(state.hasFeature('TENANT_BACKUPS')).toBe(true);
+        expect(state.hasFeature('BILLING')).toBe(true);
+
+        // Explicit lowercase false stays fail-closed even if uppercase fallback exists
+        useTenantStore.getState().setEntitlements({
+            effective_subscription_status: 'active',
+            capabilities: {
+                laboratories: { key: 'laboratories', effective_allowed: false },
+                LABORATORIES: { key: 'LABORATORIES', effective_allowed: true },
+            },
+        });
+        expect(useTenantStore.getState().hasFeature('LABORATORIES')).toBe(false);
+        expect(useTenantStore.getState().hasFeature('LAB_INTEGRATION')).toBe(false);
+    });
+
+    it('supports essential and business launch plan baseline derivation while keeping AI fail-closed', async () => {
+        const { useTenantStore } = await import('@/store/tenant.store');
+
+        for (const plan of ['essential', 'business']) {
+            useTenantStore.getState().clearTenant();
+            useTenantStore.getState().setTenant({ id: 302, plan });
+            const state = useTenantStore.getState();
+            expect(state.hasFeature('LABORATORIES')).toBe(true);
+            expect(state.hasFeature('LAB_INTEGRATION')).toBe(true);
+            expect(state.hasFeature('INVENTORY')).toBe(true);
+            expect(state.hasFeature('BILLING')).toBe(true);
+            expect(state.hasFeature('EXPORT_REPORTS')).toBe(true);
+            expect(state.hasFeature('TENANT_BACKUPS')).toBe(true);
+            expect(state.hasFeature('AI_ASSISTANT')).toBe(false);
+        }
+    });
 });
