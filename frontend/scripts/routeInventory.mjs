@@ -68,6 +68,7 @@ export function publicPageOptions(canonical) {
     loginTexts: lang === 'ar' ? ['تسجيل الدخول'] : ['log in', 'login'],
     targetLangSwitch: new URL(expectedAlternates[otherLanguage] || fallback).pathname,
     expectedAlternates,
+    allowedExternalScripts: (pathname === '/ar' || pathname === '/en') ? ['/marketing/landing.js'] : [],
   };
 }
 
