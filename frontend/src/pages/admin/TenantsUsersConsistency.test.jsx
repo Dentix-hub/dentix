@@ -127,6 +127,67 @@ describe('Tenants and Users UI Consistency MS-30', () => {
                 );
             });
         });
+        it('searches tenants server-side and loads next page when initial page returns 50 items', async () => {
+            api.get.mockReset();
+            const firstPage = Array.from({ length: 50 }, (_, idx) => ({
+                id: idx + 1,
+                name: `Clinic ${idx + 1}`,
+                domain: `clinic${idx + 1}`,
+                plan: 'pro',
+                is_active: true,
+                is_deleted: false,
+                total_revenue: 100,
+            }));
+            api.get.mockImplementation((url, config) => {
+                if (url === '/api/v1/admin/subscriptions/plans') {
+                    return Promise.resolve({ data: [] });
+                }
+                if (url === '/api/v1/admin/tenants') {
+                    const params = config?.params || {};
+                    if (params.search === 'test') {
+                        return Promise.resolve({
+                            data: [{ id: 105, name: 'test', domain: 'test', plan: 'vip', is_active: true, is_deleted: false }],
+                        });
+                    }
+                    if (params.skip === 50) {
+                        return Promise.resolve({
+                            data: [{ id: 51, name: 'Clinic 51', domain: 'clinic51', plan: 'pro', is_active: true, is_deleted: false }],
+                        });
+                    }
+                    return Promise.resolve({ data: firstPage });
+                }
+                return Promise.resolve({ data: [] });
+            });
+
+            render(
+                <MemoryRouter>
+                    <TenantsPage />
+                </MemoryRouter>
+            );
+
+            expect(await screen.findByText('Clinic 1')).toBeInTheDocument();
+            const loadMoreBtn = screen.getByRole('button', { name: 'common.load_more' });
+            fireEvent.click(loadMoreBtn);
+
+            await waitFor(() => {
+                expect(api.get).toHaveBeenCalledWith('/api/v1/admin/tenants', {
+                    params: { skip: 50, limit: 50 },
+                });
+                expect(screen.getByText('Clinic 51')).toBeInTheDocument();
+            });
+            expect(screen.queryByRole('button', { name: 'common.load_more' })).not.toBeInTheDocument();
+
+            const searchInput = screen.getByPlaceholderText('ابحث باسم العيادة أو النطاق أو الهاتف...');
+            fireEvent.change(searchInput, { target: { value: 'test' } });
+            fireEvent.click(screen.getByRole('button', { name: 'بحث' }));
+
+            await waitFor(() => {
+                expect(api.get).toHaveBeenCalledWith('/api/v1/admin/tenants', {
+                    params: { skip: 0, limit: 50, search: 'test' },
+                });
+                expect(screen.getByText('test')).toBeInTheDocument();
+            });
+        }, 15000);
     });
 
     describe('UsersPage & UsersManager', () => {
@@ -216,5 +277,27 @@ describe('Tenants and Users UI Consistency MS-30', () => {
             });
             expect(screen.queryByRole('button', { name: 'common.load_more' })).not.toBeInTheDocument();
         }, 15000);
+
+        it('applies initial ?search= query parameter on mount for command-palette user links', async () => {
+            api.get.mockReset();
+            api.get.mockResolvedValue({
+                data: [
+                    { id: 77, username: 'test', email: 'test@example.com', role: 'receptionist', is_active: true, tenant_name: 'test' },
+                ],
+            });
+
+            render(
+                <MemoryRouter initialEntries={['/admin/users?search=test']}>
+                    <UsersPage />
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(api.get).toHaveBeenCalledWith('/api/v1/admin/users', {
+                    params: { search_query: 'test' },
+                });
+            });
+            expect(screen.getByPlaceholderText('البحث بالاسم أو البريد الإلكتروني...')).toHaveValue('test');
+        });
     });
 });

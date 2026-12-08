@@ -43,11 +43,12 @@ router = APIRouter(
 async def get_all_tenants(
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    search: Annotated[str | None, Query(max_length=120)] = None,
     current_user: models.User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_async_db),
 ):
     service = AdminService(db)
-    data = await service.get_all_tenants(skip, limit)
+    data = await service.get_all_tenants(skip, limit, search=search)
     return success_response(data=data)
 
 

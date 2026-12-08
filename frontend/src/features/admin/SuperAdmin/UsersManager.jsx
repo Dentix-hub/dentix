@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Search, Shield, ShieldOff, User, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 export default function UsersManager({
     users = [],
+    initialSearch = '',
     onSearch,
     onToggleStatus,
     loading = false,
@@ -13,7 +14,11 @@ export default function UsersManager({
 }) {
     const { t, i18n } = useTranslation();
     const isRtl = i18n.language?.startsWith('ar');
-    const [searchTerm, setSearchTerm] = useState('');
+    const [searchTerm, setSearchTerm] = useState(initialSearch);
+
+    useEffect(() => {
+        setSearchTerm(initialSearch);
+    }, [initialSearch]);
 
     const handleSearch = (e) => {
         e.preventDefault();
