@@ -166,6 +166,77 @@
     <!-- Act 2: Clinic Workflow Comparison (Before vs With Dentix) -->
     <section class="compare-band" aria-label="Before and with Dentix">
       <div class="container">
+        <div class="compare-showcase">
+          <div class="compare-head">
+            <h2 class="compare-lead">From paper notebooks and WhatsApp chaos… to one calm clinic day.</h2>
+            <p class="compare-sub">Drag the divider to compare fragmented clinic handoffs against Dentix’s live weekly schedule.</p>
+          </div>
+
+          <div class="compare-stage" data-compare-slider>
+            <div class="compare-layer compare-layer-after">
+              <span class="compare-pill compare-pill-after">With Dentix</span>
+              <div class="compare-after-frame">
+                <div class="compare-chrome" aria-hidden="true">
+                  <span class="window-dots"><i></i><i></i><i></i></span>
+                  <span translate="no">dentixs.app</span>
+                  <span translate="no">Dentix</span>
+                </div>
+                <img class="compare-after-img" src="/marketing/screens/appointments-en.webp" width="1440" height="1000" alt="Dentix clean live weekly appointment schedule" loading="lazy" decoding="async">
+              </div>
+            </div>
+
+            <div class="compare-layer compare-layer-before" aria-hidden="true">
+              <span class="compare-pill compare-pill-before">Before Dentix</span>
+              <div class="compare-desk">
+                <div class="desk-chat">
+                  <div class="desk-chat-head">
+                    <span class="desk-chat-title">Clinic Desk · WhatsApp</span>
+                    <span class="desk-unread">14 unread</span>
+                  </div>
+                  <div class="desk-bubbles">
+                    <div class="desk-bubble">
+                      <p>Doctor, the 6 PM patient is asking if her visit was moved or cancelled?</p>
+                      <span class="desk-time" dir="ltr">04:12 PM</span>
+                    </div>
+                    <div class="desk-bubble desk-bubble-alt">
+                      <p>Where is Karim’s card? The notebook doesn’t list which tooth was treated!</p>
+                      <span class="desk-time" dir="ltr">04:19 PM</span>
+                    </div>
+                    <div class="desk-bubble">
+                      <p>What did reception collect today, and how much balance is left?</p>
+                      <span class="desk-time" dir="ltr">04:25 PM</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="desk-papers">
+                  <div class="desk-notebook">
+                    <div class="desk-notebook-title">Front Desk Book · Tue</div>
+                    <ul class="desk-notebook-lines">
+                      <li><span class="desk-strike" dir="ltr">5:00</span><span>Salma M. <em class="desk-warn">(cancelled?)</em></span></li>
+                      <li><span dir="ltr">5:30</span><span>Karim A. — <em class="desk-warn">lost chart?</em></span></li>
+                      <li><span class="desk-strike" dir="ltr">6:00</span><span>Root canal → <strong dir="ltr">6:45!</strong></span></li>
+                      <li><span dir="ltr">7:00</span><span class="desk-warn">Double-booked slot!!</span></li>
+                    </ul>
+                  </div>
+                  <div class="desk-sticky">
+                    <div class="desk-sticky-title">End-of-day Excel</div>
+                    <p>Dr. Ahmed share = ?? EGP</p>
+                    <p>Missing lab receipt</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="compare-divider">
+              <button type="button" class="compare-handle" role="slider" aria-label="Drag to compare clinic workflow before and with Dentix" aria-valuemin="10" aria-valuemax="90" aria-valuenow="50">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18-6-6 6-6"/><path d="m15 6 6 6-6 6"/></svg>
+              </button>
+            </div>
+            <span class="compare-hint" aria-hidden="true">Drag to compare</span>
+          </div>
+        </div>
+
         <div class="compare-grid">
           <article class="compare-card compare-card-before">
             <span class="compare-badge compare-badge-before">Before Dentix</span>
@@ -279,6 +350,7 @@
 
           <div class="dock-wrap">
             <div class="tab-bar">
+              <span class="tab-indicator" aria-hidden="true"></span>
               <label class="feature-card" for="view-chart"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M5 3.8c2.8-1.5 4.4.4 7 .4s4.2-1.9 7-.4c3 1.8 1.9 6.1.6 9.2-.9 2.2-1.9 7.4-4 7.4-1.8 0-1.4-6.7-3.6-6.7s-1.8 6.7-3.6 6.7c-2.1 0-3.1-5.2-4-7.4C3.1 9.9 2 5.6 5 3.8Z"/></svg><span>Dental chart</span></label>
               <label class="feature-card" for="view-appointments"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/></svg><span>Appointments</span></label>
               <label class="feature-card" for="view-patients"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Patients</span></label>
@@ -542,5 +614,6 @@
       <span>WhatsApp</span>
     </a>
   </aside>
+  <script src="/marketing/landing.js" defer></script>
 </body>
 </html>
