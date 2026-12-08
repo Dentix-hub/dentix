@@ -36,7 +36,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Files]
 Source: "{#StageDir}\dentix.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\python\*"; DestDir: "{app}\python"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#StageDir}\postgres\*"; DestDir: "{app}\postgres"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\postgres\*"; DestDir: "{app}\postgres"; Check: NeedsPostgresFiles; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\winsw\*"; DestDir: "{app}\winsw"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\services\*"; DestDir: "{app}\services"; Flags: ignoreversion
 Source: "{#StageDir}\scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion
@@ -69,6 +69,28 @@ Filename: "{app}\services\DentixPostgres.exe"; Parameters: "uninstall"; Flags: r
 function IsFreshInstall: Boolean;
 begin
   Result := not FileExists('C:\ProgramData\DENTIX\config\.env');
+end;
+
+function NeedsPostgresFiles: Boolean;
+begin
+  Result := not FileExists(ExpandConstant('{app}\postgres\bin\postgres.exe'));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  AppSvcExe: String;
+  ResultCode: Integer;
+begin
+  Result := '';
+  if not IsFreshInstall() then
+  begin
+    AppSvcExe := ExpandConstant('{app}\services\DentixApp.exe');
+    if FileExists(AppSvcExe) then
+    begin
+      Exec(AppSvcExe, 'stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      Sleep(1500);
+    end;
+  end;
 end;
 
 function VerifyOptionalSha256Sidecar(): Boolean;

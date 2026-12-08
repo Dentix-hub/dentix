@@ -112,15 +112,22 @@ def atomic_swap_app(install_root: Path, staged_new_app: Path) -> None:
     if not staged_new_app.is_dir():
         raise UpdatePreconditionError(f"مجلد التحديث غير موجود: {staged_new_app}")
 
-    recover_interrupted_swap(install_root)
-
     app_dir = install_root / "app"
     app_new = install_root / "app.new"
     app_old = install_root / "app.old"
 
-    if app_new.exists():
-        shutil.rmtree(app_new)
-    shutil.copytree(staged_new_app, app_new)
+    if staged_new_app == app_new:
+        # Inno Setup upgrades unpack directly into {app}\app.new; preserve it while
+        # still recovering or cleaning any leftover app.old from an interrupted swap.
+        if not app_dir.exists() and app_old.exists():
+            app_old.replace(app_dir)
+        elif app_dir.exists() and app_old.exists():
+            shutil.rmtree(app_old, ignore_errors=True)
+    else:
+        recover_interrupted_swap(install_root)
+        if app_new.exists():
+            shutil.rmtree(app_new)
+        shutil.copytree(staged_new_app, app_new)
 
     had_existing = app_dir.exists()
     if had_existing:

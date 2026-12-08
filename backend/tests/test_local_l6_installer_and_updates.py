@@ -148,6 +148,8 @@ def test_wrappers_winsw_and_inno_setup_invariants():
     assert r'IconFilename: "{app}\dentix.ico"' in iss
     assert "DisableWelcomePage=yes" in iss
     assert "DisableReadyPage=yes" in iss
+    assert "NeedsPostgresFiles" in iss
+    assert "PrepareToInstall" in iss
 
     open_cmd = (REPO_ROOT / "local_edition" / "scripts" / "wrappers" / "open_dentix.cmd").read_text(encoding="utf-8")
     assert "/api/v1/health" in open_cmd
@@ -332,6 +334,67 @@ def test_update_manager_gates_atomic_swap_power_cut_and_rollback(tmp_path):
     assert outcome == "restored_old_app"
     assert (crash_root / "app" / "VERSION.txt").read_text(encoding="utf-8") == "1.0.0"
     assert not (crash_root / "app.new").exists()
+
+
+def test_perform_update_supports_in_place_app_new_staging(tmp_path):
+    install_root = tmp_path / "ProgramFiles"
+    app_dir = install_root / "app"
+    app_new = install_root / "app.new"
+    app_dir.mkdir(parents=True)
+    app_new.mkdir(parents=True)
+    (app_dir / "version.txt").write_text("1.0.0", encoding="utf-8")
+    (app_new / "version.txt").write_text("1.1.0", encoding="utf-8")
+
+    data_dir = tmp_path / "ProgramData"
+    (data_dir / "config").mkdir(parents=True)
+    (data_dir / "pgdata").mkdir()
+    (data_dir / "uploads").mkdir()
+    (data_dir / "rollback").mkdir()
+    (data_dir / "pgdata" / "data.bin").write_bytes(b"p" * 512)
+    (data_dir / "config" / ".env").write_text("ENCRYPTION_KEY=stable-key\n", encoding="utf-8")
+
+    priv_path = tmp_path / "k_priv"
+    pub_path = tmp_path / "k_pub.b64"
+    cmd_gen_keypair(priv_path, pub_path)
+    priv = serialization.load_pem_private_key(priv_path.read_bytes(), password=None)
+    pub_b64 = pub_path.read_text(encoding="utf-8").strip()
+
+    code, _, _ = generate_request_code(
+        installation_id=str(uuid.uuid4()),
+        provider=FakeHardwareFingerprintProvider("M1", "S1", "D1"),
+    )
+    doc = sign_license_document(
+        private_key=priv,
+        request_code=code,
+        customer="Clinic Test",
+        tier="clinic",
+        license_type="perpetual",
+        updates_until="2026-12-31",
+    )
+    (data_dir / "config" / "license.dlic").write_text(json.dumps(doc), encoding="utf-8")
+
+    def fake_dump(dump_path: Path, _url: str):
+        dump_path.parent.mkdir(parents=True, exist_ok=True)
+        dump_path.write_bytes(b"PGDMP-pre-update")
+
+    res = perform_update(
+        install_root=install_root,
+        data_dir=data_dir,
+        staged_new_app=app_new,
+        system_database_url="postgresql://sys:pw@localhost:5432/db",
+        stop_service_fn=lambda: None,
+        start_service_fn=lambda: None,
+        run_migrations_fn=lambda: None,
+        health_check_fn=lambda: True,
+        release_date=datetime(2026, 6, 1, tzinfo=timezone.utc),
+        public_key_b64=pub_b64,
+        disk_usage_fn=lambda _p: SimpleNamespace(free=10_000_000),
+        pg_dump_fn=fake_dump,
+    )
+    assert res["updated"] is True
+    assert (install_root / "app" / "version.txt").read_text(encoding="utf-8") == "1.1.0"
+    assert not (install_root / "app.new").exists()
+    assert (data_dir / "rollback" / "prev_app" / "version.txt").read_text(encoding="utf-8") == "1.0.0"
 
 
 def test_check_migration_safety_scanner(tmp_path):
