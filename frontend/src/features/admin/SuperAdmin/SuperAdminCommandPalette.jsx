@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import logger from '@/utils/logger';
 import { Search, Building2, Users, CreditCard, Terminal, Cpu, ArrowRight, User, Command, Settings as SettingsIcon, Mail, Shield } from 'lucide-react';
 import { api } from '@/api';
@@ -13,6 +13,7 @@ export default function SuperAdminCommandPalette({ isOpen, onClose }) {
     const [loading, setLoading] = useState(false);
     const [selectedIndex, setSelectedIndex] = useState(0);
     const navigate = useNavigate();
+    const requestIdRef = useRef(0);
 
     const staticAdminActions = useMemo(() => [
         { type: 'page', id: 'overview', title: t('super_admin.palette.overview_title', 'لوحة التحكم الرئيسية'), subtitle: t('super_admin.palette.overview_sub', 'نظرة عامة ومؤشرات النظام'), url: '/admin', icon: 'Shield' },
@@ -33,54 +34,51 @@ export default function SuperAdminCommandPalette({ isOpen, onClose }) {
     }, [navigate, onClose]);
 
     const handleSearch = useCallback(async (q) => {
-        const trimmed = q.trim().toLowerCase();
-        if (trimmed.length < 2) {
+        const trimmed = q.trim();
+        const lower = trimmed.toLowerCase();
+        if (lower.length < 2) {
+            requestIdRef.current += 1;
             setResults([]);
+            setLoading(false);
             return;
         }
 
+        const reqId = ++requestIdRef.current;
         setLoading(true);
         try {
-            // 1. Search matching static system actions
+            // 1. Search matching static localized system actions
             const matchedActions = staticAdminActions.filter(action =>
-                action.title.toLowerCase().includes(trimmed) ||
-                action.subtitle.toLowerCase().includes(trimmed) ||
-                action.url.toLowerCase().includes(trimmed)
+                action.title.toLowerCase().includes(lower) ||
+                action.subtitle.toLowerCase().includes(lower) ||
+                action.url.toLowerCase().includes(lower)
             );
+            const actionUrls = new Set(matchedActions.map(action => action.url));
 
-            // 2. Search matching tenants from backend API
-            let matchedTenants = [];
+            // 2. Search across all clinics and users on the server
+            let serverResults = [];
             try {
-                const res = await api.get('/api/v1/admin/tenants');
-                const tenantsList = Array.isArray(res.data) ? res.data : (Array.isArray(res) ? res : []);
-                matchedTenants = tenantsList
-                    .filter(tn => 
-                        (tn.name && tn.name.toLowerCase().includes(trimmed)) ||
-                        (tn.domain && tn.domain.toLowerCase().includes(trimmed)) ||
-                        (tn.admin_email && tn.admin_email.toLowerCase().includes(trimmed)) ||
-                        (tn.contact_phone && tn.contact_phone.includes(trimmed))
-                    )
-                    .map(tn => ({
-                        type: 'tenant',
-                        id: `tenant-${tn.id}`,
-                        title: tn.name || `${t('super_admin.palette.clinic', 'عيادة')} #${tn.id}`,
-                        subtitle: `${tn.domain ? tn.domain + '.dentix.com' : 'portal.dentix.com'} • ${t('super_admin.palette.plan', 'خطة')} ${tn.plan || 'trial'}`,
-                        url: `/admin/tenants?id=${tn.id}`,
-                        icon: 'Building2',
-                    }));
+                const res = await api.get('/api/v1/admin/system/search', { params: { q: trimmed } });
+                const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
+                serverResults = list.filter(
+                    item => item && !(item.type === 'action' && actionUrls.has(item.url))
+                );
             } catch (err) {
-                logger.error('Failed to search tenants in CommandPalette:', err);
+                logger.error('Failed to search in CommandPalette:', err);
             }
 
-            setResults([...matchedActions, ...matchedTenants]);
+            if (reqId !== requestIdRef.current) return;
+            setResults([...matchedActions, ...serverResults]);
             setSelectedIndex(0);
         } catch (err) {
+            if (reqId !== requestIdRef.current) return;
             logger.error('CommandPalette search error:', err);
             setResults([]);
         } finally {
-            setLoading(false);
+            if (reqId === requestIdRef.current) {
+                setLoading(false);
+            }
         }
-    }, [staticAdminActions, t]);
+    }, [staticAdminActions]);
 
     useEffect(() => {
         if (!isOpen) {
