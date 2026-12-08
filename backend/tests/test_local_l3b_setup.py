@@ -24,7 +24,6 @@ def test_local_setup_wizard_happy_path_and_security_gates(tmp_path):
     py_bin = str(project_root / ".venv" / "bin" / "python")
     db_file = tmp_path / "l3b_setup.db"
     data_dir = tmp_path / "data"
-    backup_secondary = tmp_path / "usb_backup"
 
     env = os.environ.copy()
     for var in (
@@ -195,31 +194,10 @@ with TestClient(app) as owner_client, TestClient(app) as second_device:
     assert good_lic.status_code == 200, good_lic.text
     assert good_lic.json()["data"]["state"] == "active"
 
-    # Step 3: Recovery Sheet + confirmation gate
-    rec = owner_client.get("/api/v1/local/setup/recovery-sheet")
-    assert rec.status_code == 200, rec.text
-    rec_data = rec.json()["data"]
-    assert rec_data["clinic_name"] == "عيادة الأمل المحلية"
-    assert rec_data["backup_encryption_key"] == "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
-    assert rec_data["qr_svg"].startswith("data:image/svg+xml;base64,")
-
-    # False confirmation rejected; complete blocked until confirmed
-    assert owner_client.post("/api/v1/local/setup/confirm-recovery", json={{"confirmed": False}}, headers=headers).status_code == 400
-    assert owner_client.post("/api/v1/local/setup/complete", headers=headers).status_code == 400
-
-    conf = owner_client.post("/api/v1/local/setup/confirm-recovery", json={{"confirmed": True}}, headers=headers)
-    assert conf.status_code == 200, conf.text
-    assert local_state.get_local_setting_sync("local.recovery_sheet_confirmed_at") is not None
-
-    # Step 4: Backup secondary dir + finish
-    sec_dir = {repr(str(backup_secondary))}
-    dest = owner_client.post(
-        "/api/v1/local/setup/backup-destination",
-        json={{"secondary_dir": sec_dir}},
-        headers=headers,
-    )
-    assert dest.status_code == 200, dest.text
-    assert local_state.get_local_setting_sync("local.backup_secondary_dir") == str(Path(sec_dir).resolve())
+    # 2-step flow: status reports step 2 once tenant exists and completes directly after activate
+    st2 = owner_client.get("/api/v1/local/setup/status").json()["data"]
+    assert st2["setup_completed"] is False
+    assert st2["current_step"] == 2
 
     comp = owner_client.post("/api/v1/local/setup/complete", headers=headers)
     assert comp.status_code == 200, comp.text
@@ -235,6 +213,14 @@ with TestClient(app) as owner_client, TestClient(app) as second_device:
     assert owner_client.post("/api/v1/local/setup/confirm-recovery", json={{"confirmed": True}}, headers=headers).status_code == 403
     assert owner_client.post("/api/v1/local/setup/backup-destination", json={{"secondary_dir": ""}}, headers=headers).status_code == 403
     assert owner_client.post("/api/v1/local/setup/complete", headers=headers).status_code == 403
+
+    # Clinic admin can still access Recovery Sheet anytime from local backups after setup is locked
+    rec = owner_client.get("/api/v1/local/backups/recovery-sheet")
+    assert rec.status_code == 200, rec.text
+    rec_data = rec.json()["data"]
+    assert rec_data["clinic_name"] == "عيادة الأمل المحلية"
+    assert rec_data["backup_encryption_key"] == "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+    assert rec_data["qr_svg"].startswith("data:image/svg+xml;base64,")
 
     # Owner session works seamlessly on regular authenticated endpoints
     sess = owner_client.get("/api/v1/auth/session")

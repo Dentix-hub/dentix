@@ -15,9 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import auth, crud, models
 from backend.core.response import success_response
-from backend.local.licensing.policy import LocalLicensePolicy, generate_request_code, get_installation_id
+from backend.local.licensing.policy import LocalLicensePolicy, generate_request_code
 from backend.local.licensing.verifier import LicenseFormatError
 from backend.local.qr import make_qr_svg_data_uri
+from backend.local.routers.backup import build_recovery_sheet_data
 from backend.local.routers.license import _support_whatsapp_url
 from backend.local.state import delete_local_setting, get_local_setting, set_local_setting
 from backend.routers.auth.dependencies import get_async_db, get_current_user, validate_password
@@ -91,12 +92,8 @@ async def get_local_setup_status(db: AsyncSession = Depends(get_async_db)):
         current_step = 0
     elif not has_tenant:
         current_step = 1
-    elif not has_license:
-        current_step = 2
-    elif not recovery_confirmed:
-        current_step = 3
     else:
-        current_step = 4
+        current_step = 2
 
     return success_response(
         data={
@@ -310,30 +307,12 @@ async def setup_get_recovery_sheet(
     current_user: models.User = Depends(_require_setup_owner),
 ):
     """Step 3: Return Recovery Sheet payload including DENTIX_BACKUP_ENCRYPTION_KEY and offline QR."""
-    clinic_name = ""
-    async with clinic_registration_scope(db) as scope_db:
-        tenant = (
-            await scope_db.execute(
-                select(models.Tenant).where(models.Tenant.id == current_user.tenant_id)
-            )
-        ).scalars().first()
-        if tenant is not None:
-            clinic_name = tenant.name
-
-    backup_key = os.getenv("DENTIX_BACKUP_ENCRYPTION_KEY", "").strip()
-    installation_id = get_installation_id()
-    confirmed_at = await get_local_setting("local.recovery_sheet_confirmed_at")
-
-    return success_response(
-        data={
-            "clinic_name": clinic_name,
-            "installation_id": installation_id,
-            "backup_encryption_key": backup_key or None,
-            "configured": bool(backup_key),
-            "qr_svg": make_qr_svg_data_uri(backup_key) if backup_key else None,
-            "confirmed_at": confirmed_at,
-        }
+    data = await build_recovery_sheet_data(
+        db,
+        current_user.tenant_id,
+        include_confirmed_at=True,
     )
+    return success_response(data=data)
 
 
 @router.post("/confirm-recovery")
@@ -416,12 +395,6 @@ async def setup_complete_wizard(
     lic_status = LocalLicensePolicy.evaluate_status()
     if lic_status.state not in {"active", "hw_mismatch_grace"}:
         raise HTTPException(status_code=400, detail="يرجى تثبيت ملف ترخيص صالح أولاً.")
-
-    if not await get_local_setting("local.recovery_sheet_confirmed_at"):
-        raise HTTPException(
-            status_code=400,
-            detail="يرجى تأكيد حفظ ورقة الاسترداد قبل إنهاء الإعداد.",
-        )
 
     completed_at = datetime.now(timezone.utc).isoformat()
     await set_local_setting(

@@ -30,7 +30,7 @@ describe('L3b SetupWizardPage', () => {
         mockPost.mockReset();
     });
 
-    it('renders Step 1 in Arabic RTL and blocks mismatched passwords', async () => {
+    it('renders Step 1 in Arabic RTL and shows the streamlined 2-step progress bar', async () => {
         mockGet.mockResolvedValueOnce({
             data: { data: { setup_completed: false, current_step: 1 } },
         });
@@ -42,44 +42,49 @@ describe('L3b SetupWizardPage', () => {
         );
 
         expect(await screen.findByText(/الخطوة 1: بيانات العيادة وحساب المدير/)).toBeInTheDocument();
+        expect(screen.getByText(/1\. بيانات العيادة والمدير/)).toBeInTheDocument();
+        expect(screen.getByText(/2\. تفعيل الترخيص/)).toBeInTheDocument();
+        expect(screen.queryByText(/3\./)).not.toBeInTheDocument();
     });
 
-    it('renders Recovery Sheet key and offline QR on Step 3 and requires confirmation checkbox', async () => {
+    it('activates license on Step 2 and completes setup directly without Steps 3-4', async () => {
         mockGet
             .mockResolvedValueOnce({
-                data: { data: { setup_completed: false, current_step: 3 } },
+                data: { data: { setup_completed: false, current_step: 2 } },
             })
             .mockResolvedValueOnce({
                 data: {
                     data: {
-                        clinic_name: 'عيادة النور',
-                        installation_id: 'inst-1234',
-                        backup_encryption_key: 'SECRET-RECOVERY-KEY-BASE64',
-                        configured: true,
+                        request_code: 'DNTX1-TEST-REQ',
+                        whatsapp_url: 'https://wa.me/201201301415',
                         qr_svg: 'data:image/svg+xml;base64,PHN2Zy8+',
+                        license_status: { can_write: false },
                     },
                 },
             });
-        mockPost.mockResolvedValueOnce({ data: { data: { confirmed_at: '2026-12-06T00:00:00Z' } } });
+        mockPost
+            .mockResolvedValueOnce({ data: { data: { state: 'active', can_write: true, tier: 'clinic' } } })
+            .mockResolvedValueOnce({ data: { data: { setup_completed: true } } });
 
-        render(
+        const { container } = render(
             <MemoryRouter>
                 <SetupWizardPage />
             </MemoryRouter>
         );
 
-        expect(await screen.findByText('SECRET-RECOVERY-KEY-BASE64')).toBeInTheDocument();
-        const confirmBtn = screen.getByRole('button', { name: /تأكيد والمتابعة للخطوة الأخيرة/ });
-        expect(confirmBtn).toBeDisabled();
+        expect(await screen.findByText('DNTX1-TEST-REQ')).toBeInTheDocument();
+        const fileInput = container.querySelector('input[type="file"]');
+        const file = new File(['{}'], 'license.dlic', { type: 'application/json' });
+        fireEvent.change(fileInput, { target: { files: [file] } });
 
-        const checkbox = screen.getByRole('checkbox');
-        fireEvent.click(checkbox);
-        expect(confirmBtn).not.toBeDisabled();
-
-        fireEvent.click(confirmBtn);
         await waitFor(() => {
-            expect(mockPost).toHaveBeenCalledWith('/api/v1/local/setup/confirm-recovery', { confirmed: true });
+            expect(mockPost).toHaveBeenCalledWith(
+                '/api/v1/local/setup/activate',
+                expect.any(FormData),
+                expect.any(Object)
+            );
+            expect(mockPost).toHaveBeenCalledWith('/api/v1/local/setup/complete');
         });
-        expect(await screen.findByText(/الخطوة 4: مجلد النسخ الاحتياطي الإضافي/)).toBeInTheDocument();
+        expect(await screen.findByText(/تم إعداد العيادة بنجاح!/)).toBeInTheDocument();
     });
 });

@@ -83,6 +83,16 @@ def test_old_license_module_retired():
     assert not (repo_root / "backend" / "core" / "license.py").exists()
 
 
+def test_embedded_production_public_key_loads_cleanly():
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from backend.local.licensing.keys import EMBEDDED_PUBLIC_KEY_B64, load_public_key
+
+    assert EMBEDDED_PUBLIC_KEY_B64 == "qT2KIX1lMU10QlCuNNpyvH/IDLCruQNwne6Qcoz8d0M="
+    pub = load_public_key()
+    assert isinstance(pub, Ed25519PublicKey)
+    assert len(pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)) == 32
+
+
 def test_request_code_roundtrip_and_crc_catches_typo():
     inst_id = str(uuid.uuid4())
     provider = FakeHardwareFingerprintProvider("G1", "S1", "D1")

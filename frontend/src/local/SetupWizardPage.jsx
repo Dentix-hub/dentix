@@ -5,11 +5,8 @@ import {
     Check,
     CheckCircle2,
     Copy,
-    FolderOpen,
     KeyRound,
     MessageCircle,
-    Printer,
-    ShieldAlert,
     Upload,
 } from 'lucide-react';
 import { api } from '@/api';
@@ -20,8 +17,6 @@ import ConnectDevicesPage from './ConnectDevicesPage';
 const STEP_LABELS = [
     { id: 1, title: 'بيانات العيادة والمدير', icon: Building2 },
     { id: 2, title: 'تفعيل الترخيص', icon: KeyRound },
-    { id: 3, title: 'ورقة الاسترداد', icon: ShieldAlert },
-    { id: 4, title: 'النسخ الاحتياطي', icon: FolderOpen },
 ];
 
 export default function SetupWizardPage({ onFinished }) {
@@ -48,28 +43,12 @@ export default function SetupWizardPage({ onFinished }) {
     const [activationInfo, setActivationInfo] = useState(null);
     const [copiedCode, setCopiedCode] = useState(false);
 
-    // Step 3: Recovery Sheet
-    const [recoveryInfo, setRecoveryInfo] = useState(null);
-    const [recoveryConfirmed, setRecoveryConfirmed] = useState(false);
-
-    // Step 4: Secondary Backup Directory
-    const [secondaryDir, setSecondaryDir] = useState('');
-
     const loadActivationInfo = useCallback(async () => {
         try {
             const res = await api.get('/api/v1/local/setup/activation-info');
             setActivationInfo(res.data?.data ?? res.data);
         } catch (err) {
             setError(err?.response?.data?.detail || 'تعذر تحميل بيانات التفعيل. تأكد من تسجيل الدخول بحساب المدير.');
-        }
-    }, []);
-
-    const loadRecoverySheet = useCallback(async () => {
-        try {
-            const res = await api.get('/api/v1/local/setup/recovery-sheet');
-            setRecoveryInfo(res.data?.data ?? res.data);
-        } catch (err) {
-            setError(err?.response?.data?.detail || 'تعذر تحميل ورقة الاسترداد.');
         }
     }, []);
 
@@ -84,15 +63,10 @@ export default function SetupWizardPage({ onFinished }) {
                     navigate('/', { replace: true });
                     return;
                 }
-                const nextStep = data?.current_step || 1;
+                const nextStep = (data?.current_step || 1) >= 2 ? 2 : 1;
                 setStep(nextStep);
                 if (nextStep === 2) {
                     await loadActivationInfo();
-                } else if (nextStep === 3) {
-                    await loadRecoverySheet();
-                }
-                if (data?.backup_secondary_dir) {
-                    setSecondaryDir(data.backup_secondary_dir);
                 }
             } catch (err) {
                 if (!cancelled) {
@@ -106,7 +80,7 @@ export default function SetupWizardPage({ onFinished }) {
         return () => {
             cancelled = true;
         };
-    }, [navigate, loadActivationInfo, loadRecoverySheet]);
+    }, [navigate, loadActivationInfo]);
 
     const handleStep1Submit = async (e) => {
         e.preventDefault();
@@ -155,6 +129,14 @@ export default function SetupWizardPage({ onFinished }) {
         setTimeout(() => setCopiedCode(false), 2000);
     };
 
+    const completeAndFinishSetup = async () => {
+        await api.post('/api/v1/local/setup/complete');
+        setCompletedView(true);
+        if (typeof onFinished === 'function') {
+            onFinished();
+        }
+    };
+
     const handleLicenseUpload = async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
@@ -168,8 +150,7 @@ export default function SetupWizardPage({ onFinished }) {
             });
             const licStatus = res.data?.data ?? res.data;
             setActivationInfo((prev) => ({ ...(prev || {}), license_status: licStatus }));
-            setStep(3);
-            await loadRecoverySheet();
+            await completeAndFinishSetup();
         } catch (err) {
             setError(err?.response?.data?.detail || 'فشل التحقق من ملف الترخيص (.dlic).');
         } finally {
@@ -177,40 +158,11 @@ export default function SetupWizardPage({ onFinished }) {
         }
     };
 
-    const handleContinueStep2 = async () => {
-        setStep(3);
-        await loadRecoverySheet();
-    };
-
-    const handleConfirmRecovery = async () => {
-        setError('');
-        if (!recoveryConfirmed) {
-            setError('يرجى التأشير على مربع التأكيد بأنك حفظت أو طبعت ورقة الاسترداد.');
-            return;
-        }
-        setBusy(true);
-        try {
-            await api.post('/api/v1/local/setup/confirm-recovery', { confirmed: true });
-            setStep(4);
-        } catch (err) {
-            setError(err?.response?.data?.detail || 'تعذر تأكيد ورقة الاسترداد.');
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    const handleFinishSetup = async (skipSecondary = false) => {
+    const handleFinishWithExistingLicense = async () => {
         setError('');
         setBusy(true);
         try {
-            await api.post('/api/v1/local/setup/backup-destination', {
-                secondary_dir: skipSecondary ? null : secondaryDir,
-            });
-            await api.post('/api/v1/local/setup/complete');
-            setCompletedView(true);
-            if (typeof onFinished === 'function') {
-                onFinished();
-            }
+            await completeAndFinishSetup();
         } catch (err) {
             setError(err?.response?.data?.detail || 'تعذر إنهاء الإعداد الأولي.');
         } finally {
@@ -236,6 +188,10 @@ export default function SetupWizardPage({ onFinished }) {
                     <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">تم إعداد العيادة بنجاح!</h1>
                     <p className="text-sm text-slate-600 dark:text-slate-300">
                         تم قفل معالج الإعداد الأولي لحماية النظام. يمكنك الآن البدء بالعمل أو ربط أجهزة الاستقبال والأطباء على الشبكة المحلية.
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                        يمكنك في أي وقت عرض أو طباعة مفتاح استرداد النسخ الاحتياطي وتحديد مجلد النسخ الإضافي من{' '}
+                        <span className="font-bold">إعدادات النظام ← النسخ الاحتياطي</span>.
                     </p>
                     <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
                         <button
@@ -271,7 +227,7 @@ export default function SetupWizardPage({ onFinished }) {
                 </div>
 
                 {/* Progress Steps */}
-                <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="no-print grid grid-cols-2 gap-2">
                     {STEP_LABELS.map((item) => {
                         const Icon = item.icon;
                         const active = step === item.id;
@@ -434,10 +390,11 @@ export default function SetupWizardPage({ onFinished }) {
                                             <span>الترخيص مفعل بالفعل ({activationInfo.license_status.tier})</span>
                                             <button
                                                 type="button"
-                                                onClick={handleContinueStep2}
-                                                className="rounded-lg bg-emerald-700 px-4 py-1.5 text-xs text-white"
+                                                disabled={busy}
+                                                onClick={handleFinishWithExistingLicense}
+                                                className="rounded-lg bg-emerald-700 px-4 py-1.5 text-xs text-white disabled:opacity-50"
                                             >
-                                                متابعة
+                                                {busy ? 'جاري الإنهاء...' : 'إنهاء والدخول إلى النظام'}
                                             </button>
                                         </div>
                                     )}
@@ -455,110 +412,6 @@ export default function SetupWizardPage({ onFinished }) {
                                         className="hidden"
                                     />
                                 </label>
-                            </div>
-                        </div>
-                    )}
-
-                    {step === 3 && (
-                        <div className="space-y-5">
-                            <div className="flex items-center justify-between gap-3">
-                                <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">الخطوة 3: ورقة الاسترداد (Recovery Sheet)</h2>
-                                <button
-                                    type="button"
-                                    onClick={() => window.print()}
-                                    className="no-print inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white"
-                                >
-                                    <Printer size={15} />
-                                    طباعة / حفظ كـ PDF
-                                </button>
-                            </div>
-                            <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/60 p-5 space-y-4">
-                                <p className="text-sm font-bold text-amber-900">
-                                    مهم جداً: احتفظ بهذه الورقة مطبوعة أو بصيغة PDF خارج هذا الجهاز (مثل فلاشة USB أو خزنة العيادة). هذا المفتاح مطلوب لفك تشفير النسخ الاحتياطية إذا احتجت نقل العيادة إلى جهاز جديد.
-                                </p>
-                                {recoveryInfo && (
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center rounded-xl bg-white p-4 border border-amber-200">
-                                        <div className="sm:col-span-2 space-y-2 text-xs">
-                                            <div>
-                                                <span className="font-bold text-slate-500">العيادة: </span>
-                                                <span className="font-extrabold text-slate-900">{recoveryInfo.clinic_name || '—'}</span>
-                                            </div>
-                                            <div>
-                                                <span className="font-bold text-slate-500">معرّف التثبيت (Installation ID): </span>
-                                                <code dir="ltr" className="font-mono text-slate-800 break-all">{recoveryInfo.installation_id}</code>
-                                            </div>
-                                            <div>
-                                                <div className="font-bold text-slate-500 mb-1">مفتاح استرداد النسخ الاحتياطية (Backup Key):</div>
-                                                <code dir="ltr" className="block rounded-lg bg-slate-100 p-2 font-mono text-xs text-slate-900 break-all">
-                                                    {recoveryInfo.backup_encryption_key || 'غير مُكوّن في البيئة الحالية (DEV)'}
-                                                </code>
-                                            </div>
-                                        </div>
-                                        {recoveryInfo.qr_svg && (
-                                            <div className="flex justify-center">
-                                                <img
-                                                    src={recoveryInfo.qr_svg}
-                                                    alt="Backup Key QR"
-                                                    className="h-32 w-32 rounded-lg border p-1 bg-white"
-                                                />
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                            <label className="no-print flex items-start gap-2 rounded-xl border border-slate-200 p-3 text-sm font-bold cursor-pointer">
-                                <input
-                                    type="checkbox"
-                                    checked={recoveryConfirmed}
-                                    onChange={(e) => setRecoveryConfirmed(e.target.checked)}
-                                    className="mt-1 h-4 w-4"
-                                />
-                                <span>أؤكد أنني طبعت أو حفظت ورقة الاسترداد في مكان آمن خارج هذا الجهاز</span>
-                            </label>
-                            <button
-                                type="button"
-                                disabled={busy || !recoveryConfirmed}
-                                onClick={handleConfirmRecovery}
-                                className="no-print w-full rounded-xl bg-sky-600 px-5 py-3 text-sm font-extrabold text-white hover:bg-sky-700 disabled:opacity-50"
-                            >
-                                {busy ? 'جاري التأكيد...' : 'تأكيد والمتابعة للخطوة الأخيرة'}
-                            </button>
-                        </div>
-                    )}
-
-                    {step === 4 && (
-                        <div className="space-y-5">
-                            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">الخطوة 4: مجلد النسخ الاحتياطي الإضافي (اختياري)</h2>
-                            <p className="text-sm text-slate-600 dark:text-slate-300">
-                                يُنصح باختيار مجلد على قرص آخر أو فلاشة USB لحفظ نسخة إضافية تلقائياً بعد كل نسخ احتياطي (مثلاً <code>D:\DENTIX-Backups</code>).
-                            </p>
-                            <div>
-                                <label className="block text-sm font-bold mb-1">مسار المجلد الخارجي (اختياري)</label>
-                                <input
-                                    dir="ltr"
-                                    value={secondaryDir}
-                                    onChange={(e) => setSecondaryDir(e.target.value)}
-                                    placeholder="D:\DENTIX-Backups"
-                                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono dark:border-slate-700 dark:bg-slate-800"
-                                />
-                            </div>
-                            <div className="flex flex-col sm:flex-row gap-3">
-                                <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => handleFinishSetup(false)}
-                                    className="flex-1 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
-                                >
-                                    {busy ? 'جاري الإنهاء...' : 'حفظ وإنهاء الإعداد'}
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => handleFinishSetup(true)}
-                                    className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
-                                >
-                                    تخطي المجلد الإضافي وإنهاء الإعداد
-                                </button>
                             </div>
                         </div>
                     )}

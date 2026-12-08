@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -12,6 +13,8 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import auth, models
 from backend.core.permissions import Permission, require_permission
@@ -27,8 +30,17 @@ from backend.local.backup import (
     stage_restore,
     verify_bundle,
 )
-from backend.local.state import delete_local_setting, get_local_setting_sync, set_local_setting
+from backend.local.licensing.policy import get_installation_id
+from backend.local.qr import make_qr_svg_data_uri
+from backend.local.state import (
+    delete_local_setting,
+    get_local_setting,
+    get_local_setting_sync,
+    set_local_setting,
+)
 from backend.local.support_bundle import create_support_bundle_bytes
+from backend.routers.auth.dependencies import get_async_db
+from backend.services.auth_bootstrap import clinic_registration_scope
 
 router = APIRouter(tags=["Local Backups & Support"])
 
@@ -266,3 +278,44 @@ async def download_support_bundle(
             "Content-Disposition": f'attachment; filename="dentix-support-{ts}.zip"'
         },
     )
+
+
+async def build_recovery_sheet_data(
+    db: AsyncSession,
+    tenant_id: int | None,
+    *,
+    include_confirmed_at: bool = False,
+) -> dict:
+    """Build non-secret-rotatable offline Recovery Sheet metadata for clinic admins."""
+    clinic_name = ""
+    if tenant_id is not None:
+        async with clinic_registration_scope(db) as scope_db:
+            tenant = (
+                await scope_db.execute(
+                    select(models.Tenant).where(models.Tenant.id == tenant_id)
+                )
+            ).scalars().first()
+            if tenant is not None:
+                clinic_name = tenant.name
+
+    backup_key = os.getenv("DENTIX_BACKUP_ENCRYPTION_KEY", "").strip()
+    data = {
+        "clinic_name": clinic_name,
+        "installation_id": get_installation_id(),
+        "backup_encryption_key": backup_key or None,
+        "configured": bool(backup_key),
+        "qr_svg": make_qr_svg_data_uri(backup_key) if backup_key else None,
+    }
+    if include_confirmed_at:
+        data["confirmed_at"] = await get_local_setting("local.recovery_sheet_confirmed_at")
+    return data
+
+
+@router.get("/local/backups/recovery-sheet")
+async def get_local_backup_recovery_sheet(
+    db: AsyncSession = Depends(get_async_db),
+    current_user: models.User = Depends(_require_clinic_admin),
+):
+    """Return offline Recovery Sheet key and QR anytime for the clinic admin."""
+    data = await build_recovery_sheet_data(db, current_user.tenant_id)
+    return success_response(data=data)

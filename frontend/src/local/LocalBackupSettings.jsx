@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download, FolderOpen, HardDrive, History, RefreshCw, ShieldCheck, Upload } from 'lucide-react';
+import { Check, Copy, Download, FolderOpen, HardDrive, History, KeyRound, Printer, RefreshCw, ShieldCheck, Upload } from 'lucide-react';
 import { api } from '@/api';
 
 export default function LocalBackupSettings({ setMessage }) {
@@ -8,6 +8,12 @@ export default function LocalBackupSettings({ setMessage }) {
     const [scheduleTime, setScheduleTime] = useState('02:00');
     const [runningBackup, setRunningBackup] = useState(false);
     const [savingSettings, setSavingSettings] = useState(false);
+
+    // Recovery Sheet state (loaded lazily on demand)
+    const [recoveryOpen, setRecoveryOpen] = useState(false);
+    const [recoveryInfo, setRecoveryInfo] = useState(null);
+    const [recoveryLoading, setRecoveryLoading] = useState(false);
+    const [copiedRecoveryKey, setCopiedRecoveryKey] = useState(false);
 
     // Staged restore wizard state
     const [restoreFile, setRestoreFile] = useState(null);
@@ -136,6 +142,32 @@ export default function LocalBackupSettings({ setMessage }) {
         }
     };
 
+    const handleToggleRecoverySheet = async () => {
+        if (recoveryOpen) {
+            setRecoveryOpen(false);
+            return;
+        }
+        setRecoveryOpen(true);
+        if (recoveryInfo) return;
+        setRecoveryLoading(true);
+        try {
+            const res = await api.get('/api/v1/local/backups/recovery-sheet');
+            setRecoveryInfo(res.data?.data ?? res.data);
+        } catch (err) {
+            setRecoveryOpen(false);
+            setMessage?.({ type: 'error', text: err?.response?.data?.detail || 'تعذر تحميل مفتاح الاسترداد' });
+        } finally {
+            setRecoveryLoading(false);
+        }
+    };
+
+    const handleCopyRecoveryKey = async () => {
+        if (!recoveryInfo?.backup_encryption_key) return;
+        await navigator.clipboard?.writeText(recoveryInfo.backup_encryption_key);
+        setCopiedRecoveryKey(true);
+        setTimeout(() => setCopiedRecoveryKey(false), 2000);
+    };
+
     return (
         <div dir="rtl" className="space-y-6 rounded-2xl border border-sky-200 bg-sky-50/40 p-6 dark:border-sky-900/40 dark:bg-slate-900/50">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -158,6 +190,14 @@ export default function LocalBackupSettings({ setMessage }) {
                     </button>
                     <button
                         type="button"
+                        onClick={handleToggleRecoverySheet}
+                        className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-bold text-amber-900 hover:bg-amber-100"
+                    >
+                        <KeyRound size={15} />
+                        {recoveryOpen ? 'إخفاء مفتاح الاسترداد' : 'عرض مفتاح الاسترداد'}
+                    </button>
+                    <button
+                        type="button"
                         onClick={handleDownloadBundle}
                         className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
                     >
@@ -166,6 +206,70 @@ export default function LocalBackupSettings({ setMessage }) {
                     </button>
                 </div>
             </div>
+
+            {recoveryOpen && (
+                <div className="rounded-xl border-2 border-amber-300 bg-amber-50/70 p-4 space-y-3 dark:border-amber-800 dark:bg-slate-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-sm font-extrabold text-amber-900 dark:text-amber-300">
+                            مفتاح استرداد النسخ الاحتياطية (Recovery Key)
+                        </h4>
+                        <div className="flex gap-2">
+                            {recoveryInfo?.backup_encryption_key && (
+                                <button
+                                    type="button"
+                                    onClick={handleCopyRecoveryKey}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white"
+                                >
+                                    {copiedRecoveryKey ? <Check size={13} /> : <Copy size={13} />}
+                                    {copiedRecoveryKey ? 'تم النسخ' : 'نسخ المفتاح'}
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => window.print()}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                            >
+                                <Printer size={13} />
+                                طباعة / PDF
+                            </button>
+                        </div>
+                    </div>
+                    <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                        احتفظ بهذا المفتاح خارج هذا الجهاز لفك تشفير النسخ الاحتياطية عند استعادتها على جهاز جديد.
+                    </p>
+                    {recoveryLoading ? (
+                        <div className="text-xs font-bold text-slate-500">جاري تحميل بيانات الاسترداد...</div>
+                    ) : recoveryInfo && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center rounded-xl bg-white p-3 border border-amber-200 dark:bg-slate-900 dark:border-slate-700">
+                            <div className="sm:col-span-2 space-y-2 text-xs">
+                                <div>
+                                    <span className="font-bold text-slate-500">العيادة: </span>
+                                    <span className="font-extrabold text-slate-900 dark:text-white">{recoveryInfo.clinic_name || '—'}</span>
+                                </div>
+                                <div>
+                                    <span className="font-bold text-slate-500">معرّف التثبيت (Installation ID): </span>
+                                    <code dir="ltr" className="font-mono text-slate-800 dark:text-slate-200 break-all">{recoveryInfo.installation_id}</code>
+                                </div>
+                                <div>
+                                    <div className="font-bold text-slate-500 mb-1">مفتاح استرداد النسخ الاحتياطية (Backup Key):</div>
+                                    <code dir="ltr" className="block rounded-lg bg-slate-100 p-2 font-mono text-xs text-slate-900 dark:bg-slate-800 dark:text-slate-100 break-all">
+                                        {recoveryInfo.backup_encryption_key || 'غير مُكوّن'}
+                                    </code>
+                                </div>
+                            </div>
+                            {recoveryInfo.qr_svg && (
+                                <div className="flex justify-center">
+                                    <img
+                                        src={recoveryInfo.qr_svg}
+                                        alt="Backup Key QR"
+                                        className="h-28 w-28 rounded-lg border p-1 bg-white"
+                                    />
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
 
             {status?.pending_restore && (
                 <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-bold text-amber-900">
