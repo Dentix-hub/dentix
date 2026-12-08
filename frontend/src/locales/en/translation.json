@@ -2997,6 +2997,10 @@
       "error_deleting": "Failed to delete message"
     },
     "tenants": {
+            "search_placeholder": "Search by clinic name, domain, or phone...",
+            "search_btn": "Search",
+            "search_fail": "Failed to search clinics",
+            "no_search_results": "No matching clinics found",
             "extension_reason_required": "Document the reason for the free support extension.",
             "extension_help": "This grants a documented free support extension. Record paid collection through Finance.",
       "title": "Clinic",

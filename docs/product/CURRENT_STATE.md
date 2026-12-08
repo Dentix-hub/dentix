@@ -2,6 +2,9 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- `fix(admin)` (2026-12-08, `fix/superadmin-search-tenants-pagination`, zero DB migrations): added deterministic `id ASC` ordering, LIKE-escaped `search` filtering + exact/prefix ranking to `GET /api/v1/admin/tenants` (`admin_service.py`, `admin_tenants.py`) and `GET /api/v1/admin/users` (`admin_system.py`), upgraded `AdminService.global_search` to return matching clinics and active users (`/admin/users?search=...`), added server-side search + Load More pagination to `TenantsPage.jsx`/`TenantsManager.jsx`, switched `SuperAdminCommandPalette.jsx` (`Ctrl+K`) to `/api/v1/admin/system/search`, and wired `UsersPage.jsx`/`UsersManager.jsx` to consume `?search=`.
+  - Verification: backend pytest (`32 passed` across `test_admin_integration.py`, `test_pr12_pagination_bounds.py`, `test_rbac.py`), `ruff` PASS, vitest (`5 files / 17 passed`), `eslint --max-warnings 0`, `design:guardrails --diff-base=origin/staging` (0 new), and `npm run build` PASS (exit 0).
+
 - `fix(pwa)` (2026-12-08, `fix/stale-pwa-white-screen-recovery`, zero DB migrations): moved inline `<noscript>` outside `<div id="root">`, relocated stale-asset recovery listener into `<head>` (covering `<script>`/`<link rel="stylesheet|modulepreload">`, ignoring non-origin/post-mount failures, adding 30s cooldown + fallback reload UI), and isolated `sw.js` precache `caches.match()` lookups to `{ cacheName: PRECACHE_CACHE }` / `RUNTIME_ASSET_CACHE` with `503` catch on fallback `fetch()`.
   - Verification: vitest (`5 files / 72 passed` incl. `indexHtmlRecovery.test.js` & `sw.contract.test.js`), `eslint --max-warnings 0`, `design:guardrails`, `npm run build` + `verify-marketing-artifacts.mjs`, `pwa-artifact-report.mjs`, and `verify-stale-deployment-recovery.mjs` PASS (exit 0).
 
