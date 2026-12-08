@@ -1,5 +1,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
 import {
     validateMarketingHtml,
@@ -58,14 +60,20 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
             expect(html).toContain('<link rel="stylesheet" href="/marketing/landing.css">');
         });
 
-        it('guarantees zero executable scripts, zero react bundles, zero service worker or manifest in ar/index.html', () => {
+        it('guarantees only scoped progressive enhancement (/marketing/landing.js) and JSON-LD, with zero inline scripts, zero react bundles, and zero SW/manifest in ar/index.html', () => {
             const html = readFileSync(arHtmlPath, 'utf8');
 
             const scriptMatches = html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/gi) || [];
+            let enhancementCount = 0;
             for (const scriptTag of scriptMatches) {
-                expect(scriptTag).toMatch(/type=["']application\/ld\+json["']/);
-                expect(scriptTag).not.toMatch(/src=/);
+                if (/type=["']application\/ld\+json["']/.test(scriptTag)) {
+                    expect(scriptTag).not.toMatch(/src=/);
+                } else {
+                    expect(scriptTag).toMatch(/^<script\s+src=["']\/marketing\/landing\.js["']\s+defer><\/script>$/i);
+                    enhancementCount += 1;
+                }
             }
+            expect(enhancementCount).toBe(1);
 
             expect(html).not.toContain('registerSW');
             expect(html).not.toContain('navigator.serviceWorker');
@@ -167,14 +175,20 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
             expect(html).toContain('<link rel="stylesheet" href="/marketing/landing.css">');
         });
 
-        it('guarantees zero executable scripts, zero react bundles, zero service worker or manifest in en/index.html', () => {
+        it('guarantees only scoped progressive enhancement (/marketing/landing.js) and JSON-LD, with zero inline scripts, zero react bundles, and zero SW/manifest in en/index.html', () => {
             const html = readFileSync(enHtmlPath, 'utf8');
 
             const scriptMatches = html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/gi) || [];
+            let enhancementCount = 0;
             for (const scriptTag of scriptMatches) {
-                expect(scriptTag).toMatch(/type=["']application\/ld\+json["']/);
-                expect(scriptTag).not.toMatch(/src=/);
+                if (/type=["']application\/ld\+json["']/.test(scriptTag)) {
+                    expect(scriptTag).not.toMatch(/src=/);
+                } else {
+                    expect(scriptTag).toMatch(/^<script\s+src=["']\/marketing\/landing\.js["']\s+defer><\/script>$/i);
+                    enhancementCount += 1;
+                }
             }
+            expect(enhancementCount).toBe(1);
 
             expect(html).not.toContain('registerSW');
             expect(html).not.toContain('navigator.serviceWorker');
@@ -461,6 +475,16 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
             expect(landingCss).toContain('prefers-reduced-motion: reduce');
             expect(landingCss).toContain('#reel-pause:checked');
             expect(landingCss).toContain('@media (max-width: 480px)');
+
+            const landingJsPath = path.resolve('public/marketing/landing.js');
+            expect(existsSync(landingJsPath)).toBe(true);
+            const landingJs = readFileSync(landingJsPath, 'utf8');
+            expect(gzipSync(Buffer.from(landingJs, 'utf8')).length).toBeLessThanOrEqual(5 * 1024);
+            expect(landingJs).not.toMatch(/\bfetch\s*\(/);
+            expect(landingJs).not.toContain('XMLHttpRequest');
+            expect(landingJs).not.toContain('eval(');
+            expect(landingJs).not.toContain('innerHTML');
+            expect(landingJs).toContain('prefers-reduced-motion: reduce');
         });
     });
 
@@ -745,6 +769,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
                 canonical: 'https://www.dentixs.app/ar',
                 loginTexts: ['تسجيل الدخول'],
                 targetLangSwitch: '/en',
+                allowedExternalScripts: ['/marketing/landing.js'],
             })).toEqual([]);
 
             expect(validateMarketingHtml(actualEnHtml, path.resolve('public'), {
@@ -753,6 +778,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
                 canonical: 'https://www.dentixs.app/en',
                 loginTexts: ['log in', 'login'],
                 targetLangSwitch: '/ar',
+                allowedExternalScripts: ['/marketing/landing.js'],
             })).toEqual([]);
 
             expect(validateSitemapXml(actualSitemap)).toEqual([]);

@@ -20,6 +20,9 @@ import {
     PlayCircle,
     PowerOff,
     ArrowDownCircle,
+    Download,
+    Copy,
+    Check,
 } from 'lucide-react';
 import { api } from '@/api';
 import { format } from 'date-fns';
@@ -52,8 +55,22 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
         reason: '',
         loading: false,
     });
+    const [exportModalOpen, setExportModalOpen] = useState(false);
+    const [exportPassword, setExportPassword] = useState('');
+    const [exportIncludeAttachments, setExportIncludeAttachments] = useState(true);
+    const [exportLoading, setExportLoading] = useState(false);
+    const [exportError, setExportError] = useState('');
+    const [exportResult, setExportResult] = useState(null);
+    const [copiedTransferKey, setCopiedTransferKey] = useState(false);
 
     useEffect(() => {
+        setExportModalOpen(false);
+        setExportPassword('');
+        setExportIncludeAttachments(true);
+        setExportLoading(false);
+        setExportError('');
+        setExportResult(null);
+        setCopiedTransferKey(false);
         if (!tenantId) return;
         const fetchDetails = async () => {
             try {
@@ -183,6 +200,78 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
     const handleStartImpersonation = () => {
         if (!reason || reason.trim().length < 5) return;
         onImpersonate(data?.tenant?.id || tenantId, selectedUser, reason.trim(), 'read_only');
+    };
+
+    const handleLocalMigrationExport = async (e) => {
+        e.preventDefault();
+        if (!exportPassword || !tenantId) return;
+        setExportError('');
+        setExportLoading(true);
+        try {
+            const res = await api.post(
+                `/api/v1/admin/tenants/${tenantId}/export-for-local`,
+                {
+                    password: exportPassword,
+                    include_attachments: exportIncludeAttachments,
+                },
+                { responseType: 'blob' }
+            );
+
+            const readHeader = (name) => {
+                if (!res?.headers) return '';
+                if (typeof res.headers.get === 'function') return res.headers.get(name) || '';
+                return res.headers[name.toLowerCase()] || res.headers[name] || '';
+            };
+
+            const transferKey = readHeader('x-dentix-transfer-key');
+            const summaryB64 = readHeader('x-dentix-migration-summary');
+            let summary = null;
+            if (summaryB64) {
+                try {
+                    const binStr = atob(summaryB64);
+                    const bytes = Uint8Array.from(binStr, (c) => c.charCodeAt(0));
+                    summary = JSON.parse(new TextDecoder('utf-8').decode(bytes));
+                } catch {
+                    summary = null;
+                }
+            }
+
+            const filename = `dentix-clinic-${tenantId}-migration.dmig`;
+            if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+                const blob = res.data instanceof Blob ? res.data : new Blob([res.data], { type: 'application/octet-stream' });
+                const url = URL.createObjectURL(blob);
+                const anchor = document.createElement('a');
+                anchor.href = url;
+                anchor.download = filename;
+                document.body.appendChild(anchor);
+                anchor.click();
+                anchor.remove();
+                setTimeout(() => URL.revokeObjectURL?.(url), 1000);
+            }
+
+            setExportPassword('');
+            setExportResult({ transferKey, filename, summary });
+        } catch (err) {
+            let detail = err?.response?.data?.detail;
+            if (!detail && err?.response?.data instanceof Blob) {
+                try {
+                    const text = await err.response.data.text();
+                    detail = JSON.parse(text)?.detail;
+                } catch {
+                    detail = null;
+                }
+            }
+            setExportError(detail || 'فشل تصدير بيانات العيادة للنسخة المحلية');
+        } finally {
+            setExportLoading(false);
+        }
+    };
+
+    const handleCopyTransferKey = async () => {
+        if (!exportResult?.transferKey) return;
+        await navigator.clipboard?.writeText(exportResult.transferKey);
+        setCopiedTransferKey(true);
+        setTimeout(() => setCopiedTransferKey(false), 2000);
     };
 
     const handleSetOverride = async (target) => {
@@ -677,6 +766,29 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         </button>
                                     </div>
                                 </div>
+
+                                {/* Cloud -> Local Migration Export (.dmig) */}
+                                <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-3">
+                                    <div className="min-w-0">
+                                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+                                            {t('super_admin.tenant_detail.local_export_title', 'تصدير للنسخة المحلية (Offline .dmig)')}
+                                        </span>
+                                        <span className="text-[11px] text-slate-500 block">
+                                            نقل المرضى والحسابات والأشعة والموظفين إلى جهاز العيادة بدون إنترنت
+                                        </span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setExportError('');
+                                            setExportModalOpen(true);
+                                        }}
+                                        className="flex items-center gap-1.5 px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl transition-all shrink-0 cursor-pointer"
+                                    >
+                                        <Download size={14} />
+                                        <span>تصدير بيانات العيادة للأوفلاين</span>
+                                    </button>
+                                </div>
                             </div>
                         </div>
 
@@ -827,6 +939,131 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                 {actionModal.loading ? t('common.loading', 'جاري التنفيذ...') : t('common.confirm', 'تأكيد التنفيذ')}
                             </button>
                         </div>
+                    </div>
+                </Modal>
+
+                {/* Cloud -> Local Migration Export Modal */}
+                <Modal
+                    isOpen={exportModalOpen}
+                    onClose={() => {
+                        if (!exportLoading) setExportModalOpen(false);
+                    }}
+                    title="تصدير بيانات العيادة للنسخة المحلية (.dmig)"
+                    maxWidth="max-w-md"
+                >
+                    <div className="space-y-4 pt-2">
+                        {!exportResult ? (
+                            <form onSubmit={handleLocalMigrationExport} className="space-y-4">
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    يتم إنشاء ملف <code dir="ltr">.dmig</code> مشفّر يحتوي على بيانات هذه العيادة فقط مع مفتاح نقل يُعرض لمرة واحدة.
+                                </p>
+                                <div>
+                                    <label htmlFor="local-export-password" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                        كلمة مرور المدير العام (للتأكيد الأمني)
+                                    </label>
+                                    <input
+                                        id="local-export-password"
+                                        type="password"
+                                        required
+                                        value={exportPassword}
+                                        onChange={(e) => setExportPassword(e.target.value)}
+                                        placeholder="أدخل كلمة المرور..."
+                                        className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-sky-500"
+                                    />
+                                </div>
+                                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={exportIncludeAttachments}
+                                        onChange={(e) => setExportIncludeAttachments(e.target.checked)}
+                                        className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                                    />
+                                    <span>تضمين صور وأشعة المرضى (Google Drive / Cloudinary)</span>
+                                </label>
+                                {exportError && (
+                                    <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+                                        {exportError}
+                                    </div>
+                                )}
+                                <div className="flex gap-2 pt-1">
+                                    <button
+                                        type="button"
+                                        disabled={exportLoading}
+                                        onClick={() => setExportModalOpen(false)}
+                                        className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs rounded-xl transition-all cursor-pointer"
+                                    >
+                                        إلغاء
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={!exportPassword || exportLoading}
+                                        className="flex-1 py-2.5 bg-sky-600 hover:bg-sky-700 disabled:opacity-40 text-white font-bold text-xs rounded-xl transition-all cursor-pointer"
+                                    >
+                                        {exportLoading ? 'جاري التجهيز والتنزيل...' : 'إنشاء وتنزيل ملف النقل (.dmig)'}
+                                    </button>
+                                </div>
+                            </form>
+                        ) : (
+                            <div className="space-y-4">
+                                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 space-y-2">
+                                    <p className="font-extrabold">تم إنشاء وتنزيل الملف بنجاح: {exportResult.filename}</p>
+                                    <p className="font-bold text-amber-800">
+                                        احتفظ بمفتاح النقل التالي — لن يُعرض مرة أخرى بعد إغلاق النافذة:
+                                    </p>
+                                    <div className="flex items-center gap-2">
+                                        <code dir="ltr" className="flex-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-2 font-mono text-[11px] break-all text-slate-900">
+                                            {exportResult.transferKey}
+                                        </code>
+                                        <button
+                                            type="button"
+                                            onClick={handleCopyTransferKey}
+                                            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-[11px] font-bold text-white shrink-0 cursor-pointer"
+                                        >
+                                            {copiedTransferKey ? <Check size={14} /> : <Copy size={14} />}
+                                            <span>{copiedTransferKey ? 'تم النسخ' : 'نسخ المفتاح'}</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {exportResult.summary && (
+                                    <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-xs space-y-1.5">
+                                        <div className="flex justify-between">
+                                            <span className="text-slate-500">المرضى:</span>
+                                            <span className="font-bold">{exportResult.summary.counts?.patients ?? 0}</span>
+                                        </div>
+                                        <div className="flex justify-between">
+                                            <span className="text-slate-500">العلاجات:</span>
+                                            <span className="font-bold">{exportResult.summary.counts?.treatments ?? 0}</span>
+                                        </div>
+                                        <div className="flex justify-between">
+                                            <span className="text-slate-500">المدفوعات:</span>
+                                            <span className="font-bold">{exportResult.summary.counts?.payments ?? 0}</span>
+                                        </div>
+                                        <div className="flex justify-between">
+                                            <span className="text-slate-500">المستخدمون:</span>
+                                            <span className="font-bold">{exportResult.summary.counts?.users ?? 0}</span>
+                                        </div>
+                                        <div className="flex justify-between">
+                                            <span className="text-slate-500">الصور والأشعة المُضمّنة:</span>
+                                            <span className="font-bold">
+                                                {exportResult.summary.attachments_summary?.downloaded ?? 0} / {exportResult.summary.attachments_summary?.total ?? 0}
+                                            </span>
+                                        </div>
+                                    </div>
+                                )}
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setExportResult(null);
+                                        setExportModalOpen(false);
+                                    }}
+                                    className="w-full py-2.5 bg-slate-900 text-white font-bold text-xs rounded-xl cursor-pointer"
+                                >
+                                    إغلاق
+                                </button>
+                            </div>
+                        )}
                     </div>
                 </Modal>
             </div>

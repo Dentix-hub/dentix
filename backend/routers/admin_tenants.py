@@ -1,14 +1,21 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+import base64
+import json
+import logging
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 from typing import Annotated, List
 from datetime import datetime, timedelta, timezone
 from backend import models, schemas
-from backend.database import get_async_db, system_session_scope
+from backend.database import AsyncSessionLocal, RlsContext, get_async_db, system_session_scope
+from backend.core.limiter import limiter
 from backend.services.admin_service import AdminService
 from backend.services.feature_service import FeatureFlagService
 from backend.services.account_admission_service import AccountAdmissionService
+from backend.services.local_migration_bundle import MigrationBundleError
+from backend.services.local_migration_export import export_tenant_for_local
 from backend.services.subscription_state_machine import (
     SubscriptionState,
     normalize_state,
@@ -23,7 +30,7 @@ from backend.core.response import success_response, StandardResponse
 from starlette.requests import Request
 
 
-from backend.auth import create_access_token
+from backend.auth import create_access_token, verify_password
 
 router = APIRouter(
     prefix="/admin/tenants",
@@ -609,3 +616,98 @@ async def impersonate_tenant(
         "scope": scope,
         "expires_in_minutes": 30,
     }, message=f"تم إنشاء جلسة دخول مؤقتة لعيادة {tenant_name}")
+
+
+class ExportTenantForLocalRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=256)
+    include_attachments: bool = True
+
+
+@router.post("/{tenant_id}/export-for-local")
+@limiter.limit("5/minute")
+async def export_tenant_for_local_migration(
+    request: Request,
+    tenant_id: int,
+    payload: ExportTenantForLocalRequest,
+    current_user: models.User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """Export one tenant's complete business records and attachments into an encrypted `.dmig` bundle."""
+    if not verify_password(payload.password, current_user.hashed_password):
+        raise HTTPException(status_code=403, detail="كلمة مرور المدير العام غير صحيحة")
+
+    export_logger = logging.getLogger("smart_clinic.local_migration_export")
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+
+    # Verify tenant exists first via the active system/db session so 404 is explicit
+    tenant_row = (
+        await db.execute(select(models.Tenant).where(models.Tenant.id == tenant_id))
+    ).scalar_one_or_none()
+    if tenant_row is None:
+        raise HTTPException(status_code=404, detail="العيادة المطلوبة غير موجودة")
+
+    try:
+        if is_pg:
+            async with AsyncSessionLocal(context=RlsContext(tenant_id=tenant_id)) as scoped_db:
+                bundle_bytes, transfer_key, summary = await export_tenant_for_local(
+                    scoped_db,
+                    tenant_id,
+                    include_attachments=payload.include_attachments,
+                )
+        else:
+            bundle_bytes, transfer_key, summary = await export_tenant_for_local(
+                db,
+                tenant_id,
+                include_attachments=payload.include_attachments,
+            )
+    except MigrationBundleError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    client_ip = request.client.host if request.client else "unknown"
+    att_stats = summary.get("attachments_summary", {})
+    audit_details = (
+        f"Admin '{current_user.username}' exported tenant {tenant_id} for Local Edition. "
+        f"Patients={summary.get('counts', {}).get('patients', 0)}, "
+        f"Attachments downloaded={att_stats.get('downloaded', 0)}, "
+        f"missing={att_stats.get('missing', 0)}, skipped={att_stats.get('skipped', 0)}, IP={client_ip}"
+    )
+
+    try:
+        audit_entry = models.AuditLog(
+            performed_by_id=current_user.id,
+            performed_by_username=current_user.username,
+            action="EXPORT_TENANT_FOR_LOCAL",
+            entity_type="Tenant",
+            entity_id=tenant_id,
+            details=audit_details,
+            tenant_id=tenant_id,
+        )
+        if is_pg:
+            async with system_session_scope() as system_db:
+                system_db.add(audit_entry)
+                await system_db.commit()
+        else:
+            db.add(audit_entry)
+            await db.commit()
+    except Exception as exc:
+        if not is_pg:
+            await db.rollback()
+        export_logger.error("[LOCAL_MIGRATION_EXPORT] Audit log write failed: %s", exc)
+        raise HTTPException(
+            status_code=500,
+            detail="Export blocked: audit logging failed",
+        ) from exc
+
+    summary_b64 = base64.b64encode(
+        json.dumps(summary, ensure_ascii=False).encode("utf-8")
+    ).decode("ascii")
+    return Response(
+        content=bundle_bytes,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="dentix-clinic-{tenant_id}-migration.dmig"',
+            "X-Dentix-Transfer-Key": transfer_key,
+            "X-Dentix-Migration-Summary": summary_b64,
+            "Cache-Control": "private, no-store",
+        },
+    )

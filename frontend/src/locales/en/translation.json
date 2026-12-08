@@ -3320,7 +3320,8 @@
       "reason_min_placeholder": "Enter action reason here (at least 5 characters)...",
       "action_suspend_title": "Commercial Suspension",
       "action_security_title": "Security Disable (Emergency)",
-      "action_reactivate_title": "Reactivate Clinic"
+      "action_reactivate_title": "Reactivate Clinic",
+      "local_export_title": "Export for Local Edition (Offline .dmig)"
     },
     "two_factor": {
       "invalid_setup_payload": "Invalid two-factor setup data",
