@@ -118,11 +118,7 @@ export const CANONICAL_FINDINGS = [
 
 export const ALL_CANONICAL_ACTIONS = [...CANONICAL_PROCEDURES, ...CANONICAL_FINDINGS];
 
-export const DEFAULT_FAVORITE_CODES = [
-    'CARIES',
-    'FRACTURE',
-    'PAIN',
-];
+export const DEFAULT_FAVORITE_CODES = [];
 
 /**
  * Check if an FDI tooth key represents an anterior tooth (positions 1, 2, 3)

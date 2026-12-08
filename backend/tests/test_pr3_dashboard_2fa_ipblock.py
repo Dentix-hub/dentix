@@ -9,6 +9,7 @@ from backend import models
 from backend.auth import create_access_token, get_password_hash
 from backend.core.permissions import Role
 from backend.services.cache_service import invalidate_dashboard_cache
+from backend.utils.tenant_time import resolve_timezone
 
 
 def _make_user(
@@ -40,6 +41,7 @@ def test_dashboard_masks_finance_for_non_finance_roles_without_poisoning_cache(
 ):
     invalidate_dashboard_cache(test_tenant.id)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    local_now = datetime.now(resolve_timezone(test_tenant.timezone)).replace(tzinfo=None)
 
     doc_a, doc_a_headers = _make_user(db_session, test_tenant.id, Role.DOCTOR.value, "pr3_doc_a")
     doc_b, _ = _make_user(db_session, test_tenant.id, Role.DOCTOR.value, "pr3_doc_b")
@@ -113,13 +115,13 @@ def test_dashboard_masks_finance_for_non_finance_roles_without_poisoning_cache(
                 cost=150.0,
                 category="materials",
                 tenant_id=test_tenant.id,
-                date=now.date(),
+                date=local_now.date(),
             ),
             models.Appointment(
                 patient_id=patient_a.id,
                 doctor_id=doc_a.id,
                 tenant_id=test_tenant.id,
-                date_time=now,
+                date_time=local_now,
                 status="Scheduled",
             ),
         ]

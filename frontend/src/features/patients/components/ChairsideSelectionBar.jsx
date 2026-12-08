@@ -43,7 +43,7 @@ export default function ChairsideSelectionBar({
     return (
         <div
             data-testid="chairside-selection-bar"
-            className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+            className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-4"
         >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
                 <div className="flex flex-wrap items-center gap-2">
@@ -135,7 +135,10 @@ export default function ChairsideSelectionBar({
             </div>
 
             {resolvedActiveTooth && (
-                <div className="flex flex-wrap items-center gap-2 pt-1" data-testid="surface-pill-bar">
+                <div
+                    className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40"
+                    data-testid="surface-pill-bar"
+                >
                     <span className="me-1 text-xs font-bold text-slate-500 dark:text-slate-400">
                         {t('patient_details.chart.surfaces', 'Surfaces')} ({resolvedActiveTooth}):
                     </span>

@@ -137,6 +137,7 @@ RLS_TABLES = (
     "assistant_executions",
     "assistant_request_runs",
     "assistant_deletion_records",
+    "patient_account_adjustments",
 )
 
 CHILD_TENANT_RELATIONSHIPS = (
@@ -219,6 +220,12 @@ CHILD_TENANT_RELATIONSHIPS = (
     # AI Assistant Request Runs User Link (T013 / A03)
     ("assistant_request_runs", "owner_user_id", "users", False),
     ("assistant_deletion_records", "owner_user_id", "users", False),
+    # Patient Account Adjustments Parent Tenant Links
+    ("patient_account_adjustments", "patient_id", "patients", False),
+    ("patient_account_adjustments", "counterparty_patient_id", "patients", True),
+    ("patient_account_adjustments", "doctor_id", "users", True),
+    ("patient_account_adjustments", "created_by_user_id", "users", True),
+    ("patient_account_adjustments", "voided_by_user_id", "users", True),
 )
 
 # Phase G14 / S32: direct parent-patient checks for clinical_charges (kept separate from
@@ -545,6 +552,8 @@ def _child_tenant_trigger_name(table: str, child_key: str) -> str:
         return "trg_material_sessions_patient_tenant"
     if table in ("tooth_status", "prescriptions", "attachments", "material_sessions", "stock_movements") and child_key in ("patient_id", "stock_item_id"):
         return f"trg_{table}_parent_tenant"
+    if table == "patient_account_adjustments":
+        return f"trg_paa_{child_key}_parent_tenant"
     return f"trg_{table}_{child_key}_parent_tenant"
 
 

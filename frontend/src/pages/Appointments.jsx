@@ -511,13 +511,16 @@ export default function Appointments() {
                 ))}
             </div>
 
-            <NextVisitQueue
-                requests={nextVisitRequests}
-                isLoading={nvrLoading}
-                doctors={doctors}
-                onSchedule={handleScheduleRequest}
-                onDismiss={handleDismissRequest}
-            />
+            {viewMode !== 'follow-ups' && (
+                <NextVisitQueue
+                    requests={nextVisitRequests}
+                    isLoading={nvrLoading}
+                    doctors={doctors}
+                    onSchedule={handleScheduleRequest}
+                    onDismiss={handleDismissRequest}
+                    defaultCollapsed={true}
+                />
+            )}
 
             {viewMode === 'follow-ups' ? (
                 <FollowUpDashboard onSchedule={handleScheduleRequest} />

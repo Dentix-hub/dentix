@@ -96,4 +96,55 @@ describe('API client authentication recovery', () => {
         expect(authStore.getState().user).toBeNull();
         expect(authStore.getState().isAuthenticated).toBe(false);
     });
+
+    it('refreshes cookies and retries once on 403 CSRF validation failure', async () => {
+        axiosState.post.mockResolvedValue({ data: { access_token: 'refreshed' } });
+        axiosState.client.mockResolvedValue({ data: { ok: true } });
+
+        const originalRequest = {
+            url: '/api/v1/procedures',
+            method: 'post',
+            headers: { 'X-CSRF-Token': 'stale-csrf' },
+        };
+
+        const result = await axiosState.responseErrorHandler({
+            config: originalRequest,
+            response: {
+                status: 403,
+                data: { detail: 'CSRF token validation failed. Please refresh the page and try again.' },
+            },
+        });
+
+        expect(axiosState.post).toHaveBeenCalledWith(
+            expect.stringContaining('/api/v1/auth/refresh'),
+            null,
+            expect.objectContaining({ withCredentials: true }),
+        );
+        expect(axiosState.client).toHaveBeenCalledWith(
+            expect.objectContaining({
+                url: '/api/v1/procedures',
+                _csrfRetry: true,
+            }),
+        );
+        expect(originalRequest.headers['X-CSRF-Token']).toBeUndefined();
+        expect(result).toEqual({ data: { ok: true } });
+    });
+
+    it('does not loop infinitely if 403 CSRF persists after one retry', async () => {
+        const csrfError = {
+            config: {
+                url: '/api/v1/procedures',
+                method: 'post',
+                _csrfRetry: true,
+            },
+            response: {
+                status: 403,
+                data: { detail: 'CSRF token validation failed.' },
+            },
+        };
+
+        await expect(axiosState.responseErrorHandler(csrfError)).rejects.toBe(csrfError);
+        expect(axiosState.post).not.toHaveBeenCalled();
+        expect(axiosState.client).not.toHaveBeenCalled();
+    });
 });

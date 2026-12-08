@@ -2,7 +2,6 @@
 
 import csv
 import io
-import json
 from datetime import datetime, timedelta, timezone
 
 import anyio
@@ -165,43 +164,15 @@ def test_backup_oauth_callback_redirects_super_admin_to_settings_backup_tab(
     )
 
 
-def test_admin_backup_stream_exports_tenant_plan_id(client, super_admin_headers):
-    seeded = {}
-
-    async def _seed():
-        async for session in app.dependency_overrides[get_async_db]():
-            plan = models.SubscriptionPlan(
-                name="PR7 Backup Plan",
-                display_name_ar="باقة النسخ",
-                price=300.0,
-                duration_days=30,
-                max_users=5,
-                max_patients=500,
-                is_active=True,
-            )
-            session.add(plan)
-            await session.flush()
-
-            tenant = models.Tenant(
-                name="PR7 Backup Stream Clinic",
-                domain="pr7backup",
-                plan_id=plan.id,
-                is_active=True,
-            )
-            session.add(tenant)
-            await session.commit()
-            seeded["plan_id"] = plan.id
-            seeded["tenant_id"] = tenant.id
-            break
-
-    anyio.run(_seed)
+def test_admin_backup_endpoint_returns_410_gone(client, super_admin_headers, admin_headers):
+    resp_forbidden = client.get("/api/v1/admin/backup", headers=admin_headers)
+    assert resp_forbidden.status_code == 403
 
     resp = client.get("/api/v1/admin/backup", headers=super_admin_headers)
-    assert resp.status_code == 200, resp.text
-    exported = json.loads(resp.text)
-    matched = [t for t in exported["tenants"] if t["id"] == seeded["tenant_id"]]
-    assert len(matched) == 1
-    assert matched[0]["plan_id"] == seeded["plan_id"]
+    assert resp.status_code == 410, resp.text
+    detail = resp.json().get("detail", "")
+    assert "/api/v1/settings/backup/archive" in detail
+    assert "/api/v1/admin/system/backup/google-upload" in detail
 
 
 def test_csv_exports_sanitize_formula_injection_on_logs_and_audit_logs(client, super_admin_headers):

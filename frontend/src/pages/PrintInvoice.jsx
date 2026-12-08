@@ -131,6 +131,12 @@ export default function PrintInvoice() {
                         <span className="text-slate-600">{t('print_invoice.discount_total')}</span>
                         <span>{formatMoney(totals.discount_total)} {currencyLabel}</span>
                     </div>
+                    {Number(totals.general_discount_total || 0) !== 0 && (
+                        <div className="flex justify-between py-1 text-sm text-amber-700 border-b border-slate-100">
+                            <span>{t('print_invoice.general_discount_total', 'Incl. General Discount')}</span>
+                            <span>{formatMoney(totals.general_discount_total)} {currencyLabel}</span>
+                        </div>
+                    )}
                     <div className="flex justify-between py-2 border-b border-slate-100">
                         <span className="text-slate-600">{t('print_invoice.net_total')}</span>
                         <span className="font-bold">{formatMoney(totals.net_total)} {currencyLabel}</span>
@@ -139,9 +145,32 @@ export default function PrintInvoice() {
                         <span>{t('print_invoice.paid_total')}</span>
                         <span className="font-bold">{formatMoney(totals.paid_total)} {currencyLabel}</span>
                     </div>
+                    {Number(totals.refund_total || 0) !== 0 && (
+                        <div className="flex justify-between py-1 text-sm text-rose-600 border-b border-slate-100">
+                            <span>{t('print_invoice.refund_total', 'Refunded')}</span>
+                            <span>{formatMoney(totals.refund_total)} {currencyLabel}</span>
+                        </div>
+                    )}
+                    {Number(totals.transfer_net || 0) !== 0 && (
+                        <div className="flex justify-between py-1 text-sm text-sky-700 border-b border-slate-100">
+                            <span>{t('print_invoice.transfer_net', 'Credit Transfers Net')}</span>
+                            <span>{formatMoney(totals.transfer_net)} {currencyLabel}</span>
+                        </div>
+                    )}
                     <div className="flex justify-between py-2 text-xl font-bold text-slate-800">
-                        <span>{t('print_invoice.remaining_total')}</span>
-                        <span>{formatMoney(totals.remaining_total)} {currencyLabel}</span>
+                        <span>
+                            {Number(totals.remaining_total || 0) < 0
+                                ? t('print_invoice.credit_balance', 'Credit Balance')
+                                : t('print_invoice.remaining_total')}
+                        </span>
+                        <span>
+                            {formatMoney(
+                                Number(totals.remaining_total || 0) < 0
+                                    ? Math.abs(Number(totals.remaining_total || 0))
+                                    : totals.remaining_total,
+                            )}{' '}
+                            {currencyLabel}
+                        </span>
                     </div>
                 </div>
             </div>
