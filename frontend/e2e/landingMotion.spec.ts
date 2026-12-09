@@ -187,6 +187,12 @@ for (const language of ['ar', 'en']) {
       await expect(story).toHaveAttribute('data-active-step', '0');
     } else {
       await story.scrollIntoViewIfNeeded();
+      await expect(story).not.toHaveClass(/is-enhanced/);
+      if (javaScriptEnabled) {
+        await expect(story).toHaveClass(/is-deck/);
+      } else {
+        await expect(story).not.toHaveClass(/is-deck/);
+      }
       await expect(story.locator('.story-visual')).toBeHidden();
       const shots = story.locator('.story-mobile-shot');
       await expect(shots).toHaveCount(3);
@@ -206,6 +212,12 @@ for (const language of ['ar', 'en']) {
       await expect(page.locator('body')).toHaveClass(/is-scrolled/);
       await expect.poll(async () => {
         const val = await page.locator('.hero-section').evaluate(el => getComputedStyle(el).getPropertyValue('--hero-p').trim());
+        return Number(val);
+      }).toBe(1);
+
+      await page.locator('#product-tour').scrollIntoViewIfNeeded();
+      await expect.poll(async () => {
+        const val = await page.locator('.section-studio').evaluate(el => getComputedStyle(el).getPropertyValue('--curtain-p').trim());
         return Number(val);
       }).toBe(1);
     }
