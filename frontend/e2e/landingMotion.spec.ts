@@ -145,61 +145,55 @@ for (const language of ['ar', 'en']) {
     }
   });
 
-  test(`sticky 3D scrollytelling advances steps on desktop JS and falls back inline on mobile/no-JS (${language})`, async ({ page, javaScriptEnabled }, testInfo) => {
+  test(`hairline workflow jumps to screens and frosted chapter dock tracks active section (${language})`, async ({ page, javaScriptEnabled }) => {
     await page.goto(`/${language}/index.html`);
-    const story = page.locator('[data-story]');
 
-    const isDesktopViewport = testInfo.project.name.startsWith('desktop');
-    if (javaScriptEnabled && isDesktopViewport) {
-      await page.evaluate(() => {
-        const s0 = document.querySelector('.story-step[data-step="0"]')!.getBoundingClientRect().top + window.scrollY;
-        window.scrollTo(0, s0 - window.innerHeight * 0.25);
-      });
-      await expect(story).toHaveClass(/is-enhanced/);
-      await expect(story).toHaveAttribute('data-active-step', '0');
+    await expect(page.locator('.compare-chrome')).toHaveCount(0);
+    const workflow = page.locator('#how-it-works .workflow-grid');
+    await expect(workflow).toBeVisible();
+    await expect(workflow.locator('.workflow-col')).toHaveCount(3);
+    await expect(workflow.locator('img')).toHaveCount(0);
 
-      const stage = story.locator('.story-stage');
-      await expect(stage).toBeVisible();
-
-      for (const idx of [0, 1, 2]) {
-        const dot = stage.locator(`.story-dot[data-story-jump="${idx}"]`);
-        await dot.click();
-        await expect(story).toHaveAttribute('data-active-step', String(idx));
-        await expect(story.locator(`.story-step[data-step="${idx}"]`)).toHaveClass(/is-active/);
-        await expect(story.locator(`.story-frame[data-frame="${idx}"]`)).toHaveClass(/is-active/);
-
-        const frameImg = story.locator(`.story-frame[data-frame="${idx}"] img`);
-        await expect.poll(() => frameImg.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(1440);
-      }
-
-      // Verify actual scroll progression (0 -> 2 -> 0) after dot jump lock expires
-      await page.waitForTimeout(700);
-      await page.evaluate(() => {
-        const s2 = document.querySelector('.story-step[data-step="2"]')!.getBoundingClientRect().top + window.scrollY;
-        window.scrollTo(0, s2 - window.innerHeight * 0.35);
-      });
-      await expect(story).toHaveAttribute('data-active-step', '2');
-
-      await page.evaluate(() => {
-        const s0 = document.querySelector('.story-step[data-step="0"]')!.getBoundingClientRect().top + window.scrollY;
-        window.scrollTo(0, s0 - window.innerHeight * 0.25);
-      });
-      await expect(story).toHaveAttribute('data-active-step', '0');
+    const financeJump = workflow.locator('a[data-jump-view="finance"]');
+    await financeJump.scrollIntoViewIfNeeded();
+    await financeJump.click();
+    if (javaScriptEnabled) {
+      await expect(page.locator('#view-finance')).toBeChecked();
+      await expect(page.locator('#screen-finance')).toBeVisible();
     } else {
-      await story.scrollIntoViewIfNeeded();
-      await expect(story).not.toHaveClass(/is-enhanced/);
-      if (javaScriptEnabled) {
-        await expect(story).toHaveClass(/is-deck/);
-      } else {
-        await expect(story).not.toHaveClass(/is-deck/);
+      await expect(page.locator('#features')).toBeVisible();
+    }
+
+    const dock = page.locator('[data-chapter-dock]');
+    if (javaScriptEnabled) {
+      await page.evaluate(() => window.scrollTo(0, 620));
+      await expect(page.locator('body')).toHaveClass(/is-scrolled/);
+      await expect(dock).toBeVisible();
+
+      for (const id of ['compare', 'how-it-works', 'features', 'faq']) {
+        await page.evaluate((targetId) => {
+          const el = document.getElementById(targetId)!;
+          const top = el.getBoundingClientRect().top + window.scrollY;
+          window.scrollTo(0, Math.max(0, top - 120));
+        }, id);
+        const link = dock.locator(`.chapter-link[data-chapter-target="${id}"]`);
+        await expect(link).toHaveClass(/is-active/);
+        await expect(link).toHaveAttribute('aria-current', 'location');
       }
-      await expect(story.locator('.story-visual')).toBeHidden();
-      const shots = story.locator('.story-mobile-shot');
-      await expect(shots).toHaveCount(3);
-      for (let i = 0; i < 3; i++) {
-        await shots.nth(i).scrollIntoViewIfNeeded();
-        await expect(shots.nth(i)).toBeVisible();
-      }
+
+      const compareChip = dock.locator('.chapter-link[data-chapter-target="compare"]');
+      await compareChip.scrollIntoViewIfNeeded();
+      await compareChip.click();
+      await expect(page.locator('#compare')).toBeVisible();
+      await expect(compareChip).toHaveClass(/is-active/);
+
+      const faqChip = dock.locator('.chapter-link[data-chapter-target="faq"]');
+      await faqChip.scrollIntoViewIfNeeded();
+      await faqChip.click();
+      await expect(page.locator('#faq')).toBeVisible();
+      await expect(faqChip).toHaveClass(/is-active/);
+    } else {
+      await expect(dock).toBeHidden();
     }
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
