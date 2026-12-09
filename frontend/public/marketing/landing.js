@@ -267,6 +267,7 @@
   function initScrollChoreography() {
     const hero = document.querySelector('.hero-section');
     const compareStage = document.querySelector('.compare-stage');
+    const studioSection = document.querySelector('.section-studio');
     const showcaseFrame = document.querySelector('.showcase-frame');
     const closingCard = document.querySelector('.closing-card');
     const story = document.querySelector('[data-story]');
@@ -300,15 +301,22 @@
     if (!reducedMotion) {
       if (hero) hero.classList.add('is-scroll-enhanced');
       if (compareStage) compareStage.classList.add('is-scroll-enhanced');
+      if (studioSection) studioSection.classList.add('is-scroll-enhanced');
       if (showcaseFrame) showcaseFrame.classList.add('is-scroll-enhanced');
       if (closingCard) closingCard.classList.add('is-scroll-enhanced');
     }
 
     function syncStoryMode() {
       if (!story) return;
-      const enhanced = desktopMql.matches && !reducedMotion;
+      const isDesktop = desktopMql.matches;
+      const enhanced = isDesktop && !reducedMotion;
+      const deck = !isDesktop && !reducedMotion;
       story.classList.toggle('is-enhanced', enhanced);
-      if (enhanced) setStoryStep(activeStep);
+      story.classList.toggle('is-deck', deck);
+      if (enhanced) {
+        setStoryStep(activeStep);
+        for (const step of steps) step.style.removeProperty('--card-depth');
+      }
     }
 
     if (story && steps.length) {
@@ -343,7 +351,7 @@
       if (reducedMotion) return;
 
       if (hero) {
-        const heroP = clamp(window.scrollY / 360, 0, 1);
+        const heroP = clamp(window.scrollY / 320, 0, 1);
         hero.style.setProperty('--hero-p', heroP.toFixed(3));
       }
 
@@ -352,34 +360,53 @@
           compareStage.classList.contains('is-dragging') ||
           compareStage.classList.contains('has-interacted');
         const cTop = compareStage.getBoundingClientRect().top;
-        const cP = forceFlat ? 1 : clamp((vh * 1.02 - cTop) / (vh * 0.4), 0, 1);
+        const cP = forceFlat ? 1 : clamp((vh * 1.02 - cTop) / (vh * 0.46), 0, 1);
         compareStage.style.setProperty('--compare-p', cP.toFixed(3));
+      }
+
+      if (studioSection) {
+        const stTop = studioSection.getBoundingClientRect().top;
+        const curP = clamp((vh * 0.98 - stTop) / (vh * 0.43), 0, 1);
+        studioSection.style.setProperty('--curtain-p', curP.toFixed(3));
       }
 
       if (showcaseFrame) {
         const sTop = showcaseFrame.getBoundingClientRect().top;
-        const sP = clamp((vh - sTop) / (vh * 0.28), 0, 1);
+        const sP = clamp((vh * 0.98 - sTop) / (vh * 0.34), 0, 1);
         showcaseFrame.style.setProperty('--studio-p', sP.toFixed(3));
       }
 
       if (closingCard) {
         const lTop = closingCard.getBoundingClientRect().top;
-        const lP = clamp((vh - lTop) / (vh * 0.28), 0, 1);
+        const lP = clamp((vh * 0.98 - lTop) / (vh * 0.34), 0, 1);
         closingCard.style.setProperty('--closing-p', lP.toFixed(3));
       }
 
-      if (story && story.classList.contains('is-enhanced') && steps.length) {
-        if (performance.now() >= jumpLockUntil) {
-          let next = 0;
-          for (let i = 0; i < steps.length; i++) {
-            if (steps[i].getBoundingClientRect().top <= vh * 0.58) next = i;
+      if (story && steps.length) {
+        if (story.classList.contains('is-enhanced')) {
+          if (performance.now() >= jumpLockUntil) {
+            let next = 0;
+            for (let i = 0; i < steps.length; i++) {
+              if (steps[i].getBoundingClientRect().top <= vh * 0.58) next = i;
+            }
+            if (next !== activeStep) setStoryStep(next);
           }
-          if (next !== activeStep) setStoryStep(next);
+          const sRect = story.getBoundingClientRect();
+          const span = Math.max(1, sRect.height - vh * 0.5);
+          const rawP = clamp(-sRect.top / span, 0, 1);
+          const tiltX = clamp((0.5 - rawP) * 7, -4, 4);
+          const tiltY = clamp((isRtl ? -1 : 1) * (0.5 - rawP) * 4, -3, 3);
+          story.style.setProperty('--story-tilt', `${tiltX.toFixed(2)}deg`);
+          story.style.setProperty('--story-tilt-y', `${tiltY.toFixed(2)}deg`);
+        } else if (story.classList.contains('is-deck')) {
+          for (let i = 0; i < steps.length - 1; i++) {
+            const nextTop = steps[i + 1].getBoundingClientRect().top;
+            const stickyTop = 70 + i * 14;
+            const depth = clamp((vh * 0.88 - nextTop) / Math.max(120, vh * 0.88 - (stickyTop + 28)), 0, 1);
+            steps[i].style.setProperty('--card-depth', depth.toFixed(3));
+          }
+          steps[steps.length - 1].style.setProperty('--card-depth', '0');
         }
-        const sRect = story.getBoundingClientRect();
-        const span = Math.max(1, sRect.height - vh * 0.5);
-        const rawP = clamp(-sRect.top / span, 0, 1);
-        story.style.setProperty('--story-tilt', `${((0.5 - rawP) * 2.2).toFixed(2)}deg`);
       }
     }
 

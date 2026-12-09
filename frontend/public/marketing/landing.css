@@ -1319,24 +1319,24 @@ body.is-scrolled .btn-nav-cta:hover {
   inset: 0;
   opacity: 0;
   pointer-events: none;
-  transform: translate3d(0, 22px, 0) scale(0.96);
-  clip-path: inset(6% 0 0 0);
+  transform: perspective(1200px) rotateX(-14deg) translate3d(0, 44px, 0) scale(0.90);
+  clip-path: inset(10% 0 0 0);
   transition:
-    opacity 280ms var(--ease-spring),
-    transform 320ms var(--ease-spring),
-    clip-path 320ms var(--ease-clip);
+    opacity 340ms var(--ease-spring),
+    transform 420ms var(--ease-spring),
+    clip-path 420ms var(--ease-clip);
 }
 
 .story-frame.is-past {
   opacity: 0;
-  transform: translate3d(0, -18px, 0) scale(0.95);
-  clip-path: inset(0 0 6% 0);
+  transform: perspective(1200px) rotateX(14deg) translate3d(0, -36px, 0) scale(0.88);
+  clip-path: inset(0 0 10% 0);
 }
 
 .story-frame.is-active {
   opacity: 1;
   pointer-events: auto;
-  transform: translate3d(0, 0, 0) scale(1);
+  transform: perspective(1200px) rotateX(0deg) translate3d(0, 0, 0) scale(1);
   clip-path: inset(0 0 0 0);
   z-index: 2;
 }
@@ -2156,43 +2156,105 @@ body.is-scrolled .btn-nav-cta:hover {
     to { opacity: 1; transform: translateY(0) scale(1); }
   }
 
+  /* 1. Bold 3D Hero Unfold, Opposing Header Depth & Responsive Scroll Choreography */
+  .hero-section.is-scroll-enhanced .hero-header {
+    transform: translate3d(0, calc(-22px * var(--hero-p, 0)), 0);
+    opacity: calc(1 - 0.28 * var(--hero-p, 0));
+    will-change: transform, opacity;
+  }
+
+  .hero-section.is-scroll-enhanced .hero-reel-wrap {
+    transform:
+      perspective(950px)
+      rotateX(calc(20deg * (1 - var(--hero-p, 1))))
+      translateY(calc(22px * (1 - var(--hero-p, 1))))
+      scale(calc(0.90 + 0.10 * var(--hero-p, 1)));
+    transform-origin: center bottom;
+    will-change: transform;
+  }
+
   @media (min-width: 961px) {
-    .hero-reel-wrap {
+    .hero-section:not(.is-scroll-enhanced) .hero-reel-wrap {
       transform: perspective(1400px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
       transition: transform 240ms var(--ease-spring);
     }
 
     .hero-section.is-scroll-enhanced .hero-reel-wrap {
       transform:
-        perspective(1400px)
-        rotateX(calc(11deg * (1 - var(--hero-p, 1)) + var(--tilt-x, 0deg)))
+        perspective(1150px)
+        rotateX(calc(24deg * (1 - var(--hero-p, 1)) + var(--tilt-x, 0deg)))
         rotateY(var(--tilt-y, 0deg))
-        scale(calc(0.955 + 0.045 * var(--hero-p, 1)));
-      transform-origin: center top;
+        translateY(calc(26px * (1 - var(--hero-p, 1))))
+        scale(calc(0.87 + 0.13 * var(--hero-p, 1)));
+      transform-origin: center bottom;
       will-change: transform;
     }
 
     .story-layout.is-enhanced .story-stage {
-      transform: perspective(1300px) rotateX(var(--story-tilt, 0deg));
+      transform:
+        perspective(1200px)
+        rotateX(var(--story-tilt, 0deg))
+        rotateY(var(--story-tilt-y, 0deg));
     }
+  }
+
+  @media (max-width: 960px) {
+    .story-layout.is-deck .story-steps {
+      gap: 28px;
+      padding-bottom: 24px;
+    }
+
+    .story-layout.is-deck .story-step {
+      position: sticky;
+      top: calc(70px + var(--card-idx, 0) * 14px);
+      z-index: calc(2 + var(--card-idx, 0));
+      background: #ffffff;
+      border: 1px solid var(--border-strong);
+      border-radius: 22px;
+      padding: 20px 18px 18px;
+      box-shadow: var(--shadow-frame);
+      transform-origin: center top;
+      transform:
+        perspective(1000px)
+        translate3d(0, calc(-10px * var(--card-depth, 0)), 0)
+        rotateX(calc(6deg * var(--card-depth, 0)))
+        scale(calc(1 - 0.075 * var(--card-depth, 0)));
+      filter: brightness(calc(1 - 0.07 * var(--card-depth, 0)));
+      will-change: transform;
+    }
+
+    .story-layout.is-deck .story-step[data-step="0"] { --card-idx: 0; }
+    .story-layout.is-deck .story-step[data-step="1"] { --card-idx: 1; }
+    .story-layout.is-deck .story-step[data-step="2"] { --card-idx: 2; }
   }
 
   .compare-stage.is-scroll-enhanced {
     transform:
-      perspective(1200px)
-      rotateX(calc(7deg * (1 - var(--compare-p, 1))))
-      translateY(calc(24px * (1 - var(--compare-p, 1))))
-      scale(calc(0.965 + 0.035 * var(--compare-p, 1)));
-    transform-origin: center top;
+      perspective(1000px)
+      rotateX(calc(18deg * (1 - var(--compare-p, 1))))
+      translateY(calc(44px * (1 - var(--compare-p, 1))))
+      scale(calc(0.89 + 0.11 * var(--compare-p, 1)));
+    transform-origin: center bottom;
     will-change: transform;
   }
 
   .compare-stage.is-scroll-enhanced .desk-chat {
-    transform: translate3d(0, calc(16px * (1 - var(--compare-p, 1))), 0);
+    transform: translate3d(0, calc(32px * (1 - var(--compare-p, 1))), 0);
   }
 
   .compare-stage.is-scroll-enhanced .desk-papers {
-    transform: translate3d(0, calc(-14px * (1 - var(--compare-p, 1))), 0);
+    transform: translate3d(0, calc(-26px * (1 - var(--compare-p, 1))), 0);
+  }
+
+  .section-studio.is-scroll-enhanced {
+    clip-path: inset(0 calc(min(10px, 2.5%) * (1 - var(--curtain-p, 1))) round calc(24px * (1 - var(--curtain-p, 1))));
+    will-change: clip-path;
+  }
+
+  @media (min-width: 769px) {
+    .section-studio.is-scroll-enhanced {
+      clip-path: inset(0 calc(min(48px, 3.5%) * (1 - var(--curtain-p, 1))) round calc(36px * (1 - var(--curtain-p, 1))));
+    }
   }
 
   .showcase-frame.is-scroll-enhanced {
@@ -2204,8 +2266,12 @@ body.is-scrolled .btn-nav-cta:hover {
 
   .closing-card.is-scroll-enhanced {
     transform:
-      translateY(calc(20px * (1 - var(--closing-p, 1))))
-      scale(calc(0.965 + 0.035 * var(--closing-p, 1)));
+      perspective(1000px)
+      rotateX(calc(16deg * (1 - var(--closing-p, 1))))
+      translateY(calc(40px * (1 - var(--closing-p, 1))))
+      scale(calc(0.90 + 0.10 * var(--closing-p, 1)));
+    transform-origin: center bottom;
+    will-change: transform;
   }
 
   /* Tactile Press on Mobile & Desktop */
@@ -2415,16 +2481,25 @@ body.is-scrolled .btn-nav-cta:hover {
     display: none !important;
   }
 
+  .hero-header,
   .hero-reel-wrap,
   .compare-stage,
   .desk-chat,
   .desk-papers,
+  .story-step,
   .story-stage,
   .story-frame,
+  .section-studio,
   .showcase-frame,
   .closing-card {
     transform: none !important;
     clip-path: none !important;
+    filter: none !important;
+  }
+
+  .hero-header,
+  .story-step {
+    opacity: 1 !important;
   }
 }
 
@@ -2530,7 +2605,7 @@ body.is-scrolled .btn-nav-cta:hover {
   }
 
   .compare-desk {
-    padding: 50px 16px 20px;
+    padding: 54px 16px 22px;
     gap: 12px;
   }
 
@@ -2588,14 +2663,14 @@ body.is-scrolled .btn-nav-cta:hover {
 
   .compare-stage {
     aspect-ratio: auto;
-    min-height: 365px;
+    min-height: 396px;
   }
 
   .compare-desk {
     grid-template-columns: 1fr;
     align-content: center;
     gap: 10px;
-    padding: 46px 12px 28px;
+    padding: 56px 12px 30px;
   }
 
   .desk-sticky,
