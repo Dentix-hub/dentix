@@ -87,7 +87,7 @@
         <div class="nav-actions">
           <a class="btn-lang" href="/en" hreflang="en" lang="en" aria-label="Switch to English">English</a>
           <a class="nav-login" href="/login">تسجيل الدخول</a>
-          <a class="btn btn-primary" href="/register">إنشاء حساب عيادة</a>
+          <a class="btn btn-nav-cta" href="/register">إنشاء حساب عيادة</a>
           <details class="nav-drawer">
             <summary class="nav-menu-btn" aria-label="فتح القائمة">
               <svg class="ico icon-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
@@ -108,20 +108,20 @@
   </header>
 
   <main id="main">
-    <!-- Act 1: Apple Keynote Centered Hero + Auto-Playing Real Dentix Reel -->
-    <section class="hero-section">
+    <!-- Act 1: Obsidian Architecture Hero + Auto-Playing Real Dentix Reel -->
+    <section class="hero-section" id="overview">
       <div class="container">
         <div class="hero-header">
           <h1 class="hero-title">نظّم عيادتك، <span>وركّز مع مرضاك.</span></h1>
           <p class="hero-description">المواعيد، ملفات المرضى، مخطط الأسنان، وحسابات اليوم كلها قدامك في شاشة واحدة بسيطة يفهمها الدكتور والاستقبال من أول يوم.</p>
           <div class="hero-cta-group">
-            <a class="btn btn-primary btn-lg" href="/register">إنشاء حساب عيادة<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-            <a class="btn btn-secondary btn-lg" href="#features">تصفح كل الشاشات<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></a>
+            <a class="btn btn-primary btn-hero" href="/register">إنشاء حساب عيادة<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+            <a class="btn btn-secondary btn-lg" href="#features">تصفح كل الشاشات</a>
           </div>
           <ul class="hero-proof" aria-label="مميزات البدء السريع">
-            <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>من المتصفح بدون تثبيت</li>
+            <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>مخطط أسنان ومواعيد وحسابات</li>
             <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>عربي وإنجليزي لكل مستخدم</li>
-            <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>يعمل كتطبيق PWA</li>
+            <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>من المتصفح أو تطبيق <bdi>PWA</bdi> بدون تثبيت</span></li>
           </ul>
         </div>
 
@@ -140,48 +140,43 @@
             <img class="reel-slide reel-slide-4" src="/marketing/screens/finance-ar.webp" width="1440" height="1000" alt="لقطة حقيقية للإدارة المالية داخل Dentix" decoding="async">
           </div>
           <div class="reel-chapters" aria-hidden="true">
-            <div class="reel-chapter reel-chapter-1">
+            <div class="reel-chapter reel-chapter-1" data-chapter="0">
               <span class="reel-chapter-title">مخطط الأسنان</span>
               <span class="reel-track"><span class="reel-bar-fill"></span></span>
             </div>
-            <div class="reel-chapter reel-chapter-2">
+            <div class="reel-chapter reel-chapter-2" data-chapter="1">
               <span class="reel-chapter-title">جدول المواعيد</span>
               <span class="reel-track"><span class="reel-bar-fill"></span></span>
             </div>
-            <div class="reel-chapter reel-chapter-3">
+            <div class="reel-chapter reel-chapter-3" data-chapter="2">
               <span class="reel-chapter-title">سجلات المرضى</span>
               <span class="reel-track"><span class="reel-bar-fill"></span></span>
             </div>
-            <div class="reel-chapter reel-chapter-4">
+            <div class="reel-chapter reel-chapter-4" data-chapter="3">
               <span class="reel-chapter-title">الإدارة المالية</span>
               <span class="reel-track"><span class="reel-bar-fill"></span></span>
             </div>
           </div>
         </div>
-        <p class="reel-caption">لقطات حقيقية من داخل Dentix ببيانات تجريبية. <label class="reel-toggle" for="reel-pause"><span class="reel-toggle-pause">إيقاف العرض مؤقتاً</span><span class="reel-toggle-play">تشغيل العرض</span></label></p>
+        <p class="reel-caption">لقطات حقيقية من داخل <bdi>Dentix</bdi> ببيانات تجريبية. <label class="reel-toggle" for="reel-pause"><span class="reel-toggle-pause">إيقاف العرض مؤقتاً</span><span class="reel-toggle-play">تشغيل العرض</span></label></p>
         </div>
       </div>
     </section>
 
     <!-- Act 2: Clinic Workflow Comparison (Before vs With Dentix) -->
-    <section class="compare-band" aria-label="الفرق قبل وبعد Dentix">
+    <section class="compare-band" id="compare" aria-label="الفرق قبل وبعد Dentix">
       <div class="container">
         <div class="compare-showcase">
           <div class="compare-head">
-            <h2 class="compare-lead">من فوضى الدفاتر ورسائل واتساب… إلى يوم عيادة هادئ وواضح.</h2>
-            <p class="compare-sub">اسحب الخط الفاصل لتشوف الفرق بنفسك بين إدارة العيادة بالطريقة التقليدية وبين جدول Dentix اللحظي.</p>
+            <h2 class="compare-lead">من فوضى الدفاتر ورسائل واتساب… إلى يوم عيادة هادئ وواضح</h2>
+            <p class="compare-sub">اسحب الخط الفاصل لتشوف الفرق بنفسك بين إدارة العيادة بالطريقة التقليدية وبين جدول <bdi>Dentix</bdi> اللحظي.</p>
           </div>
 
           <div class="compare-stage" data-compare-slider>
             <div class="compare-layer compare-layer-after">
-              <span class="compare-pill compare-pill-after">مع Dentix</span>
+              <span class="compare-pill compare-pill-after">مع <bdi>Dentix</bdi></span>
               <div class="compare-after-frame">
-                <div class="compare-chrome" aria-hidden="true">
-                  <span class="window-dots"><i></i><i></i><i></i></span>
-                  <span dir="ltr" translate="no">dentixs.app</span>
-                  <span translate="no">Dentix</span>
-                </div>
-                <img class="compare-after-img" src="/marketing/screens/appointments-ar.webp" width="1440" height="1000" alt="جدول مواعيد Dentix الأسبوعي المرتب لحظة بلحظة" loading="lazy" decoding="async">
+                <img class="compare-after-img" src="/marketing/screens/appointments-ar.webp" width="1440" height="1000" alt="جدول مواعيد Dentix الأسبوعي المرتب لحظة بلحظة" decoding="async">
               </div>
             </div>
 
@@ -236,73 +231,45 @@
             <span class="compare-hint" aria-hidden="true">اسحب للمقارنة</span>
           </div>
         </div>
-
-        <div class="compare-grid">
-          <article class="compare-card compare-card-before">
-            <span class="compare-badge compare-badge-before">قبل Dentix</span>
-            <h3>يوم العيادة بالدفاتر والرسائل</h3>
-            <ul class="compare-list">
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg><span>مواعيد متفرقة بين دفتر الاستقبال ورسائل واتساب.</span></li>
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg><span>تاريخ المريض وعلاج كل سنّ بيعتمد على الذاكرة أو ملفات ورقية.</span></li>
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg><span>تقفيل الحسابات ونسب الأطباء بياخد وقت ومجهود على شيتات إكسل.</span></li>
-            </ul>
-          </article>
-
-          <article class="compare-card compare-card-after">
-            <span class="compare-badge compare-badge-after">مع Dentix</span>
-            <h3>نفس العيادة، لكن كل تفصيلة واضحة</h3>
-            <ul class="compare-list">
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>جدول مواعيد أسبوعي حيّ مع قائمة انتظار لحظة بلحظة.</span></li>
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>مخطط أسنان بصري وسجل زيارات وروشتة في نفس ملف المريض.</span></li>
-              <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>تحصيلات اليوم، المتبقي، المصروفات، ونسب الأطباء بالأرقام الفعلية.</span></li>
-            </ul>
-          </article>
-        </div>
       </div>
     </section>
 
-    <!-- Act 3: Real-UI Spotlight Bento (Zero Fake Widgets) -->
+    <!-- Act 3: Architectural Hairline 3-Role Workflow (Zero Repeated Screenshots) -->
     <section class="section section-light" id="how-it-works">
       <div class="container">
         <div class="section-head">
-          <h2>كل دور في العيادة شايف شغله بوضوح.</h2>
+          <h2>كل دور في العيادة شايف شغله بوضوح</h2>
           <p>الاستقبال، الدكتور، وصاحب العيادة بيشتغلوا على نفس الملفات لحظة بلحظة من غير ورق ولا تدوير.</p>
         </div>
 
-        <div class="bento-grid">
-          <article class="bento-card">
-            <div>
-              <div class="bento-meta">01 · الاستقبال</div>
-              <h3>تنظيم المواعيد وقائمة الانتظار</h3>
-              <p>احجز الموعد، حدّث وصول المريض، وافتح ملفه جاهز قبل ما يدخل غرفة الكشف.</p>
-              <a class="inline-link" href="/ar/appointments-finance">تفاصيل المواعيد والحسابات<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-            </div>
-            <div class="bento-shot bento-shot-bottom">
-              <img src="/marketing/screens/appointments-ar.webp" width="1440" height="1000" alt="جزء من جدول المواعيد الأسبوعي في Dentix" decoding="sync">
+        <div class="workflow-grid" data-workflow>
+          <article class="workflow-col">
+            <span class="workflow-kicker">01 · الاستقبال</span>
+            <h3>تنظيم المواعيد وقائمة الانتظار</h3>
+            <p>احجز الموعد، حدّث وصول المريض، وافتح ملفه جاهز قبل ما يدخل غرفة الكشف.</p>
+            <div class="workflow-actions">
+              <a class="workflow-jump" href="#features" data-jump-view="appointments">استعرض شاشة المواعيد<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+              <a class="workflow-guide" href="/ar/appointments-finance">تفاصيل المواعيد والحسابات</a>
             </div>
           </article>
 
-          <article class="bento-card">
-            <div>
-              <div class="bento-meta">02 · غرفة الكشف</div>
-              <h3>مخطط الأسنان وتاريخ الزيارات</h3>
-              <p>علّم الحالة والعلاج على السنّ نفسه، واطبع الروشتة من جوه الزيارة في ثواني.</p>
-              <a class="inline-link" href="/ar/dental-patient-records">تفاصيل ملف المريض<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-            </div>
-            <div class="bento-shot bento-shot-bottom">
-              <img src="/marketing/screens/chart-ar.webp" width="1440" height="1000" alt="جزء من مخطط الأسنان الحقيقي في Dentix" decoding="sync">
+          <article class="workflow-col">
+            <span class="workflow-kicker">02 · غرفة الكشف</span>
+            <h3>مخطط الأسنان وتاريخ الزيارات</h3>
+            <p>علّم الحالة والعلاج على السنّ نفسه، واطبع الروشتة من جوه الزيارة في ثواني.</p>
+            <div class="workflow-actions">
+              <a class="workflow-jump" href="#features" data-jump-view="chart">استعرض مخطط الأسنان<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+              <a class="workflow-guide" href="/ar/dental-patient-records">تفاصيل ملف المريض</a>
             </div>
           </article>
 
-          <article class="bento-card bento-card-wide">
-            <div>
-              <div class="bento-meta">03 · إدارة العيادة</div>
-              <h3>الحسابات ونسب الأطباء بالأرقام الفعلية</h3>
-              <p>التحصيلات النقدية، المتبقي على المرضى، المصروفات، ومستحقات كل دكتور ومعمل متجمعة قدامك من غير شيتات إكسل.</p>
-              <a class="inline-link" href="/ar/dental-clinic-management-software">تفاصيل إدارة العيادة<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-            </div>
-            <div class="bento-shot bento-shot-finance">
-              <img src="/marketing/screens/finance-ar.webp" width="1440" height="1000" alt="جزء من شاشة الإدارة المالية الفعلية في Dentix" decoding="sync">
+          <article class="workflow-col">
+            <span class="workflow-kicker">03 · إدارة العيادة</span>
+            <h3>الحسابات ونسب الأطباء بالأرقام الفعلية</h3>
+            <p>التحصيلات النقدية، المتبقي على المرضى، المصروفات، ومستحقات كل دكتور ومعمل متجمعة قدامك من غير شيتات إكسل.</p>
+            <div class="workflow-actions">
+              <a class="workflow-jump" href="#features" data-jump-view="finance">استعرض الشاشة المالية<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+              <a class="workflow-guide" href="/ar/dental-clinic-management-software">تفاصيل إدارة العيادة</a>
             </div>
           </article>
         </div>
@@ -326,7 +293,7 @@
           <div class="ops-item">
             <span class="ops-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg></span>
             <h3>صلاحيات وعربي / إنجليزي</h3>
-            <p>حساب مستقل لكل فرد بصلاحياته ولغته، ويعمل على أي جهاز كتطبيق PWA.</p>
+            <p>حساب مستقل لكل فرد بصلاحياته ولغته، ويعمل على أي جهاز كتطبيق <bdi>PWA</bdi>.</p>
           </div>
         </div>
       </div>
@@ -336,7 +303,7 @@
     <section class="section section-studio" id="features">
       <div class="container">
         <div class="section-head section-head-center">
-          <h2>تصفح كل شاشة بنفسك وبالحجم الكامل.</h2>
+          <h2>تصفح كل شاشة بنفسك وبالحجم الكامل</h2>
           <p>اختر الشاشة التي تريد استعراضها، واضغط على الصورة علشان تفتحها وتكبّرها براحتك.</p>
         </div>
 
@@ -452,35 +419,16 @@
         </fieldset>
 
         <div class="channels-wrap" id="channels">
-          <h3 class="channels-heading">شروحات الفيديو وصفحات Dentix الرسمية</h3>
-          <div class="channels-grid">
-            <a class="channel-card channel-youtube" href="https://www.youtube.com/playlist?list=PLZuw61AKifXQ" target="_blank" rel="noopener noreferrer">
-              <div class="channel-top">
-                <span class="channel-badge" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5a2.7 2.7 0 0 0-1.9 1.9C2 8.9 2 12 2 12s0 3.1.4 4.8a2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.4-1.7.4-4.8.4-4.8s0-3.1-.4-4.8zM10 15.2V8.8l5.5 3.2-5.5 3.2z"/></svg></span>
-                <h4>شروحات البرنامج على YouTube</h4>
+          <a class="channels-banner" href="https://www.youtube.com/playlist?list=PLZuw61AKifXQ" target="_blank" rel="noopener noreferrer">
+            <div class="channels-banner-lead">
+              <span class="channel-badge" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5a2.7 2.7 0 0 0-1.9 1.9C2 8.9 2 12 2 12s0 3.1.4 4.8a2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.4-1.7.4-4.8.4-4.8s0-3.1-.4-4.8zM10 15.2V8.8l5.5 3.2-5.5 3.2z"/></svg></span>
+              <div>
+                <h3>شروحات فيديو قصيرة لكل شاشة على YouTube</h3>
+                <p>شاهد خطوات تشغيل العيادة، الحجز، ومخطط الأسنان عملياً في دقائق.</p>
               </div>
-              <p>قائمة فيديوهات تعليمية تشرح خطوات تشغيل العيادة وكل شاشة بالتفصيل.</p>
-              <span class="channel-cta">مشاهدة الفيديوهات التعليمية<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
-            </a>
-
-            <a class="channel-card channel-facebook" href="https://www.facebook.com/profile.php?id=61586735714862" target="_blank" rel="noopener noreferrer">
-              <div class="channel-top">
-                <span class="channel-badge" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 21v-8.2h2.8l.4-3.2h-3.2V7.5c0-.9.3-1.6 1.6-1.6h1.7V3.1c-.3 0-1.3-.1-2.5-.1-2.5 0-4.1 1.5-4.1 4.2v2.4H7.5v3.2h2.7V21h3.3z"/></svg></span>
-                <h4>صفحة Dentix على Facebook</h4>
-              </div>
-              <p>تابع آخر التحديثات والمميزات الجديدة وتواصل معانا مباشرة على الصفحة الرسمية.</p>
-              <span class="channel-cta">فتح صفحة فيسبوك<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
-            </a>
-
-            <a class="channel-card channel-instagram" href="https://www.instagram.com/dentix_eg/" target="_blank" rel="noopener noreferrer">
-              <div class="channel-top">
-                <span class="channel-badge" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="20" x="2" y="2" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" x2="17.51" y1="6.5" y2="6.5"/></svg></span>
-                <h4>حساب Dentix على Instagram</h4>
-              </div>
-              <p>لقطات سريعة ونصائح عملية لتنظيم المواعيد وملفات المرضى وحسابات العيادة.</p>
-              <span class="channel-cta">متابعة حساب إنستجرام<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
-            </a>
-          </div>
+            </div>
+            <span class="channels-banner-cta">مشاهدة الشروحات<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
         </div>
 
         <section class="viewer" id="zoom-chart" popover aria-labelledby="zoom-title-chart">
@@ -540,11 +488,11 @@
         <div class="faq-list">
           <details class="faq-item">
             <summary class="faq-question">الصور دي من البرنامج فعلاً؟<span aria-hidden="true">+</span></summary>
-            <div class="faq-answer">أيوه، لقطات فعلية من داخل Dentix لكن بأسماء وأرقام تجريبية ومفيهاش أي بيانات مرضى حقيقيين.</div>
+            <div class="faq-answer">أيوه، لقطات فعلية من داخل <bdi>Dentix</bdi> لكن بأسماء وأرقام تجريبية ومفيهاش أي بيانات مرضى حقيقيين.</div>
           </details>
           <details class="faq-item">
             <summary class="faq-question">هحتاج سيرفر أو أنزّل برنامج على كل جهاز؟<span aria-hidden="true">+</span></summary>
-            <div class="faq-answer">لأ، بيشتغل من المتصفح مباشرة على الكمبيوتر أو التابلت، وتقدر تثبّته كأيقونة تطبيق (PWA) في ثانية.</div>
+            <div class="faq-answer">لأ، بيشتغل من المتصفح مباشرة على الكمبيوتر أو التابلت، وتقدر تثبّته كأيقونة تطبيق (<bdi>PWA</bdi>) في ثانية.</div>
           </details>
           <details class="faq-item">
             <summary class="faq-question">ينفع الاستقبال يشتغل عربي والدكتور إنجليزي؟<span aria-hidden="true">+</span></summary>
@@ -562,13 +510,13 @@
       <div class="container">
         <div class="closing-card">
           <div class="closing-copy">
-            <h2>جرّب Dentix في عيادتك النهارده.</h2>
+            <h2>جرّب Dentix في عيادتك النهارده</h2>
             <p>افتح حساب العيادة في دقيقتين، أو كلمنا على واتساب لو حابب تشوف شرح سريع.</p>
           </div>
           <div class="closing-actions">
-            <a class="btn btn-white btn-lg" href="/register">إنشاء حساب عيادة<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+            <a class="btn btn-white btn-hero" href="/register">إنشاء حساب عيادة<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
             <a class="btn btn-dark-whatsapp btn-lg" href="https://wa.me/201010285288" target="_blank" rel="noopener noreferrer">كلمنا على واتساب</a>
-            <a class="closing-plans-link" href="/ar/plans">خيارات الاشتراك<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+            <a class="closing-plans-link" href="/ar/plans">خيارات الاشتراك</a>
           </div>
         </div>
       </div>
@@ -607,6 +555,13 @@
       </div>
     </div>
   </footer>
+  <nav class="chapter-dock" data-chapter-dock aria-label="فصول الصفحة">
+    <a class="chapter-link is-active" href="#overview" data-chapter-target="overview" aria-current="location">نظرة عامة</a>
+    <a class="chapter-link" href="#compare" data-chapter-target="compare">قبل وبعد</a>
+    <a class="chapter-link" href="#how-it-works" data-chapter-target="how-it-works">سير العمل</a>
+    <a class="chapter-link" href="#features" data-chapter-target="features">الشاشات</a>
+    <a class="chapter-link" href="#faq" data-chapter-target="faq">الأسئلة</a>
+  </nav>
   <aside class="mobile-sticky-bar" aria-label="إجراءات سريعة">
     <a class="btn btn-primary" href="/register">إنشاء حساب عيادة</a>
     <a class="btn btn-wa-soft" href="https://wa.me/201010285288" target="_blank" rel="noopener noreferrer" aria-label="تواصل معنا على واتساب">

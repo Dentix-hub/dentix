@@ -144,4 +144,80 @@ for (const language of ['ar', 'en']) {
       expect(await page.locator('main').evaluate(main => main.getAnimations({ subtree: true }).length)).toBe(0);
     }
   });
+
+  test(`hairline workflow jumps to screens and frosted chapter dock tracks active section (${language})`, async ({ page, javaScriptEnabled }) => {
+    await page.goto(`/${language}/index.html`);
+
+    await expect(page.locator('.compare-chrome')).toHaveCount(0);
+    const workflow = page.locator('#how-it-works .workflow-grid');
+    await expect(workflow).toBeVisible();
+    await expect(workflow.locator('.workflow-col')).toHaveCount(3);
+    await expect(workflow.locator('img')).toHaveCount(0);
+
+    const financeJump = workflow.locator('a[data-jump-view="finance"]');
+    await financeJump.scrollIntoViewIfNeeded();
+    await financeJump.click();
+    if (javaScriptEnabled) {
+      await expect(page.locator('#view-finance')).toBeChecked();
+      await expect(page.locator('#screen-finance')).toBeVisible();
+    } else {
+      await expect(page.locator('#features')).toBeVisible();
+    }
+
+    const dock = page.locator('[data-chapter-dock]');
+    if (javaScriptEnabled) {
+      await page.evaluate(() => window.scrollTo(0, 620));
+      await expect(page.locator('body')).toHaveClass(/is-scrolled/);
+      await expect(dock).toBeVisible();
+
+      for (const id of ['compare', 'how-it-works', 'features', 'faq']) {
+        await page.evaluate((targetId) => {
+          const el = document.getElementById(targetId)!;
+          const top = el.getBoundingClientRect().top + window.scrollY;
+          window.scrollTo(0, Math.max(0, top - 120));
+        }, id);
+        const link = dock.locator(`.chapter-link[data-chapter-target="${id}"]`);
+        await expect(link).toHaveClass(/is-active/);
+        await expect(link).toHaveAttribute('aria-current', 'location');
+      }
+
+      const compareChip = dock.locator('.chapter-link[data-chapter-target="compare"]');
+      await compareChip.scrollIntoViewIfNeeded();
+      await compareChip.click();
+      await expect(page.locator('#compare')).toBeVisible();
+      await expect(compareChip).toHaveClass(/is-active/);
+
+      const faqChip = dock.locator('.chapter-link[data-chapter-target="faq"]');
+      await faqChip.scrollIntoViewIfNeeded();
+      await faqChip.click();
+      await expect(page.locator('#faq')).toBeVisible();
+      await expect(faqChip).toHaveClass(/is-active/);
+    } else {
+      await expect(dock).toBeHidden();
+    }
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+  });
+
+  test(`scroll choreography updates header CTA & hero depth and respects reduced motion (${language})`, async ({ page, javaScriptEnabled }) => {
+    await page.goto(`/${language}/index.html`);
+    if (javaScriptEnabled) {
+      await page.evaluate(() => window.scrollTo(0, 620));
+      await expect(page.locator('body')).toHaveClass(/is-scrolled/);
+      await expect.poll(async () => {
+        const val = await page.locator('.hero-section').evaluate(el => getComputedStyle(el).getPropertyValue('--hero-p').trim());
+        return Number(val);
+      }).toBe(1);
+
+      await page.locator('#product-tour').scrollIntoViewIfNeeded();
+      await expect.poll(async () => {
+        const val = await page.locator('.section-studio').evaluate(el => getComputedStyle(el).getPropertyValue('--curtain-p').trim());
+        return Number(val);
+      }).toBe(1);
+    }
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`/${language}/index.html`);
+    expect(await page.locator('main').evaluate(main => main.getAnimations({ subtree: true }).length)).toBe(0);
+  });
 }

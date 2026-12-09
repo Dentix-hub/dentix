@@ -2,6 +2,7 @@
   'use strict';
 
   const docEl = document.documentElement;
+  docEl.classList.add('has-js');
   const isRtl = docEl.dir === 'rtl';
   const isAr = (docEl.lang || '').toLowerCase().startsWith('ar');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -34,6 +35,7 @@
       );
       if (interacted && !stage.classList.contains('has-interacted')) {
         stage.classList.add('has-interacted');
+        stage.style.setProperty('--compare-p', '1');
       }
     }
 
@@ -53,9 +55,10 @@
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       dragging = true;
       stage.classList.add('is-dragging');
+      stage.style.setProperty('--compare-p', '1');
       try {
         stage.setPointerCapture(e.pointerId);
-      } catch (_) {
+      } catch {
         /* ignore synthetic events without active pointer */
       }
       if (e.target !== handle) handle.focus({ preventScroll: true });
@@ -81,7 +84,7 @@
         if (stage.hasPointerCapture(e.pointerId)) {
           stage.releasePointerCapture(e.pointerId);
         }
-      } catch (_) {
+      } catch {
         /* ignore */
       }
     }
@@ -181,7 +184,7 @@
 
   function initSpotlight() {
     if (!finePointer || reducedMotion) return;
-    const cards = document.querySelectorAll('.bento-card, .ops-item, .channel-card, .compare-card');
+    const cards = document.querySelectorAll('.channels-banner, .closing-card');
     for (const card of cards) {
       card.classList.add('has-spotlight');
       let raf = 0;
@@ -244,8 +247,159 @@
     });
   }
 
+  function initHeroChapters() {
+    if (reducedMotion) return;
+    const reel = document.querySelector('.hero-reel');
+    if (!reel || typeof reel.getAnimations !== 'function') return;
+
+    const chapters = reel.querySelectorAll('.reel-chapter[data-chapter]');
+    for (const chapter of chapters) {
+      chapter.addEventListener('click', () => {
+        const idx = Number(chapter.getAttribute('data-chapter'));
+        if (!Number.isFinite(idx)) return;
+        const targetMs = idx * 4000 + 800;
+        for (const anim of reel.getAnimations({ subtree: true })) {
+          anim.currentTime = targetMs;
+        }
+      });
+    }
+  }
+
+  function initWorkflowJumps() {
+    const links = document.querySelectorAll('a[data-jump-view]');
+    if (!links.length) return;
+
+    for (const link of links) {
+      link.addEventListener('click', (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        const viewId = link.getAttribute('data-jump-view');
+        const radio = viewId ? document.getElementById(`view-${viewId}`) : null;
+        const target = document.getElementById('features');
+        if (radio) {
+          radio.checked = true;
+          radio.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (target) {
+          e.preventDefault();
+          target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+        }
+      });
+    }
+  }
+
+  function initScrollChoreography() {
+    const hero = document.querySelector('.hero-section');
+    const compareStage = document.querySelector('.compare-stage');
+    const studioSection = document.querySelector('.section-studio');
+    const showcaseFrame = document.querySelector('.showcase-frame');
+    const closingCard = document.querySelector('.closing-card');
+    const dock = document.querySelector('[data-chapter-dock]');
+    const dockLinks = dock ? dock.querySelectorAll('.chapter-link[data-chapter-target]') : [];
+    const chapters = [];
+    for (const link of dockLinks) {
+      const id = link.getAttribute('data-chapter-target');
+      const sec = id ? document.getElementById(id) : null;
+      if (sec) chapters.push({ id, sec, link });
+    }
+    let activeChapter = '';
+
+    if (!reducedMotion) {
+      if (hero) hero.classList.add('is-scroll-enhanced');
+      if (compareStage) compareStage.classList.add('is-scroll-enhanced');
+      if (studioSection) studioSection.classList.add('is-scroll-enhanced');
+      if (showcaseFrame) showcaseFrame.classList.add('is-scroll-enhanced');
+      if (closingCard) closingCard.classList.add('is-scroll-enhanced');
+    }
+
+    function syncChapterDock(vh) {
+      if (!chapters.length) return;
+      let current = chapters[0].id;
+      const nearBottom = window.scrollY + vh >= docEl.scrollHeight - 40;
+      if (nearBottom) {
+        current = chapters[chapters.length - 1].id;
+      } else {
+        for (const item of chapters) {
+          if (item.sec.getBoundingClientRect().top <= vh * 0.42) current = item.id;
+        }
+      }
+      if (current === activeChapter) return;
+      activeChapter = current;
+      for (const item of chapters) {
+        const on = item.id === current;
+        item.link.classList.toggle('is-active', on);
+        if (on) {
+          item.link.setAttribute('aria-current', 'location');
+          if (dock && dock.scrollWidth > dock.clientWidth + 4) {
+            const dRect = dock.getBoundingClientRect();
+            const lRect = item.link.getBoundingClientRect();
+            const delta = (lRect.left + lRect.width / 2) - (dRect.left + dRect.width / 2);
+            dock.scrollBy({ left: delta, behavior: reducedMotion ? 'auto' : 'smooth' });
+          }
+        } else {
+          item.link.removeAttribute('aria-current');
+        }
+      }
+    }
+
+    let raf = 0;
+
+    function updateScroll() {
+      raf = 0;
+      const vh = window.innerHeight || 900;
+      document.body.classList.toggle('is-scrolled', window.scrollY > 340);
+      const pastHero = hero ? hero.getBoundingClientRect().bottom <= 68 : window.scrollY > 520;
+      document.body.classList.toggle('is-past-hero', pastHero);
+      syncChapterDock(vh);
+
+      if (reducedMotion) return;
+
+      if (hero) {
+        const heroP = clamp(window.scrollY / 320, 0, 1);
+        hero.style.setProperty('--hero-p', heroP.toFixed(3));
+      }
+
+      if (compareStage) {
+        const forceFlat =
+          compareStage.classList.contains('is-dragging') ||
+          compareStage.classList.contains('has-interacted');
+        const cTop = compareStage.getBoundingClientRect().top;
+        const cP = forceFlat ? 1 : clamp((vh * 1.02 - cTop) / (vh * 0.46), 0, 1);
+        compareStage.style.setProperty('--compare-p', cP.toFixed(3));
+      }
+
+      if (studioSection) {
+        const stTop = studioSection.getBoundingClientRect().top;
+        const curP = clamp((vh * 0.98 - stTop) / (vh * 0.43), 0, 1);
+        studioSection.style.setProperty('--curtain-p', curP.toFixed(3));
+      }
+
+      if (showcaseFrame) {
+        const sTop = showcaseFrame.getBoundingClientRect().top;
+        const sP = clamp((vh * 0.98 - sTop) / (vh * 0.34), 0, 1);
+        showcaseFrame.style.setProperty('--studio-p', sP.toFixed(3));
+      }
+
+      if (closingCard) {
+        const lTop = closingCard.getBoundingClientRect().top;
+        const lP = clamp((vh * 0.98 - lTop) / (vh * 0.34), 0, 1);
+        closingCard.style.setProperty('--closing-p', lP.toFixed(3));
+      }
+    }
+
+    function scheduleUpdate() {
+      if (!raf) raf = window.requestAnimationFrame(updateScroll);
+    }
+
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    updateScroll();
+  }
+
   initCompareSlider();
   initSlidingTabs();
   initSpotlight();
   initHeroDepth();
+  initHeroChapters();
+  initWorkflowJumps();
+  initScrollChoreography();
 })();
