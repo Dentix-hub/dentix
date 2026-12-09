@@ -2,6 +2,7 @@
   'use strict';
 
   const docEl = document.documentElement;
+  docEl.classList.add('has-js');
   const isRtl = docEl.dir === 'rtl';
   const isAr = (docEl.lang || '').toLowerCase().startsWith('ar');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -183,7 +184,7 @@
 
   function initSpotlight() {
     if (!finePointer || reducedMotion) return;
-    const cards = document.querySelectorAll('.story-stage, .channels-banner, .closing-card');
+    const cards = document.querySelectorAll('.channels-banner, .closing-card');
     for (const card of cards) {
       card.classList.add('has-spotlight');
       let raf = 0;
@@ -264,39 +265,43 @@
     }
   }
 
+  function initWorkflowJumps() {
+    const links = document.querySelectorAll('a[data-jump-view]');
+    if (!links.length) return;
+
+    for (const link of links) {
+      link.addEventListener('click', (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        const viewId = link.getAttribute('data-jump-view');
+        const radio = viewId ? document.getElementById(`view-${viewId}`) : null;
+        const target = document.getElementById('features');
+        if (radio) {
+          radio.checked = true;
+          radio.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (target) {
+          e.preventDefault();
+          target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+        }
+      });
+    }
+  }
+
   function initScrollChoreography() {
     const hero = document.querySelector('.hero-section');
     const compareStage = document.querySelector('.compare-stage');
     const studioSection = document.querySelector('.section-studio');
     const showcaseFrame = document.querySelector('.showcase-frame');
     const closingCard = document.querySelector('.closing-card');
-    const story = document.querySelector('[data-story]');
-    const desktopMql = window.matchMedia('(min-width: 961px)');
-
-    let activeStep = 0;
-    let jumpLockUntil = 0;
-    const steps = story ? story.querySelectorAll('.story-step[data-step]') : [];
-    const frames = story ? story.querySelectorAll('.story-frame[data-frame]') : [];
-    const dots = story ? story.querySelectorAll('.story-dot[data-story-jump]') : [];
-
-    function setStoryStep(nextIndex) {
-      activeStep = clamp(nextIndex, 0, Math.max(0, steps.length - 1));
-      if (!story) return;
-      story.dataset.activeStep = String(activeStep);
-      story.style.setProperty('--story-p', ((activeStep + 1) / steps.length).toFixed(2));
-      for (let i = 0; i < steps.length; i++) {
-        steps[i].classList.toggle('is-active', i === activeStep);
-      }
-      for (let i = 0; i < frames.length; i++) {
-        frames[i].classList.toggle('is-active', i === activeStep);
-        frames[i].classList.toggle('is-past', i < activeStep);
-      }
-      for (let i = 0; i < dots.length; i++) {
-        const current = i === activeStep;
-        dots[i].classList.toggle('is-active', current);
-        dots[i].setAttribute('aria-pressed', current ? 'true' : 'false');
-      }
+    const dock = document.querySelector('[data-chapter-dock]');
+    const dockLinks = dock ? dock.querySelectorAll('.chapter-link[data-chapter-target]') : [];
+    const chapters = [];
+    for (const link of dockLinks) {
+      const id = link.getAttribute('data-chapter-target');
+      const sec = id ? document.getElementById(id) : null;
+      if (sec) chapters.push({ id, sec, link });
     }
+    let activeChapter = '';
 
     if (!reducedMotion) {
       if (hero) hero.classList.add('is-scroll-enhanced');
@@ -306,38 +311,33 @@
       if (closingCard) closingCard.classList.add('is-scroll-enhanced');
     }
 
-    function syncStoryMode() {
-      if (!story) return;
-      const isDesktop = desktopMql.matches;
-      const enhanced = isDesktop && !reducedMotion;
-      const deck = !isDesktop && !reducedMotion;
-      story.classList.toggle('is-enhanced', enhanced);
-      story.classList.toggle('is-deck', deck);
-      if (enhanced) {
-        setStoryStep(activeStep);
-        for (const step of steps) step.style.removeProperty('--card-depth');
+    function syncChapterDock(vh) {
+      if (!chapters.length) return;
+      let current = chapters[0].id;
+      const nearBottom = window.scrollY + vh >= docEl.scrollHeight - 40;
+      if (nearBottom) {
+        current = chapters[chapters.length - 1].id;
+      } else {
+        for (const item of chapters) {
+          if (item.sec.getBoundingClientRect().top <= vh * 0.42) current = item.id;
+        }
       }
-    }
-
-    if (story && steps.length) {
-      syncStoryMode();
-      for (let i = 0; i < dots.length; i++) {
-        dots[i].addEventListener('click', () => {
-          const target = Number(dots[i].getAttribute('data-story-jump'));
-          if (!Number.isFinite(target)) return;
-          jumpLockUntil = performance.now() + 650;
-          setStoryStep(target);
-          steps[target]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        });
-      }
-      for (let i = 0; i < steps.length; i++) {
-        steps[i].addEventListener('click', (e) => {
-          if (!story.classList.contains('is-enhanced')) return;
-          if (e.target.closest('a')) return;
-          jumpLockUntil = performance.now() + 650;
-          setStoryStep(i);
-          steps[i].scrollIntoView({ behavior: 'smooth', block: 'center' });
-        });
+      if (current === activeChapter) return;
+      activeChapter = current;
+      for (const item of chapters) {
+        const on = item.id === current;
+        item.link.classList.toggle('is-active', on);
+        if (on) {
+          item.link.setAttribute('aria-current', 'location');
+          if (dock && dock.scrollWidth > dock.clientWidth + 4) {
+            const dRect = dock.getBoundingClientRect();
+            const lRect = item.link.getBoundingClientRect();
+            const delta = (lRect.left + lRect.width / 2) - (dRect.left + dRect.width / 2);
+            dock.scrollBy({ left: delta, behavior: reducedMotion ? 'auto' : 'smooth' });
+          }
+        } else {
+          item.link.removeAttribute('aria-current');
+        }
       }
     }
 
@@ -347,6 +347,9 @@
       raf = 0;
       const vh = window.innerHeight || 900;
       document.body.classList.toggle('is-scrolled', window.scrollY > 340);
+      const pastHero = hero ? hero.getBoundingClientRect().bottom <= 68 : window.scrollY > 520;
+      document.body.classList.toggle('is-past-hero', pastHero);
+      syncChapterDock(vh);
 
       if (reducedMotion) return;
 
@@ -381,44 +384,10 @@
         const lP = clamp((vh * 0.98 - lTop) / (vh * 0.34), 0, 1);
         closingCard.style.setProperty('--closing-p', lP.toFixed(3));
       }
-
-      if (story && steps.length) {
-        if (story.classList.contains('is-enhanced')) {
-          if (performance.now() >= jumpLockUntil) {
-            let next = 0;
-            for (let i = 0; i < steps.length; i++) {
-              if (steps[i].getBoundingClientRect().top <= vh * 0.58) next = i;
-            }
-            if (next !== activeStep) setStoryStep(next);
-          }
-          const sRect = story.getBoundingClientRect();
-          const span = Math.max(1, sRect.height - vh * 0.5);
-          const rawP = clamp(-sRect.top / span, 0, 1);
-          const tiltX = clamp((0.5 - rawP) * 7, -4, 4);
-          const tiltY = clamp((isRtl ? -1 : 1) * (0.5 - rawP) * 4, -3, 3);
-          story.style.setProperty('--story-tilt', `${tiltX.toFixed(2)}deg`);
-          story.style.setProperty('--story-tilt-y', `${tiltY.toFixed(2)}deg`);
-        } else if (story.classList.contains('is-deck')) {
-          for (let i = 0; i < steps.length - 1; i++) {
-            const nextTop = steps[i + 1].getBoundingClientRect().top;
-            const stickyTop = 70 + i * 14;
-            const depth = clamp((vh * 0.88 - nextTop) / Math.max(120, vh * 0.88 - (stickyTop + 28)), 0, 1);
-            steps[i].style.setProperty('--card-depth', depth.toFixed(3));
-          }
-          steps[steps.length - 1].style.setProperty('--card-depth', '0');
-        }
-      }
     }
 
     function scheduleUpdate() {
       if (!raf) raf = window.requestAnimationFrame(updateScroll);
-    }
-
-    if (typeof desktopMql.addEventListener === 'function') {
-      desktopMql.addEventListener('change', () => {
-        syncStoryMode();
-        scheduleUpdate();
-      });
     }
 
     window.addEventListener('scroll', scheduleUpdate, { passive: true });
@@ -431,5 +400,6 @@
   initSpotlight();
   initHeroDepth();
   initHeroChapters();
+  initWorkflowJumps();
   initScrollChoreography();
 })();

@@ -108,8 +108,8 @@
   </header>
 
   <main id="main">
-    <!-- Act 1: Apple Keynote Centered Hero + Auto-Playing Real Dentix Reel -->
-    <section class="hero-section">
+    <!-- Act 1: Obsidian Architecture Hero + Auto-Playing Real Dentix Reel -->
+    <section class="hero-section" id="overview">
       <div class="container">
         <div class="hero-header">
           <h1 class="hero-title">Run a calmer clinic. <span>Focus on your patients.</span></h1>
@@ -164,7 +164,7 @@
     </section>
 
     <!-- Act 2: Clinic Workflow Comparison (Before vs With Dentix) -->
-    <section class="compare-band" aria-label="Before and with Dentix">
+    <section class="compare-band" id="compare" aria-label="Before and with Dentix">
       <div class="container">
         <div class="compare-showcase">
           <div class="compare-head">
@@ -176,11 +176,6 @@
             <div class="compare-layer compare-layer-after">
               <span class="compare-pill compare-pill-after">With Dentix</span>
               <div class="compare-after-frame">
-                <div class="compare-chrome" aria-hidden="true">
-                  <span class="window-dots"><i></i><i></i><i></i></span>
-                  <span translate="no">dentixs.app</span>
-                  <span translate="no">Dentix</span>
-                </div>
                 <img class="compare-after-img" src="/marketing/screens/appointments-en.webp" width="1440" height="1000" alt="Dentix clean live weekly appointment schedule" decoding="async">
               </div>
             </div>
@@ -239,7 +234,7 @@
       </div>
     </section>
 
-    <!-- Act 3: Sticky 3D Scrollytelling Showcase (Zero Duplicate Cards) -->
+    <!-- Act 3: Architectural Hairline 3-Role Workflow (Zero Repeated Screenshots) -->
     <section class="section section-light" id="how-it-works">
       <div class="container">
         <div class="section-head">
@@ -247,64 +242,36 @@
           <p>Reception, chairside doctors, and practice owners work off the same live records without paper handoffs.</p>
         </div>
 
-        <div class="story-layout" data-story data-active-step="0">
-          <div class="story-steps">
-            <article class="story-step is-active" data-step="0">
-              <span class="story-kicker">01 · Reception</span>
-              <h3>Keep bookings and waiting patients moving</h3>
-              <p>Book visits, mark arrivals, and have the patient’s record open before they walk into the treatment room.</p>
-              <a class="inline-link" href="/en/appointments-finance">Scheduling &amp; finance guide</a>
-              <div class="story-mobile-shot">
-                <img src="/marketing/screens/appointments-en.webp" width="1440" height="1000" alt="Close-up of the Dentix weekly appointment calendar" decoding="async">
-              </div>
-            </article>
-
-            <article class="story-step" data-step="1">
-              <span class="story-kicker">02 · Chairside</span>
-              <h3>Tooth charting and visit history</h3>
-              <p>Record findings and treatments directly on the tooth, and print prescriptions straight from the visit.</p>
-              <a class="inline-link" href="/en/dental-patient-records">Patient record guide</a>
-              <div class="story-mobile-shot">
-                <img src="/marketing/screens/chart-en.webp" width="1440" height="1000" alt="Close-up of the real Dentix dental chart" decoding="async">
-              </div>
-            </article>
-
-            <article class="story-step" data-step="2">
-              <span class="story-kicker">03 · Practice owner</span>
-              <h3>Finances and doctor dues without spreadsheets</h3>
-              <p>Collections, remaining patient balances, expenses, lab obligations, and doctor commissions stay accurate throughout the month.</p>
-              <a class="inline-link" href="/en/dental-clinic-management-software">Practice management guide</a>
-              <div class="story-mobile-shot">
-                <img src="/marketing/screens/finance-en.webp" width="1440" height="1000" alt="Close-up of the real Dentix financial overview screen" decoding="async">
-              </div>
-            </article>
-          </div>
-
-          <div class="story-visual">
-            <div class="story-stage">
-              <div class="story-chrome">
-                <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span translate="no">dentixs.app</span>
-                <div class="story-dots" role="group" aria-label="Jump to product screen">
-                  <button type="button" class="story-dot is-active" data-story-jump="0" aria-label="View reception appointments screen" aria-pressed="true">01</button>
-                  <button type="button" class="story-dot" data-story-jump="1" aria-label="View dental chart screen" aria-pressed="false">02</button>
-                  <button type="button" class="story-dot" data-story-jump="2" aria-label="View clinic finances screen" aria-pressed="false">03</button>
-                </div>
-              </div>
-              <div class="story-progress-track" aria-hidden="true"><span class="story-progress-bar"></span></div>
-              <div class="story-viewport">
-                <div class="story-frame is-active" data-frame="0">
-                  <img src="/marketing/screens/appointments-en.webp" width="1440" height="1000" alt="Dentix weekly appointment calendar interface" decoding="async">
-                </div>
-                <div class="story-frame" data-frame="1">
-                  <img src="/marketing/screens/chart-en.webp" width="1440" height="1000" alt="Dentix clinical dental chart interface" decoding="async">
-                </div>
-                <div class="story-frame" data-frame="2">
-                  <img src="/marketing/screens/finance-en.webp" width="1440" height="1000" alt="Dentix clinic finance and doctor dues interface" decoding="async">
-                </div>
-              </div>
+        <div class="workflow-grid" data-workflow>
+          <article class="workflow-col">
+            <span class="workflow-kicker">01 · Reception</span>
+            <h3>Keep bookings and waiting patients moving</h3>
+            <p>Book visits, mark arrivals, and have the patient’s record open before they walk into the treatment room.</p>
+            <div class="workflow-actions">
+              <a class="workflow-jump" href="#features" data-jump-view="appointments">Inspect appointments<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+              <a class="workflow-guide" href="/en/appointments-finance">Scheduling &amp; finance guide</a>
             </div>
-          </div>
+          </article>
+
+          <article class="workflow-col">
+            <span class="workflow-kicker">02 · Chairside</span>
+            <h3>Tooth charting and visit history</h3>
+            <p>Record findings and treatments directly on the tooth, and print prescriptions straight from the visit.</p>
+            <div class="workflow-actions">
+              <a class="workflow-jump" href="#features" data-jump-view="chart">Inspect dental chart<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+              <a class="workflow-guide" href="/en/dental-patient-records">Patient record guide</a>
+            </div>
+          </article>
+
+          <article class="workflow-col">
+            <span class="workflow-kicker">03 · Practice owner</span>
+            <h3>Finances and doctor dues without spreadsheets</h3>
+            <p>Collections, remaining patient balances, expenses, lab obligations, and doctor commissions stay accurate throughout the month.</p>
+            <div class="workflow-actions">
+              <a class="workflow-jump" href="#features" data-jump-view="finance">Inspect finances<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+              <a class="workflow-guide" href="/en/dental-clinic-management-software">Practice management guide</a>
+            </div>
+          </article>
         </div>
 
         <div class="ops-row">
@@ -588,6 +555,13 @@
       </div>
     </div>
   </footer>
+  <nav class="chapter-dock" data-chapter-dock aria-label="Page chapters">
+    <a class="chapter-link is-active" href="#overview" data-chapter-target="overview" aria-current="location">Overview</a>
+    <a class="chapter-link" href="#compare" data-chapter-target="compare">Before &amp; After</a>
+    <a class="chapter-link" href="#how-it-works" data-chapter-target="how-it-works">Workflow</a>
+    <a class="chapter-link" href="#features" data-chapter-target="features">Screens</a>
+    <a class="chapter-link" href="#faq" data-chapter-target="faq">FAQ</a>
+  </nav>
   <aside class="mobile-sticky-bar" aria-label="Quick actions">
     <a class="btn btn-primary" href="/register">Create Clinic Account</a>
     <a class="btn btn-wa-soft" href="https://wa.me/201010285288" target="_blank" rel="noopener noreferrer" aria-label="Chat with us on WhatsApp">
