@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { runVerification } from './verify-marketing-artifacts.mjs';
 import { generateAllLegalPages } from './generate-legal-pages.mjs';
 import { generateAllContentPages } from './generate-content-pages.mjs';
+import { syncHomeStructuredData } from './sync-home-structured-data.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(scriptDir, '..');
@@ -18,6 +19,7 @@ const frontendRoot = path.resolve(scriptDir, '..');
 // 0. Generate authoritative static legal & public content pages
 generateAllLegalPages();
 generateAllContentPages();
+syncHomeStructuredData();
 
 const args = process.argv.slice(2);
 const isWindows = process.platform === 'win32';

@@ -315,7 +315,7 @@
       "destination": "/en/appointments-finance/index.html"
     },
     {
-      "source": "/((?!api/|assets/|icons/|marketing/|ar(?:/.*)?$|en(?:/.*)?$|robots\\.txt$|sitemap\\.xml$|sw\\.js|workbox-|registerSW\\.js|manifest\\.webmanifest|favicon\\.ico).*)",
+      "source": "/((?!api/|assets/|icons/|marketing/|ar(?:/.*)?$|en(?:/.*)?$|robots\\.txt$|sitemap\\.xml$|llms\\.txt$|sw\\.js|workbox-|registerSW\\.js|manifest\\.webmanifest|favicon\\.ico).*)",
       "destination": "/index.html"
     }
   ]

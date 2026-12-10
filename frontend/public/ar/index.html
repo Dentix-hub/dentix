@@ -33,8 +33,21 @@
         "@type": "Organization",
         "@id": "https://www.dentixs.app/#organization",
         "name": "Dentix",
+        "alternateName": "Dentix Dental Clinic Management Software",
         "url": "https://www.dentixs.app",
         "logo": "https://www.dentixs.app/logo.webp",
+        "description": "Dentix نظام سحابي لإدارة عيادات الأسنان بالعربية والإنجليزية: ملفات المرضى، المواعيد، مخطط الأسنان، وحسابات العيادة.",
+        "disambiguatingDescription": "Dentix منتج مستقل وغير تابع لـ Dentrix (Henry Schein One).",
+        "contactPoint": {
+          "@type": "ContactPoint",
+          "contactType": "customer support",
+          "email": "support@dentixs.app",
+          "telephone": "+201010285288",
+          "availableLanguage": [
+            "ar",
+            "en"
+          ]
+        },
         "sameAs": [
           "https://www.facebook.com/profile.php?id=61586735714862",
           "https://www.instagram.com/dentix_eg/",
@@ -46,7 +59,11 @@
         "@id": "https://www.dentixs.app/#website",
         "url": "https://www.dentixs.app",
         "name": "Dentix",
-        "inLanguage": "ar"
+        "inLanguage": "ar",
+        "description": "Dentix نظام سحابي لإدارة عيادات الأسنان بالعربية والإنجليزية: ملفات المرضى، المواعيد، مخطط الأسنان، وحسابات العيادة.",
+        "publisher": {
+          "@id": "https://www.dentixs.app/#organization"
+        }
       },
       {
         "@type": "SoftwareApplication",
@@ -61,6 +78,54 @@
           "تنظيم جدول المواعيد وقائمة الانتظار",
           "مخطط الأسنان السريري",
           "متابعة المعاملات والتقارير المالية للعيادة"
+        ],
+        "inLanguage": [
+          "ar",
+          "en"
+        ],
+        "publisher": {
+          "@type": "Organization",
+          "@id": "https://www.dentixs.app/#organization",
+          "name": "Dentix"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://www.dentixs.app/ar#faq",
+        "inLanguage": "ar",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "الصور دي من البرنامج فعلاً؟",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "أيوه، لقطات فعلية من داخل Dentix لكن بأسماء وأرقام تجريبية ومفيهاش أي بيانات مرضى حقيقيين."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "هحتاج سيرفر أو أنزّل برنامج على كل جهاز؟",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "لأ، بيشتغل من المتصفح مباشرة على الكمبيوتر أو التابلت، وتقدر تثبّته كأيقونة تطبيق (PWA) في ثانية."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "ينفع الاستقبال يشتغل عربي والدكتور إنجليزي؟",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "طبعاً، كل واحد بيختار اللغة اللي تريحه من حسابه من غير ما يغيّر لغة باقي الفريق."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "الأسعار والباقات إزاي؟",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "تقدر تشوف خيارات الاشتراك أو تبعت لنا على واتساب، وبنرشح لك الباقة المناسبة لعدد الأطباء وحجم عيادتك."
+            }
+          }
         ]
       }
     ]

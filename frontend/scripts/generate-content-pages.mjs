@@ -23,6 +23,13 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  PAGE_DATES,
+  buildHowToNode,
+  enrichSubpageStructuredData,
+  formatDisplayDate,
+  isArticlePage,
+} from './seo-shared.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -164,8 +171,18 @@ export function renderSubpageLayout({
   contentHtml,
   isLegal = false,
   includeStickyBar = true,
+  extraStructuredNodes = [],
 }) {
   const isAr = lang === 'ar';
+  const enrichedStructuredData = enrichSubpageStructuredData(structuredData, {
+    lang,
+    canonicalUrl,
+    breadcrumbName,
+    extraNodes: extraStructuredNodes,
+  });
+  const bylineHtml = isArticlePage(structuredData)
+    ? `<p class="page-meta">${isAr ? 'بواسطة فريق Dentix' : 'By the Dentix team'} · ${isAr ? 'نُشر في' : 'Published'} <time datetime="${PAGE_DATES.published}">${formatDisplayDate(PAGE_DATES.published, lang)}</time> · ${isAr ? 'آخر تحديث' : 'Last updated'} <time datetime="${PAGE_DATES.modified}">${formatDisplayDate(PAGE_DATES.modified, lang)}</time></p>`
+    : '';
   const homeUrl = isAr ? '/ar' : '/en';
   const homeBreadcrumb = isAr ? 'الرئيسية' : 'Home';
   const fontPreload = isAr ? '/marketing/fonts/cairo-arabic.woff2' : '/marketing/fonts/cairo-latin.woff2';
@@ -200,7 +217,7 @@ export function renderSubpageLayout({
   <link rel="preload" href="${fontPreload}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/marketing/marketing.css">
   <script type="application/ld+json">
-${JSON.stringify(structuredData, null, 2)}
+${JSON.stringify(enrichedStructuredData, null, 2)}
   </script>
 </head>
 <body${includeStickyBar ? ' class="has-sticky-bar"' : ''}>
@@ -258,7 +275,7 @@ ${JSON.stringify(structuredData, null, 2)}
           ${kicker ? `<div class="page-kicker">${escapeHtml(kicker)}</div>` : ''}
           <h1 class="page-title">${escapeHtml(heroTitle)}</h1>
           <p class="page-lead">${escapeHtml(heroLead)}</p>
-          ${heroMeta ? `<p class="page-meta">${escapeHtml(heroMeta)}</p>` : ''}
+          ${heroMeta ? `<p class="page-meta">${escapeHtml(heroMeta)}</p>` : bylineHtml}
           ${heroActionsHtml ? `<div class="page-actions">${heroActionsHtml}</div>` : ''}
         </div>
       </div>
@@ -966,7 +983,7 @@ function getClinicSoftwareAr() {
     targetLangText: 'English',
     targetLangAria: 'Switch to English Dental Clinic Management Software guide',
     targetLangCode: 'en',
-    title: 'Dentix — برنامج إدارة عيادات الأسنان: دليلك لتنظيم العمل السريري والإداري',
+    title: 'Dentix — دليل برنامج إدارة عيادات الأسنان',
     metaDescription: 'دليل شامل حول برنامج إدارة عيادات الأسنان Dentix: تنظيم ملفات المرضى، جدول المواعيد، مخطط الأسنان السريري، وحسابات العيادة بدقة وكفاءة.',
     activeNav: 'guides',
     kicker: 'دليل تشغيل العيادة',
@@ -999,6 +1016,19 @@ function getClinicSoftwareAr() {
       ],
     },
     breadcrumbName: 'إدارة عيادات الأسنان',
+    extraStructuredNodes: [
+      buildHowToNode({
+        id: 'https://www.dentixs.app/ar/dental-clinic-management-software#howto',
+        lang: 'ar',
+        name: 'خطوات التحول الرقمي في عيادتك',
+        steps: [
+          'إنشاء حساب عيادتك عبر صفحة التسجيل.',
+          'إعداد قائمة أسعار الخدمات والإجراءات السريرية المتبعة في عيادتك.',
+          'إضافة موظفي العيادة وتحديد صلاحية كل مستخدم (طبيب، استقبال، إدارة).',
+          'البدء في تسجيل المرضى والمواعيد مباشرة من أي متصفح إنترنت.',
+        ],
+      }),
+    ],
     contentHtml,
   });
 }
@@ -1089,7 +1119,7 @@ function getClinicSoftwareEn() {
     targetLangText: 'العربية',
     targetLangAria: 'التبديل إلى دليل برنامج إدارة عيادات الأسنان باللغة العربية',
     targetLangCode: 'ar',
-    title: 'Dentix — Dental Clinic Management Software: Complete Practice Workflow Guide',
+    title: 'Dentix — Dental Clinic Management Software Guide',
     metaDescription: 'Complete guide to dental clinic management software: organize patient charts, appointment queues, interactive odontograms, and practice billing with Dentix.',
     activeNav: 'guides',
     kicker: 'Practice Operations Guide',
@@ -1122,6 +1152,19 @@ function getClinicSoftwareEn() {
       ],
     },
     breadcrumbName: 'Dental Clinic Management',
+    extraStructuredNodes: [
+      buildHowToNode({
+        id: 'https://www.dentixs.app/en/dental-clinic-management-software#howto',
+        lang: 'en',
+        name: 'Steps to Digital Practice Modernization',
+        steps: [
+          'Create your clinic account on the Registration page.',
+          'Configure your clinic service price list and procedure catalog.',
+          'Add staff accounts with designated roles (Doctor, Reception, Admin).',
+          'Manage patient check-ins and appointments from any web browser or tablet.',
+        ],
+      }),
+    ],
     contentHtml,
   });
 }
@@ -1314,7 +1357,7 @@ function getPatientRecordsEn() {
     targetLangText: 'العربية',
     targetLangAria: 'التبديل إلى دليل ملفات مرضى الأسنان باللغة العربية',
     targetLangCode: 'ar',
-    title: 'Dentix — Dental Patient Records Management: Secure Digital Charts & History',
+    title: 'Dentix — Dental Patient Records & Charting Guide',
     metaDescription: 'Complete guide to digital dental patient records: secure medical history, interactive odontogram charting, endodontic sessions, and patient ledger balances.',
     activeNav: 'guides',
     kicker: 'Clinical Documentation',
@@ -1434,7 +1477,7 @@ function getAppointmentsFinanceAr() {
     targetLangText: 'English',
     targetLangAria: 'Switch to English Appointments & Finance guide',
     targetLangCode: 'en',
-    title: 'Dentix — تنظيم مواعيد عيادة الأسنان وإدارة حساباتها ومصاريفها',
+    title: 'Dentix — تنظيم مواعيد عيادة الأسنان وإدارة حساباتها',
     metaDescription: 'دليل عملي حول تنظيم جدول مواعيد عيادات الأسنان، إدارة قائمة الانتظار، تحصيل الفواتير، ومتابعة مصاريف المعامل مع Dentix.',
     activeNav: 'guides',
     kicker: 'الجدول والمالية',
@@ -1553,7 +1596,7 @@ function getAppointmentsFinanceEn() {
     targetLangText: 'العربية',
     targetLangAria: 'التبديل إلى دليل المواعيد والحسابات باللغة العربية',
     targetLangCode: 'ar',
-    title: 'Dentix — Dental Appointments & Clinic Financial Management',
+    title: 'Dentix — Dental Appointments & Clinic Finance Guide',
     metaDescription: 'Practical guide to managing dental clinic appointments, waiting queues, procedure billing, and lab expenses with Dentix cloud software.',
     activeNav: 'guides',
     kicker: 'Scheduling & Finance',

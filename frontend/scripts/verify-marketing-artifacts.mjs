@@ -32,6 +32,89 @@ function indexingErrors(doc, context) {
   });
 }
 
+function normalizeVisibleText(value = '') {
+  return String(value).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Structured-data integrity: schema must describe what is actually on the page
+ * and must not carry unverifiable claims.
+ */
+export function structuredDataErrors(data, doc, context) {
+  const errors = [];
+  const graph = Array.isArray(data['@graph']) ? data['@graph'] : [data];
+  const pageText = normalizeVisibleText(doc.body?.textContent || '');
+  const byType = (type) => graph.filter((node) => node['@type'] === type);
+
+  const org = byType('Organization')[0];
+  if (!org) {
+    errors.push(`JSON-LD on ${context} is missing an Organization node`);
+  } else {
+    if (org['@id'] !== 'https://www.dentixs.app/#organization') errors.push(`Organization @id mismatch on ${context}`);
+    if (!org.description) errors.push(`Organization description missing on ${context}`);
+    if (!org.contactPoint?.email) errors.push(`Organization contactPoint.email missing on ${context}`);
+  }
+
+  const serialized = JSON.stringify(data);
+  for (const forbidden of ['aggregateRating', 'priceRange', 'legalName', '"offers"']) {
+    if (serialized.includes(forbidden)) errors.push(`JSON-LD on ${context} contains unverified claim: ${forbidden}`);
+  }
+
+  for (const faq of byType('FAQPage')) {
+    const items = faq.mainEntity || [];
+    if (items.length < 3) errors.push(`FAQPage on ${context} must contain at least 3 questions`);
+    for (const item of items) {
+      const q = normalizeVisibleText(item.name);
+      const a = normalizeVisibleText(item.acceptedAnswer?.text);
+      if (!pageText.includes(q) || !pageText.includes(a)) {
+        errors.push(`FAQPage on ${context} does not match visible page text: "${q.slice(0, 60)}"`);
+      }
+    }
+  }
+
+  for (const howTo of byType('HowTo')) {
+    for (const step of howTo.step || []) {
+      if (!pageText.includes(normalizeVisibleText(step.text))) {
+        errors.push(`HowTo step on ${context} does not match visible page text: "${String(step.text).slice(0, 60)}"`);
+      }
+    }
+  }
+
+  for (const article of byType('Article')) {
+    for (const field of ['author', 'publisher', 'datePublished', 'dateModified', 'speakable']) {
+      if (!article[field]) errors.push(`Article on ${context} is missing ${field}`);
+    }
+    if (article.datePublished && article.dateModified && article.dateModified < article.datePublished) {
+      errors.push(`Article on ${context} has dateModified earlier than datePublished`);
+    }
+  }
+  if (byType('Article').length > 0 && !byType('BreadcrumbList').length) {
+    errors.push(`Article page ${context} is missing BreadcrumbList`);
+  }
+  return errors;
+}
+
+export function validateLlmsTxt(text) {
+  const errors = [];
+  const body = String(text || '');
+  if (/<!doctype|<html/i.test(body)) {
+    errors.push('llms.txt must be plain Markdown text, not HTML (SPA fallback served?)');
+    return errors;
+  }
+  const lines = body.split(/\r?\n/);
+  if (!/^# \S/.test(lines[0] || '')) errors.push('llms.txt must start with an H1 site name');
+  if (!lines.some((l) => l.startsWith('> '))) errors.push('llms.txt must include a blockquote summary');
+  const links = [...body.matchAll(/^- \[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gm)].map((m) => m[2]);
+  if (links.length < 5) errors.push('llms.txt must list at least 5 links');
+  for (const url of links) {
+    if (!url.startsWith('https://www.dentixs.app/')) errors.push(`llms.txt link outside canonical origin: ${url}`);
+    if (url.endsWith('/') && url !== 'https://www.dentixs.app/') errors.push(`llms.txt link has trailing slash: ${url}`);
+  }
+  const unknown = links.filter((url) => !CURRENT_ACTIVE_INDEXABLE_ROUTES.includes(url));
+  for (const url of unknown) errors.push(`llms.txt links to a URL that is not an indexable public route: ${url}`);
+  return errors;
+}
+
 export function validateMarketingHtml(html, distDir = null, options = {}) {
   const {
     lang = 'ar',
@@ -150,6 +233,8 @@ export function validateMarketingHtml(html, distDir = null, options = {}) {
         const parsed = JSON.parse(s.textContent);
         if (!parsed || typeof parsed !== 'object') {
           errors.push('JSON-LD content is not a valid JSON object');
+        } else {
+          errors.push(...structuredDataErrors(parsed, doc, canonical));
         }
       } catch (err) {
         errors.push(`Invalid JSON-LD syntax: ${err.message}`);
@@ -463,6 +548,7 @@ export function runVerification(distDir = 'dist') {
     'marketing/landing.css',
     'robots.txt',
     'sitemap.xml',
+    'llms.txt',
     'sw.js',
   ];
   for (const rel of requiredFiles) {
@@ -493,6 +579,10 @@ export function runVerification(distDir = 'dist') {
   // 8. Validate Robots.txt
   const robotsTxt = readFileSync(path.join(resolvedDist, 'robots.txt'), 'utf8');
   allErrors.push(...validateRobotsTxt(robotsTxt));
+
+  // 8b. Validate llms.txt (AI discovery file)
+  const llmsTxt = readFileSync(path.join(resolvedDist, 'llms.txt'), 'utf8');
+  allErrors.push(...validateLlmsTxt(llmsTxt));
 
   // 9. Validate CSS Budget
   for (const cssRel of ['marketing/marketing.css', 'marketing/landing.css']) {

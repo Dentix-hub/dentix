@@ -136,7 +136,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
 
             // Title and description
             expect(html).toContain('<title>Dentix — Dental Clinic Management Software</title>');
-            expect(html).toContain('<meta name="description" content="Manage patient records, appointments, dental charts, and clinic finances with Dentix — cloud-based dental practice management software with bilingual Arabic and English support.">');
+            expect(html).toContain('<meta name="description" content="Dentix is cloud-based dental clinic management software with Arabic and English support: patient records, appointments, dental charting and clinic finances.">');
 
             // H1 and Core headings
             expect(html).toContain('<h1 class="hero-title">Run a calmer clinic. <span>Focus on your patients.</span></h1>');
@@ -151,7 +151,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
 
             // Open Graph
             expect(html).toContain('<meta property="og:title" content="Dentix — Dental Clinic Management Software">');
-            expect(html).toContain('<meta property="og:description" content="Manage patient records, appointments, dental charts, and clinic finances with Dentix — cloud-based dental practice management software with bilingual Arabic and English support.">');
+            expect(html).toContain('<meta property="og:description" content="Dentix is cloud-based dental clinic management software with Arabic and English support: patient records, appointments, dental charting and clinic finances.">');
             expect(html).toContain('<meta property="og:url" content="https://www.dentixs.app/en">');
             expect(html).toContain('<meta property="og:site_name" content="Dentix">');
             expect(html).toContain('<meta property="og:type" content="website">');
@@ -596,6 +596,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
             expect(pattern.test('/marketing/unknown.css')).toBe(false);
             expect(pattern.test('/robots.txt')).toBe(false);
             expect(pattern.test('/sitemap.xml')).toBe(false);
+            expect(pattern.test('/llms.txt')).toBe(false);
             expect(pattern.test('/api/v1/patients')).toBe(false);
         });
     });

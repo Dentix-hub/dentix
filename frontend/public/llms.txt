@@ -1,0 +1,34 @@
+# Dentix
+
+> Dentix is cloud-based dental clinic management software with a full Arabic and English interface. It runs in the browser on any computer or tablet (and can be installed as a PWA), so no local server or desktop installation is needed. It covers patient records, appointment scheduling with a waiting queue, dental charting, and clinic finances for dental clinic owners, dentists, and reception teams.
+
+Dentix is an independent product and is not affiliated with Dentrix (Henry Schein One). Public pages are available in Arabic (/ar) and English (/en). Plans are handled by contacting the team; no public prices are listed.
+
+## Product
+
+- [Home](https://www.dentixs.app/en): Overview of Dentix modules, screenshots, and frequently asked questions
+- [Dental clinic management software guide](https://www.dentixs.app/en/dental-clinic-management-software): How cloud software replaces paper charts and spreadsheets in a dental clinic
+- [Dental patient records and charting](https://www.dentixs.app/en/dental-patient-records): Digital patient files, medical history, dental chart (odontogram), and patient ledger
+- [Dental appointments and clinic finance](https://www.dentixs.app/en/appointments-finance): Scheduling, waiting queue, procedure billing, payments, and lab expenses
+- [Subscription plans](https://www.dentixs.app/en/plans): How to ask the Dentix team about subscription options
+
+## Company
+
+- [About Dentix](https://www.dentixs.app/en/about): What Dentix is, who it is for, and how a typical clinic day works
+- [Contact and support](https://www.dentixs.app/en/contact): Support email support@dentixs.app and official WhatsApp contact
+
+## Arabic
+
+- [الصفحة الرئيسية](https://www.dentixs.app/ar): نظرة عامة على Dentix، نظام إدارة عيادات الأسنان بالعربية والإنجليزية
+- [دليل برنامج إدارة عيادات الأسنان](https://www.dentixs.app/ar/dental-clinic-management-software): تنظيم العمل السريري والإداري في العيادة
+- [ملفات المرضى ومخطط الأسنان](https://www.dentixs.app/ar/dental-patient-records): السجل الطبي ومخطط الأسنان وحساب المريض
+- [المواعيد والحسابات](https://www.dentixs.app/ar/appointments-finance): الجدولة وقائمة الانتظار والفواتير ومصاريف المعامل
+- [عن Dentix](https://www.dentixs.app/ar/about): تعريف بالبرنامج والفئات المستفيدة منه
+- [تواصل معنا](https://www.dentixs.app/ar/contact): البريد الإلكتروني والواتساب الرسمي
+
+## Optional
+
+- [Privacy Policy](https://www.dentixs.app/en/privacy): How Dentix handles personal and clinic data
+- [Terms of Service](https://www.dentixs.app/en/terms): Terms of use for Dentix
+- [سياسة الخصوصية](https://www.dentixs.app/ar/privacy): كيفية تعامل Dentix مع البيانات
+- [الشروط والأحكام](https://www.dentixs.app/ar/terms): شروط استخدام Dentix
