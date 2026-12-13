@@ -3,13 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Dentix — Dental Appointments &amp; Clinic Financial Management</title>
+  <meta name="theme-color" content="#f8fbfe">
+  <title>Dentix — Dental Appointments &amp; Clinic Finance Guide</title>
   <meta name="description" content="Practical guide to managing dental clinic appointments, waiting queues, procedure billing, and lab expenses with Dentix cloud software.">
   <link rel="canonical" href="https://www.dentixs.app/en/appointments-finance">
   <link rel="alternate" hreflang="ar" href="https://www.dentixs.app/ar/appointments-finance">
   <link rel="alternate" hreflang="en" href="https://www.dentixs.app/en/appointments-finance">
   <link rel="alternate" hreflang="x-default" href="https://www.dentixs.app/ar/appointments-finance">
-  <meta property="og:title" content="Dentix — Dental Appointments &amp; Clinic Financial Management">
+  <meta property="og:title" content="Dentix — Dental Appointments &amp; Clinic Finance Guide">
   <meta property="og:description" content="Practical guide to managing dental clinic appointments, waiting queues, procedure billing, and lab expenses with Dentix cloud software.">
   <meta property="og:url" content="https://www.dentixs.app/en/appointments-finance">
   <meta property="og:site_name" content="Dentix">
@@ -17,12 +18,12 @@
   <meta property="og:locale" content="en_US">
   <meta property="og:image" content="https://www.dentixs.app/logo.webp">
   <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="Dentix — Dental Appointments &amp; Clinic Financial Management">
+  <meta name="twitter:title" content="Dentix — Dental Appointments &amp; Clinic Finance Guide">
   <meta name="twitter:description" content="Practical guide to managing dental clinic appointments, waiting queues, procedure billing, and lab expenses with Dentix cloud software.">
   <meta name="twitter:image" content="https://www.dentixs.app/logo.webp">
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png">
-
+  <link rel="preload" href="/marketing/fonts/cairo-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/marketing/marketing.css">
   <script type="application/ld+json">
 {
@@ -32,8 +33,26 @@
       "@type": "Organization",
       "@id": "https://www.dentixs.app/#organization",
       "name": "Dentix",
+      "alternateName": "Dentix Dental Clinic Management Software",
       "url": "https://www.dentixs.app",
-      "logo": "https://www.dentixs.app/logo.webp"
+      "logo": "https://www.dentixs.app/logo.webp",
+      "description": "Dentix is cloud-based dental clinic management software with Arabic and English support: patient records, appointments, dental charting and clinic finances.",
+      "disambiguatingDescription": "Dentix is an independent product and is not affiliated with Dentrix (Henry Schein One).",
+      "contactPoint": {
+        "@type": "ContactPoint",
+        "contactType": "customer support",
+        "email": "support@dentixs.app",
+        "telephone": "+201010285288",
+        "availableLanguage": [
+          "ar",
+          "en"
+        ]
+      },
+      "sameAs": [
+        "https://www.facebook.com/profile.php?id=61586735714862",
+        "https://www.instagram.com/dentix_eg/",
+        "https://www.youtube.com/playlist?list=PLZuw61AKifXQ"
+      ]
     },
     {
       "@type": "Article",
@@ -47,64 +66,198 @@
         "@id": "https://www.dentixs.app/#website",
         "url": "https://www.dentixs.app",
         "name": "Dentix"
+      },
+      "author": {
+        "@type": "Organization",
+        "@id": "https://www.dentixs.app/#organization",
+        "name": "Dentix"
+      },
+      "publisher": {
+        "@type": "Organization",
+        "@id": "https://www.dentixs.app/#organization",
+        "name": "Dentix"
+      },
+      "datePublished": "2026-11-03",
+      "dateModified": "2026-12-10",
+      "mainEntityOfPage": "https://www.dentixs.app/en/appointments-finance",
+      "speakable": {
+        "@type": "SpeakableSpecification",
+        "cssSelector": [
+          "h1.page-title",
+          "p.page-lead"
+        ]
       }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://www.dentixs.app/en/appointments-finance#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Home",
+          "item": "https://www.dentixs.app/en"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Appointments & Finance",
+          "item": "https://www.dentixs.app/en/appointments-finance"
+        }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://www.dentixs.app/en/appointments-finance#faq",
+      "inLanguage": "en",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What appointment statuses does Dentix track?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Scheduled, Confirmed, Arrived/Waiting, In Chair, Completed and Cancelled."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How does the waiting queue work?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "The front-desk waiting queue gives direct visibility of seated patients, so patients move through in an orderly, timely way."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I follow up patients who need more than one visit?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Recall and multi-visit follow-up queues list follow-up requests and let you schedule the next visit for treatments that need more than one session."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can Dentix track dental lab costs?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. You can record laboratory orders such as crowns, bridges and prosthetics and log technician dues, which helps prevent financial discrepancies."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Which payment methods and reports are supported?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Receipts and reports cover cash, card and bank transfer. Management summaries include revenue by payment method, net income after clinic expenses and technician costs, and daily appointment lists."
+          }
+        }
+      ]
     }
   ]
 }
   </script>
 </head>
-<body>
+<body class="has-sticky-bar">
   <a class="skip-link" href="#main">Skip to content</a>
 
   <header class="site-header">
     <div class="container">
       <nav class="navbar" aria-label="Main navigation">
-        <a class="brand-wrapper" href="/en" aria-label="Dentix">
+        <a class="brand-wrapper" href="/en" aria-label="Dentix" translate="no">
           <img class="site-logo" src="/logo.webp" width="550" height="231" alt="Dentix — Smart Dental System">
         </a>
         <ul class="nav-links">
           <li><a href="/en">Home</a></li>
           <li><a href="/en/about">About</a></li>
+          <li><a href="/en/dental-clinic-management-software" aria-current="page">Guides</a></li>
           <li><a href="/en/plans">Plans</a></li>
           <li><a href="/en/contact">Contact</a></li>
         </ul>
         <div class="nav-actions">
-          <a class="btn-lang" href="/ar/appointments-finance" hreflang="ar" aria-label="التبديل إلى دليل المواعيد والحسابات باللغة العربية">العربية</a>
+          <a class="btn-lang" href="/ar/appointments-finance" hreflang="ar" lang="ar" aria-label="التبديل إلى دليل المواعيد والحسابات باللغة العربية">العربية</a>
           <a class="nav-login" href="/login">Log in</a>
           <a class="btn btn-primary" href="/register">Create Clinic Account</a>
+          <details class="nav-drawer">
+            <summary class="nav-menu-btn" aria-label="Open menu">
+              <svg class="ico icon-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+              <svg class="ico icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </summary>
+            <div class="nav-drawer-panel">
+              <a href="/en">Home</a>
+              <a href="/en/about">About Dentix</a>
+              <a href="/en/dental-clinic-management-software" aria-current="page">Clinic Guides</a>
+              <a href="/en/plans">Plans</a>
+              <a href="/en/contact">Contact</a>
+              <a href="/en/terms">Terms of Service</a>
+              <a href="/en/privacy">Privacy Policy</a>
+              <div class="nav-drawer-divider" aria-hidden="true"></div>
+              <a href="/login">Log in</a>
+              <a class="btn btn-primary" href="/register">Create Clinic Account</a>
+            </div>
+          </details>
         </div>
       </nav>
     </div>
   </header>
 
-  <main id="main" class="legal-main">
-    <div class="container legal-container">
-      <nav class="breadcrumbs" aria-label="Breadcrumbs">
-        <a href="/en">Home</a>
-        <span aria-hidden="true">&rsaquo;</span>
-        <span aria-current="page">Appointments &amp; Finance</span>
+  <main id="main" class="page-main">
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumbs" aria-label="Breadcrumbs">
+          <a href="/en">Home</a>
+          <span class="crumb-sep" aria-hidden="true">&rsaquo;</span>
+          <span aria-current="page">Appointments &amp; Finance</span>
+        </nav>
+        <div class="hero-inner">
+          <div class="page-kicker">Scheduling &amp; Finance</div>
+          <h1 class="page-title">Dental Appointments &amp; Clinic Financial Management</h1>
+          <p class="page-lead">Practice success depends on clinical excellence paired with reliable operational efficiency and clear financial tracking. Dentix provides comprehensive tools to manage daily bookings, recall workflows, patient invoices, and clinic expense ledgers.</p>
+          <p class="page-meta">By the Dentix team · Published <time datetime="2026-11-03">November 3, 2026</time> · Last updated <time datetime="2026-12-10">December 10, 2026</time></p>
+
+        </div>
+      </div>
+    </section>
+
+    <div class="page-body">
+      <div class="container content-stack">
+
+      <nav class="toc-box" aria-label="Guide sections">
+        <span class="toc-label">In this guide:</span>
+        <a class="toc-pill" href="#s1">Appointment Book</a>
+        <a class="toc-pill" href="#s2">Financial Controls</a>
+        <a class="toc-pill" href="#s3">Summary Reports</a>
+        <a class="toc-pill" href="#s4">Get Started</a>
+        <a class="toc-pill" href="#faq">Frequently asked questions</a>
       </nav>
 
+      <div class="prose-card">
+        <div class="quick-answer">
+          <p class="quick-answer-label">Quick answer</p>
+          <p>Dentix manages the clinic day with two connected parts: an appointment book with a front-desk waiting queue, and a finance module for invoices, receipts, patient balances, lab costs and clinic expenses.</p>
+        </div>
 
-      <header class="legal-header">
-        <h1 class="legal-title">Dental Appointments & Clinic Financial Management</h1>
-        <p class="legal-meta">Organizing daily schedules, managing patient queues, collecting balances, and monitoring laboratory costs.</p>
-        <p class="legal-intro">Practice success depends on clinical excellence paired with reliable operational efficiency and clear financial tracking. Dentix provides comprehensive tools to manage daily bookings, recall workflows, patient invoices, and clinic expense ledgers.</p>
-      </header>
-
-      <article class="legal-article">
-        <section class="prose-section">
-          <h2>Streamlined Appointment Books & Daily Waiting Queues</h2>
+        <section id="s1" class="prose-section">
+          <h2>How does Dentix manage appointments and the waiting queue?</h2>
           <p>Dentix appointment scheduling reduces patient wait times and helps coordinate appointments between the reception desk and dentists:</p>
           <ul class="prose-list">
             <li><strong>Live Appointment Statuses:</strong> Track each visit status in real time (Scheduled, Confirmed, Arrived/Waiting, In Chair, Completed, Cancelled).</li>
             <li><strong>Front-Desk Waiting Queue:</strong> Direct visibility of seated patients to maintain orderly, timely patient transitions.</li>
             <li><strong>Recall & Multi-Visit Follow-Up Queues:</strong> Review follow-up requests and schedule the next visit for treatments that need more than one session.</li>
           </ul>
+
+      <figure class="guide-figure">
+        <div class="chrome-bar" aria-hidden="true">
+          <span class="chrome-dots"><span></span><span></span><span></span></span>
+          <span class="chrome-url" translate="no">dentixs.app</span>
+          <span class="chrome-brand" translate="no">Dentix</span>
+        </div>
+        <img src="/marketing/screens/appointments-en.webp" width="1440" height="1000" alt="Dentix weekly appointment calendar and waiting queue" loading="lazy" decoding="async">
+        <figcaption>Dentix Appointments — Coordinate reception check-ins and operatory schedules in real time (fictional demonstration data).</figcaption>
+      </figure>
         </section>
 
-        <section class="prose-section">
-          <h2>Comprehensive Practice Financial Controls</h2>
+        <section id="s2" class="prose-section">
+          <h2>How does Dentix handle clinic finances and lab costs?</h2>
           <p>Dental finances require specialized accounting to handle multi-stage clinical treatments, external lab fees, and consumable material costs:</p>
           <ul class="prose-list">
             <li><strong>Procedure Invoicing & Payment Receipts:</strong> Immediate generation of itemized receipts detailing treatments rendered and amounts received.</li>
@@ -112,39 +265,124 @@
             <li><strong>Dental Lab Order & Cost Reconciliation:</strong> Track laboratory orders (crowns, bridges, prosthetics) and log technician dues to prevent financial discrepancies.</li>
             <li><strong>Clinic Operational Overhead Logging:</strong> Document daily expenses (disposables, sterilization materials, rent, utilities) for transparent net margin calculations.</li>
           </ul>
+
+      <figure class="guide-figure">
+        <div class="chrome-bar" aria-hidden="true">
+          <span class="chrome-dots"><span></span><span></span><span></span></span>
+          <span class="chrome-url" translate="no">dentixs.app</span>
+          <span class="chrome-brand" translate="no">Dentix</span>
+        </div>
+        <img src="/marketing/screens/finance-en.webp" width="1440" height="1000" alt="Dentix finance billing, expenses, and doctor commissions view" loading="lazy" decoding="async">
+        <figcaption>Dentix Finance &amp; Billing — Monitor collected payments, outstanding balances, and clinic expenses (fictional demonstration data).</figcaption>
+      </figure>
+          <div class="table-scroll" role="region" aria-label="What Dentix tracks financially" tabindex="0">
+            <table class="facts-table">
+              <caption>What Dentix tracks financially</caption>
+              <thead><tr><th scope="col">Need</th><th scope="col">How Dentix handles it</th></tr></thead>
+              <tbody>
+              <tr><th scope="row">Treatment charges</th><td>Itemized procedure invoices and payment receipts</td></tr>
+              <tr><th scope="row">Unpaid balances</th><td>A ledger of each patient&#39;s remaining balance, visible at every visit</td></tr>
+              <tr><th scope="row">Dental laboratory work</th><td>Lab orders (crowns, bridges, prosthetics) and technician dues</td></tr>
+              <tr><th scope="row">Running costs</th><td>An expense log for disposables, sterilization materials, rent and utilities</td></tr>
+              <tr><th scope="row">Management summaries</th><td>Revenue by payment method, net income after expenses and technician costs, and daily appointment lists</td></tr>
+              </tbody>
+            </table>
+          </div>
         </section>
 
-        <figure class="content-figure">
-          <img src="/marketing/screens/dashboard-en.webp" width="1440" height="1000" alt="Dentix financial reporting and appointment dashboard" loading="lazy">
-          <figcaption>Dentix Management Dashboard — Track revenue streams, appointment volumes, and clinic expenses with ease (fictional demonstration data).</figcaption>
-        </figure>
-
-        <section class="prose-section">
-          <h2>Actionable Reporting for Practice Growth</h2>
+        <section id="s3" class="prose-section">
+          <h2>What reports does Dentix provide?</h2>
           <p>The platform compiles regular management summaries, including:</p>
           <ul class="prose-list">
             <li>Total revenue collections categorized by payment method (cash, card, bank transfer).</li>
             <li>Net practice income after deducting clinic operating expenses and technician costs.</li>
             <li>Daily appointment lists and the current status of each visit.</li>
           </ul>
+
+      <figure class="guide-figure">
+        <div class="chrome-bar" aria-hidden="true">
+          <span class="chrome-dots"><span></span><span></span><span></span></span>
+          <span class="chrome-url" translate="no">dentixs.app</span>
+          <span class="chrome-brand" translate="no">Dentix</span>
+        </div>
+        <img src="/marketing/screens/dashboard-en.webp" width="1440" height="620" alt="Dentix financial reporting and appointment dashboard" loading="lazy" decoding="async">
+        <figcaption>Dentix Management Dashboard — Track revenue streams, appointment volumes, and clinic expenses with ease (fictional demonstration data).</figcaption>
+      </figure>
         </section>
 
-        <section class="prose-section">
+        <section id="s4" class="prose-section">
           <h2>Take Control of Your Clinic Today</h2>
-          <p>Join dental practices organizing their workflows with Dentix. Start immediately by <a href="/register" style="color: var(--color-primary-dark); font-weight: 700;">Creating a Clinic Account</a>, review our <a href="/en/plans" style="color: var(--color-primary-dark); font-weight: 700;">Subscription Plans</a>, or reach out on our <a href="/en/contact" style="color: var(--color-primary-dark); font-weight: 700;">Contact & Support page</a>.</p>
+          <p>Join dental practices organizing their workflows with Dentix. Start immediately by <a href="/register">Creating a Clinic Account</a>, review our <a href="/en/plans">Subscription Plans</a>, or reach out on our <a href="/en/contact">Contact & Support page</a>.</p>
         </section>
-      </article>
+        <section id="faq" class="prose-section">
+          <h2>Frequently asked questions</h2>
+          <h3>What appointment statuses does Dentix track?</h3>
+          <p>Scheduled, Confirmed, Arrived/Waiting, In Chair, Completed and Cancelled.</p>
+          <h3>How does the waiting queue work?</h3>
+          <p>The front-desk waiting queue gives direct visibility of seated patients, so patients move through in an orderly, timely way.</p>
+          <h3>Can I follow up patients who need more than one visit?</h3>
+          <p>Yes. Recall and multi-visit follow-up queues list follow-up requests and let you schedule the next visit for treatments that need more than one session.</p>
+          <h3>Can Dentix track dental lab costs?</h3>
+          <p>Yes. You can record laboratory orders such as crowns, bridges and prosthetics and log technician dues, which helps prevent financial discrepancies.</p>
+          <h3>Which payment methods and reports are supported?</h3>
+          <p>Receipts and reports cover cash, card and bank transfer. Management summaries include revenue by payment method, net income after clinic expenses and technician costs, and daily appointment lists.</p>
+        </section>
+      </div>
 
+      <section class="related-section" aria-label="Related guides">
+        <h2>Explore more Dentix workflows</h2>
+        <div class="related-grid">
+
+          <a class="related-card" href="/en/dental-clinic-management-software">
+            <h3>Clinic Management Guide</h3>
+            <p>Connect reception desk workflows, doctor charting, and daily clinic reports.</p>
+            <span class="related-link">Read guide <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
+          <a class="related-card" href="/en/dental-patient-records">
+            <h3>Patient Records &amp; Odontogram</h3>
+            <p>Medical history flags, tooth-by-tooth diagnosis, and visit timelines.</p>
+            <span class="related-link">Explore charting <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
+          <a class="related-card" href="/en/how-to-choose-dental-clinic-software">
+            <h3>How to Choose Clinic Software</h3>
+            <p>Practical 6-point checklist to evaluate cloud dental platforms.</p>
+            <span class="related-link">Read checklist <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
+          <a class="related-card" href="/en/paper-vs-cloud-dental-software">
+            <h3>Paper Charts vs Cloud Software</h3>
+            <p>Side-by-side comparison across seven daily dental clinic workflows.</p>
+            <span class="related-link">See comparison <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
+          <a class="related-card" href="/en/dental-odontogram-guide">
+            <h3>What Is a Dental Odontogram?</h3>
+            <p>Five tooth surfaces, adult and pediatric charts, and billing links.</p>
+            <span class="related-link">Read guide <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+          </a>
+        </div>
+      </section>
+
+      <section class="cta-band" aria-label="Get started with Dentix">
+        <div class="cta-copy">
+          <h2>Ready to bring clarity to your clinic?</h2>
+          <p>Create your clinic account in minutes, or message us directly on WhatsApp with any question.</p>
+        </div>
+        <div class="cta-actions">
+          <a class="btn btn-lg btn-white" href="/register">Create Clinic Account <svg class="ico icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+          <a class="btn btn-lg btn-dark-whatsapp" href="https://wa.me/201010285288" target="_blank" rel="noopener"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg> Chat on WhatsApp</a>
+          <a class="btn btn-lg btn-dark-outline" href="/en/plans">Subscription Plans</a>
+        </div>
+      </section>
+      </div>
     </div>
   </main>
 
   <footer class="site-footer">
     <div class="container">
       <div class="footer-top">
-        <a class="brand-wrapper" href="/en" aria-label="Dentix">
+        <a class="brand-wrapper" href="/en" aria-label="Dentix" translate="no">
           <img class="site-logo" src="/logo.webp" width="550" height="231" alt="Dentix — Smart Dental System">
         </a>
-        <nav aria-label="Footer navigation">
+        <nav class="footer-nav" aria-label="Footer navigation">
           <a href="/en">Home</a>
           <a href="/en/about">About</a>
           <a href="/en/plans">Plans</a>
@@ -152,6 +390,10 @@
           <a href="/en/dental-clinic-management-software">Clinic Guide</a>
           <a href="/en/dental-patient-records">Patient Records</a>
           <a href="/en/appointments-finance">Appointments & Finance</a>
+          <a href="/en/how-to-choose-dental-clinic-software">Choose Software</a>
+          <a href="/en/paper-vs-cloud-dental-software">Paper vs Cloud</a>
+          <a href="/en/dental-odontogram-guide">Odontogram Guide</a>
+          <a href="/en/faq">FAQ</a>
           <a href="/en/terms">Terms</a>
           <a href="/en/privacy">Privacy</a>
           <a href="/login">Log in</a>
@@ -159,9 +401,14 @@
         </nav>
       </div>
       <div class="footer-bottom">
-        <p>&copy; 2026 Dentix. All rights reserved.</p>
+        <p>&copy; 2026 <span translate="no">Dentix</span>. All rights reserved.</p>
       </div>
     </div>
   </footer>
+
+  <aside class="mobile-sticky-bar" aria-label="Quick actions">
+    <a class="btn btn-primary" href="/register">Create Clinic Account</a>
+    <a class="btn btn-wa-soft" href="https://wa.me/201010285288" target="_blank" rel="noopener"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span>WhatsApp</span></a>
+  </aside>
 </body>
 </html>
