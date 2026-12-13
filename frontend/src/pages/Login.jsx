@@ -192,7 +192,7 @@ export default function Login({ isDarkMode, toggleDarkMode }) {
                         </button>
                         <div className="text-center mt-4">
                             <span className="text-sm font-medium text-text-secondary dark:text-text-secondary me-2">
-                                {i18n.language === 'ar' ? 'لا تملك حساب عيادة؟' : "Don't have a clinic account?"}
+                                {i18n.language?.startsWith('ar') ? 'لا تملك حساب عيادة؟' : "Don't have a clinic account?"}
                             </span>
                             <Link
                                 to="/register"
@@ -209,7 +209,7 @@ export default function Login({ isDarkMode, toggleDarkMode }) {
                                 htmlFor="login-2fa-code"
                                 className="block text-sm font-bold text-primary-800 dark:text-primary-200 text-center"
                             >
-                                {i18n.language === 'ar' 
+                                {i18n.language?.startsWith('ar') 
                                     ? 'تم تفعيل التحقق بخطوتين. يرجى إدخال الرمز من تطبيق المصادقة.' 
                                     : 'Two-factor authentication is enabled. Please enter the code from your authenticator app.'}
                             </label>
@@ -233,23 +233,23 @@ export default function Login({ isDarkMode, toggleDarkMode }) {
                             className="w-full py-4 bg-emerald-700 text-white font-bold rounded-2xl hover:bg-emerald-800 shadow-xl shadow-emerald-700/25 transition-all active:scale-[0.98] transform flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-70 disabled:cursor-not-allowed"
                         >
                             {isSubmitting && <Loader2 size={20} className="animate-spin" aria-hidden="true" />}
-                            {i18n.language === 'ar' ? 'تأكيد الرمز' : 'Verify Code'}
+                            {i18n.language?.startsWith('ar') ? 'تأكيد الرمز' : 'Verify Code'}
                         </button>
                         <button
                             type="button"
                             onClick={() => setShow2FA(false)}
                             className="w-full py-3 text-sm font-bold text-text-secondary hover:text-text-primary transition-colors rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 dark:focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
                         >
-                            {i18n.language === 'ar' ? 'العودة لتسجيل الدخول' : 'Back to Login'}
+                            {i18n.language?.startsWith('ar') ? 'العودة لتسجيل الدخول' : 'Back to Login'}
                         </button>
                     </form>
                 )}
                 <div className="mt-8 pt-6 border-t border-border dark:border-slate-100/10 flex flex-col gap-2">
                     <div className="flex flex-wrap justify-center gap-3 text-xs font-medium text-text-secondary">
-                        <a href={i18n.language === 'ar' || i18n.language?.startsWith('ar') ? '/ar' : '/en'} className="text-text-secondary hover:text-primary-700 dark:hover:text-primary-300 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 dark:focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface">{t('auth.login.about')}</a>
+                        <a href={i18n.language?.startsWith('ar') || i18n.language?.startsWith('ar') ? '/ar' : '/en'} className="text-text-secondary hover:text-primary-700 dark:hover:text-primary-300 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 dark:focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface">{t('auth.login.about')}</a>
                         <span className="text-text-secondary dark:text-text-secondary" aria-hidden="true">•</span>
-                        <a href={i18n.language === 'ar' || i18n.language?.startsWith('ar') ? '/en' : '/ar'} className="text-text-secondary hover:text-primary-700 dark:hover:text-primary-300 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 dark:focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface" aria-label="Switch marketing language">
-                            {i18n.language === 'ar' || i18n.language?.startsWith('ar') ? 'English' : 'عربي'}
+                        <a href={i18n.language?.startsWith('ar') || i18n.language?.startsWith('ar') ? '/en' : '/ar'} className="text-text-secondary hover:text-primary-700 dark:hover:text-primary-300 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 dark:focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface" aria-label="Switch marketing language">
+                            {i18n.language?.startsWith('ar') || i18n.language?.startsWith('ar') ? 'English' : 'عربي'}
                         </a>
                         <span className="text-text-secondary dark:text-text-secondary" aria-hidden="true">•</span>
                         <a href={i18n.language === 'en' ? '/en/terms' : '/ar/terms'} className="text-text-secondary hover:text-primary-700 dark:hover:text-primary-300 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 dark:focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-surface">{t('auth.login.terms')}</a>

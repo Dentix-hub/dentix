@@ -1,8 +1,9 @@
 """Billing and financial schemas."""
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Optional, List
 from datetime import datetime, date
+from decimal import Decimal
 from backend.core.money import Money, NonNegativeMoney, PositiveMoney
 
 FORBIDDEN_EXPENSE_CATEGORY = "laboratory"
@@ -137,9 +138,87 @@ class InvoicePayment(BaseModel):
 class InvoiceTotals(BaseModel):
     gross_total: NonNegativeMoney
     discount_total: NonNegativeMoney
-    net_total: NonNegativeMoney
-    paid_total: NonNegativeMoney
+    net_total: Money
+    paid_total: Money
     remaining_total: Money
+    general_discount_total: NonNegativeMoney = Decimal("0.00")
+    refund_total: NonNegativeMoney = Decimal("0.00")
+    transfer_net: Money = Decimal("0.00")
+
+
+class PatientDiscountCreate(BaseModel):
+    patient_id: int
+    amount: PositiveMoney
+    doctor_id: Optional[int] = None
+    date: Optional[datetime] = None
+    notes: Optional[str] = Field(default=None, max_length=1000)
+
+
+class PatientRefundCreate(BaseModel):
+    patient_id: int
+    amount: PositiveMoney
+    doctor_id: Optional[int] = None
+    date: Optional[datetime] = None
+    notes: Optional[str] = Field(default=None, max_length=1000)
+
+
+class PatientCreditTransferCreate(BaseModel):
+    source_patient_id: int
+    destination_patient_id: int
+    amount: PositiveMoney
+    source_doctor_id: Optional[int] = None
+    destination_doctor_id: Optional[int] = None
+    date: Optional[datetime] = None
+    notes: Optional[str] = Field(default=None, max_length=1000)
+
+
+class PatientAccountAdjustmentVoid(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
+class PatientAccountAdjustmentOut(BaseModel):
+    id: int
+    tenant_id: int
+    patient_id: int
+    adjustment_type: str
+    amount: PositiveMoney
+    doctor_id: Optional[int] = None
+    doctor_name: Optional[str] = None
+    counterparty_patient_id: Optional[int] = None
+    counterparty_patient_name: Optional[str] = None
+    transfer_group_id: Optional[str] = None
+    date: datetime
+    notes: Optional[str] = None
+    created_by_user_id: Optional[int] = None
+    is_voided: bool = False
+    voided_at: Optional[datetime] = None
+    void_reason: Optional[str] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PatientAccountSummaryOut(BaseModel):
+    patient_id: int
+    gross_treatments: NonNegativeMoney
+    treatment_discounts: NonNegativeMoney
+    general_discounts: NonNegativeMoney
+    total_discounts: NonNegativeMoney
+    net_invoiced: Money
+    gross_paid: NonNegativeMoney
+    refunds: NonNegativeMoney
+    transfers_out: NonNegativeMoney
+    transfers_in: NonNegativeMoney
+    net_paid: Money
+    account_balance: Money
+    outstanding_balance: NonNegativeMoney
+    credit_balance: NonNegativeMoney
+    suggested_doctor_id: Optional[int] = None
+
+
+class PatientAccountAdjustmentsResponse(BaseModel):
+    summary: PatientAccountSummaryOut
+    adjustments: List[PatientAccountAdjustmentOut]
 
 
 class PatientInvoice(BaseModel):
@@ -155,4 +234,5 @@ class PatientInvoice(BaseModel):
     data_as_of: Optional[datetime] = None
     line_items: List[InvoiceLineItem]
     payments: List[InvoicePayment]
+    adjustments: List[PatientAccountAdjustmentOut] = Field(default_factory=list)
     totals: InvoiceTotals

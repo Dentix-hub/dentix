@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 const SettingsManager = ({ settings, fetchData }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const [localSettings, setLocalSettings] = useState(Array.isArray(settings) ? settings : []);
     const [loadingKey, setLoadingKey] = useState(null);

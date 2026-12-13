@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import models
 from ..core.money import as_decimal, quantize_money
+from .patient_account_adjustment_service import PatientAccountAdjustmentService
 
 # Platform currency for printed documents (Egyptian Pound).
 INVOICE_CURRENCY = "EGP"
@@ -115,6 +116,38 @@ class InvoiceService:
             ):
                 latest_activity = payment.date
 
+        adj_rows = await PatientAccountAdjustmentService(
+            self.db, self.tenant_id
+        ).list_patient_adjustments(patient_id, include_voided=False)
+        adjustment_items = sorted(
+            adj_rows,
+            key=lambda item: (item["date"], item["id"]),
+        )
+        general_discount_total = Decimal("0.00")
+        refund_total = Decimal("0.00")
+        transfer_net = Decimal("0.00")
+        for adj in adjustment_items:
+            amount = quantize_money(as_decimal(adj["amount"]))
+            adj_type = adj["adjustment_type"]
+            if adj_type == "general_discount":
+                general_discount_total += amount
+            elif adj_type == "refund":
+                refund_total += amount
+            elif adj_type == "transfer_in":
+                transfer_net += amount
+            elif adj_type == "transfer_out":
+                transfer_net -= amount
+            adj_date = adj.get("date")
+            if adj_date and (
+                latest_activity is None or adj_date > latest_activity
+            ):
+                latest_activity = adj_date
+
+        discount_total = quantize_money(discount_total + general_discount_total)
+        net_total = quantize_money(gross_total - discount_total)
+        paid_total = quantize_money(paid_total + transfer_net - refund_total)
+        remaining_total = quantize_money(net_total - paid_total)
+
         return {
             "invoice_number": build_invoice_number(self.tenant_id, patient_id),
             "currency": INVOICE_CURRENCY,
@@ -131,11 +164,15 @@ class InvoiceService:
             "data_as_of": latest_activity,
             "line_items": line_items,
             "payments": payment_items,
+            "adjustments": adjustment_items,
             "totals": {
-                "gross_total": gross_total,
+                "gross_total": quantize_money(gross_total),
                 "discount_total": discount_total,
                 "net_total": net_total,
                 "paid_total": paid_total,
-                "remaining_total": net_total - paid_total,
+                "remaining_total": remaining_total,
+                "general_discount_total": quantize_money(general_discount_total),
+                "refund_total": quantize_money(refund_total),
+                "transfer_net": quantize_money(transfer_net),
             },
         }

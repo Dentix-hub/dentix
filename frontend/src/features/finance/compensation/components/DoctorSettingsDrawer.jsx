@@ -57,7 +57,6 @@ export default function DoctorSettingsDrawer({
             await onSave({
                 commission_percent: commission,
                 fixed_salary: salary,
-                per_appointment_fee: 0,
             });
             onClose();
         } catch (err) {

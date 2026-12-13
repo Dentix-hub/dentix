@@ -9,7 +9,7 @@ import { useNavigate } from 'react-router-dom';
 
 export default function AiAdvisor({ stats }) {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const navigate = useNavigate();
 
     const [insights, setInsights] = useState(null);

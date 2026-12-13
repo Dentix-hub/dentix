@@ -22,12 +22,13 @@ export default function NextVisitQueue({
     doctors = [],
     onSchedule,
     onDismiss,
+    defaultCollapsed = false,
     className = '',
 }) {
     const { i18n } = useTranslation();
-    const isAr = i18n.language === 'ar';
+    const isAr = i18n.language?.startsWith('ar');
     const [statusFilter, setStatusFilter] = useState('requested');
-    const [isCollapsed, setIsCollapsed] = useState(false);
+    const [isCollapsed, setIsCollapsed] = useState(Boolean(defaultCollapsed));
     const [managingRequest, setManagingRequest] = useState(null);
 
     const { user } = useAuth();
@@ -67,17 +68,25 @@ export default function NextVisitQueue({
             aria-label={isAr ? 'طابور طلبات المتابعة السريرية' : 'Next-Visit Requests Queue'}
             className={`overflow-hidden rounded-2xl border border-border bg-surface-elevated transition-shadow sm:rounded-3xl ${className}`}
         >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4 sm:p-5">
-                <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                        <Inbox size={20} aria-hidden="true" />
+            <div
+                className={`flex flex-wrap items-center justify-between gap-2 ${
+                    isCollapsed ? 'px-4 py-2.5' : 'border-b border-border p-4 sm:p-5 gap-3'
+                }`}
+            >
+                <div className="flex items-center gap-2.5">
+                    <div
+                        className={`flex shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ${
+                            isCollapsed ? 'h-8 w-8' : 'h-10 w-10'
+                        }`}
+                    >
+                        <Inbox size={isCollapsed ? 16 : 20} aria-hidden="true" />
                     </div>
                     <div>
                         <div className="flex items-center gap-2">
-                            <h3 className="text-base font-bold text-text-primary">
+                            <h3 className={`${isCollapsed ? 'text-sm' : 'text-base'} font-bold text-text-primary`}>
                                 {isAr ? 'طلبات المتابعة السريرية' : 'Next-Visit Requests'}
                             </h3>
-                            {pendingCount > 0 && (
+                            {pendingCount > 0 ? (
                                 <Badge
                                     variant="warning"
                                     size="xs"
@@ -86,51 +95,63 @@ export default function NextVisitQueue({
                                 >
                                     {pendingCount} {isAr ? 'بالانتظار' : 'pending'}
                                 </Badge>
-                            )}
+                            ) : isCollapsed ? (
+                                <span className="text-xs font-medium text-text-secondary">
+                                    (0)
+                                </span>
+                            ) : null}
                         </div>
-                        <p className="text-xs text-text-secondary">
-                            {isAr
-                                ? 'طلبات المواعيد المحالة من العيادة وبانتظار التنسيق المكتبي'
-                                : 'Chairside requests awaiting front-desk appointment booking'}
-                        </p>
+                        {!isCollapsed && (
+                            <p className="text-xs text-text-secondary">
+                                {isAr
+                                    ? 'طلبات المواعيد المحالة من العيادة وبانتظار التنسيق المكتبي'
+                                    : 'Chairside requests awaiting front-desk appointment booking'}
+                            </p>
+                        )}
                     </div>
                 </div>
 
                 <div className="flex items-center gap-2">
-                    <div className="inline-flex rounded-xl border border-border bg-surface p-1 text-xs">
-                        <button
-                            type="button"
-                            onClick={() => setStatusFilter('requested')}
-                            className={`rounded-lg px-2.5 py-1 font-bold transition-colors ${
-                                statusFilter === 'requested'
-                                    ? 'bg-primary text-white shadow-low'
-                                    : 'text-text-secondary hover:text-text-primary'
-                            }`}
-                            data-testid="nvr-filter-requested"
-                        >
-                            {isAr ? 'بالانتظار' : 'Pending'}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setStatusFilter('all')}
-                            className={`rounded-lg px-2.5 py-1 font-bold transition-colors ${
-                                statusFilter === 'all'
-                                    ? 'bg-primary text-white shadow-low'
-                                    : 'text-text-secondary hover:text-text-primary'
-                            }`}
-                            data-testid="nvr-filter-all"
-                        >
-                            {isAr ? 'الكل' : 'All'}
-                        </button>
-                    </div>
+                    {!isCollapsed && (
+                        <div className="inline-flex rounded-xl border border-border bg-surface p-1 text-xs">
+                            <button
+                                type="button"
+                                onClick={() => setStatusFilter('requested')}
+                                className={`rounded-lg px-2.5 py-1 font-bold transition-colors ${
+                                    statusFilter === 'requested'
+                                        ? 'bg-primary text-white shadow-low'
+                                        : 'text-text-secondary hover:text-text-primary'
+                                }`}
+                                data-testid="nvr-filter-requested"
+                            >
+                                {isAr ? 'بالانتظار' : 'Pending'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setStatusFilter('all')}
+                                className={`rounded-lg px-2.5 py-1 font-bold transition-colors ${
+                                    statusFilter === 'all'
+                                        ? 'bg-primary text-white shadow-low'
+                                        : 'text-text-secondary hover:text-text-primary'
+                                }`}
+                                data-testid="nvr-filter-all"
+                            >
+                                {isAr ? 'الكل' : 'All'}
+                            </button>
+                        </div>
+                    )}
 
                     <button
                         type="button"
                         onClick={() => setIsCollapsed(!isCollapsed)}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                        data-testid="nvr-collapse-toggle"
+                        className="inline-flex h-9 items-center justify-center gap-1 rounded-xl px-2.5 text-xs font-bold text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                         aria-label={isCollapsed ? (isAr ? 'توسيع القائمة' : 'Expand queue') : (isAr ? 'طي القائمة' : 'Collapse queue')}
                         aria-expanded={!isCollapsed}
                     >
+                        {isCollapsed && (
+                            <span>{isAr ? 'عرض' : 'Show'}</span>
+                        )}
                         {isCollapsed ? <ChevronDown size={18} /> : <ChevronUp size={18} />}
                     </button>
                 </div>

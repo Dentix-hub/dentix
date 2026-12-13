@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Optional
+import secrets
+from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from backend import models, schemas
+from backend import auth, models, schemas
 from .dependencies import get_async_db, get_current_user
 from backend.services.auth_service import AuthService
 import pyotp
@@ -19,6 +21,12 @@ async def setup_2fa(
     current_user: models.User = Depends(get_current_user), db: AsyncSession = Depends(get_async_db)
 ):
     """Generate a secret for 2FA setup."""
+    if current_user.is_2fa_enabled:
+        raise HTTPException(
+            status_code=400,
+            detail="2FA is already enabled; disable it first",
+        )
+
     # Generate Secret
     secret = pyotp.random_base32()
 
@@ -45,14 +53,18 @@ async def verify_2fa_setup(
     current_user: models.User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
-    """Confirm 2FA setup with a code (JSON body)."""
-    totp = pyotp.TOTP(payload.secret)
+    """Confirm 2FA setup with a code against the server-stored pending secret."""
+    if not current_user.otp_secret:
+        raise HTTPException(status_code=400, detail="2FA setup has not been initiated")
+    if not secrets.compare_digest(payload.secret, current_user.otp_secret):
+        raise HTTPException(status_code=400, detail="Invalid 2FA setup secret")
+
+    totp = pyotp.TOTP(current_user.otp_secret)
     if not totp.verify(payload.code):
         raise HTTPException(status_code=400, detail="Invalid Code")
 
-    # Enable 2FA
+    # Enable 2FA using the server-stored pending secret
     current_user.is_2fa_enabled = True
-    current_user.otp_secret = payload.secret  # Persist if not already
 
     # REVOKE ALL SESSIONS when 2FA is enabled (security best practice)
     revoked_count = await AuthService.revoke_all_user_sessions(db, current_user.id)
@@ -68,10 +80,32 @@ async def verify_2fa_setup(
 
 @router.delete("/2fa/disable")
 async def disable_2fa(
+    payload: Optional[schemas.TwoFactorDisableRequest] = Body(default=None),
     current_user: models.User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
-    """Disable 2FA for the current user."""
+    """Disable 2FA after verifying current password or active TOTP code."""
+    has_password = bool(payload and payload.password)
+    has_code = bool(payload and payload.code)
+    if not (has_password or has_code):
+        raise HTTPException(
+            status_code=400,
+            detail="Password or current 2FA code is required to disable 2FA",
+        )
+
+    password_ok = bool(
+        has_password
+        and current_user.hashed_password
+        and auth.verify_password(payload.password, current_user.hashed_password)
+    )
+    code_ok = bool(
+        has_code
+        and current_user.otp_secret
+        and pyotp.TOTP(current_user.otp_secret).verify(payload.code)
+    )
+    if not (password_ok or code_ok):
+        raise HTTPException(status_code=403, detail="Invalid password or 2FA code")
+
     current_user.is_2fa_enabled = False
     current_user.otp_secret = None
 

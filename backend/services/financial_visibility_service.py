@@ -30,6 +30,9 @@ def _doctor_can_view_all_patients(user: User) -> bool:
     return bool(getattr(user, "can_view_other_doctors_history", False))
 
 
+_FULL_FINANCE_ROLES = {"admin", "super_admin", "manager", "accountant"}
+
+
 class FinancialVisibilityService:
     """
     Central service for financial data visibility.
@@ -63,8 +66,8 @@ class FinancialVisibilityService:
             )
         )
 
-        # Admin and Accountant see all
-        if self.user.role in ["admin", "accountant"]:
+        # Admin, Manager, and Accountant see all
+        if self.user.role in _FULL_FINANCE_ROLES:
             return base_query
 
         # Doctor visibility mirrors the patient-list semantics: a doctor sees
@@ -98,8 +101,8 @@ class FinancialVisibilityService:
             )
         )
 
-        # Admin and Accountant see all
-        if self.user.role in ["admin", "accountant"]:
+        # Admin, Manager, and Accountant see all
+        if self.user.role in _FULL_FINANCE_ROLES:
             return base_query
 
         # Doctor: see treatments for patients assigned to them (same field as the
@@ -118,7 +121,7 @@ class FinancialVisibilityService:
 
     def can_view_payment(self, payment: Payment) -> bool:
         """Check if user can view a specific payment."""
-        if self.user.role in ["admin", "accountant"]:
+        if self.user.role in _FULL_FINANCE_ROLES:
             return True
 
         if self.user.role == "doctor":
@@ -144,8 +147,8 @@ class FinancialVisibilityService:
         """
         target_id = doctor_id or self.user.id
 
-        # Only admin can see other doctors' revenue
-        if target_id != self.user.id and self.user.role != "admin":
+        # Only clinic finance roles can see other doctors' revenue
+        if target_id != self.user.id and self.user.role not in _FULL_FINANCE_ROLES:
             return 0.0
 
         stmt = (

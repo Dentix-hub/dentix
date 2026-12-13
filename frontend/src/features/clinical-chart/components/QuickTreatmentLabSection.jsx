@@ -1,0 +1,330 @@
+import { FlaskConical } from 'lucide-react';
+
+/** Prosthodontic lab order linkage, financials, payment recording, and creation fields in QuickTreatmentSheet. */
+const QuickTreatmentLabSection = ({
+    linkedLabOrder,
+    laboratories,
+    labData,
+    setLabData,
+    setValidationError,
+    isNativeWritesEnabled,
+    isRecordingPayment,
+    setIsRecordingPayment,
+    paymentAmount,
+    setPaymentAmount,
+    paymentNotes,
+    setPaymentNotes,
+    isSubmittingPayment,
+    paymentError,
+    setPaymentError,
+    handleRecordLabPayment,
+    t,
+}) => (
+    <div className="space-y-3 rounded-2xl border border-teal-200 bg-teal-50/50 p-4 dark:border-teal-900/50 dark:bg-teal-950/30">
+        <div className="flex items-center justify-between">
+            <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800 dark:text-teal-300">
+                <FlaskConical size={16} />
+                <span>{t('quick_treatment_sheet.lab_section_title', 'بيانات المعمل')}</span>
+            </h4>
+            {linkedLabOrder && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${
+                        linkedLabOrder.status === 'completed'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                            : linkedLabOrder.status === 'cancelled'
+                                ? 'bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200'
+                                : 'bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200'
+                    }`}>
+                        {linkedLabOrder.status === 'completed'
+                            ? t('quick_treatment_sheet.order_status_completed', 'مكتمل')
+                            : linkedLabOrder.status === 'cancelled'
+                                ? t('quick_treatment_sheet.order_status_cancelled', 'ملغي')
+                                : t('quick_treatment_sheet.order_status_in_progress', 'قيد التنفيذ')}
+                    </span>
+                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${
+                        linkedLabOrder.status === 'cancelled'
+                            ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            : linkedLabOrder.payment_status === 'paid' || (linkedLabOrder.remaining_amount != null && Number(linkedLabOrder.remaining_amount) <= 0)
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                                : linkedLabOrder.payment_status === 'partial' || Number(linkedLabOrder.paid_amount) > 0
+                                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
+                                    : 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200'
+                    }`}>
+                        {linkedLabOrder.status === 'cancelled'
+                            ? t('labs.details.orders.status_cancelled', 'ملغي')
+                            : linkedLabOrder.payment_status === 'paid' || (linkedLabOrder.remaining_amount != null && Number(linkedLabOrder.remaining_amount) <= 0)
+                                ? t('labs.details.orders.status_paid', 'مدفوع')
+                                : linkedLabOrder.payment_status === 'partial' || Number(linkedLabOrder.paid_amount) > 0
+                                    ? t('labs.details.orders.status_partial', 'جزئي')
+                                    : t('labs.details.orders.status_unpaid', 'غير مدفوع')}
+                    </span>
+                </div>
+            )}
+        </div>
+
+        {linkedLabOrder ? (
+            <div className="space-y-3 rounded-xl bg-white p-3 border border-teal-100 text-xs dark:bg-slate-900 dark:border-teal-900/40">
+                <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                        {linkedLabOrder.laboratory_name || laboratories.find((l) => l.id === linkedLabOrder.laboratory_id)?.name || t('quick_treatment_sheet.lab_order_linked', 'طلب معمل مرتبط')}
+                    </span>
+                    <span className="font-mono text-slate-500">#{linkedLabOrder.id}</span>
+                </div>
+                <div className="flex flex-wrap gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                    {linkedLabOrder.work_type && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{linkedLabOrder.work_type}</span>}
+                    {linkedLabOrder.material && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{linkedLabOrder.material}</span>}
+                    {linkedLabOrder.shade && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">Shade: {linkedLabOrder.shade}</span>}
+                    {linkedLabOrder.delivery_date && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">Delivery: {linkedLabOrder.delivery_date}</span>}
+                </div>
+                {linkedLabOrder.notes && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 italic">{linkedLabOrder.notes}</p>
+                )}
+
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-center">
+                    <div className="rounded-lg bg-slate-50 p-2 dark:bg-slate-800/50">
+                        <div className="text-[10px] text-slate-500">{t('quick_treatment_sheet.lab_cost_label', 'تكلفة المعمل')}</div>
+                        <div className="font-mono font-bold text-slate-800 dark:text-slate-200">{Number(linkedLabOrder.cost || 0)}</div>
+                    </div>
+                    <div className="rounded-lg bg-emerald-50/50 p-2 dark:bg-emerald-950/30">
+                        <div className="text-[10px] text-emerald-700 dark:text-emerald-400">{t('quick_treatment_sheet.lab_paid_amount', 'المسدد')}</div>
+                        <div className="font-mono font-bold text-emerald-600 dark:text-emerald-300">{Number(linkedLabOrder.paid_amount || 0)}</div>
+                    </div>
+                    <div className="rounded-lg bg-amber-50/50 p-2 dark:bg-amber-950/30">
+                        <div className="text-[10px] text-amber-700 dark:text-amber-400">{t('quick_treatment_sheet.lab_remaining_amount', 'المتبقي')}</div>
+                        <div className="font-mono font-bold text-amber-600 dark:text-amber-300">
+                            {linkedLabOrder.remaining_amount != null
+                                ? Number(linkedLabOrder.remaining_amount)
+                                : Math.max(0, (Number(linkedLabOrder.cost) || 0) - (Number(linkedLabOrder.paid_amount) || 0))}
+                        </div>
+                    </div>
+                </div>
+
+                {linkedLabOrder.status !== 'cancelled' && (
+                    linkedLabOrder.remaining_amount == null || Number(linkedLabOrder.remaining_amount) > 0 || (Number(linkedLabOrder.cost || 0) > Number(linkedLabOrder.paid_amount || 0))
+                ) && (
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                        {!isRecordingPayment ? (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const rem = linkedLabOrder.remaining_amount != null
+                                        ? Number(linkedLabOrder.remaining_amount)
+                                        : Math.max(0, (Number(linkedLabOrder.cost) || 0) - (Number(linkedLabOrder.paid_amount) || 0));
+                                    setPaymentAmount(rem > 0 ? String(rem) : '');
+                                    setPaymentNotes('');
+                                    setPaymentError('');
+                                    setIsRecordingPayment(true);
+                                }}
+                                className="w-full rounded-xl bg-teal-600 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-teal-700 shadow-sm"
+                            >
+                                {t('quick_treatment_sheet.record_payment', 'تسجيل دفعة')}
+                            </button>
+                        ) : (
+                            <div className="space-y-2 rounded-xl bg-teal-50/80 p-3 border border-teal-200 dark:bg-teal-950/40 dark:border-teal-900/60">
+                                <div className="flex items-center justify-between">
+                                    <span className="font-bold text-teal-800 dark:text-teal-300 text-xs">
+                                        {t('quick_treatment_sheet.record_payment', 'تسجيل دفعة')}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsRecordingPayment(false)}
+                                        className="text-slate-400 hover:text-slate-600 text-xs font-bold"
+                                    >
+                                        {t('common.cancel', 'إلغاء')}
+                                    </button>
+                                </div>
+                                {paymentError && (
+                                    <div className="text-[11px] text-red-600 dark:text-red-400 font-semibold">{paymentError}</div>
+                                )}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <div>
+                                        <label htmlFor="quick-sheet-payment-amount" className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                            {t('labs.details.payments.form.amount', 'المبلغ')}
+                                        </label>
+                                        <input
+                                            id="quick-sheet-payment-amount"
+                                            type="number"
+                                            step="0.01"
+                                            min="0.01"
+                                            value={paymentAmount}
+                                            onChange={(e) => setPaymentAmount(e.target.value)}
+                                            placeholder="0.00"
+                                            className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label htmlFor="quick-sheet-payment-notes" className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                            {t('labs.details.payments.form.notes', 'ملاحظات')}
+                                        </label>
+                                        <input
+                                            id="quick-sheet-payment-notes"
+                                            type="text"
+                                            value={paymentNotes}
+                                            onChange={(e) => setPaymentNotes(e.target.value)}
+                                            placeholder="ملاحظات الدفعة..."
+                                            className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                        />
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={isSubmittingPayment}
+                                    onClick={handleRecordLabPayment}
+                                    className="w-full rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-teal-700 disabled:opacity-50"
+                                >
+                                    {isSubmittingPayment ? t('common.saving', 'جاري الحفظ...') : t('quick_treatment_sheet.record_payment', 'تسجيل الدفعة')}
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                )}
+            </div>
+        ) : (
+            <div className="space-y-3">
+                <div>
+                    <label htmlFor="quick-treatment-lab-select" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                        {t('quick_treatment_sheet.lab_select', 'اختر المعمل')}
+                        {isNativeWritesEnabled && !linkedLabOrder && (
+                            <span className="ms-1 text-red-500" aria-hidden="true">*</span>
+                        )}
+                    </label>
+                    <select
+                        id="quick-treatment-lab-select"
+                        aria-label={t('quick_treatment_sheet.lab_select', 'اختر المعمل')}
+                        value={labData.laboratory_id}
+                        onChange={(e) => {
+                            setValidationError(null);
+                            setLabData((prev) => ({ ...prev, laboratory_id: e.target.value }));
+                        }}
+                        className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs font-bold text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                        <option value="">{t('quick_treatment_sheet.lab_select', 'اختر المعمل...')}</option>
+                        {isNativeWritesEnabled && <option value="in_clinic">{t('quick_treatment_sheet.in_clinic', 'بدون معمل (داخل العيادة)')}</option>}
+                        {laboratories.map((lab) => (
+                            <option key={lab.id} value={lab.id}>{lab.name}</option>
+                        ))}
+                    </select>
+                </div>
+
+                {labData.laboratory_id !== 'in_clinic' && (<>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label htmlFor="quick-treatment-lab-cost" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {t('quick_treatment_sheet.lab_cost_label', 'تكلفة المعمل')}
+                        </label>
+                        <input
+                            id="quick-treatment-lab-cost"
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={labData.cost}
+                            onChange={(e) => {
+                                setValidationError(null);
+                                setLabData((prev) => ({ ...prev, cost: e.target.value }));
+                            }}
+                            placeholder="0.00"
+                            className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                    </div>
+                    {parseFloat(labData.cost) > 0 && (
+                        <div>
+                            <label htmlFor="quick-treatment-lab-paid-now" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                                {t('quick_treatment_sheet.paid_now_label', 'دفعت الآن')}
+                            </label>
+                            <input
+                                id="quick-treatment-lab-paid-now"
+                                type="number"
+                                min="0"
+                                step="any"
+                                value={labData.paid_now}
+                                onChange={(e) => {
+                                    setValidationError(null);
+                                    setLabData((prev) => ({ ...prev, paid_now: e.target.value }));
+                                }}
+                                placeholder="0.00"
+                                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                            />
+                        </div>
+                    )}
+                </div>
+
+                {parseFloat(labData.cost) > 0 && parseFloat(labData.paid_now) > parseFloat(labData.cost) && (
+                    <p className="text-[11px] text-red-600 dark:text-red-400 font-semibold">
+                        {t('quick_treatment_sheet.paid_now_exceeds_cost', 'المبلغ المدفوع الآن لا يمكن أن يتجاوز تكلفة الطلب')}
+                    </p>
+                )}
+
+                <p className="text-[11px] text-teal-700 dark:text-teal-300 font-medium">
+                    {t('quick_treatment_sheet.lab_accounting_hint', 'التكلفة بتتسجل مديونية على المعمل، والمبلغ المدفوع بيتسجل كمصروف')}
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label htmlFor="quick-treatment-lab-shade" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {t('quick_treatment_sheet.shade_label', 'درجة اللون (Shade)')}
+                        </label>
+                        <input
+                            id="quick-treatment-lab-shade"
+                            type="text"
+                            value={labData.shade}
+                            onChange={(e) => setLabData((prev) => ({ ...prev, shade: e.target.value }))}
+                            placeholder="e.g. A2, 3M"
+                            className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                    </div>
+                    <div>
+                        <label htmlFor="quick-treatment-lab-material" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {t('quick_treatment_sheet.material_label', 'المادة (Material)')}
+                        </label>
+                        <select
+                            id="quick-treatment-lab-material"
+                            value={labData.material}
+                            onChange={(e) => setLabData((prev) => ({ ...prev, material: e.target.value }))}
+                            className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                            <option value="">اختر المادة...</option>
+                            <option value="Zirconia">Zirconia</option>
+                            <option value="E-max">E-max</option>
+                            <option value="PFM">PFM</option>
+                            <option value="Full Metal">Full Metal</option>
+                            <option value="Acrylic">Acrylic</option>
+                            <option value="Composite">Composite</option>
+                            <option value="Other">Other</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label htmlFor="quick-treatment-lab-delivery-date" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {t('quick_treatment_sheet.delivery_date_label', 'موعد الاستلام المتوقع')}
+                        </label>
+                        <input
+                            id="quick-treatment-lab-delivery-date"
+                            type="date"
+                            value={labData.delivery_date}
+                            onChange={(e) => setLabData((prev) => ({ ...prev, delivery_date: e.target.value }))}
+                            className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                    </div>
+                    <div>
+                        <label htmlFor="quick-treatment-lab-notes" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {t('quick_treatment_sheet.lab_notes_label', 'ملاحظات المعمل')}
+                        </label>
+                        <input
+                            id="quick-treatment-lab-notes"
+                            type="text"
+                            value={labData.notes}
+                            onChange={(e) => setLabData((prev) => ({ ...prev, notes: e.target.value }))}
+                            placeholder="تعليمات خاصة للمعمل..."
+                            className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                    </div>
+                </div>
+                </>)}
+            </div>
+        )}
+    </div>
+);
+
+export default QuickTreatmentLabSection;

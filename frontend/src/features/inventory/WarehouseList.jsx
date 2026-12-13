@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getWarehouses, deleteWarehouse } from '@/api/inventory';
 import { Warehouse, Trash2, MapPin, Plus } from 'lucide-react';
 import LoadingSpinner from '@/shared/ui/LoadingSpinner';
-import { toast } from '@/shared/ui';
+import { ConfirmDialog, toast } from '@/shared/ui';
 import AddWarehouseModal from './components/AddWarehouseModal';
 import WarehouseDetailsModal from './components/WarehouseDetailsModal';
 import { useTranslation } from 'react-i18next';
@@ -12,7 +12,8 @@ const WarehouseList = () => {
     const queryClient = useQueryClient();
     const [isAddOpen, setIsAddOpen] = useState(false);
     const [selectedWarehouse, setSelectedWarehouse] = useState(null);
-    const { data: warehouses, isLoading } = useQuery({
+    const [deleteTarget, setDeleteTarget] = useState(null);
+    const { data: warehouses, isLoading, isError, refetch } = useQuery({
         queryKey: ['warehouses'],
         queryFn: async () => {
             const res = await getWarehouses();
@@ -31,11 +32,25 @@ const WarehouseList = () => {
     });
     const handleDelete = (e, id, name) => {
         e.stopPropagation(); // Prevent opening modal
-        if (window.confirm(t('inventory.warehouses.delete_confirm', { name }))) {
-            deleteMutation.mutate(id);
-        }
+        setDeleteTarget({ id, name });
     };
     if (isLoading) return <LoadingSpinner />;
+    if (isError) {
+        return (
+            <div className="text-center py-12 bg-white dark:bg-slate-900 rounded-xl border border-rose-200 dark:border-rose-900/40 space-y-3">
+                <p className="font-bold text-slate-700 dark:text-slate-200">
+                    {t('inventory.warehouses.load_error')}
+                </p>
+                <button
+                    type="button"
+                    onClick={() => refetch()}
+                    className="px-4 py-2 bg-primary text-white rounded-lg font-medium hover:bg-primary-hover transition-colors"
+                >
+                    {t('common.retry')}
+                </button>
+            </div>
+        );
+    }
     return (
         <div className="space-y-6 animate-in fade-in duration-300">
             {/* Header Actions */}
@@ -79,7 +94,7 @@ const WarehouseList = () => {
                                 </div>
                                 <button
                                     onClick={(e) => handleDelete(e, wh.id, wh.name)}
-                                    className="p-2 text-slate-500 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
+                                    className="p-2 text-slate-500 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100"
                                     title="حذف المخزن"
                                 >
                                     <Trash2 size={18} />
@@ -105,6 +120,19 @@ const WarehouseList = () => {
                 isOpen={!!selectedWarehouse}
                 warehouse={selectedWarehouse}
                 onClose={() => setSelectedWarehouse(null)}
+            />
+            <ConfirmDialog
+                isOpen={Boolean(deleteTarget)}
+                onClose={() => setDeleteTarget(null)}
+                onConfirm={() => {
+                    if (!deleteTarget) return;
+                    return deleteMutation.mutateAsync(deleteTarget.id);
+                }}
+                title={t('common.confirm', 'تأكيد')}
+                message={t('inventory.warehouses.delete_confirm', { name: deleteTarget?.name || '' })}
+                confirmText={t('common.delete', 'حذف')}
+                cancelText={t('common.cancel', 'إلغاء')}
+                variant="danger"
             />
         </div>
     );

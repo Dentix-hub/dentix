@@ -18,6 +18,7 @@ import DataTable from '../components/DataTable';
 import Money from '../components/Money';
 import SalaryPaymentDrawer from '../payroll/components/SalaryPaymentDrawer';
 import StaffSettingsDrawer from '../payroll/components/StaffSettingsDrawer';
+import { ConfirmDialog } from '@/shared/ui';
 
 /**
  * Payroll V2 Workspace (§16 MASTER_SPEC).
@@ -49,6 +50,7 @@ export default function PayrollPage() {
 
     const [selectedEmployeeForPayment, setSelectedEmployeeForPayment] = useState(null);
     const [selectedEmployeeForRules, setSelectedEmployeeForRules] = useState(null);
+    const [pendingDeletePaymentId, setPendingDeletePaymentId] = useState(null);
 
     // Status Helper
     const getStatusInfo = (emp) => {
@@ -212,11 +214,7 @@ export default function PayrollPage() {
                     {canWriteFinance && row.payment && (
                         <button
                             type="button"
-                            onClick={async () => {
-                                if (window.confirm(t('finance.payroll.confirm_delete_payment', 'هل أنت متأكد من حذف وإلغاء تسجيل هذا الصرف؟'))) {
-                                    await deletePayment(row.payment.id);
-                                }
-                            }}
+                            onClick={() => setPendingDeletePaymentId(row.payment.id)}
                             className="p-1.5 rounded-lg text-destructive hover:bg-destructive/10 transition-colors"
                             title={t('finance.payroll.cancel_payment', 'إلغاء الصرف')}
                         >
@@ -325,11 +323,7 @@ export default function PayrollPage() {
                         {canWriteFinance && row.payment && (
                             <button
                                 type="button"
-                                onClick={async () => {
-                                    if (window.confirm(t('finance.payroll.confirm_delete_payment', 'هل أنت متأكد من حذف وإلغاء تسجيل هذا الصرف؟'))) {
-                                        await deletePayment(row.payment.id);
-                                    }
-                                }}
+                                onClick={() => setPendingDeletePaymentId(row.payment.id)}
                                 className="p-1.5 text-destructive hover:bg-destructive/10 rounded-lg text-xs"
                                 title={t('finance.payroll.cancel_payment', 'إلغاء')}
                             >
@@ -430,6 +424,20 @@ export default function PayrollPage() {
                     setSelectedEmployeeForRules(null);
                 }}
                 isSaving={isUpdatingRules}
+            />
+
+            <ConfirmDialog
+                isOpen={pendingDeletePaymentId !== null}
+                onClose={() => setPendingDeletePaymentId(null)}
+                onConfirm={async () => {
+                    if (!pendingDeletePaymentId) return;
+                    await deletePayment(pendingDeletePaymentId);
+                }}
+                title={t('finance.payroll.cancel_payment', 'إلغاء الصرف')}
+                message={t('finance.payroll.confirm_delete_payment', 'هل أنت متأكد من حذف وإلغاء تسجيل هذا الصرف؟')}
+                confirmText={t('common.delete', 'حذف')}
+                cancelText={t('common.cancel', 'إلغاء')}
+                variant="danger"
             />
         </div>
     );

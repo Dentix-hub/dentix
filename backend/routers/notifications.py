@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from backend.core.permissions import Permission, require_permission
+from backend.core.permissions import Permission, require_permission, require_super_admin
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import List
@@ -8,15 +8,8 @@ from backend.core.response import success_response, StandardResponse
 
 from .. import models, schemas
 from .auth import get_async_db
-from backend.core.permissions import Role
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"])
-
-
-def require_super_admin(current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
-    if current_user.role != Role.SUPER_ADMIN.value:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return current_user
 
 
 async def _require_visible_notification(

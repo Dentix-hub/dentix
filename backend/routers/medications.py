@@ -35,7 +35,7 @@ async def create_saved_medication(
         raise HTTPException(status_code=400, detail="User not associated with a tenant")
 
     db_med = models.SavedMedication(
-        **medication.dict(), tenant_id=current_user.tenant_id
+        **medication.model_dump(), tenant_id=current_user.tenant_id
     )
     db.add(db_med)
     await db.commit()

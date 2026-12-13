@@ -127,7 +127,13 @@ export function validateMarketingHtml(html, distDir = null, options = {}) {
       en: 'https://www.dentixs.app/en',
       'x-default': 'https://www.dentixs.app/ar',
     },
+    allowedExternalScripts,
   } = options;
+  const resolvedAllowedScripts = allowedExternalScripts ?? (
+    canonical === 'https://www.dentixs.app/ar' || canonical === 'https://www.dentixs.app/en'
+      ? ['/marketing/landing.js']
+      : []
+  );
   const errors = [];
   const dom = new JSDOM(html);
   const doc = dom.window.document;
@@ -218,27 +224,43 @@ export function validateMarketingHtml(html, distDir = null, options = {}) {
     }
   }
 
-  // 4. Executable Script Guard (Zero JS execution)
+  // 4. Executable Script Guard (Scoped progressive enhancement only; zero inline scripts)
   const scripts = doc.querySelectorAll('script');
   for (const s of scripts) {
     const type = s.getAttribute('type');
+    const src = s.getAttribute('src');
+    if (src !== null) {
+      if (type === 'application/ld+json' || !resolvedAllowedScripts.includes(src)) {
+        errors.push(`External script tag found: ${src}`);
+      } else {
+        if (!s.hasAttribute('defer')) {
+          errors.push(`Allowed marketing script must include 'defer': ${src}`);
+        }
+        if (s.textContent.trim() !== '') {
+          errors.push(`Allowed external script must have empty body: ${src}`);
+        }
+        if (distDir) {
+          const localScript = path.join(distDir, src.replace(/^\//, ''));
+          if (!existsSync(localScript)) {
+            errors.push(`Referenced marketing script not found on disk: ${src}`);
+          }
+        }
+      }
+      continue;
+    }
     if (type !== 'application/ld+json') {
       errors.push(`Executable script found: ${s.outerHTML.slice(0, 80)}`);
+      continue;
     }
-    if (s.hasAttribute('src')) {
-      errors.push(`External script tag found: ${s.getAttribute('src')}`);
-    }
-    if (type === 'application/ld+json') {
-      try {
-        const parsed = JSON.parse(s.textContent);
-        if (!parsed || typeof parsed !== 'object') {
-          errors.push('JSON-LD content is not a valid JSON object');
-        } else {
-          errors.push(...structuredDataErrors(parsed, doc, canonical));
-        }
-      } catch (err) {
-        errors.push(`Invalid JSON-LD syntax: ${err.message}`);
+    try {
+      const parsed = JSON.parse(s.textContent);
+      if (!parsed || typeof parsed !== 'object') {
+        errors.push('JSON-LD content is not a valid JSON object');
+      } else {
+        errors.push(...structuredDataErrors(parsed, doc, canonical));
       }
+    } catch (err) {
+      errors.push(`Invalid JSON-LD syntax: ${err.message}`);
     }
   }
 
@@ -505,7 +527,8 @@ export function validatePrecacheExclusions(swContent) {
     swContent.includes('en/index.html') ||
     swContent.includes('"en/index') ||
     swContent.includes('marketing/marketing.css') ||
-    swContent.includes('marketing/landing.css')
+    swContent.includes('marketing/landing.css') ||
+    swContent.includes('marketing/landing.js')
   ) {
     errors.push('sw.js precache manifest illegally contains marketing artifacts (ar/**, en/**, or marketing/**)');
   }
@@ -546,6 +569,7 @@ export function runVerification(distDir = 'dist') {
     ...CURRENT_ACTIVE_INDEXABLE_ROUTES.map(url => `${new URL(url).pathname.slice(1)}/index.html`),
     'marketing/marketing.css',
     'marketing/landing.css',
+    'marketing/landing.js',
     'robots.txt',
     'sitemap.xml',
     'llms.txt',
@@ -584,7 +608,7 @@ export function runVerification(distDir = 'dist') {
   const llmsTxt = readFileSync(path.join(resolvedDist, 'llms.txt'), 'utf8');
   allErrors.push(...validateLlmsTxt(llmsTxt));
 
-  // 9. Validate CSS Budget
+  // 9. Validate CSS & Landing JS Budgets
   for (const cssRel of ['marketing/marketing.css', 'marketing/landing.css']) {
     const cssContent = readFileSync(path.join(resolvedDist, cssRel), 'utf8');
     const cssName = path.basename(cssRel);
@@ -592,6 +616,10 @@ export function runVerification(distDir = 'dist') {
     allErrors.push(...cssResult.errors);
     console.log(`[verify-marketing] ${cssName} raw size: ${(cssResult.rawBytes / 1024).toFixed(2)} KiB, gzip: ${(cssResult.gzipBytes / 1024).toFixed(2)} KiB`);
   }
+  const landingJsContent = readFileSync(path.join(resolvedDist, 'marketing/landing.js'), 'utf8');
+  const landingJsResult = validateCssBudget(landingJsContent, 5 * 1024, 'landing.js');
+  allErrors.push(...landingJsResult.errors);
+  console.log(`[verify-marketing] landing.js raw size: ${(landingJsResult.rawBytes / 1024).toFixed(2)} KiB, gzip: ${(landingJsResult.gzipBytes / 1024).toFixed(2)} KiB`);
 
   // 10. Validate Precache
   const swContent = readFileSync(path.join(resolvedDist, 'sw.js'), 'utf8');

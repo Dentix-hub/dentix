@@ -149,3 +149,17 @@ class TestGetRolePermissions:
     def test_returns_empty_for_invalid(self):
         perms = get_role_permissions("nonexistent")
         assert perms == set()
+
+
+class TestPatientAccountAdjustPermission:
+    def test_only_admin_super_admin_manager_have_patient_account_adjust(self):
+        for role in (Role.ADMIN, "super_admin", "manager"):
+            assert has_permission(role, Permission.PATIENT_ACCOUNT_ADJUST), (
+                f"{role} should have PATIENT_ACCOUNT_ADJUST"
+            )
+
+        for role in (Role.RECEPTIONIST, Role.DOCTOR, Role.ACCOUNTANT, Role.NURSE, Role.GUEST):
+            assert not has_permission(role, Permission.PATIENT_ACCOUNT_ADJUST), (
+                f"{role} must NOT have PATIENT_ACCOUNT_ADJUST"
+            )
+

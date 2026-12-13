@@ -5,7 +5,7 @@ from sqlalchemy import select
 from backend.database import get_async_db
 from backend import models
 from backend.schemas import system_log as schemas
-from backend.core.permissions import Permission, require_permission
+from backend.core.permissions import require_super_admin
 from backend.core.response import success_response, StandardResponse
 from backend.core.limiter import limiter
 
@@ -55,9 +55,7 @@ async def get_system_errors(
     level: Optional[str] = None,
     source: Optional[str] = None,
     db: AsyncSession = Depends(get_async_db),
-    current_user=Depends(
-        require_permission(Permission.SYSTEM_CONFIG)
-    ),
+    current_user=Depends(require_super_admin),
 ):
     stmt = select(models.SystemError)
 

@@ -65,7 +65,7 @@ async def update_treatment(
 async def delete_treatment(
     treatment_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: schemas.User = Depends(require_permission(Permission.TREATMENT_PLAN_WRITE)),
 ):
     await ensure_treatment_visible(db, current_user, treatment_id)
     treatment_svc = get_treatment_service(db, current_user.tenant_id, current_user)

@@ -5,7 +5,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import LabDetailsModal from './LabDetailsModal';
 import Labs from './Labs';
 import { financeKeys } from '@/features/finance/queryKeys';
+import { toast } from '@/shared/ui';
 import * as api from '@/api';
+
+vi.mock('@/shared/ui', async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...actual,
+        toast: {
+            success: vi.fn(),
+            error: vi.fn(),
+            info: vi.fn(),
+        },
+    };
+});
 
 vi.mock('@/api', () => ({
     getLaboratories: vi.fn(),
@@ -312,7 +325,7 @@ describe('<LabDetailsModal /> (PR-2 mobile settlement UX)', () => {
     });
 
     it('order select in payment form excludes cancelled and fully-paid orders, and validates remaining', async () => {
-        window.alert = vi.fn();
+        const alertSpy = vi.spyOn(window, 'alert');
         render(
             <LabDetailsModal
                 isOpen={true}
@@ -346,12 +359,14 @@ describe('<LabDetailsModal /> (PR-2 mobile settlement UX)', () => {
         const submitBtn = screen.getByRole('button', { name: /تسجيل الدفعة/i });
         fireEvent.click(submitBtn);
 
-        expect(window.alert).toHaveBeenCalledWith(expect.stringMatching(/المبلغ المدفوع يتجاوز المتبقي للطلب/i));
+        expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/المبلغ المدفوع يتجاوز المتبقي للطلب/i));
+        expect(alertSpy).not.toHaveBeenCalled();
+        alertSpy.mockRestore();
         expect(api.createLabPayment).not.toHaveBeenCalled();
     });
 
     it('renders payments tab cards below md with ربط بطلب for unallocated and إلغاء الربط for linked', async () => {
-        window.confirm = vi.fn(() => true);
+        const confirmSpy = vi.spyOn(window, 'confirm');
         render(
             <LabDetailsModal
                 isOpen={true}
@@ -375,10 +390,15 @@ describe('<LabDetailsModal /> (PR-2 mobile settlement UX)', () => {
         const linkBtns = screen.getAllByRole('button', { name: /ربط بطلب/i });
         expect(linkBtns.length).toBeGreaterThanOrEqual(1);
 
-        // Test إلغاء الربط calls deallocateLabPayment
+        // Test إلغاء الربط opens ConfirmDialog and calls deallocateLabPayment after confirm
         fireEvent.click(unlinkBtns[0]);
-        expect(window.confirm).toHaveBeenCalled();
-        expect(api.deallocateLabPayment).toHaveBeenCalledWith(10, 501);
+        expect(screen.getByText(/هل أنت متأكد من إلغاء ربط هذه الدفعة بالطلب/)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'تأكيد إلغاء الربط' }));
+        await waitFor(() => {
+            expect(api.deallocateLabPayment).toHaveBeenCalledWith(10, 501);
+        });
+        expect(confirmSpy).not.toHaveBeenCalled();
+        confirmSpy.mockRestore();
 
         // Test ربط بطلب opens allocate modal
         fireEvent.click(linkBtns[0]);

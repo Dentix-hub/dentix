@@ -23,7 +23,7 @@ const iconMap = {
 const ActivityFeed = memo(function ActivityFeed({ activities = [] }) {
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     if (!activities?.length) {
         return (

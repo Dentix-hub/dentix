@@ -9,12 +9,17 @@ const GeneralSettings = ({ currentUser, loadUserInfo, setMessage }) => {
     return (
         <form onSubmit={async (e) => {
             e.preventDefault();
-            const newUsername = e.target.username.value;
-            const newEmail = e.target.email.value;
-            const newPassword = e.target.password.value;
-            if (!newUsername) return;
+            const elements = e.currentTarget.elements;
+            const usernameForPolicy = currentUser?.username || elements.username?.value || '';
+            const newEmail = elements.email.value;
+            const currentPassword = elements.current_password.value;
+            const newPassword = elements.password.value;
             if (newPassword) {
-                const policyError = passwordPolicyError(newPassword, newUsername);
+                if (!currentPassword) {
+                    setMessage({ type: 'error', text: t('settings.general.current_password_required') });
+                    return;
+                }
+                const policyError = passwordPolicyError(newPassword, usernameForPolicy);
                 if (policyError) {
                     setMessage({ type: 'error', text: t(`auth.register.errors.${policyError}`) });
                     return;
@@ -22,24 +27,28 @@ const GeneralSettings = ({ currentUser, loadUserInfo, setMessage }) => {
             }
             try {
                 await api.updateProfile({
-                    username: newUsername,
-                    email: newEmail || undefined,
-                    password: newPassword || undefined
+                    email: newEmail.trim() || null,
+                    password: newPassword || undefined,
+                    ...(newPassword ? { current_password: currentPassword } : {}),
                 });
                 setMessage({ type: 'success', text: t('settings.general.success') });
                 loadUserInfo();
-                e.target.password.value = '';
+                elements.current_password.value = '';
+                elements.password.value = '';
             } catch (err) {
                 setMessage({ type: 'error', text: err.response?.data?.detail || t('settings.general.error') });
             }
         }} className="max-w-2xl space-y-6">
             <div className="space-y-2">
-                <label className="text-sm font-bold text-slate-700 dark:text-slate-300">{t('settings.general.username')}</label>
+                <label htmlFor="general-username" className="text-sm font-bold text-slate-700 dark:text-slate-300">{t('settings.general.username')}</label>
                 <input
+                    id="general-username"
                     name="username"
                     key={`username-${currentUser?.id || 'loading'}`}
                     defaultValue={currentUser?.username}
-                    className="w-full p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 transition-all font-bold"
+                    readOnly
+                    disabled
+                    className="w-full p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 outline-none cursor-not-allowed font-bold"
                 />
             </div>
             <div className="space-y-2">
@@ -54,10 +63,24 @@ const GeneralSettings = ({ currentUser, loadUserInfo, setMessage }) => {
                 />
             </div>
             <div className="space-y-2">
-                <label className="text-sm font-bold text-slate-700 dark:text-slate-300">{t('settings.general.new_password')}</label>
+                <label htmlFor="general-current-password" className="text-sm font-bold text-slate-700 dark:text-slate-300">{t('settings.general.current_password')}</label>
                 <input
+                    id="general-current-password"
+                    name="current_password"
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder="••••••••"
+                    className="w-full p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 transition-all font-bold"
+                />
+                <p className="text-xs text-slate-500">{t('settings.general.current_password_hint')}</p>
+            </div>
+            <div className="space-y-2">
+                <label htmlFor="general-new-password" className="text-sm font-bold text-slate-700 dark:text-slate-300">{t('settings.general.new_password')}</label>
+                <input
+                    id="general-new-password"
                     name="password"
                     type="password"
+                    autoComplete="new-password"
                     placeholder="••••••••"
                     className="w-full p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 transition-all font-bold"
                 />

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Badge, IconButton, Input } from '@/shared/ui';
+import { Badge, ConfirmDialog, IconButton, Input } from '@/shared/ui';
 import { X, Check } from 'lucide-react';
 import { cn } from '@/utils/cn';
 import { api } from '@/api';
@@ -13,6 +13,7 @@ export function SmartMaterialRow({
     onRefresh
 }) {
     const [isDisposing, setIsDisposing] = useState(false);
+    const [confirmDisposeOpen, setConfirmDisposeOpen] = useState(false);
     // Check if this is a divisible material based on unit
     const isDivisible = ['ml', 'g', 'cm'].includes(material.unit?.toLowerCase());
     // Generate quick amounts based on unit
@@ -119,22 +120,8 @@ export function SmartMaterialRow({
                                 </span>
                                 {stockInfo.material_type === 'REUSABLE' && (
                                     <button 
-                                        onClick={async () => {
-                                            if (window.confirm('هل أنت متأكد من إتلاف هذه الأداة؟ سيتم حساب التكلفة النهائية.')) {
-                                                setIsDisposing(true);
-                                                try {
-                                                    await api.post(`/api/v1/inventory/sessions/${stockInfo.session_id}/close`, {
-                                                        reason: 'Manual Disposal during treatment'
-                                                    });
-                                                    toast.success("تم إتلاف الأداة بنجاح");
-                                                    onRefresh?.();
-                                                } catch (err) {
-                                                    toast.error("فشل إتلاف الأداة");
-                                                } finally {
-                                                    setIsDisposing(false);
-                                                }
-                                            }
-                                        }}
+                                        type="button"
+                                        onClick={() => setConfirmDisposeOpen(true)}
                                         disabled={isDisposing}
                                         className="text-[10px] text-red-600 font-bold hover:underline text-right"
                                     >
@@ -212,6 +199,31 @@ export function SmartMaterialRow({
                     <X size={20} />
                 </button>
             </div>
+            <ConfirmDialog
+                isOpen={confirmDisposeOpen}
+                onClose={() => setConfirmDisposeOpen(false)}
+                onConfirm={async () => {
+                    if (!stockInfo?.session_id) return;
+                    setIsDisposing(true);
+                    try {
+                        await api.post(`/api/v1/inventory/sessions/${stockInfo.session_id}/close`, {
+                            reason: 'Manual Disposal during treatment'
+                        });
+                        toast.success("تم إتلاف الأداة بنجاح");
+                        onRefresh?.();
+                    } catch {
+                        toast.error("فشل إتلاف الأداة");
+                    } finally {
+                        setIsDisposing(false);
+                    }
+                }}
+                title="تأكيد إتلاف الأداة"
+                message="هل أنت متأكد من إتلاف هذه الأداة؟ سيتم حساب التكلفة النهائية."
+                confirmText="إتلاف الأداة"
+                cancelText="إلغاء"
+                variant="danger"
+                isLoading={isDisposing}
+            />
         </div>
     );
 }

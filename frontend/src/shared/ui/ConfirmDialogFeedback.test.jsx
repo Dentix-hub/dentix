@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ConfirmDialog from './ConfirmDialog';
 
 describe('Shared Admin Feedback Primitives (ConfirmDialog) MS-31', () => {
@@ -72,5 +72,89 @@ describe('Shared Admin Feedback Primitives (ConfirmDialog) MS-31', () => {
         );
 
         expect(screen.queryByText('مخفي')).not.toBeInTheDocument();
+    });
+
+    it('awaits async onConfirm, prevents double submit/cancel while pending, then closes on resolve', async () => {
+        let resolveConfirm;
+        const onConfirm = vi.fn(
+            () =>
+                new Promise((resolve) => {
+                    resolveConfirm = resolve;
+                })
+        );
+        const onClose = vi.fn();
+
+        render(
+            <ConfirmDialog
+                isOpen={true}
+                title="تأكيد الحذف"
+                message="هل أنت متأكد؟"
+                confirmText="حذف"
+                cancelText="إلغاء"
+                onConfirm={onConfirm}
+                onClose={onClose}
+            />
+        );
+
+        const confirmBtn = screen.getByRole('button', { name: 'حذف' });
+        const cancelBtn = screen.getByRole('button', { name: 'إلغاء' });
+
+        fireEvent.click(confirmBtn);
+        expect(onConfirm).toHaveBeenCalledTimes(1);
+        expect(onClose).not.toHaveBeenCalled();
+
+        await waitFor(() => {
+            expect(confirmBtn).toBeDisabled();
+            expect(cancelBtn).toBeDisabled();
+        });
+
+        fireEvent.click(confirmBtn);
+        fireEvent.click(cancelBtn);
+        expect(onConfirm).toHaveBeenCalledTimes(1);
+        expect(onClose).not.toHaveBeenCalled();
+
+        resolveConfirm();
+        await waitFor(() => {
+            expect(onClose).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    it('keeps dialog open and re-enables buttons when async onConfirm rejects', async () => {
+        let rejectConfirm;
+        const onConfirm = vi.fn(
+            () =>
+                new Promise((_, reject) => {
+                    rejectConfirm = reject;
+                })
+        );
+        const onClose = vi.fn();
+
+        render(
+            <ConfirmDialog
+                isOpen={true}
+                title="تأكيد الحذف"
+                message="هل أنت متأكد؟"
+                confirmText="حذف"
+                cancelText="إلغاء"
+                onConfirm={onConfirm}
+                onClose={onClose}
+            />
+        );
+
+        const confirmBtn = screen.getByRole('button', { name: 'حذف' });
+        const cancelBtn = screen.getByRole('button', { name: 'إلغاء' });
+
+        fireEvent.click(confirmBtn);
+        await waitFor(() => {
+            expect(confirmBtn).toBeDisabled();
+            expect(cancelBtn).toBeDisabled();
+        });
+
+        rejectConfirm(new Error('Request failed'));
+        await waitFor(() => {
+            expect(confirmBtn).not.toBeDisabled();
+            expect(cancelBtn).not.toBeDisabled();
+        });
+        expect(onClose).not.toHaveBeenCalled();
     });
 });

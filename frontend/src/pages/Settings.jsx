@@ -22,26 +22,25 @@ export default function Settings() {
     // Backup State
     const [backupStatus, setBackupStatus] = useState({ connected: false, loading: true });
     useEffect(() => {
-        // Parse URL params for status (redirected from Google)
         const query = new URLSearchParams(window.location.search);
         const status = query.get('backup_status') || query.get('status');
         const detail = query.get('detail');
         const tabParam = query.get('tab');
         if (status === 'success') {
-            setMessage({ type: 'success', text: 'Google Account Linked Successfully' }); // Could keep backend msg or translate
+            setMessage({ type: 'success', text: t('backup.oauth_success') });
             window.history.replaceState({}, document.title, window.location.pathname);
-            setActiveTab('backup'); // Switch to backup tab
-            checkBackupConnection();
+            setActiveTab('backup');
         } else if (status === 'error') {
-            setMessage({ type: 'error', text: detail || 'Failed to link Google Account' });
+            setMessage({ type: 'error', text: detail || t('backup.oauth_error') });
             window.history.replaceState({}, document.title, window.location.pathname);
             setActiveTab('backup');
         } else if (tabParam) {
             setActiveTab(tabParam);
-            checkBackupConnection();
-        } else {
-            checkBackupConnection();
         }
+    }, [t]);
+
+    useEffect(() => {
+        checkBackupConnection();
         loadUserInfo();
     }, []);
     const checkBackupConnection = async () => {

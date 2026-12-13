@@ -14,7 +14,7 @@ const EMPTY_FEATURE_FORM = {
 
 export default function FeatureManager({ tenants = [], onToggleGlobal }) {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [flags, setFlags] = useState([]);
     const [loading, setLoading] = useState(true);
     const [showModal, setShowModal] = useState(false);

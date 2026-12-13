@@ -5,6 +5,7 @@ import { getProcedureFinancials } from '@/api/financials';
 import { updateMaterial } from '@/api/inventory';
 import { Package, Search, TrendingUp, AlertTriangle } from 'lucide-react';
 import { useProcedures } from '@/shared/context/ProceduresContext';
+import { toast } from '@/shared/ui';
 const ProcedureCostAnalysis = () => {
     const { t } = useTranslation();
     const { procedures } = useProcedures();
@@ -194,7 +195,7 @@ const ProcedureCostAnalysis = () => {
                                                                         await updateMaterial(item.material_id, { packaging_ratio: newVal });
                                                                         loadFinancials(selectedProcedure); // Reload analysis
                                                                     } catch (err) {
-                                                                        alert(t('analytics.procedure_analysis.update_fail'));
+                                                                        toast.error(t('analytics.procedure_analysis.update_fail'));
                                                                     }
                                                                 }
                                                             }}

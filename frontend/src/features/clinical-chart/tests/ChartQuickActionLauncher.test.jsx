@@ -135,8 +135,11 @@ describe('U1 & G8: ChartQuickActionLauncher Real Clinic Catalog & Pricing', () =
         expect(screen.getByTestId('chart-quick-action-launcher')).toBeInTheDocument();
         expect(screen.getByTestId('chart-quick-action-search')).toBeInTheDocument();
 
-        // Default favorites: findings only (procedures start unstarred)
-        expect(screen.getByTestId('chart-quick-action-favorites')).toBeInTheDocument();
+        // Favorites section starts empty by default (no default starred findings)
+        expect(screen.queryByTestId('chart-quick-action-favorites')).not.toBeInTheDocument();
+
+        // Compact findings strip keeps clinical findings accessible in 1 click
+        expect(screen.getByTestId('chart-quick-action-findings')).toBeInTheDocument();
         expect(screen.getByTestId('chart-quick-action-item-CARIES')).toBeInTheDocument();
         expect(screen.getByTestId('chart-quick-action-item-FRACTURE')).toBeInTheDocument();
         expect(screen.getByTestId('chart-quick-action-item-PAIN')).toBeInTheDocument();
@@ -272,7 +275,7 @@ describe('U1 & G8: ChartQuickActionLauncher Real Clinic Catalog & Pricing', () =
         expect(storedRecents[0]).toBe('proc:4');
     });
 
-    it('6. opens surface prompt for surface-capable action when no surface was pre-selected, pre-selecting smart default', () => {
+    it('6. opens surface prompt for surface-capable finding and dispatches procedures immediately with smart default surface', () => {
         const onAction = vi.fn();
 
         render(
@@ -284,27 +287,34 @@ describe('U1 & G8: ChartQuickActionLauncher Real Clinic Catalog & Pricing', () =
             />
         );
 
-        // Tooth 16 (posterior) -> clicks Composite Restoration
-        const compositeItem = screen.getByTestId('chart-quick-action-item-REST_COMPOSITE');
-        fireEvent.click(compositeItem);
+        // 6a. Finding (CARIES) opens surface prompt popover with smart default O
+        fireEvent.click(screen.getByTestId('chart-quick-action-item-CARIES'));
 
-        // Surface prompt popover opens
         expect(screen.getByTestId('surface-prompt-popover')).toBeInTheDocument();
-        // Smart default O is pre-selected for posterior tooth 16
         expect(screen.getByTestId('prompt-surface-pill-O')).toHaveAttribute('aria-pressed', 'true');
 
-        // Toggle surface M
         fireEvent.click(screen.getByTestId('prompt-surface-pill-M'));
-
-        // Click confirm
         fireEvent.click(screen.getByTestId('confirm-action-button'));
 
+        expect(onAction).toHaveBeenCalledWith(
+            expect.objectContaining({
+                item: expect.objectContaining({ code: 'CARIES', kind: 'finding' }),
+                toothKeys: ['16'],
+                targetKind: 'surface',
+                surfaces: expect.arrayContaining(['O', 'M']),
+            })
+        );
+
+        // 6b. Surface-capable procedure (REST_COMPOSITE) skips surface-prompt popover and dispatches immediately
+        onAction.mockClear();
+        fireEvent.click(screen.getByTestId('chart-quick-action-item-REST_COMPOSITE'));
+        expect(screen.queryByTestId('surface-prompt-popover')).not.toBeInTheDocument();
         expect(onAction).toHaveBeenCalledWith(
             expect.objectContaining({
                 item: expect.objectContaining({ code: 'REST_COMPOSITE', procedureId: 1 }),
                 toothKeys: ['16'],
                 targetKind: 'surface',
-                surfaces: expect.arrayContaining(['O', 'M']),
+                surfaces: ['O'],
             })
         );
     });
@@ -379,8 +389,8 @@ describe('U1 & G8: ChartQuickActionLauncher Real Clinic Catalog & Pricing', () =
         expect(screen.queryByTestId('chart-quick-action-item-REST_COMPOSITE')).not.toBeInTheDocument();
     });
 
-    it('10. renders expander button when clinic procedures exceed 8', () => {
-        const tenProcedures = Array.from({ length: 10 }, (_, i) => ({
+    it('10. renders expander button when clinic procedures exceed 12', () => {
+        const fourteenProcedures = Array.from({ length: 14 }, (_, i) => ({
             id: i + 1,
             name: `Procedure ${i + 1}`,
             canonical_code: null,
@@ -393,18 +403,18 @@ describe('U1 & G8: ChartQuickActionLauncher Real Clinic Catalog & Pricing', () =
                 selectedTeeth={['16']}
                 selectedSurfacesByTooth={{}}
                 onAction={vi.fn()}
-                clinicProcedures={tenProcedures}
+                clinicProcedures={fourteenProcedures}
             />
         );
 
-        // Button "Show all (10)" is visible
+        // Button "Show all (14)" is visible
         const expandBtn = screen.getByTestId('show-all-procedures-button');
         expect(expandBtn).toBeInTheDocument();
-        expect(expandBtn).toHaveTextContent(/Show all \(10\)/i);
+        expect(expandBtn).toHaveTextContent(/Show all \(14\)/i);
 
         // Click to expand
         fireEvent.click(expandBtn);
         expect(expandBtn).toHaveTextContent(/Show less/i);
-        expect(screen.getByTestId('chart-quick-action-item-proc:10')).toBeInTheDocument();
+        expect(screen.getByTestId('chart-quick-action-item-proc:14')).toBeInTheDocument();
     });
 });

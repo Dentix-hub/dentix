@@ -79,7 +79,7 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                                 {t('inventory.material_details.title')}
                             </span>
                             {(() => {
-                                const catName = i18n.language === 'ar' 
+                                const catName = i18n.language?.startsWith('ar') 
                                     ? (material.category_name_ar || material.category?.name_ar) 
                                     : (material.category_name_en || material.category?.name_en);
                                 const matName = material.material_name || material.name;

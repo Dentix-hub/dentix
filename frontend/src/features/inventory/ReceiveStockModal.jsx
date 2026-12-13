@@ -116,7 +116,7 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
                     >
                         <option value="">{t('inventory.receive.select_placeholder_material')}</option>
                         {materials.map(material => {
-                            const catName = material.category ? (i18n.language === 'ar' ? material.category.name_ar : material.category.name_en) : '';
+                            const catName = material.category ? (i18n.language?.startsWith('ar') ? material.category.name_ar : material.category.name_en) : '';
                             const isNameDuplicate = material.name === catName;
                             return (
                                 <option key={material.id} value={material.id}>

@@ -19,6 +19,7 @@ from .patient import (
     create_patient,
     update_patient,
     delete_patient,
+    delete_patient_permanently,
     get_tooth_status,
     update_tooth_status,
     create_attachment,

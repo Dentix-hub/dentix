@@ -3,7 +3,8 @@ Procedures Router
 Handles dental procedure templates.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Annotated
+from fastapi import APIRouter, Depends, HTTPException, Query
 from backend.core.response import success_response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,8 +38,8 @@ async def _get_cached_procedures(db: AsyncSession, tenant_id: int, skip: int, li
 
 @router.get("", response_model=list[schemas.Procedure])
 async def get_procedures(
-    skip: int = 0,
-    limit: int = 100,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.CLINICAL_READ)),
 ):

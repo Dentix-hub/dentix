@@ -72,11 +72,36 @@ async def test_get_outstanding_balance_calculation(billing_service, mock_db_sess
     # Mocking _scalar returns for revenue and payments
     # First call: Revenue, Second call: Payments
     billing_service._scalar = AsyncMock(side_effect=[500.0, 200.0])
+    adj_row = mock_db_session.execute.return_value.one.return_value
+    adj_row.general_discounts = 0
+    adj_row.cash_delta = 0
+    adj_row.refunds = 0
+    adj_row.transfers_out = 0
+    adj_row.transfers_in = 0
 
     # Act
     balance = await billing_service.get_outstanding_balance(patient_id=1)
 
     # Assert
     assert balance == 300.0  # 500 - 200
+    assert billing_service._scalar.call_count == 2
+
+
+async def test_get_outstanding_balance_applies_account_adjustments(
+    billing_service, mock_db_session
+):
+    """Test outstanding balance incorporates patient account adjustments."""
+    billing_service._scalar = AsyncMock(side_effect=[500.0, 200.0])
+    adj_row = mock_db_session.execute.return_value.one.return_value
+    adj_row.general_discounts = 50
+    adj_row.cash_delta = -30
+    adj_row.refunds = 30
+    adj_row.transfers_out = 0
+    adj_row.transfers_in = 0
+
+    balance = await billing_service.get_outstanding_balance(patient_id=1)
+
+    # Effective revenue: 500 - 50 = 450; net payments: 200 + (-30) = 170 => 280.0
+    assert balance == 280.0
     assert billing_service._scalar.call_count == 2
 

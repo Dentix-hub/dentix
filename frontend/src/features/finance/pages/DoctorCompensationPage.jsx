@@ -51,7 +51,7 @@ export default function DoctorCompensationPage() {
         start_date: from,
         end_date: to,
         ...(search.trim() ? { search: search.trim() } : {}),
-        locale: i18n.language === 'ar' ? 'ar' : 'en',
+        locale: i18n.language?.startsWith('ar') ? 'ar' : 'en',
     });
 
     const columns = [

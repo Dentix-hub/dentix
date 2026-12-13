@@ -27,6 +27,11 @@ export function useTenantEntitlements({ enabled = true } = {}) {
     }, [query.data]);
 
     const entitlements = query.data || null;
+    const resolveCap = (key) => {
+        const caps = entitlements?.capabilities;
+        if (!caps || !key) return undefined;
+        return caps[key] ?? caps[String(key).toLowerCase()] ?? caps[String(key).toUpperCase()];
+    };
 
     return {
         ...query,
@@ -40,7 +45,7 @@ export function useTenantEntitlements({ enabled = true } = {}) {
         canCreateAppointments: entitlements?.can_create_appointments ?? false,
         aiQuota: entitlements?.capacities?.ai || null,
         seatsQuota: entitlements?.capacities?.seats || null,
-        hasCapability: (key) => !!entitlements?.capabilities?.[key]?.effective_allowed,
-        getReasonCode: (key) => entitlements?.capabilities?.[key]?.reason_code || 'UNAVAILABLE',
+        hasCapability: (key) => !!resolveCap(key)?.effective_allowed,
+        getReasonCode: (key) => resolveCap(key)?.reason_code || 'UNAVAILABLE',
     };
 }

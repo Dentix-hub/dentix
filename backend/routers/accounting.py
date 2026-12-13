@@ -1,6 +1,6 @@
 """Final Accounting router with Finance V2 truth and granular RBAC guards."""
 
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import Depends, HTTPException, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,8 +57,8 @@ async def get_patients_report(
     outstanding_only: bool = Query(False, description="Filter only patients with a positive balance in the selected period"),
     start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
     end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
-    skip: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1),
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.RECEIVABLE_READ)),
 ):

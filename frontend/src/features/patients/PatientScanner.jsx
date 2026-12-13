@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import logger from '@/utils/logger';
 import { Camera, X, Check, Loader2, Info, Scan } from 'lucide-react';
+import { toast } from '@/shared/ui';
 import { performOCR, OCR_ENABLED } from '@/api';
 export default function PatientScanner({ onScanComplete, onClose }) {
     const [isReady, setIsReady] = useState(false);
@@ -77,7 +78,7 @@ export default function PatientScanner({ onScanComplete, onClose }) {
     const processOCR = async (useOriginal = false) => {
         if (!OCR_ENABLED) {
             logger.warn('OCR attempted while the feature is disabled');
-            alert('ميزة اسكان الكارت غير مفعلة في هذه البيئة.');
+            toast.info('ميزة اسكان الكارت غير مفعلة في هذه البيئة.');
             return;
         }
         setIsProcessing(true);
@@ -129,7 +130,7 @@ export default function PatientScanner({ onScanComplete, onClose }) {
             } else if (err.message) {
                 msg = `خطأ: ${err.message}`;
             }
-            alert(`${msg}\n\nيرجى المحاولة مرة أخرى أو اختيار صورة أوضح.`);
+            toast.error(`${msg} — يرجى المحاولة مرة أخرى أو اختيار صورة أوضح.`);
         } finally {
             setIsProcessing(false);
             setOcrStatus('');

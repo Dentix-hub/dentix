@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 from .. import models, schemas
 from ..tasks.email_flows import send_connection_email_flow
 from .auth import get_current_user, get_async_db
-from ..core.permissions import Permission, require_permission
+from ..core.permissions import require_super_admin
 
 router = APIRouter(prefix="/support", tags=["Support & Feedback"])
 
@@ -65,30 +65,22 @@ async def create_feedback(
 @router.get("/messages", response_model=List[schemas.SupportMessage])
 async def get_feedback_messages(
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))
+    current_user: models.User = Depends(require_super_admin),
 ):
-    """Retrieve feedback messages (Admin+ only)."""
+    """Retrieve feedback messages (Super Admin only)."""
 
-    result = await db.execute(
-        select(models.SupportMessage)
+    stmt = (
+        select(models.SupportMessage, models.User.username, models.Tenant.name)
+        .outerjoin(models.User, models.SupportMessage.user_id == models.User.id)
+        .outerjoin(models.Tenant, models.SupportMessage.tenant_id == models.Tenant.id)
         .order_by(models.SupportMessage.created_at.desc())
     )
-    messages = result.scalars().all()
-
-    # Attach names for display
-    for msg in messages:
-        user_result = await db.execute(
-            select(models.User).filter(models.User.id == msg.user_id)
-        )
-        user = user_result.scalars().first()
-        tenant = None
-        if msg.tenant_id:
-            tenant_result = await db.execute(
-                select(models.Tenant).filter(models.Tenant.id == msg.tenant_id)
-            )
-            tenant = tenant_result.scalars().first()
-        msg.username = user.username if user else "Deleted User"
-        msg.clinic_name = tenant.name if tenant else "Deleted Clinic"
+    rows = (await db.execute(stmt)).all()
+    messages = []
+    for msg, username, clinic_name in rows:
+        msg.username = username or "Deleted User"
+        msg.clinic_name = clinic_name or "Deleted Clinic"
+        messages.append(msg)
 
     return messages
 
@@ -98,9 +90,9 @@ async def update_message_status(
     msg_id: int,
     status: str,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    """Update message status (read/archived)."""
+    """Update message status (read/archived, Super Admin only)."""
 
     result = await db.execute(
         select(models.SupportMessage)
@@ -119,9 +111,9 @@ async def update_message_status(
 async def delete_support_message(
     msg_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+    current_user: models.User = Depends(require_super_admin),
 ):
-    """Delete a support message (Admin+ only)."""
+    """Delete a support message (Super Admin only)."""
 
     result = await db.execute(
         select(models.SupportMessage)

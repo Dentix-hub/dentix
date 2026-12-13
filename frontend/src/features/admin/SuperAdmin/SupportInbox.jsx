@@ -7,7 +7,7 @@ import { Modal, ConfirmDialog, toast } from '@/shared/ui';
 
 const SupportInbox = ({ messages = [], setMessages, handleDeleteMessage, fetchData }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const [viewingMessage, setViewingMessage] = useState(null);
     const [messageToDelete, setMessageToDelete] = useState(null);
@@ -111,7 +111,7 @@ const SupportInbox = ({ messages = [], setMessages, handleDeleteMessage, fetchDa
                             {safeMessages.length > 0 ? safeMessages.map(msg => (
                                 <tr key={msg.id} className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors ${msg.status === 'unread' ? 'bg-indigo-50/30 dark:bg-indigo-900/10 font-bold' : ''}`}>
                                     <td className="p-6 text-sm text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                                        {msg.created_at ? new Date(msg.created_at).toLocaleString(i18n.language === 'ar' ? 'ar-EG' : 'en-US') : '-'}
+                                        {msg.created_at ? new Date(msg.created_at).toLocaleString(i18n.language?.startsWith('ar') ? 'ar-EG' : 'en-US') : '-'}
                                     </td>
                                     <td className="p-6 font-bold text-slate-800 dark:text-slate-200">{msg.username || '-'}</td>
                                     <td className="p-6 font-medium text-indigo-600 dark:text-indigo-400">{msg.clinic_name || '-'}</td>
@@ -193,7 +193,7 @@ const SupportInbox = ({ messages = [], setMessages, handleDeleteMessage, fetchDa
                             <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
                                 <Calendar size={16} className="text-indigo-500" />
                                 <span className="font-bold">{t('super_admin.support.date_col') || 'التاريخ'}:</span>
-                                <span>{viewingMessage.created_at ? new Date(viewingMessage.created_at).toLocaleString(i18n.language === 'ar' ? 'ar-EG' : 'en-US') : '-'}</span>
+                                <span>{viewingMessage.created_at ? new Date(viewingMessage.created_at).toLocaleString(i18n.language?.startsWith('ar') ? 'ar-EG' : 'en-US') : '-'}</span>
                             </div>
                             <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
                                 <Tag size={16} className="text-indigo-500" />

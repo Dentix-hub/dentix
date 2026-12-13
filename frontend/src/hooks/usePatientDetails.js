@@ -36,6 +36,11 @@ import {
     getClinicalAttachmentLinks,
     createClinicalAttachmentLink,
     deleteClinicalAttachmentLink,
+    getPatientAccountAdjustments,
+    createPatientGeneralDiscount,
+    createPatientRefund,
+    createPatientCreditTransfer,
+    voidPatientAccountAdjustment,
 } from '@/api';
 import { isTerminalPatientIdentityError } from '@/hooks/usePatientIdentityAccess';
 
@@ -748,6 +753,88 @@ export function useDeleteClinicalAttachmentLink() {
             queryClient.invalidateQueries({
                 queryKey: queryKeys.patientAttachments(variables.patientId),
             });
+        },
+    });
+}
+
+function invalidatePatientAccountQueries(queryClient, patientIds = []) {
+    const seen = new Set();
+    for (const pid of patientIds) {
+        if (pid === undefined || pid === null || pid === '') continue;
+        for (const keyId of getNormalizedPatientKeys(pid)) {
+            const k = String(keyId);
+            if (seen.has(k)) continue;
+            seen.add(k);
+            queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'adjustments'] });
+            queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'payments'] });
+            queryClient.invalidateQueries({ queryKey: ['patient', keyId] });
+        }
+    }
+    queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
+    queryClient.invalidateQueries({ queryKey: financeKeys.all });
+}
+
+export function usePatientAccountAdjustments(
+    patientId,
+    { includeVoided = false, enabled = true } = {},
+) {
+    return useQuery({
+        queryKey: ['patient', String(patientId), 'adjustments', includeVoided],
+        queryFn: async () => {
+            const res = await getPatientAccountAdjustments(patientId, includeVoided);
+            return res?.data?.data ?? res?.data ?? null;
+        },
+        enabled: Boolean(patientId && enabled),
+        staleTime: 30 * 1000,
+    });
+}
+
+export function useCreatePatientGeneralDiscount() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (data) => createPatientGeneralDiscount(data),
+        onSettled: (_data, _err, variables) => {
+            invalidatePatientAccountQueries(queryClient, [variables?.patient_id]);
+        },
+    });
+}
+
+export function useCreatePatientRefund() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (data) => createPatientRefund(data),
+        onSettled: (_data, _err, variables) => {
+            invalidatePatientAccountQueries(queryClient, [variables?.patient_id]);
+        },
+    });
+}
+
+export function useCreatePatientCreditTransfer() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (data) => createPatientCreditTransfer(data),
+        onSettled: (_data, _err, variables) => {
+            invalidatePatientAccountQueries(queryClient, [
+                variables?.source_patient_id,
+                variables?.destination_patient_id,
+            ]);
+        },
+    });
+}
+
+export function useVoidPatientAccountAdjustment() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ adjustmentId, reason }) =>
+            voidPatientAccountAdjustment(adjustmentId, reason),
+        onSettled: (res, _err, variables) => {
+            const responseItems = res?.data?.data ?? res?.data ?? [];
+            const affectedIds = [
+                variables?.patientId,
+                variables?.counterpartyPatientId,
+                ...(Array.isArray(responseItems) ? responseItems.map((r) => r?.patient_id) : []),
+            ];
+            invalidatePatientAccountQueries(queryClient, affectedIds);
         },
     });
 }

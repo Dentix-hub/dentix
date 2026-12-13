@@ -12,11 +12,22 @@ from typing import List, Dict, Any, Optional
 
 from backend import models
 from backend.core.permissions import Role, DOCTOR_ROLES
+from backend.services.patient_account_adjustment_service import (
+    PatientAccountAdjustmentService,
+    active_adjustment_filter,
+    cash_delta_amount_expr,
+    general_discount_amount_expr,
+)
 from backend.utils.audit_logger import log_admin_action
 
 
 class AccountingService:
     """Service for accounting and revenue calculations."""
+
+    @staticmethod
+    def _active_lab_order_filter():
+        """Exclude cancelled lab orders while preserving legacy rows with NULL status."""
+        return (models.LabOrder.status.is_(None)) | (models.LabOrder.status != "cancelled")
 
     def __init__(self, db: AsyncSession, tenant_id: int):
         self.db = db
@@ -96,6 +107,7 @@ class AccountingService:
                 models.LabOrder.tenant_id == self.tenant_id,
                 models.LabOrder.order_date >= start,
                 models.LabOrder.order_date <= end,
+                self._active_lab_order_filter(),
             )
         )
         if doctor_ids:
@@ -163,6 +175,7 @@ class AccountingService:
                 models.LabOrder.tenant_id == self.tenant_id,
                 models.LabOrder.order_date >= start,
                 models.LabOrder.order_date <= end,
+                self._active_lab_order_filter(),
             )
         )
         if patient_id:
@@ -446,6 +459,7 @@ class AccountingService:
                 models.LabOrder.order_date <= end,
                 models.LabOrder.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                self._active_lab_order_filter(),
             )
             .order_by(models.LabOrder.order_date.desc())
         )
@@ -747,11 +761,15 @@ class AccountingService:
 
         # Check employee in tenant and eligible role
         eligible_roles = ["receptionist", "nurse", "assistant", "accountant"]
-        stmt_emp = select(models.User).where(
-            models.User.id == user_id,
-            models.User.tenant_id == self.tenant_id,
-            models.User.is_deleted == False,  # noqa: E712
-            models.User.role.in_(eligible_roles),
+        stmt_emp = (
+            select(models.User)
+            .where(
+                models.User.id == user_id,
+                models.User.tenant_id == self.tenant_id,
+                models.User.is_deleted == False,  # noqa: E712
+                models.User.role.in_(eligible_roles),
+            )
+            .with_for_update()
         )
         emp = (await self.db.execute(stmt_emp)).scalar_one_or_none()
         if not emp:
@@ -884,13 +902,22 @@ class AccountingService:
         limit: int = 50,
     ) -> Dict[str, Any]:
         """Get patients financial report, with totals scoped to requested period or all-time."""
+        # Scope aggregates to active patients of the current tenant (preserving legacy NULL event tenant_ids).
+        patient_scope_filters = [
+            models.Patient.tenant_id == self.tenant_id,
+            models.Patient.is_deleted == False,  # noqa: E712
+        ]
+        if patient_id:
+            patient_scope_filters.append(models.Patient.id == patient_id)
+
         # 1. All-time treatments subquery
         all_treatments_stmt = (
             select(
                 models.Treatment.patient_id,
                 func.coalesce(func.sum(models.Treatment.cost - models.Treatment.discount), 0.0).label("all_invoiced"),
             )
-            .where(models.Treatment.is_deleted == False)
+            .join(models.Patient, models.Treatment.patient_id == models.Patient.id)
+            .where(models.Treatment.is_deleted == False, *patient_scope_filters)  # noqa: E712
             .group_by(models.Treatment.patient_id)
         )
         all_treatments_sub = all_treatments_stmt.subquery()
@@ -901,9 +928,27 @@ class AccountingService:
                 models.Payment.patient_id,
                 func.coalesce(func.sum(models.Payment.amount), 0.0).label("all_paid"),
             )
+            .join(models.Patient, models.Payment.patient_id == models.Patient.id)
+            .where(*patient_scope_filters)
             .group_by(models.Payment.patient_id)
         )
         all_payments_sub = all_payments_stmt.subquery()
+
+        all_adj_stmt = (
+            select(
+                models.PatientAccountAdjustment.patient_id,
+                func.coalesce(func.sum(general_discount_amount_expr()), 0.0).label("all_general_discounts"),
+                func.coalesce(func.sum(cash_delta_amount_expr()), 0.0).label("all_cash_delta"),
+            )
+            .join(models.Patient, models.PatientAccountAdjustment.patient_id == models.Patient.id)
+            .where(
+                models.PatientAccountAdjustment.tenant_id == self.tenant_id,
+                active_adjustment_filter(),
+                *patient_scope_filters,
+            )
+            .group_by(models.PatientAccountAdjustment.patient_id)
+        )
+        all_adj_sub = all_adj_stmt.subquery()
 
         # 3. Period subqueries (if start and end specified)
         if start and end:
@@ -912,10 +957,12 @@ class AccountingService:
                     models.Treatment.patient_id,
                     func.coalesce(func.sum(models.Treatment.cost - models.Treatment.discount), 0.0).label("period_invoiced"),
                 )
+                .join(models.Patient, models.Treatment.patient_id == models.Patient.id)
                 .where(
-                    models.Treatment.is_deleted == False,
+                    models.Treatment.is_deleted == False,  # noqa: E712
                     models.Treatment.date >= start,
                     models.Treatment.date <= end,
+                    *patient_scope_filters,
                 )
                 .group_by(models.Treatment.patient_id)
             )
@@ -926,39 +973,75 @@ class AccountingService:
                     models.Payment.patient_id,
                     func.coalesce(func.sum(models.Payment.amount), 0.0).label("period_paid"),
                 )
+                .join(models.Patient, models.Payment.patient_id == models.Patient.id)
                 .where(
                     models.Payment.date >= start,
                     models.Payment.date <= end,
+                    *patient_scope_filters,
                 )
                 .group_by(models.Payment.patient_id)
             )
             period_payments_sub = period_payments_stmt.subquery()
+
+            period_adj_stmt = (
+                select(
+                    models.PatientAccountAdjustment.patient_id,
+                    func.coalesce(func.sum(general_discount_amount_expr()), 0.0).label("period_general_discounts"),
+                    func.coalesce(func.sum(cash_delta_amount_expr()), 0.0).label("period_cash_delta"),
+                )
+                .join(models.Patient, models.PatientAccountAdjustment.patient_id == models.Patient.id)
+                .where(
+                    models.PatientAccountAdjustment.tenant_id == self.tenant_id,
+                    active_adjustment_filter(),
+                    models.PatientAccountAdjustment.date >= start,
+                    models.PatientAccountAdjustment.date <= end,
+                    *patient_scope_filters,
+                )
+                .group_by(models.PatientAccountAdjustment.patient_id)
+            )
+            period_adj_sub = period_adj_stmt.subquery()
         else:
             period_treatments_sub = None
             period_payments_sub = None
+            period_adj_sub = None
+
+        all_invoiced_expr = func.coalesce(all_treatments_sub.c.all_invoiced, 0.0) - func.coalesce(
+            all_adj_sub.c.all_general_discounts, 0.0
+        )
+        all_paid_expr = func.coalesce(all_payments_sub.c.all_paid, 0.0) + func.coalesce(
+            all_adj_sub.c.all_cash_delta, 0.0
+        )
 
         # Build main query selecting Patient and financial totals
         select_args = [
             models.Patient,
-            func.coalesce(all_treatments_sub.c.all_invoiced, 0.0).label("all_invoiced"),
-            func.coalesce(all_payments_sub.c.all_paid, 0.0).label("all_paid"),
+            all_invoiced_expr.label("all_invoiced"),
+            all_paid_expr.label("all_paid"),
         ]
 
         if start and end:
+            period_invoiced_expr = func.coalesce(period_treatments_sub.c.period_invoiced, 0.0) - func.coalesce(
+                period_adj_sub.c.period_general_discounts, 0.0
+            )
+            period_paid_expr = func.coalesce(period_payments_sub.c.period_paid, 0.0) + func.coalesce(
+                period_adj_sub.c.period_cash_delta, 0.0
+            )
             select_args.extend([
-                func.coalesce(period_treatments_sub.c.period_invoiced, 0.0).label("period_invoiced"),
-                func.coalesce(period_payments_sub.c.period_paid, 0.0).label("period_paid"),
+                period_invoiced_expr.label("period_invoiced"),
+                period_paid_expr.label("period_paid"),
             ])
 
         stmt = (
             select(*select_args)
             .outerjoin(all_treatments_sub, models.Patient.id == all_treatments_sub.c.patient_id)
             .outerjoin(all_payments_sub, models.Patient.id == all_payments_sub.c.patient_id)
+            .outerjoin(all_adj_sub, models.Patient.id == all_adj_sub.c.patient_id)
         )
 
         if start and end:
             stmt = stmt.outerjoin(period_treatments_sub, models.Patient.id == period_treatments_sub.c.patient_id)
             stmt = stmt.outerjoin(period_payments_sub, models.Patient.id == period_payments_sub.c.patient_id)
+            stmt = stmt.outerjoin(period_adj_sub, models.Patient.id == period_adj_sub.c.patient_id)
 
         stmt = stmt.where(
             models.Patient.tenant_id == self.tenant_id,
@@ -979,19 +1062,19 @@ class AccountingService:
             stmt = stmt.where(models.Patient.id == patient_id)
         elif outstanding_only:
             # Patients with positive outstanding balance (all-time)
-            stmt = stmt.where(
-                func.coalesce(all_treatments_sub.c.all_invoiced, 0.0) - func.coalesce(all_payments_sub.c.all_paid, 0.0) > 0
-            )
+            stmt = stmt.where(all_invoiced_expr - all_paid_expr > 0)
         elif start and end:
             period_filter = or_(
                 period_treatments_sub.c.patient_id.is_not(None),
                 period_payments_sub.c.patient_id.is_not(None),
+                period_adj_sub.c.patient_id.is_not(None),
             )
             # Check period activity
             check_period_stmt = (
                 select(models.Patient.id)
                 .outerjoin(period_treatments_sub, models.Patient.id == period_treatments_sub.c.patient_id)
                 .outerjoin(period_payments_sub, models.Patient.id == period_payments_sub.c.patient_id)
+                .outerjoin(period_adj_sub, models.Patient.id == period_adj_sub.c.patient_id)
                 .where(
                     models.Patient.tenant_id == self.tenant_id,
                     models.Patient.is_deleted == False,
@@ -1008,6 +1091,7 @@ class AccountingService:
                     or_(
                         all_treatments_sub.c.patient_id.is_not(None),
                         all_payments_sub.c.patient_id.is_not(None),
+                        all_adj_sub.c.patient_id.is_not(None),
                     )
                 )
         else:
@@ -1016,6 +1100,7 @@ class AccountingService:
                 or_(
                     all_treatments_sub.c.patient_id.is_not(None),
                     all_payments_sub.c.patient_id.is_not(None),
+                    all_adj_sub.c.patient_id.is_not(None),
                 )
             )
 
@@ -1051,6 +1136,7 @@ class AccountingService:
             all_invoiced = float(row[1])
             all_paid = float(row[2])
             all_outstanding = max(0.0, all_invoiced - all_paid)
+            credit_balance = max(0.0, all_paid - all_invoiced)
 
             if start and end:
                 period_invoiced = float(row[3])
@@ -1070,6 +1156,7 @@ class AccountingService:
                 "total_paid": period_paid,
                 "outstanding_balance": period_balance if (start and end) else all_outstanding,
                 "all_time_outstanding": all_outstanding,
+                "credit_balance": credit_balance,
             })
 
         return {
@@ -1180,6 +1267,16 @@ class AccountingService:
         next_appt = res_next.scalar_one_or_none()
         next_due_date = str(next_appt.date_time) if next_appt else None
 
+        breakdown = await PatientAccountAdjustmentService(
+            self.db, self.tenant_id
+        ).get_patient_adjustment_breakdown(
+            patient_id,
+            start=start if (start and end) else None,
+            end=end if (start and end) else None,
+        )
+        total_invoiced = total_invoiced - breakdown["general_discounts"]
+        total_paid = total_paid + breakdown["cash_delta"]
+
         return {
             "patient_id": patient_id,
             "file_number": patient.file_number or patient_id,
@@ -1189,6 +1286,11 @@ class AccountingService:
             "total_paid": total_paid,
             "outstanding_balance": max(0.0, total_invoiced - total_paid),
             "period_balance": total_invoiced - total_paid,
+            "credit_balance": max(0.0, total_paid - total_invoiced),
+            "general_discounts": breakdown["general_discounts"],
+            "refunds": breakdown["refunds"],
+            "transfers_net": breakdown["transfers_net"],
+            "adjustments": breakdown["adjustments"],
             "payment_history": payment_history,
             "treatment_history": treatment_history,
             "next_due_date": next_due_date,

@@ -4,7 +4,7 @@ import { Calendar } from 'lucide-react';
 
 export default function AnalyticsDatePicker({ period, setPeriod, customStartDate, setCustomStartDate, customEndDate, setCustomEndDate }) {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [showCustom, setShowCustom] = useState(period === 'custom');
 
     const handlePresetClick = (p) => {

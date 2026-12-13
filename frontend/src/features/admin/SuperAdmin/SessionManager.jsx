@@ -18,7 +18,7 @@ import { toast, ConfirmDialog } from '@/shared/ui';
 
 export default function SessionManager() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [, startTransition] = useTransition();
 
     const [sessions, setSessions] = useState([]);

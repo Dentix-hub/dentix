@@ -125,3 +125,9 @@ export function serializeFeatures(keys = [], customText = '', originalRaw = null
     }
     return JSON.stringify(list);
 }
+
+export function formatBillingTerm(plan, isRtl) {
+    if (plan.billing_cycle_unit === 'day') return isRtl ? `${plan.duration_days} يومًا` : `${plan.duration_days} days`;
+    if (plan.billing_cycle_unit === 'year') return isRtl ? 'سنة تقويمية' : 'Calendar year';
+    return isRtl ? 'شهر تقويمي' : 'Calendar month';
+}

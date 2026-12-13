@@ -389,6 +389,74 @@ describe('U4C: ProceduresSettings — Global & Tenant Rows, Suggestions, Save/Cl
             });
         });
     });
+
+    it('5. sends category="prosthodontic" when requires-lab checkbox is checked on create and clears to null on edit', async () => {
+        useProcedures.mockReturnValue({
+            procedures: [
+                ...sampleProcedures,
+                {
+                    id: 104,
+                    name: 'كراون مخصص',
+                    price: 2500,
+                    tenant_id: 5,
+                    canonical_code: null,
+                    category: 'prosthodontic',
+                    requires_lab: true,
+                    chart_style: null,
+                },
+            ],
+            loading: false,
+            refresh: mockRefreshProcedures,
+        });
+        api.updateProcedure.mockResolvedValue({ data: { id: 104, name: 'كراون مخصص', price: 2500, category: null } });
+
+        const queryClient = new QueryClient();
+        render(
+            <QueryClientProvider client={queryClient}>
+                <ProceduresSettings setMessage={mockSetMessage} />
+            </QueryClientProvider>,
+        );
+
+        expect(screen.getByTestId('procedure-lab-badge-104')).toBeInTheDocument();
+
+        // Create new lab-linked custom procedure
+        fireEvent.click(screen.getByRole('button', { name: /إضافة/i }));
+        fireEvent.change(screen.getByTestId('procedure-modal-name-input'), {
+            target: { value: 'طربوش إيماكس مخصص' },
+        });
+        fireEvent.change(screen.getByTestId('procedure-modal-price-input'), {
+            target: { value: '3500' },
+        });
+        const labCheckbox = screen.getByTestId('procedure-modal-requires-lab-checkbox');
+        expect(labCheckbox).not.toBeChecked();
+        fireEvent.click(labCheckbox);
+        expect(labCheckbox).toBeChecked();
+        fireEvent.click(screen.getByTestId('procedure-modal-submit-button'));
+
+        await waitFor(() => {
+            expect(api.createProcedure).toHaveBeenCalledWith({
+                name: 'طربوش إيماكس مخصص',
+                price: 3500,
+                category: 'prosthodontic',
+            });
+        });
+
+        // Edit existing lab procedure and uncheck requires-lab -> sends category: null
+        fireEvent.click(screen.getByTestId('edit-procedure-104'));
+        const editLabCheckbox = screen.getByTestId('procedure-modal-requires-lab-checkbox');
+        expect(editLabCheckbox).toBeChecked();
+        fireEvent.click(editLabCheckbox);
+        expect(editLabCheckbox).not.toBeChecked();
+        fireEvent.click(screen.getByTestId('procedure-modal-submit-button'));
+
+        await waitFor(() => {
+            expect(api.updateProcedure).toHaveBeenCalledWith(104, {
+                name: 'كراون مخصص',
+                price: 2500,
+                category: null,
+            });
+        });
+    });
 });
 
 describe('U4C: ChartQuickActionLauncher — Effective Chart Style & Swatch Integration', () => {
@@ -435,14 +503,13 @@ describe('U4C: ChartQuickActionLauncher — Effective Chart Style & Swatch Integ
         // 1. Custom REST_COMPOSITE procedure (id: 50):
         // - No billing-only tag even though canonical_code is null
         // - Renders green swatch
-        // - Clicking it with tooth 16 selected opens surface prompt (because effective template is REST_COMPOSITE)
+        // - Clicking it with tooth 16 selected dispatches immediately with smart default surface 'O' (no surface prompt)
         expect(screen.queryByTestId('billing-only-tag-proc:50')).not.toBeInTheDocument();
         const swatch50 = screen.getByTestId('procedure-color-swatch-proc:50');
         expect(swatch50).toHaveAttribute('data-color-key', 'green');
 
         fireEvent.click(screen.getByTestId('chart-quick-action-item-proc:50'));
-        expect(screen.getByTestId('surface-prompt-popover')).toBeInTheDocument();
-        fireEvent.click(screen.getByTestId('confirm-action-button'));
+        expect(screen.queryByTestId('surface-prompt-popover')).not.toBeInTheDocument();
         expect(onAction).toHaveBeenCalledWith(
             expect.objectContaining({
                 item: expect.objectContaining({

@@ -49,10 +49,25 @@ describe('SuperAdminCommandPalette MS-28', () => {
         expect(handleClose).toHaveBeenCalled();
     });
 
-    it('searches static actions and API tenants on query input', async () => {
+    it('searches static actions, clinics, and users via global search endpoint', async () => {
         api.get.mockResolvedValue({
             data: [
-                { id: 101, name: 'عيادة النور', domain: 'alnoor', plan: 'enterprise' },
+                {
+                    type: 'tenant',
+                    id: 101,
+                    title: 'عيادة النور',
+                    subtitle: 'alnoor.dentix.com • خطة enterprise',
+                    url: '/admin/tenants?id=101',
+                    icon: 'Building2',
+                },
+                {
+                    type: 'user',
+                    id: 55,
+                    title: 'alnoor_admin',
+                    subtitle: 'admin • عيادة النور • admin@alnoor.com',
+                    url: '/admin/users?search=alnoor_admin',
+                    icon: 'User',
+                },
             ],
         });
 
@@ -67,12 +82,23 @@ describe('SuperAdminCommandPalette MS-28', () => {
         fireEvent.change(input, { target: { value: 'النور' } });
 
         await waitFor(() => {
-            expect(api.get).toHaveBeenCalledWith('/api/v1/admin/tenants');
+            expect(api.get).toHaveBeenCalledWith('/api/v1/admin/system/search', {
+                params: { q: 'النور' },
+            });
             expect(screen.getByText('عيادة النور')).toBeInTheDocument();
+            expect(screen.getByText('alnoor_admin')).toBeInTheDocument();
         });
 
         fireEvent.click(screen.getByText('عيادة النور'));
         expect(mockNavigate).toHaveBeenCalledWith('/admin/tenants?id=101');
+        expect(handleClose).toHaveBeenCalled();
+
+        fireEvent.change(input, { target: { value: 'alnoor' } });
+        await waitFor(() => {
+            expect(screen.getByText('alnoor_admin')).toBeInTheDocument();
+        });
+        fireEvent.click(screen.getByText('alnoor_admin'));
+        expect(mockNavigate).toHaveBeenCalledWith('/admin/users?search=alnoor_admin');
     });
 
     it('closes on escape key press', () => {

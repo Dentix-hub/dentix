@@ -1,13 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Query
 from ..core.response import success_response, error_response
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import List
+from typing import Annotated, List
 from backend import models, schemas
 from backend.database import get_async_db
 from backend.services.security_service import SecurityService
 from backend.services.job_service import JobService
-from backend.core.permissions import Role
-from backend.core.permissions import Permission, require_permission
+from backend.core.permissions import require_super_admin
 
 
 router = APIRouter(
@@ -18,22 +17,7 @@ router = APIRouter(
 
 # --- Dependencies ---
 
-
-def get_super_admin(
-    current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
-) -> models.User:
-    """Validate that the current user is a Super Admin (No Tenant ID)."""
-    # Allow 'super_admin' OR 'admin' with no tenant (legacy compatibility)
-    if current_user.role == Role.SUPER_ADMIN.value:
-        return current_user
-
-    if current_user.role == Role.ADMIN.value and current_user.tenant_id is None:
-        return current_user
-
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Not authorized: Super Admin access required",
-    )
+get_super_admin = require_super_admin
 
 
 # --- Security Endpoints ---
@@ -51,7 +35,7 @@ async def get_security_stats(
 
 @router.get("/jobs", response_model=List[schemas.BackgroundJob])
 async def get_background_jobs(
-    limit: int = 50,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     db: AsyncSession = Depends(get_async_db),
     _: models.User = Depends(get_super_admin),
 ):

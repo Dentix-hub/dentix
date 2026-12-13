@@ -18,7 +18,7 @@ import { useOnboarding } from '../hooks/useOnboarding';
 const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const ArrowIcon = isRtl ? ArrowLeft : ArrowRight;
 
     const { status, isLoading, dismiss, restore } = useOnboarding();

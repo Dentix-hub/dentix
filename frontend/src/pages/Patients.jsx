@@ -139,7 +139,7 @@ export default function Patients() {
             <ConfirmDialog
                 isOpen={Boolean(patientToArchive)}
                 onClose={() => setPatientToArchive(null)}
-                onConfirm={confirmArchive}
+                onConfirm={() => { void confirmArchive(); }}
                 title={t('patients.archive_patient')}
                 message={t('patients.archive_confirm', { name: patientToArchive?.name })}
                 confirmText={t('common.confirm')}

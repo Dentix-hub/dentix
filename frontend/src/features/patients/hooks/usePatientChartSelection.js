@@ -110,6 +110,7 @@ export function usePatientChartSelection({
                 toothKeys: [toothKey],
                 targetKind: effectiveTargetKind,
                 surfaces: effectiveSurfaces,
+                fromStickyTool: true,
             })?.then((success) => {
                 if (success) {
                     setStickyAppliedCount((prev) => prev + 1);
@@ -157,6 +158,7 @@ export function usePatientChartSelection({
                 toothKeys: [toothKey],
                 targetKind: 'surface',
                 surfaces: [surfaceCode],
+                fromStickyTool: true,
             })?.then((success) => {
                 if (success) {
                     setStickyAppliedCount((prev) => prev + 1);

@@ -96,6 +96,123 @@ class CostEngine:
         average, sample_count = (await self.db.execute(stmt)).one()
         return as_decimal(average), int(sample_count or 0)
 
+    async def _batch_material_cost_bases(
+        self, material_ids: set[int]
+    ) -> Dict[int, tuple[Decimal, str]]:
+        """Batch-resolve tenant material unit costs in <=2 queries."""
+        if not material_ids:
+            return {}
+
+        stmt = (
+            select(Batch.material_id, StockItem.quantity, Batch.cost_per_unit)
+            .select_from(StockItem)
+            .join(Batch, StockItem.batch_id == Batch.id)
+            .where(
+                StockItem.tenant_id == self.tenant_id,
+                Batch.material_id.in_(material_ids),
+                StockItem.quantity > 0,
+            )
+        )
+        stock_rows = (await self.db.execute(stmt)).all()
+        totals: Dict[int, list[Decimal]] = {}
+        for mat_id, qty, batch_cost in stock_rows:
+            bucket = totals.setdefault(mat_id, [Decimal("0"), Decimal("0")])
+            q = as_decimal(qty)
+            bucket[0] += q
+            bucket[1] += q * as_decimal(batch_cost)
+
+        resolved: Dict[int, tuple[Decimal, str]] = {}
+        for mat_id, (base_qty, val) in totals.items():
+            if base_qty > 0 and val > 0:
+                resolved[mat_id] = (val / base_qty, "active_stock")
+
+        missing_ids = material_ids - resolved.keys()
+        if missing_ids:
+            fallback_stmt = (
+                select(Batch.material_id, Batch.cost_per_unit)
+                .where(
+                    Batch.tenant_id == self.tenant_id,
+                    Batch.material_id.in_(missing_ids),
+                    Batch.cost_per_unit > 0,
+                )
+                .order_by(Batch.material_id, Batch.created_at.desc(), Batch.id.desc())
+            )
+            for mat_id, batch_cost in (await self.db.execute(fallback_stmt)).all():
+                if mat_id not in resolved:
+                    resolved[mat_id] = (as_decimal(batch_cost), "latest_batch")
+
+        for mat_id in material_ids:
+            resolved.setdefault(mat_id, (Decimal("0"), "missing"))
+        return resolved
+
+    async def _batch_procedure_usage_averages(
+        self, procedure_names: set[str], material_ids: set[int]
+    ) -> Dict[tuple[str, int], tuple[Decimal, int]]:
+        """Batch-resolve average observed material quantities across procedures."""
+        if not procedure_names or not material_ids:
+            return {}
+        stmt = (
+            select(
+                Treatment.procedure,
+                TreatmentMaterialUsage.material_id,
+                func.avg(TreatmentMaterialUsage.quantity_used),
+                func.count(TreatmentMaterialUsage.id),
+            )
+            .join(Treatment, TreatmentMaterialUsage.treatment_id == Treatment.id)
+            .where(
+                TreatmentMaterialUsage.material_id.in_(material_ids),
+                TreatmentMaterialUsage.tenant_id == self.tenant_id,
+                TreatmentMaterialUsage.quantity_used.isnot(None),
+                Treatment.procedure.in_(procedure_names),
+                Treatment.is_deleted == False,  # noqa: E712
+            )
+            .group_by(Treatment.procedure, TreatmentMaterialUsage.material_id)
+        )
+        rows = (await self.db.execute(stmt)).all()
+        return {
+            (proc_name, mat_id): (as_decimal(avg_qty), int(cnt or 0))
+            for proc_name, mat_id, avg_qty, cnt in rows
+        }
+
+    async def _prefetch_bulk_cost_context(
+        self, procedures: List[Procedure]
+    ) -> tuple[
+        Dict[int, List[ProcedureMaterialWeight]],
+        Dict[int, tuple[Decimal, str]],
+        Dict[tuple[str, int], tuple[Decimal, int]],
+    ]:
+        """Prefetch BOM weights, unit costs, and usage averages for a list of procedures."""
+        if not procedures:
+            return {}, {}, {}
+        proc_ids = [p.id for p in procedures]
+        stmt_w = (
+            select(ProcedureMaterialWeight)
+            .options(joinedload(ProcedureMaterialWeight.material))
+            .where(
+                ProcedureMaterialWeight.procedure_id.in_(proc_ids),
+                or_(
+                    ProcedureMaterialWeight.tenant_id == self.tenant_id,
+                    ProcedureMaterialWeight.tenant_id.is_(None),
+                ),
+            )
+        )
+        all_weights = (await self.db.execute(stmt_w)).scalars().all()
+        weights_by_proc: Dict[int, List[ProcedureMaterialWeight]] = {pid: [] for pid in proc_ids}
+        material_ids: set[int] = set()
+        for w in all_weights:
+            weights_by_proc.setdefault(w.procedure_id, []).append(w)
+            if w.material and w.material_id is not None:
+                material_ids.add(w.material_id)
+
+        proc_names_needing_usage = {
+            p.name
+            for p in procedures
+            if any(w.material and as_decimal(getattr(w, "current_average_usage", 0.0)) <= 0 for w in weights_by_proc.get(p.id, []))
+        }
+        cost_basis_map = await self._batch_material_cost_bases(material_ids)
+        usage_avg_map = await self._batch_procedure_usage_averages(proc_names_needing_usage, material_ids)
+        return weights_by_proc, cost_basis_map, usage_avg_map
+
     @staticmethod
     def _confidence_for_sample(sample_size: int, complete: bool) -> str:
         if not complete:
@@ -106,36 +223,64 @@ class CostEngine:
             return "medium"
         return "low"
 
-    async def calculate_procedure_cost(self, procedure_id: int) -> Dict[str, Any]:
+    async def calculate_procedure_cost(
+        self,
+        procedure_id: int,
+        *,
+        _proc: Optional[Procedure] = None,
+        _weights: Optional[List[ProcedureMaterialWeight]] = None,
+        _cost_basis_map: Optional[Dict[int, tuple[Decimal, str]]] = None,
+        _usage_avg_map: Optional[Dict[tuple[str, int], tuple[Decimal, int]]] = None,
+    ) -> Dict[str, Any]:
         """Calculate estimated material margin with explicit evidence metadata.
 
         This is not full clinical profitability.  Margin values are withheld when
         the BOM, usage, or material cost evidence is incomplete so the API never
         turns missing cost into an artificial 100% margin.
         """
-        stmt_proc = select(Procedure).where(
-            Procedure.id == procedure_id,
-            or_(
-                Procedure.tenant_id == self.tenant_id,
-                Procedure.tenant_id.is_(None),
-            ),
-        )
-        proc = (await self.db.execute(stmt_proc)).scalars().first()
+        if _proc is not None:
+            proc = _proc
+        else:
+            stmt_proc = select(Procedure).where(
+                Procedure.id == procedure_id,
+                or_(
+                    Procedure.tenant_id == self.tenant_id,
+                    Procedure.tenant_id.is_(None),
+                ),
+            )
+            proc = (await self.db.execute(stmt_proc)).scalars().first()
         if not proc:
             return {"error": "Procedure not found"}
 
-        stmt_w = (
-            select(ProcedureMaterialWeight)
-            .options(joinedload(ProcedureMaterialWeight.material))
-            .where(
-                ProcedureMaterialWeight.procedure_id == procedure_id,
-                or_(
-                    ProcedureMaterialWeight.tenant_id == self.tenant_id,
-                    ProcedureMaterialWeight.tenant_id.is_(None),
-                ),
+        if _weights is not None:
+            weights = _weights
+        else:
+            stmt_w = (
+                select(ProcedureMaterialWeight)
+                .options(joinedload(ProcedureMaterialWeight.material))
+                .where(
+                    ProcedureMaterialWeight.procedure_id == procedure_id,
+                    or_(
+                        ProcedureMaterialWeight.tenant_id == self.tenant_id,
+                        ProcedureMaterialWeight.tenant_id.is_(None),
+                    ),
+                )
             )
-        )
-        weights = (await self.db.execute(stmt_w)).scalars().all()
+            weights = (await self.db.execute(stmt_w)).scalars().all()
+
+        resolved_mat_ids = {w.material_id for w in weights if w.material and w.material_id is not None}
+        if _cost_basis_map is None:
+            _cost_basis_map = await self._batch_material_cost_bases(resolved_mat_ids)
+        if _usage_avg_map is None:
+            needs_usage = any(
+                w.material and as_decimal(getattr(w, "current_average_usage", 0.0)) <= 0
+                for w in weights
+            )
+            _usage_avg_map = (
+                await self._batch_procedure_usage_averages({proc.name}, resolved_mat_ids)
+                if needs_usage
+                else {}
+            )
 
         total_cost = Decimal("0")
         details: list[Dict[str, Any]] = []
@@ -173,7 +318,7 @@ class CostEngine:
                 confidence_scores.append(0)
                 continue
 
-            unit_cost, cost_source = await self.get_material_cost_basis(w.material_id)
+            unit_cost, cost_source = _cost_basis_map.get(w.material_id, (Decimal("0"), "missing"))
 
             learned_average = as_decimal(getattr(w, "current_average_usage", 0.0))
             if learned_average > 0:
@@ -181,9 +326,8 @@ class CostEngine:
                 usage_sample_size = int(w.sample_size or 0)
                 usage_source = "learning"
             else:
-                actual_usage, usage_sample_size = await self._procedure_usage_average(
-                    procedure_name=proc.name,
-                    material_id=w.material_id,
+                actual_usage, usage_sample_size = _usage_avg_map.get(
+                    (proc.name, w.material_id), (Decimal("0"), 0)
                 )
                 usage_source = "actual_usage" if actual_usage > 0 else "missing"
 
@@ -317,11 +461,18 @@ class CostEngine:
             )
         )
         procedures = (await self.db.execute(stmt_p)).scalars().all()
+        weights_by_proc, cost_basis_map, usage_avg_map = await self._prefetch_bulk_cost_context(procedures)
         results = []
 
         for proc in procedures:
             try:
-                analysis = await self.calculate_procedure_cost(proc.id)
+                analysis = await self.calculate_procedure_cost(
+                    proc.id,
+                    _proc=proc,
+                    _weights=weights_by_proc.get(proc.id, []),
+                    _cost_basis_map=cost_basis_map,
+                    _usage_avg_map=usage_avg_map,
+                )
                 if "error" not in analysis:
                     results.append(
                         {
@@ -405,12 +556,19 @@ class CostEngine:
             .limit(limit)
         )
         procedures = (await self.db.execute(stmt)).scalars().all()
+        weights_by_proc, cost_basis_map, usage_avg_map = await self._prefetch_bulk_cost_context(procedures)
 
         items = []
         error_count = 0
         for proc in procedures:
             try:
-                analysis = await self.calculate_procedure_cost(proc.id)
+                analysis = await self.calculate_procedure_cost(
+                    proc.id,
+                    _proc=proc,
+                    _weights=weights_by_proc.get(proc.id, []),
+                    _cost_basis_map=cost_basis_map,
+                    _usage_avg_map=usage_avg_map,
+                )
             except Exception as exc:
                 logger.error(
                     "[COST_ENGINE] Report procedure %s: %s", proc.id, exc, exc_info=True

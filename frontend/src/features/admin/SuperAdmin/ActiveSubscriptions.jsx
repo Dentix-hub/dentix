@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 const ActiveSubscriptions = ({ tenants, plans, getDaysRemaining }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const safeGetDaysRemaining = typeof getDaysRemaining === 'function' 
         ? getDaysRemaining 

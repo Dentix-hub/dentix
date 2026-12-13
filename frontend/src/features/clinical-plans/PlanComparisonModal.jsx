@@ -56,7 +56,7 @@ const PlanComparisonModal = memo(({
     isTransitionPending = false,
 }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar' || document.documentElement.dir === 'rtl';
+    const isRtl = i18n.language?.startsWith('ar') || document.documentElement.dir === 'rtl';
 
     const [selectedPlanAId, setSelectedPlanAId] = useState(null);
     const [selectedPlanBId, setSelectedPlanBId] = useState(null);

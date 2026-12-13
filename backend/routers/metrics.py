@@ -60,7 +60,7 @@ async def get_profitability_trend(
     current_user: User = Depends(require_permission(Permission.FINANCIAL_READ)),
 ):
     """Return daily Collected vs Manual Expenses for the exact tenant-local range."""
-    if current_user.role not in ["admin", "super_admin"]:
+    if current_user.role not in {"admin", "super_admin", "manager", "accountant"}:
         raise HTTPException(status_code=403, detail="Insufficient permissions")
 
     tenant_id = require_tenant_id(current_user)

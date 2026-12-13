@@ -20,7 +20,7 @@ import {
     Sliders,
     Camera,
 } from 'lucide-react';
-import { Button, Badge, DentixDialog } from '@/shared/ui';
+import { Button, Badge, ConfirmDialog, DentixDialog } from '@/shared/ui';
 import ProcedureStatusControl from '@/features/clinical-chart/components/ProcedureStatusControl';
 import WorkingLengthEntryTable from './WorkingLengthEntryTable';
 import CanalTargetSelector from './CanalTargetSelector';
@@ -92,6 +92,7 @@ export default function GenericVisitWorkspace({
     const [resource, setResource] = useState(null);
     const [isSavingMeasurements, setIsSavingMeasurements] = useState(false);
     const [isSkippingStep, setIsSkippingStep] = useState(false);
+    const [pendingRemoveWorkItemId, setPendingRemoveWorkItemId] = useState(null);
     const previousVisits = useQuery({
         queryKey: ['patient', session?.patient_id, 'care-sessions'],
         queryFn: async () => {
@@ -334,13 +335,15 @@ export default function GenericVisitWorkspace({
         }
     };
 
-    const handleRemoveProcedure = async (workItemId) => {
-        if (!window.confirm(t('care_session.confirm_remove_proc', 'Remove this procedure from the visit?'))) {
-            return;
-        }
+    const handleRemoveProcedure = (workItemId) => {
+        setPendingRemoveWorkItemId(workItemId);
+    };
+
+    const confirmRemoveProcedure = async () => {
+        if (!pendingRemoveWorkItemId) return;
         setActionError(null);
         try {
-            await removeCareSessionProcedure(session.patient_id, session.id, workItemId);
+            await removeCareSessionProcedure(session.patient_id, session.id, pendingRemoveWorkItemId);
             if (refetchSession) await refetchSession();
         } catch (err) {
             setActionError(
@@ -1156,6 +1159,16 @@ export default function GenericVisitWorkspace({
             {selectedWorkItem && resource === 'materials' && <CareSessionMaterialsModal key={`${session.id}-${selectedWorkItemId}`} patientId={session.patient_id} sessionId={session.id} workItemId={selectedWorkItemId} onClose={() => setResource(null)} t={t} />}
             {selectedWorkItem && resource === 'images' && <CareSessionImagesModal key={`${session.id}-${selectedWorkItemId}`} patientId={session.patient_id} session={session} workItem={selectedWorkItem} onClose={() => setResource(null)} t={t} />}
             {selectedWorkItem && resource === 'lab' && <LabHandoffSheet isOpen patientId={session.patient_id} patientName={patient?.name || ''} workItem={selectedWorkItem} onClose={() => setResource(null)} t={t} />}
+            <ConfirmDialog
+                isOpen={pendingRemoveWorkItemId !== null}
+                onClose={() => setPendingRemoveWorkItemId(null)}
+                onConfirm={confirmRemoveProcedure}
+                title={t('common.confirm', 'Confirm')}
+                message={t('care_session.confirm_remove_proc', 'Remove this procedure from the visit?')}
+                confirmText={t('common.remove', 'Remove')}
+                cancelText={t('common.cancel', 'Cancel')}
+                variant="danger"
+            />
         </DentixDialog>
     );
 }

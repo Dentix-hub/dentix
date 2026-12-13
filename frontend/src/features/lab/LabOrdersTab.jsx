@@ -4,7 +4,7 @@ import logger from '@/utils/logger';
 import { FlaskConical, CheckCircle, Clock, AlertCircle, Plus, Edit2, Trash2, X } from 'lucide-react';
 import { getPatientLabOrders, getLaboratories, createLabOrder, updateLabOrder, deleteLabOrder, getPatientTreatments } from '@/api';
 import { useTranslation } from 'react-i18next';
-import { toast } from '@/shared/ui';
+import { ConfirmDialog, toast } from '@/shared/ui';
 import { formatApiError } from '@/utils/formatApiError';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 
@@ -43,12 +43,14 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
     const [laboratories, setLaboratories] = useState([]);
     const [patientTreatments, setPatientTreatments] = useState(Array.isArray(treatments) ? treatments : []);
     const [loading, setLoading] = useState(false);
+    const [loadError, setLoadError] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [modalError, setModalError] = useState('');
     // Modal State
     const [isLabOrderModalOpen, setIsLabOrderModalOpen] = useState(false);
     const [editingLabOrder, setEditingLabOrder] = useState(null);
     const [newLabOrder, setNewLabOrder] = useState(INITIAL_LAB_ORDER);
+    const [deleteOrderId, setDeleteOrderId] = useState(null);
 
     useEffect(() => {
         if (Array.isArray(treatments)) {
@@ -69,6 +71,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
 
     const loadData = useCallback(async () => {
         setLoading(true);
+        setLoadError(false);
         try {
             const currentTreatments = treatmentsRef.current;
             const [ordersRes, labsRes, treatmentsRes] = await Promise.all([
@@ -83,6 +86,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
             setPatientTreatments(treatmentsRes.data || []);
         } catch (err) {
             logger.error("Failed to load lab data", err);
+            setLoadError(true);
         } finally {
             setLoading(false);
         }
@@ -92,10 +96,13 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
             loadData();
         }
     }, [loadData, patientId]);
-    const handleDeleteLabOrder = async (orderId) => {
-        if (!window.confirm(t('patientDetails.lab_orders.confirm_delete'))) return;
+    const handleDeleteLabOrder = (orderId) => {
+        setDeleteOrderId(orderId);
+    };
+    const confirmDeleteLabOrder = async () => {
+        if (!deleteOrderId) return;
         try {
-            await deleteLabOrder(orderId);
+            await deleteLabOrder(deleteOrderId);
             invalidateLabQueries();
             await loadData();
         } catch (err) {
@@ -182,7 +189,26 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
     ) / 100;
     const linkableTreatments = patientTreatments.filter((tr) => tr?.lab_choice !== 'in_clinic');
 
-    if (loading && labOrders.length === 0) return <div className="p-10 text-center">Loading...</div>;
+    if (loading && labOrders.length === 0) {
+        return <div className="p-10 text-center text-slate-500">{t('common.loading')}</div>;
+    }
+    if (loadError && labOrders.length === 0) {
+        return (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/40 p-8 text-center space-y-3">
+                <AlertCircle size={36} className="mx-auto text-rose-500" />
+                <p className="font-bold text-slate-700 dark:text-slate-200">
+                    {t('patientDetails.lab_orders.load_error')}
+                </p>
+                <button
+                    type="button"
+                    onClick={loadData}
+                    className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-sm font-bold transition-colors"
+                >
+                    {t('common.retry')}
+                </button>
+            </div>
+        );
+    }
     return (
         <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
             {/* Lab Stats */}
@@ -578,6 +604,17 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                     </div>
                 </div>
             )}
+
+            <ConfirmDialog
+                isOpen={deleteOrderId !== null}
+                onClose={() => setDeleteOrderId(null)}
+                onConfirm={confirmDeleteLabOrder}
+                title={t('common.confirm', 'تأكيد')}
+                message={t('patientDetails.lab_orders.confirm_delete')}
+                confirmText={t('common.delete', 'حذف')}
+                cancelText={t('common.cancel', 'إلغاء')}
+                variant="danger"
+            />
         </div>
     );
 };

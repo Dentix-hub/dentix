@@ -104,3 +104,98 @@ def test_soft_delete_tenant(client, db_session, super_admin_headers):
     # Cascading User Check
     assert updated_user.is_deleted is True
     assert updated_user.is_active is False
+
+
+def test_get_tenants_search_ordering_and_wildcard_escape(client, db_session, super_admin_headers):
+    """Search finds clinics past page 1, ranks exact matches first, and escapes LIKE wildcards."""
+    # Seed > 10 clinics before creating the target clinic so it falls past a small page boundary
+    for i in range(12):
+        db_session.add(Tenant(name=f"Smoke Clinic {i}", domain=f"smoke{i}", plan="trial", is_active=True))
+    exact_tenant = Tenant(name="test", domain="test", plan="vip", is_active=True)
+    prefix_tenant = Tenant(name="test2", domain="test2", plan="vip", is_active=True)
+    contains_tenant = Tenant(name="Alpha test Clinic", domain="alpha", plan="basic", is_active=True)
+    percent_tenant = Tenant(name="100% Dental", domain="pct100", plan="basic", is_active=True)
+    db_session.add_all([prefix_tenant, contains_tenant, exact_tenant, percent_tenant])
+    db_session.commit()
+
+    # Deterministic id ASC pagination
+    page1 = client.get("/api/v1/admin/tenants?skip=0&limit=5", headers=super_admin_headers)
+    assert page1.status_code == 200
+    page1_ids = [t["id"] for t in page1.json()["data"]]
+    assert page1_ids == sorted(page1_ids)
+
+    # Search finds 'test' even with limit=5 and ranks exact match first, prefix second
+    search_resp = client.get(
+        "/api/v1/admin/tenants",
+        params={"skip": 0, "limit": 5, "search": "test"},
+        headers=super_admin_headers,
+    )
+    assert search_resp.status_code == 200
+    names = [t["name"] for t in search_resp.json()["data"]]
+    assert "test" in names
+    assert names[0] == "test"
+    assert names.index("test2") < names.index("Alpha test Clinic")
+
+    # LIKE wildcards '%' and '_' must be escaped literally
+    wildcard_resp = client.get(
+        "/api/v1/admin/tenants",
+        params={"search": "100%"},
+        headers=super_admin_headers,
+    )
+    assert wildcard_resp.status_code == 200
+    wildcard_names = [t["name"] for t in wildcard_resp.json()["data"]]
+    assert wildcard_names == ["100% Dental"]
+
+
+def test_global_admin_search_finds_tenants_and_users_and_requires_super_admin(
+    client, db_session, super_admin_headers, admin_headers
+):
+    """GET /api/v1/admin/system/search returns both matching clinics and active users, and rejects non-super-admins."""
+    # Non-super-admin must get 403
+    forbidden_resp = client.get("/api/v1/admin/system/search", params={"q": "test"}, headers=admin_headers)
+    assert forbidden_resp.status_code == 403
+
+    # Seed > 10 smoke tenants before 'test' so naive limit-100/no-order queries could miss it
+    for i in range(12):
+        db_session.add(Tenant(name=f"Dentix smoke {i}", domain=f"smk{i}", plan="trial", is_active=True))
+    t_test = Tenant(name="test", domain="test", plan="vip", is_active=True)
+    db_session.add(t_test)
+    db_session.commit()
+    db_session.refresh(t_test)
+
+    active_user = User(
+        username="test",
+        email="test@example.com",
+        hashed_password="pw",
+        role=Role.RECEPTIONIST.value,
+        tenant_id=t_test.id,
+        is_active=True,
+        is_deleted=False,
+    )
+    deleted_user = User(
+        username="test_deleted",
+        email="deleted@example.com",
+        hashed_password="pw",
+        role=Role.DOCTOR.value,
+        tenant_id=t_test.id,
+        is_active=False,
+        is_deleted=True,
+    )
+    db_session.add_all([active_user, deleted_user])
+    db_session.commit()
+
+    resp = client.get("/api/v1/admin/system/search", params={"q": "test"}, headers=super_admin_headers)
+    assert resp.status_code == 200
+    items = resp.json()["data"]
+
+    tenant_items = [item for item in items if item["type"] == "tenant"]
+    user_items = [item for item in items if item["type"] == "user"]
+
+    assert any(item["title"] == "test" and item["url"] == f"/admin/tenants?id={t_test.id}" for item in tenant_items)
+    assert any(item["title"] == "test" and item["url"] == "/admin/users?search=test" for item in user_items)
+    assert all(item["title"] != "test_deleted" for item in user_items)
+
+    # Wildcard '%' must not match unrelated records
+    pct_resp = client.get("/api/v1/admin/system/search", params={"q": "%%"}, headers=super_admin_headers)
+    assert pct_resp.status_code == 200
+    assert pct_resp.json()["data"] == []

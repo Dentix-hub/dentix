@@ -28,7 +28,7 @@ import {
 
 export default function AIAdminDashboard() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [stats, setStats] = useState(null);
     const [logs, setLogs] = useState([]);
     const [loading, setLoading] = useState(true);

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import Optional
+from typing import Annotated, Optional
 from .. import models
 from .auth import get_async_db
 from ..ai.analytics.service import AIAnalyticsService
@@ -30,8 +30,8 @@ async def get_ai_stats(
 
 @router.get("/logs")
 async def get_ai_logs(
-    skip: int = 0,
-    limit: int = 20,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 20,
     tool: Optional[str] = Query(None, description="Filter by tool name"),
     username: Optional[str] = Query(None, description="Filter by username"),
     success_status: Optional[bool] = Query(None, description="Filter by success status"),

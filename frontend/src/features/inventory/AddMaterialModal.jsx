@@ -153,7 +153,7 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
                                     value={newCategoryData.name_ar}
                                     onChange={event => setNewCategoryData({ ...newCategoryData, name_ar: event.target.value })}
                                     className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2"
-                                    dir="rtl"
+                                    dir="auto"
                                 />
                                 <input
                                     type="text"

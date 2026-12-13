@@ -12,6 +12,9 @@ from backend.core.permissions import DOCTOR_ROLES
 from backend.crud import billing as billing_crud
 from backend.crud import reporting as reporting_crud
 from backend.services.billing_service_legacy import BillingService as LegacyBillingService
+from backend.services.patient_account_adjustment_service import (
+    query_adjustment_summary_totals,
+)
 from backend.utils.tenant_time import tenant_day_utc_bounds_naive, utc_now_naive
 
 
@@ -149,13 +152,20 @@ class BillingService(LegacyBillingService):
             )
         )
         stmt = self._apply_patient_scope(stmt)
+        adj_kwargs = {"patient_assigned_doctor_id": self.doctor_patient_scope_id}
         if for_today:
             context = await self._get_time_context()
             stmt = stmt.where(
                 models.Treatment.date >= context.utc_start,
                 models.Treatment.date < context.utc_end,
             )
-        return await self._scalar(stmt)
+            adj_kwargs.update({
+                "start": context.utc_start,
+                "end": context.utc_end,
+                "end_exclusive": True,
+            })
+        adj = await query_adjustment_summary_totals(self.db, self.tenant_id, **adj_kwargs)
+        return (await self._scalar(stmt)) - float(adj["general_discounts"])
 
     async def _calculate_total_cost(self) -> float:
         stmt = (
@@ -179,7 +189,14 @@ class BillingService(LegacyBillingService):
                 models.Treatment.is_deleted == False,  # noqa: E712
             )
         )
-        return await self._scalar(self._apply_patient_scope(stmt))
+        adj = await query_adjustment_summary_totals(
+            self.db,
+            self.tenant_id,
+            patient_assigned_doctor_id=self.doctor_patient_scope_id,
+        )
+        return (await self._scalar(self._apply_patient_scope(stmt))) + float(
+            adj["general_discounts"]
+        )
 
     async def _calculate_monthly_revenue(self) -> float:
         context = await self._get_time_context()
@@ -199,7 +216,17 @@ class BillingService(LegacyBillingService):
                 models.Treatment.date < context.utc_end,
             )
         )
-        return await self._scalar(self._apply_patient_scope(stmt))
+        adj = await query_adjustment_summary_totals(
+            self.db,
+            self.tenant_id,
+            start=utc_start,
+            end=context.utc_end,
+            end_exclusive=True,
+            patient_assigned_doctor_id=self.doctor_patient_scope_id,
+        )
+        return (await self._scalar(self._apply_patient_scope(stmt))) - float(
+            adj["general_discounts"]
+        )
 
     async def get_outstanding_balance(
         self,
@@ -227,6 +254,12 @@ class BillingService(LegacyBillingService):
         if patient_id:
             revenue_stmt = revenue_stmt.where(models.Treatment.patient_id == patient_id)
             payment_stmt = payment_stmt.where(models.Payment.patient_id == patient_id)
-        revenue = await self._scalar(revenue_stmt)
-        payments = await self._scalar(payment_stmt)
+        adj = await query_adjustment_summary_totals(
+            self.db,
+            self.tenant_id,
+            patient_id=patient_id,
+            patient_assigned_doctor_id=self.doctor_patient_scope_id,
+        )
+        revenue = (await self._scalar(revenue_stmt)) - float(adj["general_discounts"])
+        payments = (await self._scalar(payment_stmt)) + float(adj["cash_delta"])
         return max(0.0, revenue - payments)

@@ -259,6 +259,58 @@ describe('custom service worker contract (plan §11)', () => {
         expect(await response.text()).toBe('Asset unavailable offline');
     });
 
+    it('isolates navigation shell and precache lookups to the current generation PRECACHE_CACHE', async () => {
+        const expectedCachePattern = /^dentix-precache-[0-9a-f]{8}$/;
+        stubs.cachesStub.match.mockResolvedValue(undefined);
+        stubs.fetchMock.mockResolvedValue(new Response('ok'));
+
+        const navEvent = {
+            request: { url: 'https://www.dentixs.app/patients', mode: 'navigate', method: 'GET' },
+            respondWith: vi.fn(),
+        };
+        stubs.listeners.fetch(navEvent);
+        await navEvent.respondWith.mock.calls[0][0];
+
+        const navMatchCalls = stubs.cachesStub.match.mock.calls;
+        expect(navMatchCalls.length).toBeGreaterThanOrEqual(2);
+        for (const [, options] of navMatchCalls) {
+            expect(options).toEqual({ cacheName: expect.stringMatching(expectedCachePattern) });
+        }
+
+        stubs.cachesStub.match.mockClear();
+        const precachedAsset = new Response('asset');
+        stubs.cachesStub.match.mockResolvedValueOnce(precachedAsset);
+
+        const assetEvent = {
+            request: new Request('https://www.dentixs.app/assets/app-abc.js'),
+            respondWith: vi.fn(),
+        };
+        stubs.listeners.fetch(assetEvent);
+        const assetResponse = await assetEvent.respondWith.mock.calls[0][0];
+        expect(assetResponse).toBe(precachedAsset);
+        expect(stubs.cachesStub.match).toHaveBeenCalledWith(
+            assetEvent.request,
+            { cacheName: expect.stringMatching(expectedCachePattern) },
+        );
+    });
+
+    it('returns a 503 Response cleanly instead of an unhandled rejection when non-asset fetch fails', async () => {
+        stubs.cachesStub.match.mockResolvedValue(undefined);
+        stubs.fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+        const manifestEvent = {
+            request: new Request('https://www.dentixs.app/manifest.webmanifest'),
+            respondWith: vi.fn(),
+        };
+        stubs.listeners.fetch(manifestEvent);
+        expect(manifestEvent.respondWith).toHaveBeenCalled();
+
+        const response = await manifestEvent.respondWith.mock.calls[0][0];
+        expect(response).toBeInstanceOf(Response);
+        expect(response.status).toBe(503);
+        expect(await response.text()).toBe('Network unavailable');
+    });
+
     it('activates updates only on the explicit SKIP_WAITING message', () => {
         stubs.listeners.message({ data: { type: 'OTHER' } });
         expect(stubs.selfStub.skipWaiting).not.toHaveBeenCalled();

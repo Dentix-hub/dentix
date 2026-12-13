@@ -6,21 +6,21 @@ import { api } from './apiClient';
  */
 
 export function registerPushSubscription(payload) {
-    return api.post('/push/subscriptions', payload);
+    return api.post('/api/v1/push/subscriptions', payload);
 }
 
 export function listMyPushSubscriptions() {
-    return api.get('/push/subscriptions/me');
+    return api.get('/api/v1/push/subscriptions/me');
 }
 
 export function refreshPushSubscription(payload) {
-    return api.post('/push/subscriptions/refresh', payload);
+    return api.post('/api/v1/push/subscriptions/refresh', payload);
 }
 
 export function revokePushSubscription(subscriptionId) {
-    return api.delete(`/push/subscriptions/${subscriptionId}`);
+    return api.delete(`/api/v1/push/subscriptions/${subscriptionId}`);
 }
 
 export function revokeAllPushSubscriptions() {
-    return api.delete('/push/subscriptions');
+    return api.delete('/api/v1/push/subscriptions');
 }

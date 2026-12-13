@@ -192,6 +192,12 @@ describe('Finding 1: Structured 422 error safety in active-session Add Procedure
 
         expect(formatApiError({ response: { data: { detail: { message: 'Already linked' } } } }, 'Fallback')).toBe('Already linked');
         expect(formatApiError({ response: { data: { detail: [{}] } } }, 'Safe fallback')).toBe('Safe fallback');
+
+        // Axios network error produces a clear user-facing connection message; plain Errors stay unchanged
+        const axiosNetErr = { isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' };
+        expect(formatApiError(axiosNetErr, 'Fallback')).not.toBe('Network Error');
+        expect(formatApiError(axiosNetErr, 'Fallback')).toMatch(/connection|الاتصال/i);
+        expect(formatApiError(new Error('Network Error'), 'Fallback')).toBe('Network Error');
     });
 });
 

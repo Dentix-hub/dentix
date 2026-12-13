@@ -1,17 +1,12 @@
-import PlanAIToolPolicy from './PlanAIToolPolicy';
 import { useState } from 'react';
 import logger from '@/utils/logger';
-import { Edit3, Save, X, Users, Activity, PlusCircle, Trash2, CheckSquare, Square, Sparkles } from 'lucide-react';
+import { Edit3, Users, Activity, PlusCircle, Trash2, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api, createSubscriptionPlan, deleteSubscriptionPlan } from '@/api';
 import { toast, ConfirmDialog } from '@/shared/ui';
-import { KNOWN_PLAN_FEATURES, parseFeatures, serializeFeatures } from './planFeatureUtils';
-
-const billingTerm = (plan, isRtl) => {
-    if (plan.billing_cycle_unit === 'day') return isRtl ? `${plan.duration_days} يومًا` : `${plan.duration_days} days`;
-    if (plan.billing_cycle_unit === 'year') return isRtl ? 'سنة تقويمية' : 'Calendar year';
-    return isRtl ? 'شهر تقويمي' : 'Calendar month';
-};
+import { KNOWN_PLAN_FEATURES, parseFeatures, serializeFeatures, formatBillingTerm } from './planFeatureUtils';
+import PlanEditFormCard from './PlanEditFormCard';
+import PlanCreateFormCard from './PlanCreateFormCard';
 
 const sanitizeNumber = (val, fallback = 0) => {
     if (val === '' || val == null) return fallback;
@@ -27,7 +22,7 @@ const sanitizeNullableInt = (val) => {
 
 const PlansManager = ({ plans, editingPlan, setEditingPlan, editedPlanData, setEditedPlanData, handleSavePlan, onRefresh }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [isCreating, setIsCreating] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [planToDelete, setPlanToDelete] = useState(null);
@@ -255,172 +250,18 @@ const PlansManager = ({ plans, editingPlan, setEditingPlan, editedPlanData, setE
                 return (
                     <div key={plan.id} className={`relative group bg-white dark:bg-slate-900 rounded-2xl p-8 border hover:border-indigo-500/50 transition-all duration-300 ${isEditing ? 'border-indigo-500 ring-4 ring-indigo-500/10 z-10 scale-105 shadow-2xl' : 'border-slate-100 dark:border-slate-800 shadow-lg'}`}>
                         {isEditing ? (
-                            <div className="space-y-5 animate-fade-in">
-                                <div className="flex items-center gap-2 mb-4 text-indigo-600 font-bold pb-4 border-b border-indigo-100 dark:border-indigo-900/30">
-                                    <Edit3 size={20} />
-                                    {t('super_admin.plans.edit_plan') || 'تعديل الخطة'}
-                                </div>
-
-                                <div>
-                                    <label className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>{t('super_admin.plans.plan_name_label') || 'اسم الخطة (عربي)'}</label>
-                                    <input
-                                        type="text"
-                                        value={editedPlanData.display_name_ar ?? plan.display_name_ar ?? ''}
-                                        onChange={(e) => setEditedPlanData(prev => ({ ...prev, display_name_ar: e.target.value }))}
-                                        className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all font-bold"
-                                        placeholder={isRtl ? "مثال: الباقة الذهبية" : "Example: Gold Plan"}
-                                    />
-                                </div>
-
-                                <div className="flex gap-4">
-                                    <div className="flex-1">
-                                        <label className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>{t('super_admin.plans.price_label') || 'السعر'} ({t('super_admin.finance.currency') || 'ج.م'})</label>
-                                        <input
-                                            type="number"
-                                            min="0"
-                                            step="any"
-                                            value={editedPlanData.price ?? plan.price ?? 0}
-                                            onChange={(e) => setEditedPlanData(prev => ({ ...prev, price: e.target.value === '' ? '' : parseFloat(e.target.value) }))}
-                                            className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none font-bold"
-                                        />
-                                    </div>
-                                    <div className="flex-1"><p className="text-sm font-bold">{billingTerm({ ...plan, duration_days: editedPlanData.duration_days ?? plan.duration_days }, isRtl)}</p><p className="text-xs text-slate-500">{isRtl ? 'التجديد حسب وحدة الفترة المحفوظة للباقة.' : 'Renewal follows the stored plan term.'}</p><details className="mt-2 text-xs"><summary>{isRtl ? 'مدة العقد بالأيام' : 'Contract duration in days'}</summary><label htmlFor="legacy_edit_duration">{t('super_admin.plans.duration_label')}</label><input id="legacy_edit_duration" type="number" min="1" value={editedPlanData.duration_days ?? plan.duration_days ?? 30} onChange={(e) => setEditedPlanData(prev => ({ ...prev, duration_days: Number(e.target.value) }))} className="w-full rounded border p-2 dark:bg-slate-900" /></details></div>
-                                </div>
-
-                                <div className="flex gap-4">
-                                    <div className="flex-1">
-                                        <label className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>{t('super_admin.plans.users_label') || 'الحد الأقصى للمستخدمين'}</label>
-                                        <input
-                                            type="number"
-                                            min="1"
-                                            value={editedPlanData.max_users !== undefined ? (editedPlanData.max_users ?? '') : (plan.max_users ?? '')}
-                                            onChange={(e) => setEditedPlanData(prev => ({ ...prev, max_users: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
-                                            className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none font-bold placeholder-slate-300"
-                                            placeholder="∞"
-                                        />
-                                    </div>
-                                    <div className="flex-1">
-                                        <label className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>{t('super_admin.plans.patients_label') || 'الحد الأقصى للمرضى'}</label>
-                                        <input
-                                            type="number"
-                                            min="1"
-                                            disabled
-                                            title={t('super_admin.plans.patient_limit_unenforced')}
-                                            value={editedPlanData.max_patients !== undefined ? (editedPlanData.max_patients ?? '') : (plan.max_patients ?? '')}
-                                            onChange={(e) => setEditedPlanData(prev => ({ ...prev, max_patients: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
-                                            className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none font-bold placeholder-slate-300"
-                                            placeholder="∞"
-                                        />
-                                        <p className="text-type-caption text-text-secondary">{t('super_admin.plans.patient_limit_unenforced')}</p>
-                                    </div>
-                                </div>
-
-                                {/* Synchronized Feature Checklist */}
-                                <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-                                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                                        {t('super_admin.plans.features_label') || 'مميزات الخطة المتاحة'}
-                                    </label>
-                                    <div className="grid grid-cols-1 gap-2">
-                                        {KNOWN_PLAN_FEATURES.map(feat => {
-                                            const isChecked = currentFeatures.keys.includes(feat.key);
-                                            const isSellable = feat.isSellable !== false;
-                                            return (
-                                                <button
-                                                    type="button"
-                                                    key={feat.key}
-                                                    disabled={!isSellable}
-                                                    onClick={() => isSellable && toggleEditFeature(feat.key)}
-                                                    className={`w-full flex items-center justify-between p-2 rounded-xl text-xs font-bold transition-all text-start ${
-                                                        !isSellable
-                                                        ? 'opacity-60 bg-slate-100/50 dark:bg-slate-800/40 text-slate-400 cursor-not-allowed'
-                                                        : isChecked 
-                                                        ? 'bg-indigo-100/70 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300' 
-                                                        : 'hover:bg-slate-200/50 dark:hover:bg-slate-700/50 text-slate-600 dark:text-slate-400'
-                                                    }`}
-                                                >
-                                                    <div className="flex items-center gap-3">
-                                                        {isChecked ? <CheckSquare size={16} className={isSellable ? "text-indigo-600 shrink-0" : "text-slate-400 shrink-0"} /> : <Square size={16} className="text-slate-400 shrink-0" />}
-                                                        <span>{isRtl ? feat.label_ar : feat.label_en}</span>
-                                                    </div>
-                                                    {!isSellable && (
-                                                        <span className="text-[10px] px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-500 font-normal">
-                                                            {t('super_admin.plans.feature_unavailable') || 'غير متاح'}
-                                                        </span>
-                                                    )}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
-                                        <input
-                                            type="text"
-                                            value={currentFeatures.custom}
-                                            onChange={(e) => handleEditCustomChange(e.target.value)}
-                                            placeholder={t('super_admin.plans.custom_features_placeholder') || "مميزات إضافية مخصصة (مفصولة بفواصل)"}
-                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-                                        />
-                                    </div>
-                                </div>
-
-                                <PlanAIToolPolicy value={Object.hasOwn(editedPlanData, 'ai_features') ? editedPlanData.ai_features : plan.ai_features} onChange={(ai_features) => setEditedPlanData(prev => ({ ...prev, ai_features }))} />
-                                {/* AI Settings Section */}
-                                <div className="bg-indigo-50 dark:bg-indigo-900/10 p-4 rounded-2xl border border-indigo-100 dark:border-indigo-900/30">
-                                    <h4 className="font-bold text-indigo-600 mb-3 flex items-center gap-2">
-                                        <Activity size={16} /> {t('super_admin.plans.ai_settings') || 'إعدادات الذكاء الاصطناعي'}
-                                    </h4>
-                                    <div className="space-y-3">
-                                        <div className="flex items-center justify-between">
-                                            <label htmlFor={`edit_ai_enabled_${plan.id}`} className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('super_admin.plans.ai_helper_label') || 'المساعد الذكي (AI)'}</label>
-                                            <input
-                                                id={`edit_ai_enabled_${plan.id}`}
-                                                type="checkbox"
-                                                checked={editedPlanData.is_ai_enabled ?? plan.is_ai_enabled ?? false}
-                                                onChange={(e) => setEditedPlanData(prev => ({ ...prev, is_ai_enabled: e.target.checked }))}
-                                                className="w-5 h-5 accent-indigo-600 rounded-lg cursor-pointer"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label htmlFor={`edit_ai_limit_${plan.id}`} className={`block text-xs font-bold text-slate-500 mb-1`}>{t('super_admin.plans.ai_daily_limit') || 'الحد اليومي لطلبات الذكاء الاصطناعي'} (0 = {t('super_admin.plans.ai_disabled') || 'معطّل'})</label>
-                                            <input
-                                                id={`edit_ai_limit_${plan.id}`}
-                                                type="number"
-                                                min="0"
-                                                value={editedPlanData.ai_daily_limit ?? plan.ai_daily_limit ?? 0}
-                                                onChange={(e) => setEditedPlanData(prev => ({ ...prev, ai_daily_limit: e.target.value === '' ? 0 : parseInt(e.target.value, 10) }))}
-                                                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-sm"
-                                            />
-                                        </div>
-                                    </div>
-                                    {/* Default Setting */}
-                                    <div className="flex items-center justify-between pt-2 border-t border-indigo-100 dark:border-indigo-900/30 mt-2">
-                                        <label htmlFor={`edit_default_plan_${plan.id}`} className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('super_admin.plans.default_plan_label') || 'الخطة الافتراضية للعيادات الجديدة'}</label>
-                                        <input
-                                            id={`edit_default_plan_${plan.id}`}
-                                            type="checkbox"
-                                            checked={editedPlanData.is_default ?? plan.is_default ?? false}
-                                            onChange={(e) => setEditedPlanData(prev => ({ ...prev, is_default: e.target.checked }))}
-                                            className="w-5 h-5 accent-indigo-600 rounded-lg cursor-pointer"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="flex gap-3 pt-2">
-                                    <button 
-                                        type="button"
-                                        onClick={() => onSavePlanClicked(plan)} 
-                                        className="flex-1 bg-emerald-500 hover:bg-emerald-600 text-white py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-all"
-                                    >
-                                        <Save size={18} /> {t('super_admin.plans.save_changes') || 'حفظ التعديلات'}
-                                    </button>
-                                    <button 
-                                        type="button"
-                                        onClick={() => { setEditingPlan(null); setEditedPlanData({}); }} 
-                                        className="px-4 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 rounded-xl font-bold transition-all"
-                                    >
-                                        <X size={18} />
-                                    </button>
-                                </div>
-                            </div>
+                            <PlanEditFormCard
+                                plan={plan}
+                                editedPlanData={editedPlanData}
+                                setEditedPlanData={setEditedPlanData}
+                                currentFeatures={currentFeatures}
+                                toggleEditFeature={toggleEditFeature}
+                                handleEditCustomChange={handleEditCustomChange}
+                                onSavePlanClicked={onSavePlanClicked}
+                                onCancel={() => { setEditingPlan(null); setEditedPlanData({}); }}
+                                isRtl={isRtl}
+                                t={t}
+                            />
                         ) : (
                             <>
                                 <div className={`absolute top-0 ${isRtl ? 'end-0' : 'start-0'} w-full h-[140px] bg-gradient-to-br from-indigo-500 to-teal-600 rounded-t-[2.5rem] opacity-10 group-hover:opacity-15 transition-opacity`} />
@@ -437,7 +278,7 @@ const PlansManager = ({ plans, editingPlan, setEditingPlan, editedPlanData, setE
                                             </div>
                                             <div className="flex items-baseline gap-1">
                                                 <span className="text-4xl font-bold text-indigo-600 dark:text-indigo-400">{plan.price}</span>
-                                                <span className="text-sm font-bold text-slate-500">{t('super_admin.finance.currency') || 'ج.م'} / {billingTerm(plan, isRtl)}</span>
+                                                <span className="text-sm font-bold text-slate-500">{t('super_admin.finance.currency') || 'ج.م'} / {formatBillingTerm(plan, isRtl)}</span>
                                             </div>
                                         </div>
                                         <div className="flex gap-2">
@@ -519,191 +360,19 @@ const PlansManager = ({ plans, editingPlan, setEditingPlan, editedPlanData, setE
 
             {/* Add New Plan Card */}
             {isCreating ? (
-                <div className="relative group bg-white dark:bg-slate-900 rounded-2xl p-8 border border-emerald-500 ring-4 ring-emerald-500/10 shadow-2xl animate-fade-in-up">
-                    <div className="space-y-4">
-                        <div className="flex items-center gap-2 mb-4 text-emerald-600 font-bold pb-4 border-b border-emerald-100 dark:border-emerald-900/30">
-                            <PlusCircle size={20} />
-                            {t('super_admin.plans.add_plan') || 'إضافة خطة جديدة'}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-4">
-                            <div>
-                                <label htmlFor="new_plan_code" className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>{t('super_admin.plans.plan_id_label') || 'المعرف البرمجي'}</label>
-                                <input
-                                    id="new_plan_code"
-                                    type="text"
-                                    value={newPlanData.name}
-                                    onChange={(e) => setNewPlanData(prev => ({ ...prev, name: e.target.value }))}
-                                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-sm"
-                                    placeholder="gold_plan"
-                                />
-                            </div>
-                            <div>
-                                <label htmlFor="new_plan_name_ar" className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>{t('super_admin.plans.plan_name_label') || 'اسم الخطة (عربي)'}</label>
-                                <input
-                                    id="new_plan_name_ar"
-                                    type="text"
-                                    value={newPlanData.display_name_ar}
-                                    onChange={(e) => setNewPlanData(prev => ({ ...prev, display_name_ar: e.target.value }))}
-                                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-sm"
-                                    placeholder={isRtl ? "الباقة الذهبية" : "Gold Plan"}
-                                />
-                            </div>
-                        </div>
-
-                        <div className="flex gap-4">
-                            <div className="flex-1">
-                                <label htmlFor="new_plan_price" className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>{t('super_admin.plans.price_label') || 'السعر'} ({t('super_admin.finance.currency') || 'ج.م'})</label>
-                                <input
-                                    id="new_plan_price"
-                                    type="number"
-                                    min="0"
-                                    step="any"
-                                    value={newPlanData.price}
-                                    onChange={(e) => setNewPlanData(prev => ({ ...prev, price: e.target.value === '' ? '' : parseFloat(e.target.value) }))}
-                                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold"
-                                />
-                            </div>
-                            <div className="flex-1"><p className="text-sm font-bold">{isRtl ? 'شهر تقويمي' : 'Calendar month'}</p><p className="text-xs text-slate-500">{isRtl ? 'بدون مدة ثابتة بالأيام.' : 'No fixed day-count billing.'}</p><details className="mt-2 text-xs"><summary>{isRtl ? 'مدة العقد بالأيام' : 'Contract duration in days'}</summary><label htmlFor="new_plan_duration">{t('super_admin.plans.duration_label')}</label><input id="new_plan_duration" type="number" min="1" value={newPlanData.duration_days} onChange={(e) => setNewPlanData(prev => ({ ...prev, duration_days: Number(e.target.value) }))} className="w-full rounded border p-2 dark:bg-slate-900" /></details></div>
-                        </div>
-
-                        <div className="flex gap-4">
-                            <div className="flex-1">
-                                <label htmlFor="new_plan_users" className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>{t('super_admin.plans.users_label') || 'المستخدمين'}</label>
-                                <input
-                                    id="new_plan_users"
-                                    type="number"
-                                    min="1"
-                                    value={newPlanData.max_users || ''}
-                                    onChange={(e) => setNewPlanData(prev => ({ ...prev, max_users: e.target.value ? parseInt(e.target.value, 10) : null }))}
-                                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold placeholder-slate-300"
-                                    placeholder="∞"
-                                />
-                            </div>
-                            <div className="flex-1">
-                                <label htmlFor="new_plan_patients" className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>{t('super_admin.plans.patients_label') || 'المرضى'}</label>
-                                <input
-                                    id="new_plan_patients"
-                                    disabled
-                                    title={t('super_admin.plans.patient_limit_unenforced')}
-                                    type="number"
-                                    min="1"
-                                    value={newPlanData.max_patients || ''}
-                                    onChange={(e) => setNewPlanData(prev => ({ ...prev, max_patients: e.target.value ? parseInt(e.target.value, 10) : null }))}
-                                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold placeholder-slate-300"
-                                    placeholder="∞"
-                                />
-                                        <p className="text-type-caption text-text-secondary">{t('super_admin.plans.patient_limit_unenforced')}</p>
-                            </div>
-                        </div>
-
-                        {/* Feature Checklist for Creation */}
-                        <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-                            <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                                {t('super_admin.plans.features_label') || 'مميزات الخطة المتاحة'}
-                            </label>
-                            <div className="grid grid-cols-1 gap-2">
-                                {KNOWN_PLAN_FEATURES.map(feat => {
-                                    const isChecked = newSelectedFeatures.includes(feat.key);
-                                    const isSellable = feat.isSellable !== false;
-                                    return (
-                                        <button
-                                            type="button"
-                                            key={feat.key}
-                                            disabled={!isSellable}
-                                            onClick={() => isSellable && toggleNewFeature(feat.key)}
-                                            className={`w-full flex items-center justify-between gap-3 p-2 rounded-xl text-xs font-bold transition-all text-start ${
-                                                !isSellable
-                                                ? 'opacity-60 bg-slate-100/50 dark:bg-slate-800/40 text-slate-400 cursor-not-allowed'
-                                                : isChecked 
-                                                ? 'bg-emerald-100/70 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' 
-                                                : 'hover:bg-slate-200/50 dark:hover:bg-slate-700/50 text-slate-600 dark:text-slate-400'
-                                            }`}
-                                        >
-                                            <div className="flex items-center gap-3">
-                                                {isChecked ? <CheckSquare size={16} className={isSellable ? "text-emerald-600 shrink-0" : "text-slate-400 shrink-0"} /> : <Square size={16} className="text-slate-400 shrink-0" />}
-                                                <span>{isRtl ? feat.label_ar : feat.label_en}</span>
-                                            </div>
-                                            {!isSellable && (
-                                                <span className="text-[10px] px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-500 font-normal">
-                                                    {t('super_admin.plans.feature_unavailable') || 'غير متاح'}
-                                                </span>
-                                            )}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                            <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
-                                <input
-                                    type="text"
-                                    value={newCustomFeatures}
-                                    onChange={(e) => handleNewCustomChange(e.target.value)}
-                                    placeholder={t('super_admin.plans.custom_features_placeholder') || "مميزات إضافية مخصصة (مفصولة بفواصل)"}
-                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs outline-none focus:ring-2 focus:ring-emerald-500"
-                                />
-                            </div>
-                        </div>
-
-                        {/* AI Settings Section for New Plan */}
-                        <div className="bg-emerald-50 dark:bg-emerald-900/10 p-4 rounded-2xl border border-emerald-100 dark:border-emerald-900/30">
-                            <h4 className="font-bold text-emerald-600 mb-3 flex items-center gap-2">
-                                <Activity size={16} /> {t('super_admin.plans.ai_settings') || 'إعدادات الذكاء الاصطناعي'}
-                            </h4>
-                            <div className="space-y-3">
-                                <div className="flex items-center justify-between">
-                                    <label htmlFor="new_ai_enabled" className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('super_admin.plans.ai_helper_label') || 'المساعد الذكي (AI)'}</label>
-                                    <input
-                                        id="new_ai_enabled"
-                                        type="checkbox"
-                                        checked={newPlanData.is_ai_enabled || false}
-                                        onChange={(e) => setNewPlanData(prev => ({ ...prev, is_ai_enabled: e.target.checked }))}
-                                        className="w-5 h-5 accent-emerald-600 rounded-lg cursor-pointer"
-                                    />
-                                </div>
-                                <div className="flex items-center justify-between">
-                                    <label htmlFor="new_default_plan" className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('super_admin.plans.default_plan_label') || 'الخطة الافتراضية للعيادات الجديدة'}</label>
-                                    <input
-                                        id="new_default_plan"
-                                        type="checkbox"
-                                        checked={newPlanData.is_default || false}
-                                        onChange={(e) => setNewPlanData(prev => ({ ...prev, is_default: e.target.checked }))}
-                                        className="w-5 h-5 accent-emerald-600 rounded-lg cursor-pointer"
-                                    />
-                                </div>
-                                <div>
-                                    <label htmlFor="new_ai_limit" className={`block text-xs font-bold text-slate-500 mb-1`}>{t('super_admin.plans.ai_daily_limit') || 'الحد اليومي لطلبات الذكاء الاصطناعي'} (0 = {t('super_admin.plans.ai_disabled') || 'معطّل'})</label>
-                                    <input
-                                        id="new_ai_limit"
-                                        type="number"
-                                        min="0"
-                                        value={newPlanData.ai_daily_limit || 0}
-                                        onChange={(e) => setNewPlanData(prev => ({ ...prev, ai_daily_limit: e.target.value === '' ? 0 : parseInt(e.target.value, 10) }))}
-                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-sm"
-                                    />
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="flex gap-3 pt-2">
-                            <button 
-                                type="button"
-                                disabled={isSubmitting}
-                                onClick={handleCreatePlan} 
-                                className="flex-1 bg-emerald-500 hover:bg-emerald-600 disabled:bg-slate-400 text-white py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-all"
-                            >
-                                <PlusCircle size={18} /> {isSubmitting ? (t('common.saving') || 'جاري الإنشاء...') : (t('super_admin.plans.create_button') || 'إنشاء الخطة')}
-                            </button>
-                            <button 
-                                type="button"
-                                disabled={isSubmitting}
-                                onClick={() => setIsCreating(false)} 
-                                className="px-4 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 rounded-xl font-bold transition-all"
-                            >
-                                <X size={18} />
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                <PlanCreateFormCard
+                    newPlanData={newPlanData}
+                    setNewPlanData={setNewPlanData}
+                    newSelectedFeatures={newSelectedFeatures}
+                    toggleNewFeature={toggleNewFeature}
+                    newCustomFeatures={newCustomFeatures}
+                    handleNewCustomChange={handleNewCustomChange}
+                    isSubmitting={isSubmitting}
+                    handleCreatePlan={handleCreatePlan}
+                    onCancel={() => setIsCreating(false)}
+                    isRtl={isRtl}
+                    t={t}
+                />
             ) : (
                 <button 
                     type="button"

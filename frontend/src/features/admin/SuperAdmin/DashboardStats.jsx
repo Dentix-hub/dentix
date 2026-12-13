@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 const DashboardStats = ({ stats }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     if (!stats) return null;
 

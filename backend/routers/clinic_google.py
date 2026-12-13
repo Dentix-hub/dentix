@@ -40,7 +40,7 @@ def _frontend():
 
 
 @router.get('/auth')
-async def start_connection(request: Request, response: Response, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
+async def start_connection(request: Request, response: Response, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
     _admin(user)
     try:
         url, browser = await start_google_attempt(db, user=user, browser_secret=request.cookies.get(BROWSER_COOKIE))
@@ -85,14 +85,14 @@ async def connection_callback(request: Request, code: str = '', state: str = '')
 
 
 @router.get('/status')
-async def connection_status(db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
+async def connection_status(db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
     tenant_id = _admin(user)
     tenant = (await db.execute(select(models.Tenant).where(models.Tenant.id == tenant_id))).scalar_one()
     return success_response(data={'status': tenant.google_connection_status, 'email': tenant.google_account_email})
 
 
 @router.delete('/connection')
-async def disconnect_connection(db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
+async def disconnect_connection(db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
     tenant_id = _admin(user)
     tenant = (await db.execute(select(models.Tenant).where(models.Tenant.id == tenant_id).with_for_update())).scalar_one()
     tenant.google_refresh_token = None
@@ -132,7 +132,7 @@ async def _drive_error(db, tenant_id, generation, exc):
 
 
 @router.get('/backups')
-async def list_clinic_backups(page_token: str | None = None, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
+async def list_clinic_backups(page_token: str | None = None, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
     from backend.services.clinic_drive_provider import DriveFailure
     from backend.services.tenant_archive import configured_keys
     tenant_id = _admin(user)
@@ -151,7 +151,7 @@ async def list_clinic_backups(page_token: str | None = None, db: AsyncSession = 
 
 
 @router.post('/backups/{file_id}/preview')
-async def preview_drive_backup(file_id: str, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
+async def preview_drive_backup(file_id: str, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
     from sqlalchemy import text
     from backend.services.clinic_drive_provider import DriveFailure
     from backend.services.tenant_archive import ArchiveError, configured_keys, decode_archive

@@ -22,7 +22,7 @@ import RecordPaymentModal from '../payments/components/RecordPaymentModal';
  */
 export default function PaymentsPage() {
     const { t, i18n } = useTranslation();
-    const isArabic = i18n.language === 'ar';
+    const isArabic = i18n.language?.startsWith('ar');
     const { canWriteFinance } = useFinancePermissions();
 
     const {

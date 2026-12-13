@@ -37,7 +37,7 @@ const CustomTooltip = ({ active, payload, label, currency }) => {
 
 export default function RevenueTrendChart({ period = '30d' }) {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const { data: trendData, isLoading, error } = useQuery({
         queryKey: ['profitability_trend', period],

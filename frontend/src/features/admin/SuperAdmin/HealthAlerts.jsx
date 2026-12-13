@@ -4,7 +4,7 @@ import { useSystemHealth, useInvalidateSystemHealth, HEALTH_STATUS_CLASS_MAP } f
 
 export default function HealthAlerts() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const { data: health, isLoading: loading, error } = useSystemHealth();
     const invalidateHealth = useInvalidateSystemHealth();
 

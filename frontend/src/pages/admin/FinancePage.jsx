@@ -19,7 +19,7 @@ import { DateTimePicker, toast, Modal, ConfirmDialog } from '@/shared/ui';
 
 export default function FinancePage() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const [activeTab, setActiveTab] = useState('payments'); // payments, subscriptions, plans, reports
     const [payments, setPayments] = useState([]);

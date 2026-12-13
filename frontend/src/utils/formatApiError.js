@@ -34,6 +34,21 @@ export function formatApiError(error, fallback = 'Request failed') {
     if (!error) return safeFallback;
     if (typeof error === 'string') return error.trim() || safeFallback;
 
+    const isNetworkOrTimeout =
+        !error?.response &&
+        (error?.code === 'ERR_NETWORK' ||
+            error?.code === 'ECONNABORTED' ||
+            (Boolean(error?.isAxiosError) &&
+                (error?.message === 'Network Error' || /timeout/i.test(String(error?.message || '')))));
+    if (isNetworkOrTimeout) {
+        const isRtl =
+            typeof document !== 'undefined' &&
+            (document.documentElement?.dir === 'rtl' || document.documentElement?.lang?.startsWith('ar'));
+        return isRtl
+            ? 'تعذر الاتصال بالخادم — يرجى التحقق من الإنترنت أو إعادة المحاولة'
+            : 'Unable to reach the server — please check your connection and try again.';
+    }
+
     const responseData = error?.response?.data;
     const candidates = [
         responseData?.detail,

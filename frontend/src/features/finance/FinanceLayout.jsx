@@ -25,7 +25,7 @@ function sharedPeriodSearch(search) {
 export default function FinanceLayout() {
     const { t, i18n } = useTranslation();
     const location = useLocation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const {
         canViewOverview,
         canViewPatientAccounts,

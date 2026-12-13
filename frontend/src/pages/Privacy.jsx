@@ -16,16 +16,17 @@ const Section = ({ title, children, icon: Icon }) => (
 
 export default function Privacy() {
     const navigate = useNavigate();
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+    const isRtl = Boolean(i18n?.language?.startsWith('ar'));
 
     return (
-        <div className="min-h-screen bg-background p-6 md:p-12 font-sans text-right" dir="rtl">
+        <div className="min-h-screen bg-background p-6 md:p-12 font-sans text-start" dir={isRtl ? 'rtl' : 'ltr'}>
             <div className="max-w-4xl mx-auto">
                 <button
                     onClick={() => navigate(-1)}
                     className="flex items-center gap-2 text-text-secondary hover:text-primary mb-8 transition-colors font-bold"
                 >
-                    <ArrowRight size={20} />
+                    <ArrowRight size={20} className={isRtl ? '' : 'rotate-180'} />
                     <span>{t('static.privacy.back')}</span>
                 </button>
 

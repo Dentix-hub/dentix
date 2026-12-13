@@ -24,12 +24,13 @@ import {
     ShieldCheck
 } from 'lucide-react';
 import { toast } from '@/shared/ui';
+import { buildCsvContent } from '@/shared/utils/csv';
 
 const COLORS = ['#10b981', '#6366f1', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
 export default function FinanceReports() {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
     const [data, setData] = useState(null);
     const [loading, setLoading] = useState(true);
 
@@ -82,9 +83,9 @@ export default function FinanceReports() {
             return;
         }
 
-        const headers = Object.keys(exportData[0]).join(',');
-        const rows = exportData.map(row => Object.values(row).join(',')).join('\n');
-        const csvContent = "\ufeff" + headers + '\n' + rows;
+        const headers = Object.keys(exportData[0]);
+        const rows = exportData.map((row) => Object.values(row));
+        const csvContent = buildCsvContent(headers, rows);
         
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);

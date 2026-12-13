@@ -11,8 +11,7 @@ from backend.core.commercial_registry import (
     CAPABILITY_REGISTRY,
     canonicalize_capability_key,
 )
-from backend.core.permissions import Role
-from backend.core.permissions import Permission, require_permission
+from backend.core.permissions import require_super_admin
 from backend.core.response import success_response, StandardResponse
 
 
@@ -23,16 +22,8 @@ router = APIRouter(
 )
 
 
-# Dependency to check for super admin (Reuse from security router or move to common)
-def get_super_admin(current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG))):
-    # Allow 'super_admin' OR 'admin' with no tenant
-    if current_user.role == Role.SUPER_ADMIN.value:
-        return current_user
-
-    if current_user.role == Role.ADMIN.value and current_user.tenant_id is None:
-        return current_user
-
-    raise HTTPException(status_code=403, detail="Not authorized")
+# Canonical super admin dependency (preserves historical `get_super_admin` symbol)
+get_super_admin = require_super_admin
 
 
 @router.get("", response_model=List[schemas.FeatureFlag])

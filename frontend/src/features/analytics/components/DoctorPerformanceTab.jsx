@@ -6,7 +6,7 @@ import { Users, Award, TrendingUp, UserCheck, Calendar } from 'lucide-react';
 
 export default function DoctorPerformanceTab() {
     const { i18n } = useTranslation();
-    const isRtl = i18n.language === 'ar';
+    const isRtl = i18n.language?.startsWith('ar');
 
     const today = new Date();
     const oneMonthAgo = new Date(today.getFullYear(), today.getMonth() - 1, today.getDate()).toISOString().split('T')[0];

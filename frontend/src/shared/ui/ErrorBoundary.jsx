@@ -26,8 +26,9 @@ class ErrorBoundary extends Component {
             if (this.props.fallback) {
                 return this.props.fallback;
             }
+            const currentDir = typeof document !== 'undefined' ? (document.documentElement.dir || 'rtl') : 'rtl';
             return (
-                <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-950 p-6" dir="rtl">
+                <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-950 p-6" dir={currentDir}>
                     <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl p-10 max-w-lg w-full text-center space-y-6 border border-slate-100 dark:border-slate-700">
                         <div className="w-20 h-20 bg-red-100 dark:bg-red-900/30 rounded-full flex items-center justify-center mx-auto">
                             <AlertTriangle size={40} className="text-red-500" />

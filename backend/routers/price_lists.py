@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from backend.core.permissions import Permission, require_permission
 from backend.core.response import success_response, StandardResponse
@@ -147,6 +148,7 @@ async def get_price_list(
         items = (
             await db.execute(
                 select(PriceListItem)
+                .options(selectinload(PriceListItem.procedure))
                 .join(Procedure)
                 .where(PriceListItem.price_list_id == price_list_id)
             )
@@ -326,12 +328,20 @@ async def update_price_list(
         await _require_insurance_provider(db, data.insurance_provider_id, tenant_id)
 
     price_list.name = data.name
-    price_list.description = data.description
-    price_list.coverage_percent = data.coverage_percent
-    price_list.copay_percent = data.copay_percent
-    price_list.copay_fixed = data.copay_fixed
-    price_list.effective_from = data.effective_from
-    price_list.effective_to = data.effective_to
+    if "type" in data.model_fields_set and data.type:
+        price_list.type = data.type
+    if "insurance_provider_id" in data.model_fields_set:
+        price_list.insurance_provider_id = data.insurance_provider_id
+    for optional_field in (
+        "description",
+        "coverage_percent",
+        "copay_percent",
+        "copay_fixed",
+        "effective_from",
+        "effective_to",
+    ):
+        if optional_field in data.model_fields_set:
+            setattr(price_list, optional_field, getattr(data, optional_field))
 
     if data.is_default and not price_list.is_default:
         await db.execute(

@@ -14,10 +14,23 @@ from .auth import get_async_db
 from backend.services.cache_service import cached, invalidate_dashboard_cache
 from backend.services.tenant_time_service import get_tenant_time_context
 from backend.core.limiter import limiter
-from backend.core.permissions import Permission, require_permission
+from backend.core.permissions import Permission, Role, has_permission, require_permission
 from backend.core.response import success_response, StandardResponse
 
 router = APIRouter(prefix="/stats", tags=["Dashboard"])
+
+_DASHBOARD_FINANCE_FIELDS = (
+    "total_revenue",
+    "total_received",
+    "outstanding",
+    "monthly_revenue",
+    "total_expenses",
+    "net_profit",
+    "today_revenue",
+    "today_received",
+    "today_outstanding",
+    "today_expenses",
+)
 
 
 def _visibility_scope(current_user: models.User) -> tuple[int | None, int | None, bool]:
@@ -48,7 +61,7 @@ async def get_dashboard_stats(
     """Get dashboard statistics for the current tenant business day."""
     context = await get_tenant_time_context(db, current_user.tenant_id)
     patient_scope_id, appointment_doctor_id, is_doctor = _visibility_scope(current_user)
-    return await _get_cached_dashboard_stats(
+    response = await _get_cached_dashboard_stats(
         current_user.tenant_id,
         patient_scope_id,
         appointment_doctor_id,
@@ -57,6 +70,22 @@ async def get_dashboard_stats(
         context.business_date.isoformat(),
         db,
     )
+    can_view_finance = (
+        current_user.role == Role.DOCTOR.value
+        or has_permission(current_user.role, Permission.FINANCE_OVERVIEW_READ)
+        or has_permission(current_user.role, Permission.FINANCIAL_READ)
+    )
+    if (
+        not can_view_finance
+        and isinstance(response, dict)
+        and isinstance(response.get("data"), dict)
+    ):
+        masked_data = dict(response["data"])
+        for field in _DASHBOARD_FINANCE_FIELDS:
+            masked_data[field] = 0.0
+        masked_data["revenue_chart"] = []
+        return {**response, "data": masked_data}
+    return response
 
 
 @cached(key_prefix="dashboard_stats", expire=120)

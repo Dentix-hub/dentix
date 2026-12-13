@@ -23,3 +23,19 @@ def test_cors_allows_localhost_origin(client):
     }
     response = client.get("/api/v1/health", headers=headers)
     assert response.status_code == 200
+
+
+def test_cors_headers_present_on_csrf_403_rejection(client):
+    """Cross-origin 403 CSRF rejections must include CORS headers so browsers do not report Network Error."""
+    headers = {
+        "Origin": "http://localhost:5173",
+    }
+    response = client.post(
+        "/api/v1/patients",
+        json={"name": "Test"},
+        headers=headers,
+        cookies={"access_token": "dummy-cookie-token"},
+    )
+    assert response.status_code == 403
+    assert response.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    assert response.headers.get("access-control-allow-credentials") == "true"

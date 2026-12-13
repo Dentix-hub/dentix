@@ -153,7 +153,7 @@ class SecurityService:
             from .geoip_service import GeoIPService
 
             for row in recent_failures_rows:
-                location = GeoIPService.get_location(row.ip_address)
+                location = await GeoIPService.get_location_async(row.ip_address)
                 recent_failures.append({
                     "id": row.id,
                     "user_id": row.user_id,
@@ -296,7 +296,7 @@ class SecurityService:
         result = []
         from .geoip_service import GeoIPService
         for s in sessions:
-            location = GeoIPService.get_location(s.ip_address)
+            location = await GeoIPService.get_location_async(s.ip_address)
             result.append({
                 "id": s.id,
                 "user_id": s.user_id,

@@ -10,12 +10,34 @@ import TenantDetailPanel from '@/features/admin/SuperAdmin/TenantDetailPanel';
 import { setAdminToken } from '@/utils';
 import { useTranslation } from 'react-i18next';
 
+const TENANTS_PAGE_SIZE = 50;
+
+const appendUniqueTenants = (prev, nextBatch) => {
+    const seen = new Set(prev.map((tn) => tn?.id).filter((id) => id !== undefined && id !== null));
+    const merged = [...prev];
+    for (const tenant of nextBatch) {
+        if (tenant?.id !== undefined && tenant?.id !== null) {
+            if (seen.has(tenant.id)) continue;
+            seen.add(tenant.id);
+        }
+        merged.push(tenant);
+    }
+    return merged;
+};
+
 export default function TenantsPage() {
     const { t } = useTranslation();
+    const tRef = useRef(t);
+    tRef.current = t;
     const [searchParams, setSearchParams] = useSearchParams();
     const [tenants, setTenants] = useState([]);
     const [plans, setPlans] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [tenantsLoading, setTenantsLoading] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [hasMoreTenants, setHasMoreTenants] = useState(false);
+    const [activeQuery, setActiveQuery] = useState('');
+    const activeQueryRef = useRef('');
     const [selectedTenantId, setSelectedTenantId] = useState(null);
 
     // Confirmation dialog state
@@ -71,27 +93,83 @@ export default function TenantsPage() {
     const [renewing, setRenewing] = useState(false);
     const renewalBusy = useRef(false);
 
-    const fetchData = useCallback(async () => {
-        setLoading(true);
+    const fetchTenants = useCallback(async (query = '') => {
+        const trimmed = typeof query === 'string' ? query.trim() : '';
+        setTenantsLoading(true);
+        setActiveQuery(trimmed);
+        activeQueryRef.current = trimmed;
         try {
-            const [tRes, pRes] = await Promise.all([
-                api.get('/api/v1/admin/tenants'),
-                api.get('/api/v1/admin/subscriptions/plans')
-            ]);
-            setTenants(Array.isArray(tRes.data) ? tRes.data : []);
-            setPlans(Array.isArray(pRes.data) ? pRes.data : []);
+            const params = { skip: 0, limit: TENANTS_PAGE_SIZE };
+            if (trimmed) {
+                params.search = trimmed;
+            }
+            const tRes = await api.get('/api/v1/admin/tenants', { params });
+            const list = Array.isArray(tRes?.data) ? tRes.data : [];
+            setTenants(list);
+            setHasMoreTenants(list.length === TENANTS_PAGE_SIZE);
         } catch (err) {
-            logger.error('Error fetching data:', err);
+            logger.error('Error fetching tenants:', err);
             setTenants([]);
-            setPlans([]);
+            setHasMoreTenants(false);
+            toast.error(tRef.current('super_admin.tenants.search_fail', 'فشل البحث عن العيادات'));
         } finally {
-            setLoading(false);
+            setTenantsLoading(false);
         }
     }, []);
 
+    const handleLoadMoreTenants = useCallback(async () => {
+        if (loadingMore) return;
+        setLoadingMore(true);
+        try {
+            const params = {
+                skip: tenants.length,
+                limit: TENANTS_PAGE_SIZE,
+            };
+            if (activeQuery) {
+                params.search = activeQuery;
+            }
+            const tRes = await api.get('/api/v1/admin/tenants', { params });
+            const list = Array.isArray(tRes?.data) ? tRes.data : [];
+            setTenants((prev) => appendUniqueTenants(prev, list));
+            setHasMoreTenants(list.length === TENANTS_PAGE_SIZE);
+        } catch (err) {
+            logger.error('Error loading more tenants:', err);
+            toast.error(tRef.current('super_admin.tenants.search_fail', 'فشل البحث عن العيادات'));
+        } finally {
+            setLoadingMore(false);
+        }
+    }, [activeQuery, loadingMore, tenants.length]);
+
+    const fetchData = useCallback(async () => {
+        await fetchTenants(activeQueryRef.current);
+    }, [fetchTenants]);
+
     useEffect(() => {
-        fetchData();
-    }, [fetchData]);
+        let mounted = true;
+        const init = async () => {
+            setLoading(true);
+            try {
+                const [, pRes] = await Promise.all([
+                    fetchTenants(''),
+                    api.get('/api/v1/admin/subscriptions/plans').catch((err) => {
+                        logger.error('Error fetching plans:', err);
+                        return { data: [] };
+                    }),
+                ]);
+                if (mounted) {
+                    setPlans(Array.isArray(pRes?.data) ? pRes.data : []);
+                }
+            } finally {
+                if (mounted) {
+                    setLoading(false);
+                }
+            }
+        };
+        init();
+        return () => {
+            mounted = false;
+        };
+    }, [fetchTenants]);
 
     const handleImpersonate = async (tenantId, userId, reason, scope = 'read_only') => {
         if (!reason || reason.trim().length < 5) {
@@ -368,6 +446,11 @@ export default function TenantsPage() {
                 onResetPassword={handleResetPassword}
                 onManualRenew={handleOpenRenewal}
                 onSelectTenant={handleSelectTenant}
+                onSearch={fetchTenants}
+                searchLoading={tenantsLoading}
+                hasMore={hasMoreTenants}
+                loadingMore={loadingMore}
+                onLoadMore={handleLoadMoreTenants}
             />
 
             <TenantDetailPanel
