@@ -45,7 +45,7 @@ export default function DentixDialog({
             <DialogPrimitive.Portal>
                 <DialogPrimitive.Overlay
                     data-dentix-overlay="backdrop"
-                    className="fixed inset-0 z-modal bg-backdrop backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in data-[state=closed]:fade-out duration-standard motion-reduce:animate-none"
+                    className="fixed inset-0 z-modal bg-backdrop backdrop-blur-[2px] duration-standard motion-reduce:animate-none"
                 />
                 <DialogPrimitive.Content
                     data-dentix-overlay="dialog"
@@ -71,9 +71,6 @@ export default function DentixDialog({
                         -translate-x-1/2 -translate-y-1/2 border border-border bg-surface-elevated
                         text-text-primary shadow-high rounded-overlay
                         max-h-[calc(100dvh-1rem)] overscroll-contain sm:w-[calc(100%-2rem)] sm:max-h-[calc(100dvh-2rem)]
-                        data-[state=open]:animate-in data-[state=closed]:animate-out
-                        data-[state=open]:fade-in data-[state=closed]:fade-out
-                        data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95
                         duration-emphasized motion-reduce:animate-none
                         ${scrollable ? 'overflow-y-auto' : 'overflow-hidden flex flex-col'}
                         ${className}

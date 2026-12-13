@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/di/providers.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/dentix_brand_mark.dart';
 
 class SplashPage extends ConsumerStatefulWidget {
   const SplashPage({super.key});
@@ -24,17 +25,17 @@ class _SplashPageState extends ConsumerState<SplashPage>
     super.initState();
     _animationController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1500),
+      duration: const Duration(milliseconds: 600),
     );
 
-    _scaleAnimation = Tween<double>(begin: 0.5, end: 1.0).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOutBack),
+    _scaleAnimation = Tween<double>(begin: 0.94, end: 1.0).animate(
+      CurvedAnimation(parent: _animationController, curve: Curves.easeOutCubic),
     );
 
     _opacityAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(
         parent: _animationController,
-        curve: const Interval(0.0, 0.5, curve: Curves.easeIn),
+        curve: const Interval(0.0, 0.7, curve: Curves.easeOut),
       ),
     );
 
@@ -49,8 +50,8 @@ class _SplashPageState extends ConsumerState<SplashPage>
   }
 
   Future<void> _checkAuth() async {
-    // Wait for animation
-    await Future.delayed(const Duration(milliseconds: 2000));
+    // Brief calm settle for initial transition
+    await Future.delayed(const Duration(milliseconds: 900));
 
     final authInterceptor = ref.read(authInterceptorProvider);
     final isLoggedIn = await authInterceptor.isLoggedIn();
@@ -66,8 +67,11 @@ class _SplashPageState extends ConsumerState<SplashPage>
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     return Scaffold(
-      backgroundColor: AppColors.primary,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: Center(
         child: AnimatedBuilder(
           animation: _animationController,
@@ -79,50 +83,31 @@ class _SplashPageState extends ConsumerState<SplashPage>
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Container(
-                      width: 120,
-                      height: 120,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(30),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.2),
-                            blurRadius: 20,
-                            offset: const Offset(0, 10),
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.local_hospital,
-                        size: 60,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                    const SizedBox(height: 32),
+                    const DentixBrandMark(size: 88),
+                    const SizedBox(height: 24),
                     Text(
                       AppLocalizations.of(context)!.appTitle,
-                      style: TextStyle(
-                        fontSize: 36,
+                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: Colors.white,
+                        color: colorScheme.onSurface,
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Text(
                       AppLocalizations.of(context)!.dentalManagement,
-                      style: TextStyle(
-                        fontSize: 16,
-                        color: Colors.white.withValues(alpha: 0.8),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: isDark
+                            ? AppColors.textSecondaryDark
+                            : AppColors.textSecondary,
                       ),
                     ),
-                    const SizedBox(height: 48),
-                    const SizedBox(
-                      width: 40,
-                      height: 40,
+                    const SizedBox(height: 36),
+                    SizedBox(
+                      width: 28,
+                      height: 28,
                       child: CircularProgressIndicator(
-                        color: Colors.white,
-                        strokeWidth: 3,
+                        color: colorScheme.primary,
+                        strokeWidth: 2.5,
                       ),
                     ),
                   ],

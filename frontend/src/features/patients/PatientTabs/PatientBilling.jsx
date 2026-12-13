@@ -156,21 +156,21 @@ const PatientBilling = ({
     };
 
     return (
-        <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
-            {/* Sub Tabs and Print Button */}
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
-                <div className="flex flex-wrap bg-slate-100 dark:bg-slate-800 p-1.5 rounded-xl gap-1">
+        <div className="space-y-5">
+            {/* Sub Tabs and Actions */}
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 border-b border-border pb-4">
+                <div className="flex flex-wrap bg-surface-subtle border border-border p-1 rounded-control gap-1">
                     <button
                         type="button"
                         onClick={() => setBillingTab('invoices')}
-                        className={`px-5 py-2 rounded-lg text-sm font-bold transition-all ${billingTab === 'invoices' ? 'bg-white dark:bg-slate-900 text-primary shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
+                        className={`px-3.5 py-1.5 rounded-control text-sm font-semibold transition-colors ${billingTab === 'invoices' ? 'bg-surface text-primary border border-border' : 'text-text-secondary hover:text-text-primary'}`}
                     >
                         {t('patientDetails.billing.tabs.invoices')}
                     </button>
                     <button
                         type="button"
                         onClick={() => setBillingTab('payments')}
-                        className={`px-5 py-2 rounded-lg text-sm font-bold transition-all ${billingTab === 'payments' ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
+                        className={`px-3.5 py-1.5 rounded-control text-sm font-semibold transition-colors ${billingTab === 'payments' ? 'bg-surface text-primary border border-border' : 'text-text-secondary hover:text-text-primary'}`}
                     >
                         {t('patientDetails.billing.tabs.payments')}
                     </button>
@@ -178,11 +178,11 @@ const PatientBilling = ({
                         type="button"
                         data-testid="tab-adjustments"
                         onClick={() => setBillingTab('adjustments')}
-                        className={`px-5 py-2 rounded-lg text-sm font-bold transition-all flex items-center gap-2 ${billingTab === 'adjustments' ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
+                        className={`px-3.5 py-1.5 rounded-control text-sm font-semibold transition-colors flex items-center gap-2 ${billingTab === 'adjustments' ? 'bg-surface text-primary border border-border' : 'text-text-secondary hover:text-text-primary'}`}
                     >
                         <span>{t('patientDetails.billing.tabs.adjustments', 'Account Adjustments')}</span>
                         {adjustmentsList.length > 0 && (
-                            <span className="px-1.5 py-0.5 text-xs rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+                            <span className="px-1.5 py-0.5 text-xs rounded bg-primary/10 text-primary tabular-nums">
                                 {adjustmentsList.length}
                             </span>
                         )}
@@ -191,84 +191,90 @@ const PatientBilling = ({
                 <div className="flex flex-wrap items-center gap-2">
                     {canAdjustPatientAccount && (
                         <>
-                            <button
+                            <Button
                                 type="button"
+                                variant="secondary"
+                                size="sm"
                                 data-testid="btn-general-discount"
                                 onClick={() => setAdjustmentModalMode('general_discount')}
-                                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
+                                className="gap-1.5"
                             >
-                                <Percent size={15} />
+                                <Percent size={14} aria-hidden="true" />
                                 {t('patientDetails.billing.adjustments.discount_btn', 'General Discount')}
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
+                                variant="secondary"
+                                size="sm"
                                 data-testid="btn-refund"
                                 onClick={() => setAdjustmentModalMode('refund')}
-                                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors"
+                                className="gap-1.5"
                             >
-                                <RotateCcw size={15} />
+                                <RotateCcw size={14} aria-hidden="true" />
                                 {t('patientDetails.billing.adjustments.refund_btn', 'Refund')}
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
+                                variant="secondary"
+                                size="sm"
                                 data-testid="btn-credit-transfer"
                                 onClick={() => setAdjustmentModalMode('transfer')}
-                                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-bold bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 dark:hover:bg-sky-900/50 transition-colors"
+                                className="gap-1.5"
                             >
-                                <ArrowLeftRight size={15} />
+                                <ArrowLeftRight size={14} aria-hidden="true" />
                                 {t('patientDetails.billing.adjustments.transfer_btn', 'Transfer Credit')}
-                            </button>
+                            </Button>
                         </>
                     )}
-                    <button type="button" onClick={onAddPayment} className="text-white bg-emerald-500 hover:bg-emerald-600 px-4 py-2 rounded-xl text-sm font-bold transition-colors shadow-lg shadow-emerald-500/20">
+                    <Button type="button" variant="primary" size="sm" onClick={onAddPayment}>
                         {t('patientDetails.billing.add_payment')}
-                    </button>
-                    <button type="button" onClick={onPrintInvoice} className="flex items-center gap-2 px-4 py-2 bg-slate-800 dark:bg-slate-700 text-white font-bold rounded-xl hover:bg-slate-900 dark:hover:bg-slate-600 shadow-lg shadow-slate-800/20 text-sm">
-                        <Printer size={16} /> {t('patientDetails.billing.print_invoice')}
-                    </button>
+                    </Button>
+                    <Button type="button" variant="secondary" size="sm" onClick={onPrintInvoice} className="gap-1.5">
+                        <Printer size={14} aria-hidden="true" /> {t('patientDetails.billing.print_invoice')}
+                    </Button>
                 </div>
             </div>
 
-            {/* Summary Stats */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-100 dark:border-slate-800 shadow-sm">
-                    <p className="text-xs text-slate-500 dark:text-slate-400 font-bold uppercase mb-1">{t('patientDetails.billing.stats.total_treatments')}</p>
-                    <p className="text-2xl font-bold text-slate-800 dark:text-slate-100">
+            {/* Summary Strip */}
+            <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x rtl:md:divide-x-reverse divide-border rounded-card border border-border bg-surface">
+                <div className="p-4">
+                    <p className="text-xs font-medium text-text-secondary mb-1">{t('patientDetails.billing.stats.total_treatments')}</p>
+                    <p className="text-2xl font-bold text-text-primary tabular-nums">
                         {totalTreatments}
                     </p>
                     {generalDiscounts > 0 && (
-                        <p className="text-xs text-amber-600 dark:text-amber-400 font-semibold mt-1">
+                        <p className="text-xs text-amber-700 dark:text-amber-400 font-medium mt-1 tabular-nums">
                             {t('patientDetails.billing.stats.general_discount_badge', 'General discount: {{amount}}', { amount: generalDiscounts })}
                         </p>
                     )}
                 </div>
-                <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-100 dark:border-slate-800 shadow-sm">
-                    <p className="text-xs text-slate-500 dark:text-slate-400 font-bold uppercase mb-1">{t('patientDetails.billing.stats.paid')}</p>
-                    <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">{totalPayments}</p>
+                <div className="p-4">
+                    <p className="text-xs font-medium text-text-secondary mb-1">{t('patientDetails.billing.stats.paid')}</p>
+                    <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">{totalPayments}</p>
                     {(refundsTotal > 0 || transferNet !== 0) && (
-                        <div className="flex flex-wrap gap-2 mt-1 text-xs font-semibold">
+                        <div className="flex flex-wrap gap-2 mt-1 text-xs font-medium tabular-nums">
                             {refundsTotal > 0 && (
-                                <span className="text-rose-600 dark:text-rose-400">
+                                <span className="text-rose-700 dark:text-rose-400">
                                     {t('patientDetails.billing.stats.refund_badge', 'Refunded: {{amount}}', { amount: refundsTotal })}
                                 </span>
                             )}
                             {transferNet !== 0 && (
-                                <span className="text-sky-600 dark:text-sky-400">
+                                <span className="text-primary-700 dark:text-primary-300">
                                     {t('patientDetails.billing.stats.transfer_net_badge', 'Transfers net: {{amount}}', { amount: transferNet })}
                                 </span>
                             )}
                         </div>
                     )}
                 </div>
-                <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-100 dark:border-slate-800 shadow-sm">
-                    <p className="text-xs text-slate-500 dark:text-slate-400 font-bold uppercase mb-1">{t('patientDetails.billing.stats.remaining')}</p>
-                    <p className="text-2xl font-bold text-slate-500 dark:text-slate-300">
+                <div className="p-4">
+                    <p className="text-xs font-medium text-text-secondary mb-1">{t('patientDetails.billing.stats.remaining')}</p>
+                    <p className={`text-2xl font-bold tabular-nums ${totalRemaining > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-text-primary'}`}>
                         {totalRemaining}
                     </p>
                     {creditBalance > 0 && (
                         <span
                             data-testid="credit-balance-badge"
-                            className="inline-block mt-1 px-2 py-0.5 text-xs font-bold rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                            className="inline-block mt-1 px-2 py-0.5 text-xs font-semibold rounded-control bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 tabular-nums"
                         >
                             {t('patientDetails.billing.stats.credit_balance', 'Credit Balance')}: {creditBalance}
                         </span>
@@ -278,70 +284,70 @@ const PatientBilling = ({
 
             {/* Pending Clinical Charges Card (gated by clinical_vnext_finance_read) */}
             {isFinanceReadEnabled && (
-                <div data-testid="pending-clinical-charges-card" className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 overflow-hidden shadow-sm animate-in fade-in zoom-in-95 duration-200">
-                    <div className="p-4 border-b border-slate-50 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/60 flex justify-between items-center">
-                        <h3 className="font-bold text-slate-700 dark:text-slate-100">
+                <div data-testid="pending-clinical-charges-card" className="bg-surface rounded-card border border-border overflow-hidden">
+                    <div className="p-4 border-b border-border bg-surface-subtle/60 flex justify-between items-center">
+                        <h3 className="font-semibold text-text-primary">
                             {t('patientDetails.billing.pending_charges.title', 'Pending Clinical Charges')}
                         </h3>
-                        <span className="text-xs bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-semibold px-2.5 py-1 rounded-md">
+                        <span className="text-xs bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-semibold px-2.5 py-0.5 rounded-control tabular-nums">
                             {charges.filter(c => c.status === 'pending').length}
                         </span>
                     </div>
                     {isLoadingCharges ? (
-                        <div className="p-8 text-center text-slate-400 dark:text-slate-500">...</div>
+                        <div className="p-8 text-center text-text-muted">...</div>
                     ) : charges.length === 0 ? (
-                        <div className="p-8 text-center text-slate-500 dark:text-slate-400">
+                        <div className="p-8 text-center text-text-secondary">
                             {t('patientDetails.billing.pending_charges.empty', 'No pending clinical charges')}
                         </div>
                     ) : (
                         <div className="overflow-x-auto">
-                            <table className="w-full text-right">
-                                <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 text-sm font-bold">
+                            <table className="w-full text-start">
+                                <thead className="bg-surface-subtle text-text-secondary text-xs font-semibold">
                                     <tr>
-                                        <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.pending_charges.table.date', 'Date')}</th>
-                                        <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.pending_charges.table.work_item', 'Work Item')}</th>
-                                        <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.pending_charges.table.amount', 'Amount')}</th>
-                                        <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.pending_charges.table.status', 'Status')}</th>
-                                        <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.pending_charges.table.actions', 'Actions')}</th>
+                                        <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.pending_charges.table.date', 'Date')}</th>
+                                        <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.pending_charges.table.work_item', 'Work Item')}</th>
+                                        <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.pending_charges.table.amount', 'Amount')}</th>
+                                        <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.pending_charges.table.status', 'Status')}</th>
+                                        <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.pending_charges.table.actions', 'Actions')}</th>
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-slate-50 dark:divide-slate-800">
+                                <tbody className="divide-y divide-border">
                                     {charges.map(charge => (
-                                        <tr key={charge.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                                            <td className="p-4 whitespace-nowrap text-sm text-slate-600 dark:text-slate-300">
+                                        <tr key={charge.id} className="hover:bg-surface-hover/50 transition-colors">
+                                            <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">
                                                 {charge.created_at ? new Date(charge.created_at).toLocaleDateString() : '-'}
                                             </td>
-                                            <td className="p-4 font-bold text-slate-700 dark:text-slate-200">
+                                            <td className="p-3.5 font-semibold text-text-primary tabular-nums">
                                                 #{charge.work_item_id}
                                             </td>
-                                            <td className="p-4 font-bold text-slate-800 dark:text-slate-100">
+                                            <td className="p-3.5 font-semibold text-text-primary tabular-nums">
                                                 {charge.amount}
                                             </td>
-                                            <td className="p-4">
+                                            <td className="p-3.5">
                                                 {charge.status === 'pending' && (
-                                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-control text-xs font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300">
                                                         {t('patientDetails.billing.pending_charges.status_pending', 'Pending')}
                                                     </span>
                                                 )}
                                                 {charge.status === 'invoiced' && (
-                                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-control text-xs font-medium bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">
                                                         {t('patientDetails.billing.pending_charges.status_invoiced', 'Invoiced')}
                                                     </span>
                                                 )}
                                                 {charge.status === 'voided' && (
-                                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-control text-xs font-medium bg-surface-subtle text-text-secondary">
                                                         {t('patientDetails.billing.pending_charges.status_voided', 'Voided')}
                                                     </span>
                                                 )}
                                             </td>
-                                            <td className="p-4 whitespace-nowrap">
+                                            <td className="p-3.5 whitespace-nowrap">
                                                 {charge.status === 'pending' ? (
                                                     <div className="flex items-center gap-2">
                                                         <button
                                                             type="button"
                                                             onClick={() => handleInvoice(charge)}
                                                             disabled={actionLoadingId === charge.id}
-                                                            className="px-3 py-1 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white text-xs font-bold rounded-lg shadow-sm transition-colors"
+                                                            className="px-2.5 py-1 bg-primary-700 hover:bg-primary-800 disabled:opacity-50 text-white text-xs font-semibold rounded-control transition-colors"
                                                         >
                                                             {t('patientDetails.billing.pending_charges.invoice_btn', 'Invoice')}
                                                         </button>
@@ -349,13 +355,13 @@ const PatientBilling = ({
                                                             type="button"
                                                             onClick={() => handleVoid(charge)}
                                                             disabled={actionLoadingId === charge.id}
-                                                            className="px-3 py-1 bg-slate-200 dark:bg-slate-800 hover:bg-red-100 dark:hover:bg-red-950/50 hover:text-red-700 dark:hover:text-red-300 disabled:opacity-50 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-lg transition-colors"
+                                                            className="px-2.5 py-1 border border-border bg-surface-subtle hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 disabled:opacity-50 text-text-primary text-xs font-semibold rounded-control transition-colors"
                                                         >
                                                             {t('patientDetails.billing.pending_charges.void_btn', 'Void')}
                                                         </button>
                                                     </div>
                                                 ) : (
-                                                    <span className="text-xs text-slate-400 dark:text-slate-500">-</span>
+                                                    <span className="text-xs text-text-muted">-</span>
                                                 )}
                                             </td>
                                         </tr>
@@ -369,70 +375,70 @@ const PatientBilling = ({
 
             {/* Invoices Tab Content */}
             {billingTab === 'invoices' && (
-                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-                    <div className="p-4 border-b border-slate-50 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/60 flex justify-between items-center">
-                        <h3 className="font-bold text-slate-700 dark:text-slate-100">{t('patientDetails.billing.invoices_title')}</h3>
-                        <span className="text-xs bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-2 py-1 rounded-md">{t('patientDetails.billing.procedure_count', { count: history.length })}</span>
+                <div className="bg-surface rounded-card border border-border overflow-hidden">
+                    <div className="p-4 border-b border-border bg-surface-subtle/60 flex justify-between items-center">
+                        <h3 className="font-semibold text-text-primary">{t('patientDetails.billing.invoices_title')}</h3>
+                        <span className="text-xs bg-surface border border-border text-text-secondary px-2 py-0.5 rounded-control tabular-nums">{t('patientDetails.billing.procedure_count', { count: history.length })}</span>
                     </div>
                     <div className="overflow-x-auto">
-                        <table className="w-full text-right">
-                            <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 text-sm font-bold">
+                        <table className="w-full text-start">
+                            <thead className="bg-surface-subtle text-text-secondary text-xs font-semibold">
                                 <tr>
-                                    <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.table.date')}</th>
-                                    <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.table.treatment')}</th>
-                                    <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.table.cost')}</th>
-                                    <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.table.discount')}</th>
-                                    <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.table.net')}</th>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.date')}</th>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.treatment')}</th>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.cost')}</th>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.discount')}</th>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.net')}</th>
                                 </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-50 dark:divide-slate-800">
+                            <tbody className="divide-y divide-border">
                                 {history.map(item => (
-                                    <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                                        <td className="p-4 whitespace-nowrap text-sm text-slate-600 dark:text-slate-300">{new Date(item.date).toLocaleDateString()}</td>
-                                        <td className="p-4 font-bold text-slate-700 dark:text-slate-200">{item.procedure} <span className="text-xs font-normal text-slate-500 dark:text-slate-400">({fdiToPalmer(item.tooth_number) || ''})</span></td>
-                                        <td className="p-4 font-bold text-slate-800 dark:text-slate-100">{item.cost}</td>
-                                        <td className="p-4 text-red-500 dark:text-red-400">{item.discount > 0 ? item.discount : '-'}</td>
-                                        <td className="p-4 font-bold text-emerald-600 dark:text-emerald-400">{item.cost - (item.discount || 0)}</td>
+                                    <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
+                                        <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{new Date(item.date).toLocaleDateString()}</td>
+                                        <td className="p-3.5 font-semibold text-text-primary">{item.procedure} <span className="text-xs font-normal text-text-muted tabular-nums">({fdiToPalmer(item.tooth_number) || ''})</span></td>
+                                        <td className="p-3.5 font-semibold text-text-primary tabular-nums">{item.cost}</td>
+                                        <td className="p-3.5 text-rose-600 dark:text-rose-400 tabular-nums">{item.discount > 0 ? item.discount : '-'}</td>
+                                        <td className="p-3.5 font-semibold text-text-primary tabular-nums">{item.cost - (item.discount || 0)}</td>
                                     </tr>
                                 ))}
                             </tbody>
                         </table>
                     </div>
-                    {history.length === 0 && <div className="p-8 text-center text-slate-500 dark:text-slate-400">{t('patientDetails.billing.empty_treatments')}</div>}
+                    {history.length === 0 && <div className="p-8 text-center text-text-secondary">{t('patientDetails.billing.empty_treatments')}</div>}
                 </div>
             )}
 
             {/* Payments Tab Content */}
             {billingTab === 'payments' && (
-                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-                    <div className="p-4 border-b border-slate-50 dark:border-slate-800 flex justify-between items-center bg-slate-50/50 dark:bg-slate-800/60">
-                        <h3 className="font-bold text-slate-700 dark:text-slate-100">{t('patientDetails.billing.payments_title')}</h3>
+                <div className="bg-surface rounded-card border border-border overflow-hidden">
+                    <div className="p-4 border-b border-border flex justify-between items-center bg-surface-subtle/60">
+                        <h3 className="font-semibold text-text-primary">{t('patientDetails.billing.payments_title')}</h3>
                     </div>
                     <div className="overflow-x-auto">
-                        <table className="w-full text-right">
-                            <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 text-sm font-bold">
+                        <table className="w-full text-start">
+                            <thead className="bg-surface-subtle text-text-secondary text-xs font-semibold">
                                 <tr>
-                                    <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.table.date')}</th>
-                                    <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.table.amount')}</th>
-                                    <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.table.notes')}</th>
-                                    <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.table.actions')}</th>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.date')}</th>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.amount')}</th>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.notes')}</th>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.actions')}</th>
                                 </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-50 dark:divide-slate-800">
+                            <tbody className="divide-y divide-border">
                                 {payments.map(item => (
-                                    <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                                        <td className="p-4 whitespace-nowrap text-slate-700 dark:text-slate-300">{new Date(item.date).toLocaleDateString()}</td>
-                                        <td className="p-4 font-bold text-emerald-600 dark:text-emerald-400 text-lg">{item.amount}</td>
-                                        <td className="p-4 text-slate-500 dark:text-slate-400">{item.notes || '-'}</td>
-                                        <td className="p-4">
-                                            <button type="button" onClick={() => onDeletePayment(item.id)} className="p-2 text-slate-500 dark:text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors"><Trash2 size={16} /></button>
+                                    <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
+                                        <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{new Date(item.date).toLocaleDateString()}</td>
+                                        <td className="p-3.5 font-semibold text-emerald-700 dark:text-emerald-400 text-base tabular-nums">{item.amount}</td>
+                                        <td className="p-3.5 text-sm text-text-secondary">{item.notes || '-'}</td>
+                                        <td className="p-3.5">
+                                            <button type="button" onClick={() => onDeletePayment(item.id)} className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"><Trash2 size={15} /></button>
                                         </td>
                                     </tr>
                                 ))}
                             </tbody>
                         </table>
                     </div>
-                    {payments.length === 0 && <div className="p-8 text-center text-slate-500 dark:text-slate-400">{t('patientDetails.billing.empty_payments')}</div>}
+                    {payments.length === 0 && <div className="p-8 text-center text-text-secondary">{t('patientDetails.billing.empty_payments')}</div>}
                 </div>
             )}
 
@@ -440,59 +446,59 @@ const PatientBilling = ({
             {billingTab === 'adjustments' && (
                 <div
                     data-testid="patient-adjustments-card"
-                    className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+                    className="bg-surface rounded-card border border-border overflow-hidden"
                 >
-                    <div className="p-4 border-b border-slate-50 dark:border-slate-800 flex justify-between items-center bg-slate-50/50 dark:bg-slate-800/60">
-                        <h3 className="font-bold text-slate-700 dark:text-slate-100">
+                    <div className="p-4 border-b border-border flex justify-between items-center bg-surface-subtle/60">
+                        <h3 className="font-semibold text-text-primary">
                             {t('patientDetails.billing.adjustments.title', 'Patient Account Adjustments')}
                         </h3>
                     </div>
                     {adjustmentsList.length === 0 ? (
-                        <div className="p-8 text-center text-slate-500 dark:text-slate-400">
+                        <div className="p-8 text-center text-text-secondary">
                             {t('patientDetails.billing.adjustments.empty', 'No account adjustments recorded')}
                         </div>
                     ) : (
                         <div className="overflow-x-auto">
-                            <table className="w-full text-right">
-                                <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 text-sm font-bold">
+                            <table className="w-full text-start">
+                                <thead className="bg-surface-subtle text-text-secondary text-xs font-semibold">
                                     <tr>
-                                        <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.adjustments.table.type', 'Type')}</th>
-                                        <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.adjustments.table.amount', 'Amount')}</th>
-                                        <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.adjustments.table.doctor', 'Doctor')}</th>
-                                        <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.adjustments.table.counterparty', 'Other Patient')}</th>
-                                        <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.adjustments.table.date', 'Date')}</th>
-                                        <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.adjustments.table.notes', 'Notes')}</th>
+                                        <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.adjustments.table.type', 'Type')}</th>
+                                        <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.adjustments.table.amount', 'Amount')}</th>
+                                        <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.adjustments.table.doctor', 'Doctor')}</th>
+                                        <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.adjustments.table.counterparty', 'Other Patient')}</th>
+                                        <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.adjustments.table.date', 'Date')}</th>
+                                        <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.adjustments.table.notes', 'Notes')}</th>
                                         {canAdjustPatientAccount && (
-                                            <th className="p-4 whitespace-nowrap">{t('patientDetails.billing.adjustments.table.actions', 'Actions')}</th>
+                                            <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.adjustments.table.actions', 'Actions')}</th>
                                         )}
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-slate-50 dark:divide-slate-800">
+                                <tbody className="divide-y divide-border">
                                     {adjustmentsList.map((row) => (
-                                        <tr key={row.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                                            <td className="p-4 whitespace-nowrap font-semibold text-slate-700 dark:text-slate-200">
+                                        <tr key={row.id} className="hover:bg-surface-hover/50 transition-colors">
+                                            <td className="p-3.5 whitespace-nowrap font-medium text-text-primary">
                                                 {t(
                                                     `patientDetails.billing.adjustments.types.${row.adjustment_type}`,
                                                     row.adjustment_type,
                                                 )}
                                             </td>
-                                            <td className="p-4 whitespace-nowrap font-mono font-bold text-slate-800 dark:text-slate-100">
+                                            <td className="p-3.5 whitespace-nowrap font-semibold text-text-primary tabular-nums">
                                                 {row.amount}
                                             </td>
-                                            <td className="p-4 whitespace-nowrap text-sm text-slate-600 dark:text-slate-300">
+                                            <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary">
                                                 {row.doctor_name || '-'}
                                             </td>
-                                            <td className="p-4 whitespace-nowrap text-sm text-slate-600 dark:text-slate-300">
+                                            <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary">
                                                 {row.counterparty_patient_name || '-'}
                                             </td>
-                                            <td className="p-4 whitespace-nowrap text-sm text-slate-600 dark:text-slate-300">
+                                            <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">
                                                 {row.date ? new Date(row.date).toLocaleDateString() : '-'}
                                             </td>
-                                            <td className="p-4 text-sm text-slate-500 dark:text-slate-400">
+                                            <td className="p-3.5 text-sm text-text-secondary">
                                                 {row.notes || '-'}
                                             </td>
                                             {canAdjustPatientAccount && (
-                                                <td className="p-4 whitespace-nowrap">
+                                                <td className="p-3.5 whitespace-nowrap">
                                                     {!row.is_voided ? (
                                                         <button
                                                             type="button"
@@ -501,12 +507,12 @@ const PatientBilling = ({
                                                                 setVoidTarget(row);
                                                                 setVoidReason('');
                                                             }}
-                                                            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 transition-colors"
+                                                            className="px-2.5 py-1 rounded-control text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 transition-colors"
                                                         >
                                                             {t('patientDetails.billing.adjustments.void_btn', 'Void')}
                                                         </button>
                                                     ) : (
-                                                        <span className="text-xs text-slate-400">
+                                                        <span className="text-xs text-text-muted">
                                                             {t('patientDetails.billing.adjustments.voided_badge', 'Voided')}
                                                         </span>
                                                     )}

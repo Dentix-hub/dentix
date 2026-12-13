@@ -35,10 +35,10 @@ const VirtualizedBody = ({ rows, containerRef, onRowClick }) => {
                     <tr
                         key={row.id}
                         onClick={() => onRowClick?.(row.original)}
-                        className={`group/row relative border-b border-border/50 transition-colors last:border-0 hover:bg-slate-50 dark:hover:bg-white/5 ${onRowClick ? 'cursor-pointer' : ''}`}
+                        className={`relative border-b border-border/60 transition-colors duration-fast last:border-0 hover:bg-surface-subtle ${onRowClick ? 'cursor-pointer' : ''}`}
                     >
                         {row.getVisibleCells().map((cell) => (
-                            <td key={cell.id} className="p-4 text-sm text-slate-700 dark:text-slate-300">
+                            <td key={cell.id} className="p-4 text-sm text-text-primary tabular-nums">
                                 {flexRender(cell.column.columnDef.cell, cell.getContext())}
                             </td>
                         ))}
@@ -56,10 +56,10 @@ const StandardBody = ({ rows, onRowClick }) => (
             <tr
                 key={row.id}
                 onClick={() => onRowClick?.(row.original)}
-                className={`group/row relative border-b border-border/50 transition-colors last:border-0 hover:bg-slate-50 dark:hover:bg-white/5 ${onRowClick ? 'cursor-pointer' : ''}`}
+                className={`relative border-b border-border/60 transition-colors duration-fast last:border-0 hover:bg-surface-subtle ${onRowClick ? 'cursor-pointer' : ''}`}
             >
                 {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id} className="p-4 text-sm text-slate-700 dark:text-slate-300">
+                    <td key={cell.id} className="p-4 text-sm text-text-primary tabular-nums">
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>
                 ))}
@@ -114,19 +114,19 @@ const AdvancedTable = ({
         <div className={`flex min-w-0 flex-col gap-4 ${className}`}>
             <div className="flex min-w-0 flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4">
                 {title && (
-                    <h3 className="min-w-0 break-words text-lg font-extrabold tracking-tight text-slate-800 dark:text-white">
+                    <h3 className="min-w-0 break-words text-lg font-bold tracking-tight text-text-primary">
                         {title}
                     </h3>
                 )}
                 <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center md:max-w-md">
                     <div className="relative min-w-0 flex-1">
-                        <Search className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" size={18} aria-hidden="true" />
+                        <Search className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-text-muted" size={18} aria-hidden="true" />
                         <input
                             type="search"
                             value={globalFilter ?? ''}
                             onChange={(event) => setGlobalFilter(event.target.value)}
                             placeholder={t('common.search', 'Search...')}
-                            className="min-h-11 w-full rounded-xl border border-border bg-surface py-2 ps-3 pe-10 text-sm outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20 dark:bg-white/5 sm:ps-4"
+                            className="min-h-11 w-full rounded-control border border-border bg-input py-2 ps-3 pe-10 text-sm text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 sm:ps-4"
                         />
                     </div>
                     {actions && <div className="flex min-w-0 flex-wrap items-center gap-2 [&>*]:min-h-11">{actions}</div>}
@@ -137,11 +137,11 @@ const AdvancedTable = ({
                 <div className="grid gap-3 md:hidden">
                     {isLoading ? (
                         Array.from({ length: 4 }).map((_, index) => (
-                            <div key={index} className="rounded-2xl border border-border bg-surface-elevated p-3 shadow-low animate-pulse">
-                                <div className="mb-3 h-4 w-1/2 rounded-full bg-slate-100 dark:bg-slate-800" />
+                            <div key={index} className="rounded-card border border-border bg-surface p-3 animate-pulse">
+                                <div className="mb-3 h-4 w-1/2 rounded-full bg-surface-subtle" />
                                 <div className="space-y-2">
-                                    <div className="h-10 rounded-xl bg-slate-100 dark:bg-slate-800" />
-                                    <div className="h-10 rounded-xl bg-slate-100 dark:bg-slate-800" />
+                                    <div className="h-10 rounded-control bg-surface-subtle" />
+                                    <div className="h-10 rounded-control bg-surface-subtle" />
                                 </div>
                             </div>
                         ))
@@ -158,15 +158,15 @@ const AdvancedTable = ({
                                 }}
                                 role={onRowClick ? 'button' : undefined}
                                 tabIndex={onRowClick ? 0 : undefined}
-                                className={`min-w-0 rounded-2xl border border-border bg-surface-elevated p-3 shadow-low sm:p-4 ${onRowClick ? 'cursor-pointer focus-visible:ring-focus' : ''}`}
+                                className={`min-w-0 rounded-card border border-border bg-surface p-3 sm:p-4 ${onRowClick ? 'cursor-pointer focus-visible:ring-focus' : ''}`}
                             >
                                 <dl className="divide-y divide-border/70">
                                     {row.getVisibleCells().map((cell) => (
                                         <div key={cell.id} className="grid min-w-0 grid-cols-[minmax(5.5rem,0.8fr)_minmax(0,1.2fr)] items-start gap-2 py-2.5 first:pt-0 last:pb-0">
-                                            <dt className="min-w-0 break-words text-[11px] font-bold uppercase tracking-wide text-text-muted">
+                                            <dt className="min-w-0 break-words text-xs font-semibold text-text-muted">
                                                 {renderMobileHeader(cell)}
                                             </dt>
-                                            <dd className="min-w-0 break-words text-end text-sm text-text-primary [&_button]:min-h-11 [&_a]:min-h-11 [&_select]:min-h-11">
+                                            <dd className="min-w-0 break-words text-end text-sm text-text-primary tabular-nums [&_button]:min-h-11 [&_a]:min-h-11 [&_select]:min-h-11">
                                                 {flexRender(cell.column.columnDef.cell, cell.getContext())}
                                             </dd>
                                         </div>
@@ -175,40 +175,40 @@ const AdvancedTable = ({
                             </article>
                         ))
                     ) : (
-                        <div className="rounded-2xl border border-border bg-surface-elevated p-8 text-center">
-                            <div className="mx-auto mb-3 inline-flex h-14 w-14 items-center justify-center rounded-full bg-slate-50 text-slate-300 dark:bg-white/5">
-                                <LayoutGrid size={28} aria-hidden="true" />
+                        <div className="rounded-card border border-border bg-surface p-8 text-center">
+                            <div className="mx-auto mb-3 inline-flex h-12 w-12 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-muted">
+                                <LayoutGrid size={24} aria-hidden="true" />
                             </div>
-                            <p className="font-bold text-slate-500">{emptyMessage || t('common.no_data', 'No data available')}</p>
+                            <p className="font-semibold text-text-secondary">{emptyMessage || t('common.no_data', 'No data available')}</p>
                         </div>
                     )}
                 </div>
             )}
 
-            <div className={`${mobileCards ? 'hidden md:flex' : 'flex'} min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm dark:bg-slate-900/50`}>
+            <div className={`${mobileCards ? 'hidden md:flex' : 'flex'} min-w-0 flex-col overflow-hidden rounded-card border border-border bg-surface`}>
                 <div
                     ref={tableContainerRef}
                     className={`relative overflow-x-auto overscroll-x-contain ${enableVirtualization ? 'max-h-[600px] overflow-y-auto' : ''}`}
                 >
-                    <table className="w-full min-w-max border-collapse text-start">
-                        <thead className="sticky top-0 z-10 border-b border-border bg-slate-50/95 backdrop-blur-md dark:bg-slate-800/95">
+                    <table className="w-full min-w-max border-collapse text-start tabular-nums">
+                        <thead className="sticky top-0 z-sticky border-b border-border bg-surface-subtle">
                             {table.getHeaderGroups().map((headerGroup) => (
                                 <tr key={headerGroup.id}>
                                     {headerGroup.headers.map((header) => (
                                         <th
                                             key={header.id}
-                                            className="select-none p-4 text-start text-xs font-bold uppercase tracking-widest text-slate-500"
+                                            className="select-none px-4 py-3 text-start text-xs font-semibold text-text-secondary"
                                         >
                                             <button
                                                 type="button"
                                                 onClick={header.column.getCanSort() ? header.column.getToggleSortingHandler() : undefined}
                                                 disabled={!header.column.getCanSort()}
-                                                className={`flex min-h-11 items-center gap-2 rounded-lg text-start ${header.column.getCanSort() ? 'cursor-pointer transition-colors hover:text-primary' : 'cursor-default'}`}
+                                                className={`flex min-h-11 items-center gap-2 rounded-control text-start ${header.column.getCanSort() ? 'cursor-pointer transition-colors hover:text-primary' : 'cursor-default'}`}
                                             >
                                                 {flexRender(header.column.columnDef.header, header.getContext())}
                                                 {header.column.getCanSort() && (
-                                                    <span className="text-slate-300" aria-hidden="true">
-                                                        {{ asc: <ChevronUp size={14} />, desc: <ChevronDown size={14} /> }[header.column.getIsSorted()] ?? <ChevronsUpDown size={14} opacity={0.3} />}
+                                                    <span className="text-text-muted" aria-hidden="true">
+                                                        {{ asc: <ChevronUp size={14} />, desc: <ChevronDown size={14} /> }[header.column.getIsSorted()] ?? <ChevronsUpDown size={14} opacity={0.35} />}
                                                     </span>
                                                 )}
                                             </button>
@@ -223,7 +223,7 @@ const AdvancedTable = ({
                                     <tr key={index} className="border-b border-border/50 animate-pulse">
                                         {columns.map((_, columnIndex) => (
                                             <td key={columnIndex} className="p-4">
-                                                <div className="h-4 w-full rounded-full bg-slate-100 dark:bg-slate-800" />
+                                                <div className="h-4 w-full rounded-full bg-surface-subtle" />
                                             </td>
                                         ))}
                                     </tr>
@@ -238,26 +238,52 @@ const AdvancedTable = ({
 
                     {!isLoading && rows.length === 0 && (
                         <div className="p-12 text-center">
-                            <div className="mb-4 inline-flex h-16 w-16 items-center justify-center rounded-full bg-slate-50 text-slate-300 dark:bg-white/5">
-                                <LayoutGrid size={32} aria-hidden="true" />
+                            <div className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-muted">
+                                <LayoutGrid size={24} aria-hidden="true" />
                             </div>
-                            <p className="font-bold text-slate-500">{emptyMessage || t('common.no_data', 'No data available')}</p>
+                            <p className="font-semibold text-text-secondary">{emptyMessage || t('common.no_data', 'No data available')}</p>
                         </div>
                     )}
                 </div>
+
+                {pagination && rows.length > 0 && (
+                    <div className="hidden md:flex min-w-0 items-center justify-between gap-3 border-t border-border bg-surface-subtle px-4 py-3">
+                        <span className="text-xs font-semibold text-text-secondary tabular-nums">
+                            {t('common.page', 'Page')} {table.getState().pagination.pageIndex + 1} {t('common.of', 'of')} {table.getPageCount()}
+                        </span>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => table.previousPage()}
+                                disabled={!table.getCanPreviousPage()}
+                                className="min-h-11 rounded-control border border-border bg-surface px-3 py-2 text-xs font-semibold text-text-primary transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                {t('common.previous', 'Prev')}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => table.nextPage()}
+                                disabled={!table.getCanNextPage()}
+                                className="min-h-11 rounded-control border border-border bg-surface px-3 py-2 text-xs font-semibold text-text-primary transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                {t('common.next', 'Next')}
+                            </button>
+                        </div>
+                    </div>
+                )}
             </div>
 
-            {pagination && rows.length > 0 && (
-                <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-slate-50/50 p-3 dark:bg-white/5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
-                    <span className="text-center text-xs font-bold text-slate-500 sm:text-start">
+            {mobileCards && pagination && rows.length > 0 && (
+                <div className="flex md:hidden min-w-0 flex-col gap-3 rounded-card border border-border bg-surface-subtle p-3">
+                    <span className="text-center text-xs font-semibold text-text-secondary tabular-nums">
                         {t('common.page', 'Page')} {table.getState().pagination.pageIndex + 1} {t('common.of', 'of')} {table.getPageCount()}
                     </span>
-                    <div className="grid grid-cols-2 gap-2 sm:flex">
+                    <div className="grid grid-cols-2 gap-2">
                         <button
                             type="button"
                             onClick={() => table.previousPage()}
                             disabled={!table.getCanPreviousPage()}
-                            className="min-h-11 rounded-xl border border-border bg-white px-3 py-2 text-xs font-bold uppercase tracking-wider transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-800"
+                            className="min-h-11 rounded-control border border-border bg-surface px-3 py-2 text-xs font-semibold text-text-primary transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             {t('common.previous', 'Prev')}
                         </button>
@@ -265,7 +291,7 @@ const AdvancedTable = ({
                             type="button"
                             onClick={() => table.nextPage()}
                             disabled={!table.getCanNextPage()}
-                            className="min-h-11 rounded-xl border border-border bg-white px-3 py-2 text-xs font-bold uppercase tracking-wider transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-800"
+                            className="min-h-11 rounded-control border border-border bg-surface px-3 py-2 text-xs font-semibold text-text-primary transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             {t('common.next', 'Next')}
                         </button>

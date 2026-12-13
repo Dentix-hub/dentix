@@ -58,15 +58,13 @@ class _AddAppointmentPageState extends ConsumerState<AddAppointmentPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Patient ID Field (Temporary until Patient Picker)
               TextFormField(
                 controller: _patientIdController,
                 keyboardType: TextInputType.number,
                 decoration: InputDecoration(
-                  labelText: l10n.patientId, // Ensure this key exists
+                  labelText: l10n.patientId,
                   prefixIcon: const Icon(Icons.person),
-                  border: const OutlineInputBorder(),
-                  helperText: 'Enter Patient ID directly',
+                  helperText: l10n.enterPatientId,
                 ),
                 validator: (value) {
                   if (value == null || value.isEmpty) {
@@ -87,7 +85,6 @@ class _AddAppointmentPageState extends ConsumerState<AddAppointmentPage> {
                   decoration: InputDecoration(
                     labelText: l10n.date,
                     prefixIcon: const Icon(Icons.calendar_today),
-                    border: const OutlineInputBorder(),
                   ),
                   child: Text(
                     DateFormat('EEEE, MMM d, yyyy').format(_selectedDate),
@@ -103,10 +100,9 @@ class _AddAppointmentPageState extends ConsumerState<AddAppointmentPage> {
                     child: InkWell(
                       onTap: () => _selectTime(context, true),
                       child: InputDecorator(
-                        decoration: const InputDecoration(
-                          labelText: 'Start Time', // TODO: Add l10n
-                          prefixIcon: Icon(Icons.access_time),
-                          border: OutlineInputBorder(),
+                        decoration: InputDecoration(
+                          labelText: l10n.startTime,
+                          prefixIcon: const Icon(Icons.access_time),
                         ),
                         child: Text(_startTime.format(context)),
                       ),
@@ -117,10 +113,9 @@ class _AddAppointmentPageState extends ConsumerState<AddAppointmentPage> {
                     child: InkWell(
                       onTap: () => _selectTime(context, false),
                       child: InputDecorator(
-                        decoration: const InputDecoration(
-                          labelText: 'End Time', // TODO: Add l10n
-                          prefixIcon: Icon(Icons.access_time_filled),
-                          border: OutlineInputBorder(),
+                        decoration: InputDecoration(
+                          labelText: l10n.endTime,
+                          prefixIcon: const Icon(Icons.access_time_filled),
                         ),
                         child: Text(_endTime.format(context)),
                       ),
@@ -133,10 +128,9 @@ class _AddAppointmentPageState extends ConsumerState<AddAppointmentPage> {
               // Procedure Dropdown
               DropdownButtonFormField<String>(
                 initialValue: _procedureType,
-                decoration: const InputDecoration(
-                  labelText: 'Procedure', // TODO: Add l10n
-                  prefixIcon: Icon(Icons.medical_services),
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: l10n.procedure,
+                  prefixIcon: const Icon(Icons.medical_services),
                 ),
                 items: _procedures.map((proc) {
                   return DropdownMenuItem(value: proc, child: Text(proc));
@@ -155,7 +149,6 @@ class _AddAppointmentPageState extends ConsumerState<AddAppointmentPage> {
                   labelText:
                       l10n.description, // Reusing description key as Notes
                   prefixIcon: const Icon(Icons.notes),
-                  border: const OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 32),

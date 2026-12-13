@@ -19,7 +19,9 @@ import ActivityTypeBadge from '../activity/components/ActivityTypeBadge';
  * that period and include stable source identifiers when available.
  */
 export default function ActivityPage() {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+    const isArabic = (i18n.resolvedLanguage || i18n.language || 'ar').startsWith('ar');
+    const dateLocale = isArabic ? 'ar-EG' : 'en-US';
 
     const {
         events,
@@ -54,8 +56,8 @@ export default function ActivityPage() {
         try {
             const date = new Date(ts);
             return {
-                date: date.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short', year: 'numeric' }),
-                time: date.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
+                date: date.toLocaleDateString(dateLocale, { day: 'numeric', month: 'short', year: 'numeric' }),
+                time: date.toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' }),
             };
         } catch {
             return { date: ts, time: '' };
@@ -94,7 +96,7 @@ export default function ActivityPage() {
             cell: (row) => {
                 const formatted = formatTimestamp(row.timestamp);
                 return (
-                    <div className="space-y-0.5 text-xs font-mono">
+                    <div className="space-y-0.5 text-xs font-mono tabular-nums">
                         <span className="block font-bold text-text-primary">{formatted.date}</span>
                         {formatted.time && (
                             <span className="block text-[11px] text-text-secondary">{formatted.time}</span>
@@ -126,7 +128,7 @@ export default function ActivityPage() {
                                 className="group inline-flex items-center gap-1 font-bold text-text-primary transition-colors hover:text-primary"
                             >
                                 <span>{row.title}</span>
-                                <ExternalLink className="h-3 w-3 text-primary opacity-0 transition-opacity group-hover:opacity-100" />
+                                <ExternalLink className="h-3 w-3 text-primary opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
                             </Link>
                         ) : (
                             <span className="block font-bold text-text-primary">{row.title}</span>
@@ -147,11 +149,11 @@ export default function ActivityPage() {
             cell: (row) => {
                 const isInflow = row.direction === 'inflow';
                 return (
-                    <div className="flex items-center justify-end gap-1 font-mono text-sm font-bold">
+                    <div className="flex items-center justify-end gap-1 font-mono tabular-nums text-sm font-bold">
                         <span className={isInflow ? 'text-emerald-600 dark:text-emerald-400' : 'text-text-primary'}>
                             {isInflow ? '+' : '−'}
                         </span>
-                        <Money amount={row.amount} size="sm" colored={isInflow} />
+                        <Money amount={row.amount} size="sm" tone={isInflow ? 'positive' : 'neutral'} />
                     </div>
                 );
             },
@@ -164,7 +166,7 @@ export default function ActivityPage() {
         const navUrl = drillDownUrl(row);
 
         return (
-            <div key={row.id} className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs">
+            <div key={row.id} className="space-y-3 rounded-card border border-border bg-card p-4">
                 <div className="flex items-start justify-between gap-2">
                     <div className="space-y-1">
                         <ActivityTypeBadge sourceType={row.source_type} direction={row.direction} />
@@ -175,7 +177,7 @@ export default function ActivityPage() {
                                     className="inline-flex items-center gap-1 text-sm font-bold text-text-primary hover:text-primary"
                                 >
                                     <span>{row.title}</span>
-                                    <ExternalLink className="h-3 w-3 text-text-secondary" />
+                                    <ExternalLink className="h-3 w-3 text-text-secondary" aria-hidden="true" />
                                 </Link>
                             ) : (
                                 <span className="block text-sm font-bold text-text-primary">{row.title}</span>
@@ -186,12 +188,12 @@ export default function ActivityPage() {
                         </div>
                     </div>
 
-                    <div className="text-end font-mono">
+                    <div className="text-end font-mono tabular-nums">
                         <div className="flex items-center justify-end gap-0.5 text-sm font-bold">
                             <span className={isInflow ? 'text-emerald-600 dark:text-emerald-400' : 'text-text-primary'}>
                                 {isInflow ? '+' : '−'}
                             </span>
-                            <Money amount={row.amount} size="sm" colored={isInflow} />
+                            <Money amount={row.amount} size="sm" tone={isInflow ? 'positive' : 'neutral'} />
                         </div>
                         <span className="mt-0.5 block text-[10px] text-text-secondary">{formatted.date}</span>
                     </div>
@@ -202,33 +204,34 @@ export default function ActivityPage() {
 
     return (
         <div className="space-y-6">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <MetricCard
                     title={t('finance.activity.total_inflow', 'إجمالي التدفقات الواردة')}
                     amount={totalInflow}
-                    scope="period"
                     subtitle={t('finance.activity.inflow_sub', 'مجموع الدفعات النقدية المحصلة من المرضى')}
                     icon={ArrowDownLeft}
-                    colored
+                    tone="positive"
                     isLoading={isLoading}
                 />
                 <MetricCard
                     title={t('finance.activity.total_outflow', 'إجمالي المدفوعات الصادرة')}
                     amount={totalOutflow}
-                    scope="period"
                     subtitle={t('finance.activity.outflow_sub', 'مجموع المصروفات، المعامل، والرواتب المسددة')}
                     icon={ArrowUpRight}
                     isLoading={isLoading}
                 />
-                <MetricCard
-                    title={t('finance.activity.net_flow', 'صافي الحركة المالية')}
-                    amount={netFlow}
-                    scope="period"
-                    subtitle={t('finance.activity.net_sub', 'الفارق بين المقبوضات والمدفوعات للفترة')}
-                    icon={Scale}
-                    colored
-                    isLoading={isLoading}
-                />
+                <div className="sm:col-span-2 lg:col-span-2">
+                    <MetricCard
+                        title={t('finance.activity.net_flow', 'صافي الحركة المالية')}
+                        amount={netFlow}
+                        subtitle={t('finance.activity.net_sub', 'الفارق بين المقبوضات والمدفوعات للفترة')}
+                        icon={Scale}
+                        colored
+                        emphasis="hero"
+                        isLoading={isLoading}
+                        className="h-full"
+                    />
+                </div>
             </div>
 
             <div className="space-y-3">
@@ -238,9 +241,9 @@ export default function ActivityPage() {
                             key={opt.id}
                             type="button"
                             onClick={() => updateType(opt.id)}
-                            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+                            className={`whitespace-nowrap rounded-control px-3 py-1.5 text-xs font-bold transition-colors ${
                                 type === opt.id
-                                    ? 'bg-primary text-white shadow-xs'
+                                    ? 'bg-primary text-white'
                                     : 'border border-border bg-card text-text-secondary hover:bg-muted/60 hover:text-text-primary'
                             }`}
                         >
@@ -254,9 +257,7 @@ export default function ActivityPage() {
                     onSearchChange={updateSearch}
                     searchPlaceholder={t('finance.activity.search_placeholder', 'البحث في البيان، اسم المريض، الموظف، أو الملاحظات...')}
                     filters={[]}
-                    activeFilters={{}}
-                    onFilterChange={() => {}}
-                    onClearFilters={() => {
+                    onReset={() => {
                         updateSearch('');
                         updateType('all');
                     }}

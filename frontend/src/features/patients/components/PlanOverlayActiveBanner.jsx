@@ -11,24 +11,24 @@ export default function PlanOverlayActiveBanner({ planOverlay, onToggleOverlay, 
     return (
         <div
             data-testid="plan-overlay-active-banner"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50/80 p-3 shadow-sm dark:border-blue-900/60 dark:bg-blue-950/40"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-primary/30 bg-primary/5 p-3"
         >
             <div className="flex flex-wrap items-center gap-3">
                 <div className="flex items-center gap-2">
-                    <span className="flex h-2.5 w-2.5 rounded-full bg-blue-600 animate-pulse" />
-                    <span className="text-xs font-bold text-blue-900 dark:text-blue-200">
+                    <span className="flex h-2 w-2 rounded-full bg-primary" aria-hidden="true" />
+                    <span className="text-xs font-semibold text-text-secondary">
                         {t('clinical_plans.overlay.active_banner', 'Plan Overlay Active')}:
                     </span>
-                    <span className="text-xs font-extrabold text-blue-700 dark:text-blue-300">
+                    <span className="text-xs font-bold text-primary-700 dark:text-primary-300">
                         {planOverlay.planTitle}
                         {planOverlay.phaseId && ` (${activePhaseName})`}
                     </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 border-s border-blue-200 ps-3 dark:border-blue-800">
+                <div className="flex flex-wrap items-center gap-2 border-s border-border ps-3">
                     {planOverlay.phases.map((ph, idx) => (
                         <span
                             key={ph.id}
-                            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold"
+                            className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 text-[11px] font-medium tabular-nums"
                             style={{
                                 backgroundColor: ph.colorConfig.bg,
                                 color: ph.colorConfig.text,
@@ -47,7 +47,7 @@ export default function PlanOverlayActiveBanner({ planOverlay, onToggleOverlay, 
             <button
                 type="button"
                 onClick={() => onToggleOverlay(planOverlay.planId, planOverlay.phaseId)}
-                className="inline-flex min-h-11 items-center justify-center rounded-xl border border-blue-300 bg-white px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:bg-slate-900 dark:text-blue-300 dark:hover:bg-slate-800"
+                className="inline-flex min-h-9 items-center justify-center rounded-control border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary hover:bg-surface-hover"
                 data-testid="clear-plan-overlay-button"
             >
                 {t('clinical_plans.overlay.clear_overlay', 'Clear Overlay')}

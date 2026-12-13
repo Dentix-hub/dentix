@@ -57,14 +57,14 @@ export default function PrintInvoice() {
     const { totals } = invoice;
 
     return (
-        <div className="bg-white p-8 min-h-screen font-cairo" dir={isRtl ? 'rtl' : 'ltr'}>
+        <div className="min-h-screen bg-white p-8 font-cairo text-slate-900" dir={isRtl ? 'rtl' : 'ltr'}>
             {/* Header */}
-            <div className="flex justify-between items-end border-b-2 border-slate-800 pb-4 mb-8">
+            <div className="mb-8 flex items-end justify-between border-b-2 border-slate-800 pb-4">
                 <div>
                     <h1 className="text-3xl font-bold text-slate-900">{invoice.clinic_name}</h1>
-                    {invoice.clinic_tagline && <p className="text-slate-600 mt-1">{invoice.clinic_tagline}</p>}
+                    {invoice.clinic_tagline && <p className="mt-1 text-slate-600">{invoice.clinic_tagline}</p>}
                 </div>
-                <div className="text-end text-sm text-slate-500">
+                <div className="text-end text-sm tabular-nums text-slate-600">
                     <p>
                         {t('print_invoice.date')}{' '}
                         {invoice.data_as_of
@@ -75,29 +75,29 @@ export default function PrintInvoice() {
                 </div>
             </div>
             {/* Patient Info */}
-            <div className="mb-8 p-4 bg-slate-50 rounded-lg border border-slate-200">
-                <h2 className="text-lg font-bold mb-2">{t('print_invoice.patient_info')}</h2>
+            <div className="mb-8 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                <h2 className="mb-2 text-lg font-bold text-slate-900">{t('print_invoice.patient_info')}</h2>
                 <div className="grid grid-cols-2 gap-4">
                     <p>
                         <span className="text-slate-500">{t('print_invoice.patient_name')}</span>{' '}
-                        <span className="font-bold">{invoice.patient_name}</span>
+                        <span className="font-bold text-slate-900">{invoice.patient_name}</span>
                     </p>
                     <p>
                         <span className="text-slate-500">{t('print_invoice.patient_phone')}</span>{' '}
-                        <span dir="ltr" className="font-mono">{invoice.patient_phone || '-'}</span>
+                        <span dir="ltr" className="font-mono tabular-nums text-slate-900">{invoice.patient_phone || '-'}</span>
                     </p>
                 </div>
             </div>
             {/* Treatments Table */}
             <div className="mb-8">
-                <table className="w-full text-start border-collapse">
+                <table className="w-full border-collapse text-start">
                     <thead>
                         <tr className="border-b border-slate-300">
-                            <th className="py-2 text-slate-600 text-start">{t('print_invoice.col_procedure')}</th>
-                            <th className="py-2 text-slate-600 w-32 text-start">{t('print_invoice.col_date')}</th>
-                            <th className="py-2 text-slate-600 w-24 text-start">{t('print_invoice.col_cost')}</th>
-                            <th className="py-2 text-slate-600 w-24 text-start">{t('print_invoice.col_discount')}</th>
-                            <th className="py-2 text-slate-600 w-28 text-start">{t('print_invoice.col_net')}</th>
+                            <th className="py-2 text-start text-slate-600">{t('print_invoice.col_procedure')}</th>
+                            <th className="w-32 py-2 text-start text-slate-600">{t('print_invoice.col_date')}</th>
+                            <th className="w-24 py-2 text-start text-slate-600">{t('print_invoice.col_cost')}</th>
+                            <th className="w-24 py-2 text-start text-slate-600">{t('print_invoice.col_discount')}</th>
+                            <th className="w-28 py-2 text-start text-slate-600">{t('print_invoice.col_net')}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -105,16 +105,16 @@ export default function PrintInvoice() {
                             <tr key={item.id} className="border-b border-slate-100">
                                 <td className="py-3 font-bold text-slate-800">
                                     {item.diagnosis} - {item.procedure}{' '}
-                                    <span className="text-xs text-slate-500">
+                                    <span className="text-xs tabular-nums text-slate-500">
                                         ({item.tooth_number || t('print_invoice.tooth_general')})
                                     </span>
                                 </td>
-                                <td className="py-3 text-slate-600">
+                                <td className="py-3 tabular-nums text-slate-600">
                                     {item.date ? new Date(item.date).toLocaleDateString(dateLocale) : '-'}
                                 </td>
-                                <td className="py-3 font-mono">{formatMoney(item.cost)}</td>
-                                <td className="py-3 font-mono">{formatMoney(item.discount)}</td>
-                                <td className="py-3 font-mono font-bold">{formatMoney(item.net_amount)}</td>
+                                <td className="py-3 font-mono tabular-nums text-slate-800">{formatMoney(item.cost)}</td>
+                                <td className="py-3 font-mono tabular-nums text-slate-800">{formatMoney(item.discount)}</td>
+                                <td className="py-3 font-mono font-bold tabular-nums text-slate-900">{formatMoney(item.net_amount)}</td>
                             </tr>
                         ))}
                     </tbody>
@@ -122,42 +122,42 @@ export default function PrintInvoice() {
             </div>
             {/* Totals */}
             <div className="flex justify-end">
-                <div className="w-64 space-y-2">
-                    <div className="flex justify-between py-2 border-b border-slate-100">
+                <div className="w-64 space-y-2 tabular-nums">
+                    <div className="flex justify-between border-b border-slate-100 py-2">
                         <span className="text-slate-600">{t('print_invoice.gross_total')}</span>
-                        <span className="font-bold text-lg">{formatMoney(totals.gross_total)} {currencyLabel}</span>
+                        <span className="text-lg font-bold text-slate-900">{formatMoney(totals.gross_total)} {currencyLabel}</span>
                     </div>
-                    <div className="flex justify-between py-2 border-b border-slate-100">
+                    <div className="flex justify-between border-b border-slate-100 py-2">
                         <span className="text-slate-600">{t('print_invoice.discount_total')}</span>
-                        <span>{formatMoney(totals.discount_total)} {currencyLabel}</span>
+                        <span className="text-slate-800">{formatMoney(totals.discount_total)} {currencyLabel}</span>
                     </div>
                     {Number(totals.general_discount_total || 0) !== 0 && (
-                        <div className="flex justify-between py-1 text-sm text-amber-700 border-b border-slate-100">
+                        <div className="flex justify-between border-b border-slate-100 py-1 text-sm text-amber-700">
                             <span>{t('print_invoice.general_discount_total', 'Incl. General Discount')}</span>
                             <span>{formatMoney(totals.general_discount_total)} {currencyLabel}</span>
                         </div>
                     )}
-                    <div className="flex justify-between py-2 border-b border-slate-100">
+                    <div className="flex justify-between border-b border-slate-100 py-2">
                         <span className="text-slate-600">{t('print_invoice.net_total')}</span>
-                        <span className="font-bold">{formatMoney(totals.net_total)} {currencyLabel}</span>
+                        <span className="font-bold text-slate-900">{formatMoney(totals.net_total)} {currencyLabel}</span>
                     </div>
-                    <div className="flex justify-between py-2 border-b border-slate-100 text-green-600">
+                    <div className="flex justify-between border-b border-slate-100 py-2 text-green-700">
                         <span>{t('print_invoice.paid_total')}</span>
                         <span className="font-bold">{formatMoney(totals.paid_total)} {currencyLabel}</span>
                     </div>
                     {Number(totals.refund_total || 0) !== 0 && (
-                        <div className="flex justify-between py-1 text-sm text-rose-600 border-b border-slate-100">
+                        <div className="flex justify-between border-b border-slate-100 py-1 text-sm text-rose-600">
                             <span>{t('print_invoice.refund_total', 'Refunded')}</span>
                             <span>{formatMoney(totals.refund_total)} {currencyLabel}</span>
                         </div>
                     )}
                     {Number(totals.transfer_net || 0) !== 0 && (
-                        <div className="flex justify-between py-1 text-sm text-sky-700 border-b border-slate-100">
+                        <div className="flex justify-between border-b border-slate-100 py-1 text-sm text-sky-700">
                             <span>{t('print_invoice.transfer_net', 'Credit Transfers Net')}</span>
                             <span>{formatMoney(totals.transfer_net)} {currencyLabel}</span>
                         </div>
                     )}
-                    <div className="flex justify-between py-2 text-xl font-bold text-slate-800">
+                    <div className="flex justify-between py-2 text-xl font-bold text-slate-900">
                         <span>
                             {Number(totals.remaining_total || 0) < 0
                                 ? t('print_invoice.credit_balance', 'Credit Balance')
@@ -176,10 +176,10 @@ export default function PrintInvoice() {
             </div>
             {/* Footer */}
             {(invoice.clinic_address || invoice.clinic_phone) && (
-                <div className="fixed bottom-0 start-0 end-0 p-8 text-center text-slate-500 text-sm border-t border-slate-100">
+                <div className="fixed bottom-0 start-0 end-0 border-t border-slate-100 p-8 text-center text-sm text-slate-600">
                     {invoice.clinic_address && <p>{t('print_invoice.clinic_address')} {invoice.clinic_address}</p>}
                     {invoice.clinic_phone && (
-                        <p>{t('print_invoice.clinic_phone')} <span dir="ltr" className="font-mono">{invoice.clinic_phone}</span></p>
+                        <p>{t('print_invoice.clinic_phone')} <span dir="ltr" className="font-mono tabular-nums">{invoice.clinic_phone}</span></p>
                     )}
                 </div>
             )}

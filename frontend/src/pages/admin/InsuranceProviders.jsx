@@ -7,7 +7,7 @@ import {
     deactivateInsuranceProvider
 } from '../../api';
 import { Building2, Plus, Edit2, Trash2, Phone, Mail } from 'lucide-react';
-import { toast, ConfirmDialog } from '@/shared/ui';
+import { Button, Modal, toast, ConfirmDialog } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 export default function InsuranceProviders() {
     const { t } = useTranslation();
@@ -74,7 +74,7 @@ export default function InsuranceProviders() {
             fetchProviders();
         } catch (error) {
             logger.error("Error saving provider:", error);
-            toast.error("Error saving provider. Please check inputs.");
+            toast.error(t('insurance.save_fail', 'حدث خطأ أثناء حفظ شركة التأمين. يرجى مراجعة البيانات.'));
         }
     };
     const [confirmDeactivateId, setConfirmDeactivateId] = useState(null);
@@ -91,71 +91,78 @@ export default function InsuranceProviders() {
             fetchProviders();
         } catch (error) {
             logger.error("Error deactivating:", error);
-            toast.error(error.response?.data?.detail || "فشل حذف/تعطيل شركة التأمين");
+            toast.error(error.response?.data?.detail || t('insurance.deactivate_fail', 'فشل تعطيل شركة التأمين'));
         } finally {
             setConfirmDeactivateId(null);
         }
     };
-    if (loading) return <div className="p-8 text-center">{t('common.loading')}</div>;
+    if (loading) return <div className="p-8 text-center text-text-secondary">{t('common.loading')}</div>;
     return (
-        <div className="p-6">
-            <div className="flex justify-between items-center mb-6">
+        <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h1 className="text-2xl font-bold flex items-center gap-2">
-                        <Building2 className="w-8 h-8 text-blue-600" />
+                    <h2 className="flex items-center gap-2 text-xl font-bold text-text-primary">
+                        <Building2 className="h-6 w-6 text-primary" aria-hidden="true" />
                         {t('insurance.title')}
-                    </h1>
-                    <p className="text-gray-500 mt-1">{t('insurance.subtitle')}</p>
+                    </h2>
+                    <p className="mt-1 text-sm text-text-secondary">{t('insurance.subtitle')}</p>
                 </div>
-                <button
+                <Button
+                    type="button"
+                    variant="primary"
+                    icon={Plus}
                     onClick={() => handleOpenModal()}
-                    className="bg-blue-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-blue-700"
                 >
-                    <Plus className="w-5 h-5" />
                     {t('insurance.add_btn')}
-                </button>
+                </Button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {providers.map((provider) => (
-                    <div key={provider.id} className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 hover:shadow-md transition-shadow">
-                        <div className="flex justify-between items-start mb-4">
-                            <div className="bg-blue-50 p-3 rounded-lg">
-                                <Building2 className="w-8 h-8 text-blue-600" />
+                    <div key={provider.id} className="rounded-card border border-border bg-surface-subtle/40 p-5 transition-colors hover:border-border-strong">
+                        <div className="mb-4 flex items-start justify-between gap-2">
+                            <div className="rounded-control bg-primary/10 p-2.5 text-primary">
+                                <Building2 className="h-6 w-6" aria-hidden="true" />
                             </div>
-                            <div className="flex gap-2">
+                            <div className="flex gap-1.5">
                                 <button
+                                    type="button"
                                     onClick={() => handleOpenModal(provider)}
-                                    className="p-1 text-gray-400 hover:text-blue-600"
+                                    className="rounded-control p-2 text-text-secondary transition-colors hover:bg-surface-hover hover:text-primary"
+                                    title={t('insurance.edit_title')}
+                                    aria-label={t('insurance.edit_title')}
                                 >
-                                    <Edit2 className="w-5 h-5" />
+                                    <Edit2 className="h-4 w-4" aria-hidden="true" />
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => handleDelete(provider.id)}
-                                    className="p-1 text-gray-400 hover:text-red-500"
+                                    className="rounded-control p-2 text-text-secondary transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
+                                    title={t('insurance.deactivate_btn', 'تعطيل')}
+                                    aria-label={t('insurance.deactivate_btn', 'تعطيل')}
                                 >
-                                    <Trash2 className="w-5 h-5" />
+                                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                                 </button>
                             </div>
                         </div>
-                        <h3 className="text-lg font-bold mb-1">{provider.name}</h3>
-                        {provider.code && <span className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded">{t('insurance.code')}: {provider.code}</span>}
-                        <div className="mt-4 space-y-2 text-sm text-gray-600">
+                        <h3 className="mb-1 text-lg font-bold text-text-primary">{provider.name}</h3>
+                        {provider.code && <span className="inline-block rounded-control bg-surface px-2 py-0.5 text-xs tabular-nums text-text-secondary border border-border">{t('insurance.code')}: {provider.code}</span>}
+                        <div className="mt-4 space-y-2 text-sm text-text-secondary">
                             {provider.contact_phone && (
                                 <div className="flex items-center gap-2">
-                                    <Phone className="w-4 h-4" />
-                                    <span>{provider.contact_phone}</span>
+                                    <Phone className="h-4 w-4 shrink-0 text-text-muted" aria-hidden="true" />
+                                    <span dir="ltr" className="tabular-nums">{provider.contact_phone}</span>
                                 </div>
                             )}
                             {provider.contact_email && (
                                 <div className="flex items-center gap-2">
-                                    <Mail className="w-4 h-4" />
-                                    <span>{provider.contact_email}</span>
+                                    <Mail className="h-4 w-4 shrink-0 text-text-muted" aria-hidden="true" />
+                                    <span dir="ltr" className="truncate">{provider.contact_email}</span>
                                 </div>
                             )}
                         </div>
-                        <div className="mt-4 pt-4 border-t border-gray-100 flex justify-between items-center text-sm">
-                            <span className="text-gray-500">{t('insurance.price_lists_count')}</span>
-                            <span className="font-semibold bg-blue-50 text-blue-600 px-2 py-1 rounded-full">
+                        <div className="mt-4 flex items-center justify-between border-t border-border pt-4 text-sm">
+                            <span className="text-text-secondary">{t('insurance.price_lists_count')}</span>
+                            <span className="rounded-full bg-primary/10 px-2.5 py-0.5 font-semibold tabular-nums text-primary">
                                 {provider.price_lists_count}
                             </span>
                         </div>
@@ -163,82 +170,88 @@ export default function InsuranceProviders() {
                 ))}
             </div>
             {/* Modal */}
-            {isModalOpen && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-                    <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden">
-                        <div className="p-6 border-b border-gray-100">
-                            <h2 className="text-xl font-bold">
-                                {editingProvider ? t('insurance.edit_title') : t('insurance.add_title')}
-                            </h2>
-                        </div>
-                        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">{t('insurance.company_name')}</label>
-                                <input
-                                    type="text"
-                                    required
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none"
-                                    value={formData.name}
-                                    onChange={e => setFormData({ ...formData, name: e.target.value })}
-                                />
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">{t('insurance.code')}</label>
-                                    <input
-                                        type="text"
-                                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-left"
-                                        value={formData.code}
-                                        onChange={e => setFormData({ ...formData, code: e.target.value })}
-                                        placeholder="EX: ALLIANZ-EG"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">{t('insurance.phone')}</label>
-                                    <input
-                                        type="tel"
-                                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-left"
-                                        value={formData.contact_phone}
-                                        onChange={e => setFormData({ ...formData, contact_phone: e.target.value })}
-                                    />
-                                </div>
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">{t('insurance.email')}</label>
-                                <input
-                                    type="email"
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-left"
-                                    value={formData.contact_email}
-                                    onChange={e => setFormData({ ...formData, contact_email: e.target.value })}
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">{t('insurance.address')}</label>
-                                <textarea
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 h-20"
-                                    value={formData.address}
-                                    onChange={e => setFormData({ ...formData, address: e.target.value })}
-                                />
-                            </div>
-                            <div className="flex gap-3 mt-8">
-                                <button
-                                    type="button"
-                                    onClick={() => setIsModalOpen(false)}
-                                    className="flex-1 px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50"
-                                >
-                                    {t('insurance.cancel')}
-                                </button>
-                                <button
-                                    type="submit"
-                                    className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
-                                >
-                                    {t('insurance.save')}
-                                </button>
-                            </div>
-                        </form>
+            <Modal
+                isOpen={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
+                title={editingProvider ? t('insurance.edit_title') : t('insurance.add_title')}
+                size="lg"
+            >
+                <form onSubmit={handleSubmit} className="space-y-4">
+                    <div>
+                        <label htmlFor="ins-company-name" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('insurance.company_name')}</label>
+                        <input
+                            id="ins-company-name"
+                            type="text"
+                            required
+                            className="w-full rounded-control border border-border bg-surface px-3 py-2 text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            value={formData.name}
+                            onChange={e => setFormData({ ...formData, name: e.target.value })}
+                        />
                     </div>
-                </div>
-            )}
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div>
+                            <label htmlFor="ins-code" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('insurance.code')}</label>
+                            <input
+                                id="ins-code"
+                                type="text"
+                                dir="ltr"
+                                className="w-full rounded-control border border-border bg-surface px-3 py-2 text-start text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                value={formData.code}
+                                onChange={e => setFormData({ ...formData, code: e.target.value })}
+                                placeholder="EX: ALLIANZ-EG"
+                            />
+                        </div>
+                        <div>
+                            <label htmlFor="ins-phone" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('insurance.phone')}</label>
+                            <input
+                                id="ins-phone"
+                                type="tel"
+                                dir="ltr"
+                                className="w-full rounded-control border border-border bg-surface px-3 py-2 text-start tabular-nums text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                value={formData.contact_phone}
+                                onChange={e => setFormData({ ...formData, contact_phone: e.target.value })}
+                            />
+                        </div>
+                    </div>
+                    <div>
+                        <label htmlFor="ins-email" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('insurance.email')}</label>
+                        <input
+                            id="ins-email"
+                            type="email"
+                            dir="ltr"
+                            className="w-full rounded-control border border-border bg-surface px-3 py-2 text-start text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            value={formData.contact_email}
+                            onChange={e => setFormData({ ...formData, contact_email: e.target.value })}
+                        />
+                    </div>
+                    <div>
+                        <label htmlFor="ins-address" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('insurance.address')}</label>
+                        <textarea
+                            id="ins-address"
+                            className="h-20 w-full rounded-control border border-border bg-surface px-3 py-2 text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            value={formData.address}
+                            onChange={e => setFormData({ ...formData, address: e.target.value })}
+                        />
+                    </div>
+                    <div className="flex gap-3 pt-4">
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => setIsModalOpen(false)}
+                            className="flex-1"
+                        >
+                            {t('insurance.cancel')}
+                        </Button>
+                        <Button
+                            type="submit"
+                            variant="primary"
+                            className="flex-1"
+                        >
+                            {t('insurance.save')}
+                        </Button>
+                    </div>
+                </form>
+            </Modal>
 
             <ConfirmDialog
                 isOpen={Boolean(confirmDeactivateId)}

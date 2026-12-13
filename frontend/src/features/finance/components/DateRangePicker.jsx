@@ -74,7 +74,7 @@ export default function DateRangePicker({ className = '' }) {
         <button
             type="button"
             onClick={mobile ? () => setIsMobileOpen(true) : undefined}
-            className={`group inline-flex min-w-0 items-center gap-2 rounded-control border border-border bg-card px-3 py-2 text-sm font-medium text-text-primary shadow-sm transition-colors hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${mobile ? 'w-full justify-between' : 'max-w-full'}`}
+            className={`group inline-flex min-w-0 items-center gap-2 rounded-control border border-border bg-card px-3 py-2 text-sm font-medium text-text-primary transition-colors hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${mobile ? 'w-full justify-between' : 'max-w-full'}`}
         >
             <CalendarIcon className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
             <span className="min-w-0 flex-1 text-start">
@@ -83,7 +83,7 @@ export default function DateRangePicker({ className = '' }) {
                         {presetName}:
                     </span>
                 )}
-                <span className="font-mono text-xs font-bold text-text-primary sm:text-sm">
+                <span className="font-mono tabular-nums text-xs font-bold text-text-primary sm:text-sm">
                     {displayLabel}
                 </span>
             </span>
@@ -96,7 +96,7 @@ export default function DateRangePicker({ className = '' }) {
 
     const renderControls = (close) => (
         <div className="space-y-3">
-            <div className="px-1 text-xs font-bold uppercase tracking-wider text-text-secondary">
+            <div className="px-1 text-xs font-semibold text-text-secondary">
                 {t('finance.date_range.presets', isArabic ? 'الفترات المجهزة' : 'Presets')}
             </div>
 
@@ -108,9 +108,9 @@ export default function DateRangePicker({ className = '' }) {
                             key={preset.id}
                             type="button"
                             onClick={() => handleSelectPreset(preset.id, close)}
-                            className={`flex min-h-9 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs font-semibold transition-colors ${
+                            className={`flex min-h-9 items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-start text-xs font-semibold transition-colors ${
                                 isSelected
-                                    ? 'bg-primary text-white shadow-sm'
+                                    ? 'bg-primary text-white'
                                     : 'text-text-primary hover:bg-muted'
                             }`}
                         >
@@ -122,7 +122,7 @@ export default function DateRangePicker({ className = '' }) {
             </div>
 
             <div className="space-y-2 border-t border-border pt-3">
-                <div className="px-1 text-xs font-bold uppercase tracking-wider text-text-secondary">
+                <div className="px-1 text-xs font-semibold text-text-secondary">
                     {t('finance.date_range.custom_range', isArabic ? 'نطاق مخصص' : 'Custom range')}
                 </div>
 
@@ -136,7 +136,7 @@ export default function DateRangePicker({ className = '' }) {
                                 type="date"
                                 value={customFrom}
                                 onChange={(event) => setCustomFrom(event.target.value)}
-                                className="w-full rounded-md border border-border bg-input px-2 py-2 font-mono text-xs text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                className="w-full rounded-control border border-border bg-input px-2 py-2 font-mono tabular-nums text-xs text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                                 required
                             />
                         </div>
@@ -148,7 +148,7 @@ export default function DateRangePicker({ className = '' }) {
                                 type="date"
                                 value={customTo}
                                 onChange={(event) => setCustomTo(event.target.value)}
-                                className="w-full rounded-md border border-border bg-input px-2 py-2 font-mono text-xs text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                className="w-full rounded-control border border-border bg-input px-2 py-2 font-mono tabular-nums text-xs text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                                 required
                             />
                         </div>
@@ -156,7 +156,7 @@ export default function DateRangePicker({ className = '' }) {
 
                     <button
                         type="submit"
-                        className="w-full rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary/90"
+                        className="w-full rounded-control bg-primary px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-primary/90"
                     >
                         {t('finance.date_range.apply', isArabic ? 'تطبيق الفلتر' : 'Apply filter')}
                     </button>

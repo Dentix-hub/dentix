@@ -126,13 +126,14 @@ class _AppointmentCalendarPageState
   }
 
   Widget _buildDateSelector() {
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
     final dateStr = DateFormat('EEEE, MMMM d, yyyy').format(_selectedDate);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Icons.chevron_left),
+            icon: Icon(isRtl ? Icons.chevron_right : Icons.chevron_left),
             onPressed: _previousDay,
           ),
           Expanded(
@@ -142,7 +143,7 @@ class _AppointmentCalendarPageState
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 decoration: BoxDecoration(
                   color: AppColors.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
                   dateStr,
@@ -156,7 +157,7 @@ class _AppointmentCalendarPageState
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.chevron_right),
+            icon: Icon(isRtl ? Icons.chevron_left : Icons.chevron_right),
             onPressed: _nextDay,
           ),
         ],
@@ -190,12 +191,13 @@ class _AppointmentCalendarPageState
             );
           }
           final appointment = appointments[index];
+          final l10n = AppLocalizations.of(context)!;
           return Dismissible(
             key: Key('appointment_${appointment.id}'),
             background: Container(
               color: AppColors.error,
-              alignment: Alignment.centerRight,
-              padding: const EdgeInsets.only(right: 20),
+              alignment: AlignmentDirectional.centerEnd,
+              padding: const EdgeInsetsDirectional.only(end: 20),
               child: const Icon(Icons.cancel, color: Colors.white),
             ),
             direction: DismissDirection.endToStart,
@@ -204,26 +206,21 @@ class _AppointmentCalendarPageState
                 context: context,
                 builder: (BuildContext context) {
                   return AlertDialog(
-                    title: Text(
-                      AppLocalizations.of(context)!.cancel,
-                    ), // Reusing existing keys or generic
-                    content: const Text(
-                      "Are you sure you want to cancel this appointment?",
-                    ),
+                    title: Text(l10n.cancel),
+                    content: Text(l10n.confirmCancelAppointment),
                     actions: <Widget>[
                       TextButton(
                         onPressed: () => Navigator.of(context).pop(false),
-                        child: Text(AppLocalizations.of(context)!.cancel),
+                        child: Text(l10n.cancel),
                       ),
                       TextButton(
                         onPressed: () {
                           Navigator.of(context).pop(true);
-                          // Actual delete/cancel call
                           ref
                               .read(appointmentNotifierProvider.notifier)
                               .cancelAppointment(appointment.id);
                         },
-                        child: const Text("Yes"),
+                        child: Text(l10n.yes),
                       ),
                     ],
                   );
@@ -238,6 +235,7 @@ class _AppointmentCalendarPageState
   }
 
   Widget _buildAppointmentCard(AppointmentEntity appointment) {
+    final l10n = AppLocalizations.of(context)!;
     Color statusColor = switch (appointment.status.toLowerCase()) {
       'completed' => AppColors.success,
       'cancelled' => AppColors.error,
@@ -255,11 +253,11 @@ class _AppointmentCalendarPageState
           ),
         ),
         title: Text(
-          appointment.patientName ?? 'Unknown',
+          appointment.patientName ?? l10n.unknown,
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
         subtitle: Text(
-          '${appointment.startTime} - ${appointment.procedureType ?? 'General'}',
+          '${appointment.startTime} - ${appointment.procedureType ?? l10n.general}',
           style: TextStyle(color: AppColors.textSecondary),
         ),
         trailing: Chip(
@@ -269,21 +267,19 @@ class _AppointmentCalendarPageState
           ),
           backgroundColor: statusColor,
         ),
-        onTap: () {
-          // TODO: Open detail or edit logic
-        },
+        onTap: () {},
         onLongPress: () {
           // Quick complete action
           showDialog(
             context: context,
             builder: (BuildContext context) {
               return AlertDialog(
-                title: const Text("Complete Appointment?"),
-                content: const Text("Mark this appointment as completed?"),
+                title: Text(l10n.completeAppointmentQuestion),
+                content: Text(l10n.markAppointmentCompleted),
                 actions: <Widget>[
                   TextButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    child: Text(AppLocalizations.of(context)!.cancel),
+                    child: Text(l10n.cancel),
                   ),
                   TextButton(
                     onPressed: () {
@@ -292,7 +288,7 @@ class _AppointmentCalendarPageState
                           .read(appointmentNotifierProvider.notifier)
                           .completeAppointment(appointment.id);
                     },
-                    child: const Text("Yes"),
+                    child: Text(l10n.yes),
                   ),
                 ],
               );

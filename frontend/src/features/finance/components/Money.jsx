@@ -10,6 +10,7 @@ export default function Money({
     currency = 'EGP',
     compact = false,
     colored = false,
+    tone, // 'neutral' | 'positive' | 'negative' | 'warning'
     showSign = false,
     minimumFractionDigits = 0,
     maximumFractionDigits = 2,
@@ -37,12 +38,20 @@ export default function Money({
         sm: 'text-sm font-medium',
         md: 'text-base font-bold',
         lg: 'text-lg font-bold',
-        xl: 'text-xl font-extrabold tracking-tight',
-        '2xl': 'text-2xl lg:text-3xl font-black tracking-tight',
+        xl: 'text-xl font-bold tracking-tight',
+        '2xl': 'text-2xl lg:text-3xl font-bold tracking-tight',
     }[size] || 'text-base font-bold';
 
     let colorClass = 'text-text-primary';
-    if (colored) {
+    if (tone === 'positive') {
+        colorClass = isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-text-secondary';
+    } else if (tone === 'negative') {
+        colorClass = num !== 0 ? 'text-rose-600 dark:text-rose-400' : 'text-text-secondary';
+    } else if (tone === 'warning') {
+        colorClass = isPositive ? 'text-amber-700 dark:text-amber-400' : 'text-text-secondary';
+    } else if (tone === 'neutral') {
+        colorClass = 'text-text-primary';
+    } else if (colored) {
         if (isPositive) colorClass = 'text-emerald-600 dark:text-emerald-400';
         else if (isNegative) colorClass = 'text-rose-600 dark:text-rose-400';
         else colorClass = 'text-text-secondary';

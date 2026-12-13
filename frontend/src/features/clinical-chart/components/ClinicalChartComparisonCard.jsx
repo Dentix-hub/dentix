@@ -84,25 +84,25 @@ export default function ClinicalChartComparisonCard({
     return (
         <section
             aria-labelledby={chartId + '-title'}
-            className="min-w-0 rounded-3xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4"
+            className="min-w-0 rounded-card border border-border bg-surface p-3 sm:p-4"
             data-chart-instance={chartId}
             data-selected-focus={focusValueFor(selection)}
             data-testid="clinical-chart-instance"
         >
-            <header className="mb-3 flex flex-col gap-3 border-b border-slate-100 pb-3 lg:flex-row lg:items-end lg:justify-between">
+            <header className="mb-3 flex flex-col gap-3 border-b border-border pb-3 lg:flex-row lg:items-end lg:justify-between">
                 <div>
-                    <h2 id={chartId + '-title'} className="text-base font-bold text-slate-900 sm:text-lg">
+                    <h2 id={chartId + '-title'} className="text-base font-bold text-text-primary sm:text-lg">
                         {title}
                     </h2>
-                    <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
+                    <p className="mt-1 text-sm text-text-secondary">{subtitle}</p>
                 </div>
 
                 <div className="flex flex-wrap items-end gap-3 text-sm">
-                    <label className="flex min-w-48 flex-col gap-1 font-medium text-slate-700">
+                    <label className="flex min-w-48 flex-col gap-1 font-medium text-text-secondary">
                         {copy.previewFocus}
                         <select
                             aria-label={copy.previewFocus + ' - ' + title}
-                            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                            className="rounded-control border border-border bg-background px-2.5 py-1.5 text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                             onChange={handleFocusChange}
                             value={focusValueFor(selection)}
                         >
@@ -112,22 +112,22 @@ export default function ClinicalChartComparisonCard({
                         </select>
                     </label>
 
-                    <label className="flex min-h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-slate-700">
+                    <label className="flex min-h-10 items-center gap-2 rounded-control border border-border px-3 py-2 text-text-secondary">
                         <input
                             aria-label={copy.showRoots + ' - ' + title}
                             checked={showRoots}
-                            className="h-4 w-4 rounded outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                            className="h-4 w-4 rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                             onChange={(event) => setShowRoots(event.target.checked)}
                             type="checkbox"
                         />
                         {copy.roots}
                     </label>
 
-                    <label className="flex min-h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-slate-700">
+                    <label className="flex min-h-10 items-center gap-2 rounded-control border border-border px-3 py-2 text-text-secondary">
                         <input
                             aria-label={copy.showClinicalLayers + ' - ' + title}
                             checked={showClinicalLayers}
-                            className="h-4 w-4 rounded outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                            className="h-4 w-4 rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                             onChange={(event) => setShowClinicalLayers(event.target.checked)}
                             type="checkbox"
                         />
@@ -140,7 +140,7 @@ export default function ClinicalChartComparisonCard({
                 {QUADRANT_TARGETS.map(({ key, shortLabel, toothKey }) => (
                     <button
                         aria-label={copy.quadrants[key]}
-                        className="min-h-11 rounded-xl border border-slate-300 bg-slate-50 px-2 text-xs font-bold text-slate-700 outline-none hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                        className="min-h-10 rounded-control border border-border bg-surface-subtle px-2 text-xs font-semibold text-text-primary outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-primary/40"
                         key={key}
                         onClick={() => focusQuadrant(toothKey)}
                         type="button"

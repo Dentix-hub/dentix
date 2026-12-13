@@ -51,7 +51,7 @@ export default function FilterBar({
                                 onChange={(event) => onSearchChange(event.target.value)}
                                 placeholder={resolvedSearchLabel}
                                 aria-label={resolvedSearchLabel}
-                                className="w-full rounded-lg border border-border bg-card py-2 ps-9 pe-8 text-sm text-text-primary placeholder:text-text-secondary/70 transition-all focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
+                                className="w-full rounded-control border border-border bg-card py-2 ps-9 pe-8 text-sm text-text-primary placeholder:text-text-secondary/70 transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
                             />
                             {searchValue && (
                                 <button
@@ -76,7 +76,7 @@ export default function FilterBar({
                                     value={resolvedValue}
                                     onChange={(event) => filter.onChange?.(event.target.value)}
                                     aria-label={filter.label}
-                                    className="w-full cursor-pointer appearance-none rounded-lg border border-border bg-card px-3 py-2 pe-8 text-sm font-medium text-text-primary transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
+                                    className="w-full cursor-pointer appearance-none rounded-control border border-border bg-card px-3 py-2 pe-8 text-sm font-medium text-text-primary transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
                                 >
                                     {filter.options.map((option) => (
                                         <option key={option.value} value={option.value}>
@@ -95,7 +95,7 @@ export default function FilterBar({
                         <button
                             type="button"
                             onClick={handleClearAll}
-                            className="inline-flex w-full items-center justify-center gap-1 rounded-lg bg-rose-50 px-2.5 py-2 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 dark:bg-rose-950/30 dark:text-rose-400 sm:w-auto"
+                            className="inline-flex w-full items-center justify-center gap-1 rounded-control bg-rose-50 px-2.5 py-2 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 dark:bg-rose-950/30 dark:text-rose-400 sm:w-auto"
                         >
                             <RotateCcw className="h-3 w-3" aria-hidden="true" />
                             <span>{t('common.reset_filters', 'إعادة ضبط')}</span>
@@ -112,7 +112,7 @@ export default function FilterBar({
 
             {hasActiveFilters && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="me-1 text-[11px] font-bold uppercase tracking-wider text-text-secondary">
+                    <span className="me-1 text-[11px] font-semibold text-text-secondary">
                         {t('common.active_filters', 'الفلاتر النشطة:')}
                     </span>
 

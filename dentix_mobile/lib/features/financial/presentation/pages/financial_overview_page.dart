@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/l10n/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../domain/entities/financial_transaction_entity.dart';
 import '../controllers/financial_notifier.dart';
 import 'record_payment_sheet.dart';
@@ -169,7 +170,7 @@ class _FinancialOverviewPageState extends ConsumerState<FinancialOverviewPage> {
               Expanded(
                 child: _buildSummaryCard(
                   title: l10n.revenue,
-                  amount: '\$$totalRevenue',
+                  amount: '$totalRevenue ${l10n.currency}',
                   color: AppColors.success,
                   icon: Icons.trending_up,
                 ),
@@ -178,7 +179,7 @@ class _FinancialOverviewPageState extends ConsumerState<FinancialOverviewPage> {
               Expanded(
                 child: _buildSummaryCard(
                   title: l10n.expense,
-                  amount: '\$$totalExpenses',
+                  amount: '$totalExpenses ${l10n.currency}',
                   color: AppColors.error,
                   icon: Icons.trending_down,
                 ),
@@ -188,7 +189,7 @@ class _FinancialOverviewPageState extends ConsumerState<FinancialOverviewPage> {
           const SizedBox(height: 12),
           _buildSummaryCard(
             title: l10n.netIncome,
-            amount: '\$${netIncome.toStringAsFixed(2)}',
+            amount: '${netIncome.toStringAsFixed(2)} ${l10n.currency}',
             color: netIncome >= 0 ? AppColors.success : AppColors.error,
             icon: netIncome >= 0 ? Icons.account_balance : Icons.warning,
             fullWidth: true,
@@ -205,13 +206,16 @@ class _FinancialOverviewPageState extends ConsumerState<FinancialOverviewPage> {
     required IconData icon,
     bool fullWidth = false,
   }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       width: fullWidth ? double.infinity : null,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isDark ? AppColors.borderDark : AppColors.border,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -223,9 +227,11 @@ class _FinancialOverviewPageState extends ConsumerState<FinancialOverviewPage> {
               Text(
                 title,
                 style: TextStyle(
-                  color: color,
+                  color: isDark
+                      ? AppColors.textSecondaryDark
+                      : AppColors.textSecondary,
                   fontWeight: FontWeight.w600,
-                  fontSize: 14,
+                  fontSize: 13,
                 ),
               ),
             ],
@@ -233,10 +239,12 @@ class _FinancialOverviewPageState extends ConsumerState<FinancialOverviewPage> {
           const SizedBox(height: 8),
           Text(
             amount,
-            style: TextStyle(
-              color: color,
-              fontWeight: FontWeight.bold,
-              fontSize: 20,
+            style: AppTheme.numericStyle(
+              TextStyle(
+                color: color,
+                fontWeight: FontWeight.bold,
+                fontSize: 20,
+              ),
             ),
           ),
         ],
@@ -252,12 +260,10 @@ class _FinancialOverviewPageState extends ConsumerState<FinancialOverviewPage> {
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: color.withValues(alpha: 0.1),
-          child: Icon(
-            isRevenue ? Icons.arrow_upward : Icons.arrow_downward,
-            color: color,
-          ),
+        leading: Icon(
+          isRevenue ? Icons.arrow_upward : Icons.arrow_downward,
+          color: color,
+          size: 20,
         ),
         title: Text(
           transaction.description ?? l10n.transactionNumber(transaction.id),
@@ -266,11 +272,13 @@ class _FinancialOverviewPageState extends ConsumerState<FinancialOverviewPage> {
           DateFormat('MMM d, yyyy').format(DateTime.parse(transaction.date)),
         ),
         trailing: Text(
-          transaction.formattedAmount,
-          style: TextStyle(
-            color: color,
-            fontWeight: FontWeight.bold,
-            fontSize: 16,
+          transaction.formatWithCurrency(l10n.currency),
+          style: AppTheme.numericStyle(
+            TextStyle(
+              color: color,
+              fontWeight: FontWeight.bold,
+              fontSize: 15,
+            ),
           ),
         ),
       ),

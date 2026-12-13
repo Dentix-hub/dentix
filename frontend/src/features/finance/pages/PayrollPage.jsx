@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { usePayroll } from '../payroll/hooks/usePayroll';
 import { useFinancePermissions } from '../useFinancePermissions';
+import { getPayrollRoleLabel } from '../utils/financeLabels';
 import MetricCard from '../components/MetricCard';
 import FilterBar from '../components/FilterBar';
 import MonthPicker from '../payroll/components/MonthPicker';
@@ -85,9 +86,11 @@ export default function PayrollPage() {
             cell: (row) => (
                 <div className="space-y-0.5">
                     <span className="font-bold text-text-primary block">{row.username}</span>
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-muted font-medium text-text-secondary inline-block">
-                        {row.role}
-                    </span>
+                    {row.role && (
+                        <span className="text-xs text-text-secondary block">
+                            {getPayrollRoleLabel(row.role, t)}
+                        </span>
+                    )}
                 </div>
             ),
         },
@@ -106,7 +109,7 @@ export default function PayrollPage() {
             sortable: false,
             width: '150px',
             cell: (row) => (
-                <div className="text-xs text-text-secondary">
+                <div className="text-xs text-text-secondary tabular-nums">
                     {row.is_new_this_month ? (
                         <div className="space-y-0.5">
                             <span className="text-primary font-semibold block">
@@ -147,7 +150,7 @@ export default function PayrollPage() {
                                 className="block text-[11px] text-text-muted"
                             >
                                 {t('finance.payroll.prorated_formula', 'الحسبة:')}{' '}
-                                <bdi dir="ltr" className="font-mono">
+                                <bdi dir="ltr" className="font-mono tabular-nums">
                                     {Number(row.base_salary).toLocaleString('en-US')} × {row.days_worked} / {row.days_in_month}
                                 </bdi>
                             </span>
@@ -163,7 +166,7 @@ export default function PayrollPage() {
             sortable: false,
             cell: (row) => {
                 const paidAmount = row.paid_amount !== undefined ? row.paid_amount : (row.payment ? row.payment.amount : 0);
-                return <Money amount={paidAmount} size="sm" colored />;
+                return <Money amount={paidAmount} size="sm" />;
             },
         },
         {
@@ -173,7 +176,7 @@ export default function PayrollPage() {
             sortable: false,
             cell: (row) => {
                 const rem = row.remaining_amount !== undefined ? row.remaining_amount : Math.max(0, (row.payable_amount || row.prorated_salary || 0) - (row.paid_amount || 0));
-                return <Money amount={rem} size="sm" colored />;
+                return <Money amount={rem} size="sm" tone={rem > 0 ? 'warning' : 'neutral'} />;
             },
         },
         {
@@ -187,7 +190,7 @@ export default function PayrollPage() {
                 const StatusIcon = status.icon;
                 return (
                     <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${status.colorClass}`}>
-                        <StatusIcon className="w-3.5 h-3.5" />
+                        <StatusIcon className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>{status.label}</span>
                     </span>
                 );
@@ -205,30 +208,33 @@ export default function PayrollPage() {
                         <button
                             type="button"
                             onClick={() => setSelectedEmployeeForPayment(row)}
-                            className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-500/10 transition-colors"
+                            className="p-1.5 rounded-control text-primary hover:bg-primary/10 transition-colors"
                             title={t('finance.payroll.pay_salary', 'صرف الراتب')}
+                            aria-label={t('finance.payroll.pay_salary', 'صرف الراتب')}
                         >
-                            <DollarSign className="w-4 h-4" />
+                            <DollarSign className="w-4 h-4" aria-hidden="true" />
                         </button>
                     )}
                     {canWriteFinance && row.payment && (
                         <button
                             type="button"
                             onClick={() => setPendingDeletePaymentId(row.payment.id)}
-                            className="p-1.5 rounded-lg text-destructive hover:bg-destructive/10 transition-colors"
+                            className="p-1.5 rounded-control text-destructive hover:bg-destructive/10 transition-colors"
                             title={t('finance.payroll.cancel_payment', 'إلغاء الصرف')}
+                            aria-label={t('finance.payroll.cancel_payment', 'إلغاء الصرف')}
                         >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
                         </button>
                     )}
                     {canConfigFinance && (
                         <button
                             type="button"
                             onClick={() => setSelectedEmployeeForRules(row)}
-                            className="p-1.5 rounded-lg text-text-secondary hover:text-primary hover:bg-primary/10 transition-colors"
+                            className="p-1.5 rounded-control text-text-secondary hover:text-primary hover:bg-primary/10 transition-colors"
                             title={t('finance.payroll.edit_salary_rules', 'تعديل قاعدة الراتب')}
+                            aria-label={t('finance.payroll.edit_salary_rules', 'تعديل قاعدة الراتب')}
                         >
-                            <Settings className="w-4 h-4" />
+                            <Settings className="w-4 h-4" aria-hidden="true" />
                         </button>
                     )}
                 </div>
@@ -251,15 +257,17 @@ export default function PayrollPage() {
         return (
             <div
                 key={row.id}
-                className="p-4 rounded-xl border border-border bg-card space-y-3 shadow-xs"
+                className="p-4 rounded-card border border-border bg-card space-y-3"
             >
                 <div className="flex items-start justify-between">
                     <div className="space-y-0.5">
                         <span className="text-sm font-bold text-text-primary block">{row.username}</span>
-                        <span className="text-[11px] text-text-secondary">{row.role}</span>
+                        {row.role && (
+                            <span className="text-xs text-text-secondary">{getPayrollRoleLabel(row.role, t)}</span>
+                        )}
                     </div>
                     <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${status.colorClass}`}>
-                        <StatusIcon className="w-3 h-3" />
+                        <StatusIcon className="w-3 h-3" aria-hidden="true" />
                         <span>{status.label}</span>
                     </span>
                 </div>
@@ -267,16 +275,16 @@ export default function PayrollPage() {
                 {row.is_new_this_month && Number(row.base_salary) > 0 && row.days_worked != null && row.days_in_month != null && (
                     <div
                         data-testid="mobile-payroll-proration-info"
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-primary/5 px-2.5 py-1.5 text-[11px] text-text-secondary"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-primary/5 px-2.5 py-1.5 text-[11px] text-text-secondary"
                     >
-                        <span>
+                        <span className="tabular-nums">
                             {t('finance.payroll.base_salary', 'الراتب الأساسي')}:{' '}
                             <strong className="text-text-primary">{Number(row.base_salary).toLocaleString('en-US')}</strong>
                             {row.hire_date && (
                                 <> · {t('finance.payroll.hired_on', 'تعيين:')} <bdi dir="ltr">{row.hire_date}</bdi></>
                             )}
                         </span>
-                        <span className="font-mono font-semibold text-primary" dir="ltr">
+                        <span className="font-mono tabular-nums font-semibold text-primary" dir="ltr">
                             {row.days_worked} / {row.days_in_month} ({Number(row.base_salary).toLocaleString('en-US')} × {row.days_worked} / {row.days_in_month})
                         </span>
                     </div>
@@ -289,11 +297,11 @@ export default function PayrollPage() {
                     </div>
                     <div>
                         <span className="text-text-secondary block">{t('finance.payroll.paid', 'المسدد')}</span>
-                        <Money amount={paidAmount} colored size="xs" />
+                        <Money amount={paidAmount} size="xs" />
                     </div>
                     <div className="text-end">
                         <span className="text-text-secondary block">{t('finance.payroll.remaining', 'المتبقي')}</span>
-                        <Money amount={rem} colored size="xs" />
+                        <Money amount={rem} tone={rem > 0 ? 'warning' : 'neutral'} size="xs" />
                     </div>
                 </div>
 
@@ -304,7 +312,7 @@ export default function PayrollPage() {
                             onClick={() => setSelectedEmployeeForRules(row)}
                             className="text-xs font-semibold text-text-secondary hover:text-primary flex items-center gap-1"
                         >
-                            <Settings className="w-3.5 h-3.5" />
+                            <Settings className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>{t('finance.payroll.edit_rules', 'تعديل الراتب')}</span>
                         </button>
                     ) : <span />}
@@ -314,9 +322,9 @@ export default function PayrollPage() {
                             <button
                                 type="button"
                                 onClick={() => setSelectedEmployeeForPayment(row)}
-                                className="px-3 py-1.5 bg-primary text-white rounded-lg text-xs font-bold shadow-xs hover:bg-primary/90 flex items-center gap-1"
+                                className="px-3 py-1.5 bg-primary text-white rounded-control text-xs font-bold hover:bg-primary/90 flex items-center gap-1"
                             >
-                                <DollarSign className="w-3.5 h-3.5" />
+                                <DollarSign className="w-3.5 h-3.5" aria-hidden="true" />
                                 <span>{t('finance.payroll.pay_action', 'صرف')}</span>
                             </button>
                         )}
@@ -324,10 +332,11 @@ export default function PayrollPage() {
                             <button
                                 type="button"
                                 onClick={() => setPendingDeletePaymentId(row.payment.id)}
-                                className="p-1.5 text-destructive hover:bg-destructive/10 rounded-lg text-xs"
+                                className="p-1.5 text-destructive hover:bg-destructive/10 rounded-control text-xs"
                                 title={t('finance.payroll.cancel_payment', 'إلغاء')}
+                                aria-label={t('finance.payroll.cancel_payment', 'إلغاء')}
                             >
-                                <Trash2 className="w-4 h-4" />
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
                             </button>
                         )}
                     </div>
@@ -347,11 +356,10 @@ export default function PayrollPage() {
             </div>
 
             {/* Headline Metrics Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <MetricCard
                     title={t('finance.payroll.total_payable', 'إجمالي الرواتب المستحقة')}
                     amount={totalPayable}
-                    scope="period"
                     subtitle={`${employeeCount} ${t('finance.payroll.employees_count', 'موظف مسجل')}`}
                     icon={Users}
                     isLoading={isLoading}
@@ -360,22 +368,23 @@ export default function PayrollPage() {
                 <MetricCard
                     title={t('finance.payroll.total_paid', 'إجمالي الرواتب المسددة')}
                     amount={totalPaid}
-                    scope="period"
                     subtitle={t('finance.payroll.paid_sub', 'مجموع المسدد فعلياً خلال هذا الشهر')}
                     icon={CheckCircle2}
-                    colored
                     isLoading={isLoading}
                 />
 
-                <MetricCard
-                    title={t('finance.payroll.total_remaining', 'المتبقي للصرف')}
-                    amount={totalRemaining}
-                    scope="period"
-                    subtitle={t('finance.payroll.remaining_sub', 'مستحقات معلقة لم تصرف بعد')}
-                    icon={Clock}
-                    colored
-                    isLoading={isLoading}
-                />
+                <div className="sm:col-span-2 lg:col-span-2">
+                    <MetricCard
+                        title={t('finance.payroll.total_remaining', 'المتبقي للصرف')}
+                        amount={totalRemaining}
+                        emphasis="hero"
+                        tone={Number(totalRemaining) > 0 ? 'warning' : 'neutral'}
+                        subtitle={t('finance.payroll.remaining_sub', 'مستحقات معلقة لم تصرف بعد')}
+                        icon={Clock}
+                        isLoading={isLoading}
+                        className="h-full"
+                    />
+                </div>
             </div>
 
             {/* Filter Bar */}
@@ -384,9 +393,7 @@ export default function PayrollPage() {
                 onSearchChange={updateSearch}
                 searchPlaceholder={t('finance.payroll.search_placeholder', 'البحث باسم الموظف...')}
                 filters={[]}
-                activeFilters={{}}
-                onFilterChange={() => {}}
-                onClearFilters={() => updateSearch('')}
+                onReset={() => updateSearch('')}
             />
 
             {/* Data Table */}

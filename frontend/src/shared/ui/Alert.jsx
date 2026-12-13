@@ -9,10 +9,10 @@ const Alert = ({
     ...props
 }) => {
     const variants = {
-        info: "bg-blue-50 text-blue-800 border-blue-200",
-        warning: "bg-yellow-50 text-yellow-800 border-yellow-200",
-        error: "bg-red-50 text-red-800 border-red-200",
-        success: "bg-green-50 text-green-800 border-green-200"
+        info: 'bg-primary-50 text-primary-900 border-primary-200 dark:bg-primary-950/40 dark:text-primary-200 dark:border-primary-800',
+        warning: 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800',
+        error: 'bg-red-50 text-red-900 border-red-200 dark:bg-red-950/40 dark:text-red-200 dark:border-red-800',
+        success: 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800',
     };
 
     const icons = {
@@ -22,20 +22,20 @@ const Alert = ({
         success: CheckCircle
     };
 
-    const Icon = icons[variant];
+    const Icon = icons[variant] || Info;
 
     return (
         <div
             className={cn(
-                "p-4 rounded-lg border flex items-start gap-3",
+                'p-4 rounded-card border flex items-start gap-3',
                 variants[variant],
                 className
             )}
             {...props}
         >
-            <Icon className="w-5 h-5 flex-shrink-0 mt-0.5" />
-            <div className="flex-1">
-                {title && <h5 className="font-bold mb-1">{title}</h5>}
+            <Icon className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="flex-1 min-w-0">
+                {title && <h5 className="font-semibold mb-1">{title}</h5>}
                 <div className="text-sm opacity-90">{children}</div>
             </div>
         </div>

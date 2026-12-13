@@ -12,7 +12,8 @@ import {
     User,
     Search,
     Building2,
-    Crown,
+    Clock,
+    CheckCircle2,
     Home
 } from 'lucide-react';
 import {
@@ -24,7 +25,7 @@ import {
 } from '../api';
 import LabDetailsModal from './LabDetailsModal';
 import GlobalLabOrdersModal from './GlobalLabOrdersModal';
-import { ConfirmDialog, Modal, PageHeader, toast } from '@/shared/ui';
+import { Button, ConfirmDialog, Modal, PageHeader, toast } from '@/shared/ui';
 
 const emptyForm = {
     name: '',
@@ -178,14 +179,14 @@ export default function Labs() {
                     { label: t('labs.title') }
                 ]}
                 actions={
-                    <button
-                        type="button"
+                    <Button
+                        variant="primary"
+                        icon={Plus}
                         onClick={() => handleOpenModal()}
-                        className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 font-bold text-white shadow-medium transition-colors hover:bg-indigo-700 sm:w-auto sm:px-6 sm:rounded-2xl"
+                        className="min-h-11 w-full sm:w-auto"
                     >
-                        <Plus size={20} aria-hidden="true" />
-                        <span>{t('labs.actions.add_lab')}</span>
-                    </button>
+                        {t('labs.actions.add_lab')}
+                    </Button>
                 }
             />
 
@@ -195,48 +196,48 @@ export default function Labs() {
                         label={t('labs.stats.total_labs')}
                         value={stats.total_labs}
                         icon={Building2}
-                        iconClass="bg-teal-100 text-teal-600 dark:bg-teal-900/30 dark:text-teal-300"
+                        iconClass="bg-primary/10 text-primary"
                     />
                     <StatCard
                         label={t('labs.stats.pending_orders')}
                         value={stats.pending_orders}
-                        icon={Crown}
-                        iconClass="bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-300"
-                        valueClass="text-amber-600 dark:text-amber-300"
+                        icon={Clock}
+                        iconClass="bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+                        valueClass="text-amber-700 dark:text-amber-300"
                         onClick={() => openGlobalOrders('pending', t('labs.stats.pending_orders'))}
                     />
                     <StatCard
                         label={t('labs.stats.completed_orders')}
                         value={stats.completed_orders}
-                        icon={Crown}
-                        iconClass="bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300"
-                        valueClass="text-emerald-600 dark:text-emerald-300"
+                        icon={CheckCircle2}
+                        iconClass="bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                        valueClass="text-emerald-700 dark:text-emerald-300"
                         onClick={() => openGlobalOrders('completed', t('labs.stats.completed_orders'))}
                     />
                     <StatCard
                         label={t('labs.stats.profit')}
                         value={stats.profit?.toFixed?.(0) ?? stats.profit ?? 0}
                         icon={FlaskConical}
-                        iconClass="bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300"
-                        valueClass="text-blue-600 dark:text-blue-300"
+                        iconClass="bg-primary/10 text-primary"
+                        valueClass="text-primary"
                     />
                 </div>
             )}
 
             <div className="relative min-w-0">
-                <Search className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-slate-500 sm:end-4" size={20} aria-hidden="true" />
+                <Search className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-text-muted sm:end-4" size={20} aria-hidden="true" />
                 <input
                     type="search"
                     placeholder={t('labs.search_placeholder')}
                     value={searchQuery}
                     onChange={event => setSearchQuery(event.target.value)}
-                    className="min-h-11 w-full rounded-xl border border-slate-200 bg-white py-2.5 ps-3 pe-11 outline-none transition-all focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-900 sm:ps-4 sm:pe-12 sm:py-3"
+                    className="min-h-11 w-full rounded-control border border-border bg-surface py-2.5 ps-3 pe-11 text-text-primary placeholder:text-text-muted outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 sm:ps-4 sm:pe-12 sm:py-3"
                 />
             </div>
 
             <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 lg:grid-cols-3">
                 {filteredLabs.map(lab => (
-                    <article key={lab.id} className="min-w-0 rounded-2xl border border-slate-100 bg-white p-3 shadow-sm transition-shadow hover:shadow-md dark:border-slate-800 dark:bg-slate-900 sm:p-5">
+                    <article key={lab.id} className="min-w-0 rounded-card border border-border bg-surface p-3.5 transition-colors hover:border-border-strong sm:p-5">
                         <button
                             type="button"
                             onClick={() => {
@@ -247,39 +248,39 @@ export default function Labs() {
                             aria-label={`${t('labs.title')}: ${lab.name}`}
                         >
                             <div className="mb-3 flex min-w-0 items-start gap-3 sm:mb-4">
-                                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500 to-indigo-600 text-white">
+                                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-primary/10 text-primary">
                                     <FlaskConical size={22} aria-hidden="true" />
                                 </div>
                                 <div className="min-w-0 flex-1">
-                                    <h3 className="break-words font-bold text-slate-800 dark:text-white" dir="auto">{lab.name}</h3>
+                                    <h3 className="break-words font-bold text-text-primary" dir="auto">{lab.name}</h3>
                                     {lab.contact_person && (
-                                        <p className="mt-1 flex min-w-0 items-center gap-1 text-sm text-slate-500 dark:text-slate-400">
+                                        <p className="mt-1 flex min-w-0 items-center gap-1 text-sm text-text-secondary">
                                             <User size={12} className="shrink-0" aria-hidden="true" />
                                             <span className="min-w-0 truncate" dir="auto">{lab.contact_person}</span>
                                         </p>
                                     )}
                                 </div>
-                                <span className={`shrink-0 rounded-full px-2 py-1 text-[11px] font-bold ${lab.is_active ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'}`}>
+                                <span className={`shrink-0 rounded-full px-2 py-1 text-[11px] font-bold ${lab.is_active ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'}`}>
                                     {lab.is_active ? t('labs.active') : t('labs.inactive')}
                                 </span>
                             </div>
 
-                            <div className="mb-3 min-w-0 space-y-2 text-sm text-slate-600 dark:text-slate-300 sm:mb-4">
+                            <div className="mb-3 min-w-0 space-y-2 text-sm text-text-secondary sm:mb-4">
                                 {lab.phone && (
                                     <span className="flex min-w-0 items-center gap-2">
-                                        <Phone size={14} className="shrink-0 text-slate-500" aria-hidden="true" />
-                                        <span dir="ltr" className="break-all">{lab.phone}</span>
+                                        <Phone size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
+                                        <span dir="ltr" className="break-all tabular-nums">{lab.phone}</span>
                                     </span>
                                 )}
                                 {lab.email && (
                                     <span className="flex min-w-0 items-center gap-2">
-                                        <Mail size={14} className="shrink-0 text-slate-500" aria-hidden="true" />
+                                        <Mail size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
                                         <span className="min-w-0 break-all" dir="ltr">{lab.email}</span>
                                     </span>
                                 )}
                                 {lab.address && (
                                     <span className="flex min-w-0 items-start gap-2">
-                                        <MapPin size={14} className="mt-0.5 shrink-0 text-slate-500" aria-hidden="true" />
+                                        <MapPin size={14} className="mt-0.5 shrink-0 text-text-muted" aria-hidden="true" />
                                         <span className="min-w-0 break-words" dir="auto">{lab.address}</span>
                                     </span>
                                 )}
@@ -288,22 +289,22 @@ export default function Labs() {
                             {lab.specialties && (
                                 <div className="mb-3 flex min-w-0 flex-wrap gap-1.5">
                                     {lab.specialties.split(',').filter(Boolean).map((specialty, index) => (
-                                        <span key={`${specialty}-${index}`} className="rounded-full bg-teal-50 px-2 py-1 text-xs font-medium text-teal-700 dark:bg-teal-900/20 dark:text-teal-300">
+                                        <span key={`${specialty}-${index}`} className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">
                                             {specialty.trim()}
                                         </span>
                                     ))}
                                 </div>
                             )}
                             {lab.notes && (
-                                <p className="mb-3 line-clamp-2 break-words rounded-lg bg-slate-50 p-2 text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400 sm:mb-4" dir="auto">{lab.notes}</p>
+                                <p className="mb-3 line-clamp-2 break-words rounded-control bg-surface-subtle p-2 text-xs text-text-secondary sm:mb-4" dir="auto">{lab.notes}</p>
                             )}
                         </button>
 
-                        <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                        <div className="grid grid-cols-2 gap-2 border-t border-border pt-3">
                             <button
                                 type="button"
                                 onClick={() => handleOpenModal(lab)}
-                                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-bold text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-control px-3 py-2 text-sm font-bold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
                             >
                                 <Edit2 size={16} aria-hidden="true" />
                                 {t('labs.actions.edit')}
@@ -311,7 +312,7 @@ export default function Labs() {
                             <button
                                 type="button"
                                 onClick={() => handleDelete(lab.id)}
-                                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-bold text-red-500 transition-colors hover:bg-red-50 dark:hover:bg-red-950/30"
+                                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-control px-3 py-2 text-sm font-bold text-rose-600 transition-colors hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                             >
                                 <Trash2 size={16} aria-hidden="true" />
                                 {t('labs.actions.delete')}
@@ -321,16 +322,16 @@ export default function Labs() {
                 ))}
 
                 {filteredLabs.length === 0 && (
-                    <div className="col-span-full rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center dark:border-slate-700 dark:bg-slate-900 sm:py-12">
-                        <FlaskConical size={44} className="mx-auto mb-3 text-slate-300" aria-hidden="true" />
-                        <p className="text-slate-500">{t('labs.empty')}</p>
-                        <button
-                            type="button"
+                    <div className="col-span-full rounded-card border border-dashed border-border bg-surface-subtle/40 px-4 py-10 text-center sm:py-12">
+                        <FlaskConical size={44} className="mx-auto mb-3 text-text-muted" aria-hidden="true" />
+                        <p className="text-text-secondary">{t('labs.empty')}</p>
+                        <Button
+                            variant="ghost"
                             onClick={() => handleOpenModal()}
-                            className="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl px-4 font-bold text-teal-600 transition-colors hover:bg-teal-50 dark:hover:bg-teal-950/20"
+                            className="mt-3 min-h-11"
                         >
                             {t('labs.add_new_empty')}
-                        </button>
+                        </Button>
                     </div>
                 )}
             </div>
@@ -348,7 +349,7 @@ export default function Labs() {
                             type="text"
                             value={formData.name}
                             onChange={event => setFormData({ ...formData, name: event.target.value })}
-                            className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2.5 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20"
+                            className="min-h-11 w-full rounded-control border border-border bg-surface px-3 py-2.5 text-text-primary placeholder:text-text-muted outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             placeholder={t('labs.form.placeholders.name')}
                             required
                             autoComplete="organization"
@@ -362,7 +363,7 @@ export default function Labs() {
                                 inputMode="tel"
                                 value={formData.phone}
                                 onChange={event => setFormData({ ...formData, phone: event.target.value })}
-                                className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2.5 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20"
+                                className="min-h-11 w-full rounded-control border border-border bg-surface px-3 py-2.5 text-text-primary placeholder:text-text-muted tabular-nums outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                                 placeholder={t('labs.form.placeholders.phone')}
                                 dir="ltr"
                                 autoComplete="tel"
@@ -373,7 +374,7 @@ export default function Labs() {
                                 type="email"
                                 value={formData.email}
                                 onChange={event => setFormData({ ...formData, email: event.target.value })}
-                                className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2.5 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20"
+                                className="min-h-11 w-full rounded-control border border-border bg-surface px-3 py-2.5 text-text-primary placeholder:text-text-muted outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                                 placeholder={t('labs.form.placeholders.email')}
                                 dir="ltr"
                                 autoComplete="email"
@@ -386,7 +387,7 @@ export default function Labs() {
                             type="text"
                             value={formData.address}
                             onChange={event => setFormData({ ...formData, address: event.target.value })}
-                            className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2.5 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20"
+                            className="min-h-11 w-full rounded-control border border-border bg-surface px-3 py-2.5 text-text-primary placeholder:text-text-muted outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             placeholder={t('labs.form.placeholders.address')}
                             autoComplete="street-address"
                         />
@@ -397,7 +398,7 @@ export default function Labs() {
                             type="text"
                             value={formData.contact_person}
                             onChange={event => setFormData({ ...formData, contact_person: event.target.value })}
-                            className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2.5 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20"
+                            className="min-h-11 w-full rounded-control border border-border bg-surface px-3 py-2.5 text-text-primary placeholder:text-text-muted outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             placeholder={t('labs.form.placeholders.contact_person')}
                             autoComplete="name"
                         />
@@ -408,7 +409,7 @@ export default function Labs() {
                             type="text"
                             value={formData.specialties}
                             onChange={event => setFormData({ ...formData, specialties: event.target.value })}
-                            className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2.5 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20"
+                            className="min-h-11 w-full rounded-control border border-border bg-surface px-3 py-2.5 text-text-primary placeholder:text-text-muted outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             placeholder={t('labs.form.placeholders.specialties')}
                         />
                     </LabField>
@@ -417,27 +418,29 @@ export default function Labs() {
                         <textarea
                             value={formData.notes}
                             onChange={event => setFormData({ ...formData, notes: event.target.value })}
-                            className="min-h-24 w-full resize-y rounded-xl border border-border bg-background px-3 py-2.5 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20"
+                            className="min-h-24 w-full resize-y rounded-control border border-border bg-surface px-3 py-2.5 text-text-primary placeholder:text-text-muted outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             placeholder={t('labs.form.placeholders.notes')}
                         />
                     </LabField>
 
                     <div className="sticky bottom-0 z-10 -mx-3 grid grid-cols-1 gap-2 border-t border-border bg-surface-elevated px-3 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-3 min-[360px]:grid-cols-2 sm:-mx-4 sm:px-4">
-                        <button
+                        <Button
                             type="button"
+                            variant="secondary"
                             onClick={handleCloseModal}
                             disabled={saving}
-                            className="min-h-11 rounded-xl px-4 py-2 font-bold text-text-secondary transition-colors hover:bg-surface-hover disabled:opacity-50"
+                            className="min-h-11"
                         >
                             {t('labs.actions.cancel')}
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                             type="submit"
-                            disabled={saving}
-                            className="min-h-11 rounded-xl bg-teal-600 px-4 py-2 font-bold text-white shadow-medium transition-colors hover:bg-teal-700 disabled:opacity-50"
+                            variant="primary"
+                            isLoading={saving}
+                            className="min-h-11"
                         >
                             {saving ? t('common.saving', 'Saving...') : editingLab ? t('labs.actions.save') : t('labs.actions.add')}
-                        </button>
+                        </Button>
                     </div>
                 </form>
             </Modal>
@@ -468,15 +471,15 @@ export default function Labs() {
     );
 }
 
-function StatCard({ label, value, icon: Icon, iconClass, valueClass = 'text-slate-800 dark:text-white', onClick }) {
+function StatCard({ label, value, icon: Icon, iconClass, valueClass = 'text-text-primary', onClick }) {
     const content = (
         <>
-            <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${iconClass}`}>
+            <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-control ${iconClass}`}>
                 <Icon size={19} aria-hidden="true" />
             </span>
             <span className="min-w-0">
-                <span className="block break-words text-[11px] font-bold text-slate-500 dark:text-slate-400 sm:text-xs">{label}</span>
-                <strong className={`mt-0.5 block break-words text-lg font-bold sm:text-xl ${valueClass}`}>{value}</strong>
+                <span className="block break-words text-xs font-semibold text-text-secondary">{label}</span>
+                <strong className={`mt-0.5 block break-words text-lg font-bold tabular-nums sm:text-xl ${valueClass}`}>{value}</strong>
             </span>
         </>
     );
@@ -486,7 +489,7 @@ function StatCard({ label, value, icon: Icon, iconClass, valueClass = 'text-slat
             <button
                 type="button"
                 onClick={onClick}
-                className="flex min-h-24 min-w-0 items-center gap-2 rounded-xl border border-slate-100 bg-white p-3 text-start shadow-sm transition-[box-shadow,border-color] hover:border-primary/30 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 sm:gap-3 sm:p-4"
+                className="flex min-h-24 min-w-0 items-center gap-2 rounded-card border border-border bg-surface p-3 text-start transition-colors hover:border-border-strong sm:gap-3 sm:p-4"
             >
                 {content}
             </button>
@@ -494,7 +497,7 @@ function StatCard({ label, value, icon: Icon, iconClass, valueClass = 'text-slat
     }
 
     return (
-        <div className="flex min-h-24 min-w-0 items-center gap-2 rounded-xl border border-slate-100 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:gap-3 sm:p-4">
+        <div className="flex min-h-24 min-w-0 items-center gap-2 rounded-card border border-border bg-surface p-3 sm:gap-3 sm:p-4">
             {content}
         </div>
     );

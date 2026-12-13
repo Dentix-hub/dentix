@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import DentixDialog from '@/shared/ui/DentixDialog';
 import Money from '../../components/Money';
+import { getExpenseCategoryLabel } from '../../utils/financeLabels';
 
 /**
  * Explicit confirmation modal for deleting an expense record.
@@ -29,24 +30,22 @@ export default function DeleteExpenseModal({
         >
             {expense && (
                 <div className="space-y-4">
-                    <div className="flex items-center gap-3">
-                        <div className="p-3 rounded-xl bg-destructive/10 text-destructive">
-                            <AlertTriangle className="w-6 h-6" aria-hidden="true" />
-                        </div>
-                        <p className="text-xs text-text-secondary">
-                            {t('finance.expenses.delete_sub', 'إلغاء قيد المصروف من السجلات المالية')}
-                        </p>
+                    <div className="flex items-center gap-2 text-xs text-text-secondary">
+                        <AlertTriangle className="w-4 h-4 shrink-0 text-destructive" aria-hidden="true" />
+                        <p>{t('finance.expenses.delete_sub', 'إلغاء قيد المصروف من السجلات المالية')}</p>
                     </div>
 
-                    <div className="p-4 rounded-xl border border-destructive/20 bg-destructive/5 space-y-2.5 text-xs">
+                    <div className="p-4 rounded-card border border-destructive/20 bg-destructive/5 space-y-2.5 text-xs">
                         <div className="flex items-center justify-between gap-3">
                             <span className="font-bold text-text-primary" dir="auto">{expense.item_name}</span>
-                            <Money amount={expense.cost} size="sm" colored />
+                            <Money amount={expense.cost} size="sm" tone="negative" />
                         </div>
                         {expense.category && (
                             <div className="text-[11px] text-text-secondary">
                                 <span>{t('finance.expenses.category', 'التصنيف')}: </span>
-                                <span className="font-semibold text-text-primary" dir="auto">{expense.category}</span>
+                                <span className="font-semibold text-text-primary" dir="auto">
+                                    {getExpenseCategoryLabel(expense.category, t)}
+                                </span>
                             </div>
                         )}
                         <p className="text-[11px] text-text-secondary pt-1 border-t border-destructive/10">
@@ -62,7 +61,7 @@ export default function DeleteExpenseModal({
                             type="button"
                             onClick={onClose}
                             disabled={isDeleting}
-                            className="px-4 py-2 text-xs font-bold text-text-secondary hover:text-text-primary bg-card border border-border rounded-xl hover:bg-muted/60 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            className="px-4 py-2 text-xs font-bold text-text-secondary hover:text-text-primary bg-card border border-border rounded-control hover:bg-muted/60 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         >
                             {t('common.cancel', 'إلغاء')}
                         </button>
@@ -70,7 +69,7 @@ export default function DeleteExpenseModal({
                             type="button"
                             onClick={() => onConfirm(expense.id)}
                             disabled={isDeleting}
-                            className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-destructive hover:bg-destructive/90 disabled:opacity-50 rounded-xl transition-all shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive focus-visible:ring-offset-2"
+                            className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-destructive hover:bg-destructive/90 disabled:opacity-50 rounded-control transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive focus-visible:ring-offset-2"
                         >
                             {isDeleting ? (
                                 <>

@@ -119,9 +119,9 @@ export default function FinanceLayout() {
                     {isAuthorized ? (
                         <Outlet />
                     ) : (
-                        <div className="mx-auto my-12 max-w-lg space-y-4 rounded-2xl border border-border bg-card p-6 text-center shadow-sm sm:p-8">
+                        <div className="mx-auto my-12 max-w-lg space-y-4 rounded-card border border-border bg-card p-6 text-center sm:p-8">
                             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-                                <ShieldAlert className="h-6 w-6" />
+                                <ShieldAlert className="h-6 w-6" aria-hidden="true" />
                             </div>
                             <h3 className="text-lg font-bold text-text-primary">
                                 {t('finance.permissions.access_denied', 'غير مصرح بالوصول إلى هذا القسم')}
@@ -132,7 +132,7 @@ export default function FinanceLayout() {
                             <div className="pt-2">
                                 <Link
                                     to={fallbackTarget}
-                                    className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white transition-all hover:bg-primary/90"
+                                    className="inline-flex items-center gap-2 rounded-control bg-primary px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-primary/90"
                                 >
                                     <span>{t('finance.permissions.go_to_allowed', 'الانتقال إلى القسم المصرح')}</span>
                                     {isRtl ? <ArrowLeft className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}

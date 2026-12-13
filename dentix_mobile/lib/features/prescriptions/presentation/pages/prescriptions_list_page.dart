@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/l10n/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../domain/entities/prescription_entity.dart';
 import '../controllers/prescription_notifier.dart';
 import 'create_prescription_page.dart';
@@ -159,9 +160,11 @@ class _PrescriptionsListPageState extends ConsumerState<PrescriptionsListPage> {
                         DateFormat(
                           'MMM d, yyyy',
                         ).format(DateTime.parse(prescription.prescriptionDate)),
-                        style: TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 14,
+                        style: AppTheme.numericStyle(
+                          const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 14,
+                          ),
                         ),
                       ),
                     ],
@@ -199,9 +202,11 @@ class _PrescriptionsListPageState extends ConsumerState<PrescriptionsListPage> {
                           if (med.dosage != null)
                             Text(
                               '${med.dosage} • ${med.frequency ?? ''}',
-                              style: TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 12,
+                              style: AppTheme.numericStyle(
+                                const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12,
+                                ),
                               ),
                             ),
                         ],
@@ -217,7 +222,7 @@ class _PrescriptionsListPageState extends ConsumerState<PrescriptionsListPage> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: AppColors.surface.withValues(alpha: 0.5),
+                  color: Theme.of(context).scaffoldBackgroundColor,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(

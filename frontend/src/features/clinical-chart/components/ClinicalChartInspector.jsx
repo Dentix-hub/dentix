@@ -358,60 +358,60 @@ export default function ClinicalChartInspector({
     return (
         <aside
             aria-label={(title || 'Clinical Chart') + ' - ' + (copy?.inspector || 'Inspector')}
-            className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60"
+            className="mt-3 border-t border-border pt-3.5"
             data-testid="clinical-chart-inspector"
         >
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{copy?.inspector || 'Inspector'}</h3>
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">{copy?.previewOnly || 'Preview Only'}</span>
+                <h3 className="text-sm font-semibold text-text-primary">{copy?.inspector || 'Inspector'}</h3>
+                <span className="text-xs font-medium text-text-muted">{copy?.previewOnly || 'Preview Only'}</span>
             </div>
             <dl aria-live="polite" className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
                 <div>
-                    <dt className="text-xs text-slate-500 dark:text-slate-400">{copy.selectedTooth}</dt>
-                    <dd className="mt-1 font-bold text-slate-900 dark:text-slate-100">{hasSelection ? selection.toothKey : copy.none}</dd>
+                    <dt className="text-xs text-text-muted">{copy.selectedTooth}</dt>
+                    <dd className="mt-1 font-semibold text-text-primary tabular-nums">{hasSelection ? selection.toothKey : copy.none}</dd>
                 </div>
                 <div>
-                    <dt className="text-xs text-slate-500 dark:text-slate-400">{copy.selectedSurface}</dt>
-                    <dd className="mt-1 font-bold text-slate-900 dark:text-slate-100">
+                    <dt className="text-xs text-text-muted">{copy.selectedSurface}</dt>
+                    <dd className="mt-1 font-semibold text-text-primary">
                         {selection?.surfaceCodes && selection.surfaceCodes.length > 0
                             ? selection.surfaceCodes.map(code => copy.surfaces?.[code] || code).join(', ')
                             : (selection?.surfaceCode ? (copy.surfaces?.[selection.surfaceCode] || selection.surfaceCode) : copy.none)}
                     </dd>
                 </div>
                 <div>
-                    <dt className="text-xs text-slate-500 dark:text-slate-400">{copy.findings}</dt>
-                    <dd className="mt-1 font-bold text-slate-900 dark:text-slate-100">{findingsCount}</dd>
+                    <dt className="text-xs text-text-muted">{copy.findings}</dt>
+                    <dd className="mt-1 font-semibold text-text-primary tabular-nums">{findingsCount}</dd>
                 </div>
                 <div>
-                    <dt className="text-xs text-slate-500 dark:text-slate-400">{copy.procedures}</dt>
-                    <dd className="mt-1 font-bold text-slate-900 dark:text-slate-100">{proceduresCount}</dd>
+                    <dt className="text-xs text-text-muted">{copy.procedures}</dt>
+                    <dd className="mt-1 font-semibold text-text-primary tabular-nums">{proceduresCount}</dd>
                 </div>
             </dl>
 
             {hasSelection && (
                 <>
                     {/* Active Findings & Procedures Section */}
-                    <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800" data-testid="inspector-items-section">
+                    <div className="mt-4 border-t border-border pt-3" data-testid="inspector-items-section">
                         <div className="flex items-center justify-between">
-                            <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                            <h4 className="text-xs font-semibold text-text-secondary">
                                 {copy.activeItems || 'Active Findings & Procedures'}
                             </h4>
-                            <span className="text-xs text-slate-400">
+                            <span className="text-xs text-text-muted tabular-nums">
                                 ({activeToothItems.length})
                             </span>
                         </div>
 
                         {activeToothItems.length === 0 ? (
-                            <p className="mt-2 text-xs italic text-slate-500 dark:text-slate-400" data-testid="inspector-no-items">
+                            <p className="mt-2 text-xs italic text-text-muted" data-testid="inspector-no-items">
                                 {copy.noItemsOnTooth || 'No active findings or procedures on this tooth.'}
                             </p>
                         ) : (
-                            <ul className="mt-2 space-y-2" data-testid="inspector-items-list">
+                            <ul className="mt-2 divide-y divide-border rounded-card border border-border bg-surface-subtle/40" data-testid="inspector-items-list">
                                 {activeToothItems.map((item) => (
                                     <li
                                         key={item.uniqueKey}
                                         data-testid={`inspector-item-${item.id}`}
-                                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+                                        className="flex items-center justify-between gap-2 px-3 py-2.5"
                                     >
                                         <div className="min-w-0 flex-1">
                                             <div className="flex flex-wrap items-center gap-1.5">
@@ -503,7 +503,7 @@ export default function ClinicalChartInspector({
                                 <span>{copy.diagnosticImages || 'Diagnostic Images & X-Rays'}</span>
                             </h4>
                             <div className="flex items-center gap-2">
-                                <span className="text-xs text-slate-400" data-testid="tooth-images-count">
+                                <span className="text-xs text-text-muted tabular-nums" data-testid="tooth-images-count">
                                     ({toothImages.length})
                                 </span>
                                 {attachments.length > 0 && (
@@ -531,18 +531,18 @@ export default function ClinicalChartInspector({
                                         key={img.id}
                                         data-testid={`tooth-image-thumbnail-${img.id}`}
                                         onClick={() => setSelectedImageForLightbox(img)}
-                                        className="group relative aspect-square cursor-pointer overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-sm transition-transform hover:scale-[1.02] dark:border-slate-800 dark:bg-slate-800"
+                                        className="group relative aspect-square cursor-pointer overflow-hidden rounded-control border border-border bg-surface-subtle transition-colors hover:border-border-strong"
                                     >
                                         <ProtectedImage
                                             filePath={img.file_path}
-                                thumbnail
+                                            thumbnail
                                             alt={img.filename || `Tooth ${toothKey} image`}
                                             className="h-full w-full object-cover"
                                         />
-                                        <div className="absolute top-1 start-1">
+                                        <div className="absolute top-1.5 start-1.5">
                                             <span
                                                 data-testid={`tooth-image-purpose-${img.id}`}
-                                                className="rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-bold text-white backdrop-blur-xs"
+                                                className="rounded bg-slate-900/85 px-1.5 py-0.5 text-[10px] font-medium text-white"
                                             >
                                                 {getPurposeLabel(img.purpose_code, isArabic)}
                                             </span>

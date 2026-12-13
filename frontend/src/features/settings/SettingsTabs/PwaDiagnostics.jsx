@@ -103,22 +103,23 @@ export default function PwaDiagnostics() {
 
     return (
         <div className="space-y-4">
-            <div className="p-6 bg-slate-50 dark:bg-slate-900/30 rounded-2xl border border-slate-100 dark:border-white/5">
-                <div className="flex items-center gap-3 text-slate-500 mb-4">
-                    <Info size={20} />
+            <div className="rounded-card border border-border bg-surface-subtle/50 p-5">
+                <div className="mb-3 flex items-center gap-3 text-text-primary">
+                    <Info size={20} className="text-primary" aria-hidden="true" />
                     <span className="font-bold">{t('settings.pwa.title')}</span>
                 </div>
-                <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
+                <p className="mb-4 text-sm text-text-secondary">
                     {t('settings.pwa.description')}
                 </p>
-                <dl className="divide-y divide-slate-100 dark:divide-white/5">
+                <dl className="divide-y divide-border">
                     {rows.map((row) => (
-                        <div key={row.label} className="py-3 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4">
-                            <dt className="text-sm font-semibold text-slate-500 dark:text-slate-400 sm:w-56 flex-shrink-0">
+                        <div key={row.label} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:gap-4">
+                            <dt className="flex-shrink-0 text-sm font-semibold text-text-secondary sm:w-56">
                                 {row.label}
                             </dt>
                             <dd
-                                className={`text-sm text-slate-800 dark:text-white break-all ${row.mono ? 'font-mono' : ''}`}
+                                dir={row.mono ? 'ltr' : undefined}
+                                className={`break-all text-start text-sm tabular-nums text-text-primary ${row.mono ? 'font-mono' : ''}`}
                             >
                                 {row.value}
                             </dd>

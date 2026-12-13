@@ -224,10 +224,6 @@
   "@noAllergies": {
     "description": "No allergies message"
   },
-  "retry": "Retry",
-  "@retry": {
-    "description": "Retry button label"
-  },
   "noTreatments": "No treatments yet",
   "@noTreatments": {
     "description": "No treatments message"
@@ -248,10 +244,6 @@
   "@themeDark": {
     "description": "Dark theme option"
   },
-  "language": "Language",
-  "@language": {
-    "description": "Language setting label"
-  },
   "theme": "Theme",
   "@theme": {
     "description": "Theme setting label"
@@ -259,14 +251,6 @@
   "security": "Security",
   "@security": {
     "description": "Security section label"
-  },
-  "changePassword": "Change Password",
-  "@changePassword": {
-    "description": "Change password option"
-  },
-  "logout": "Logout",
-  "@logout": {
-    "description": "Logout button"
   },
   "financialOverview": "Financial Overview",
   "@financialOverview": {
@@ -296,14 +280,6 @@
         "type": "int"
       }
     }
-  },
-  "revenue": "Revenue",
-  "@revenue": {
-    "description": "Revenue label"
-  },
-  "expense": "Expense",
-  "@expense": {
-    "description": "Expense label"
   },
   "amount": "Amount",
   "@amount": {
@@ -557,5 +533,65 @@
   "noInfoAvailable": "No information available",
   "@noInfoAvailable": {
     "description": "No information available message"
+  },
+  "currency": "EGP",
+  "@currency": {
+    "description": "Display currency label"
+  },
+  "financial": "Financial",
+  "@financial": {
+    "description": "Financial shortcut label"
+  },
+  "pendingAppointments": "Pending Appts",
+  "@pendingAppointments": {
+    "description": "Pending appointments stat label"
+  },
+  "userFallback": "User",
+  "@userFallback": {
+    "description": "Fallback user display name"
+  },
+  "patientAdded": "Patient added successfully",
+  "@patientAdded": {
+    "description": "Patient added confirmation message"
+  },
+  "startTime": "Start Time",
+  "@startTime": {
+    "description": "Appointment start time field label"
+  },
+  "endTime": "End Time",
+  "@endTime": {
+    "description": "Appointment end time field label"
+  },
+  "procedure": "Procedure",
+  "@procedure": {
+    "description": "Dental procedure field label"
+  },
+  "enterPatientId": "Enter Patient ID directly",
+  "@enterPatientId": {
+    "description": "Helper hint for patient ID input"
+  },
+  "unknown": "Unknown",
+  "@unknown": {
+    "description": "Unknown patient fallback label"
+  },
+  "general": "General",
+  "@general": {
+    "description": "General procedure fallback label"
+  },
+  "confirmCancelAppointment": "Are you sure you want to cancel this appointment?",
+  "@confirmCancelAppointment": {
+    "description": "Cancel appointment confirmation prompt"
+  },
+  "yes": "Yes",
+  "@yes": {
+    "description": "Affirmative action button"
+  },
+  "completeAppointmentQuestion": "Complete Appointment?",
+  "@completeAppointmentQuestion": {
+    "description": "Complete appointment dialog title"
+  },
+  "markAppointmentCompleted": "Mark this appointment as completed?",
+  "@markAppointmentCompleted": {
+    "description": "Complete appointment dialog confirmation message"
   }
 }

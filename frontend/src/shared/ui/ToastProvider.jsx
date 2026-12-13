@@ -25,7 +25,7 @@ const ToastProvider = () => {
             }}
             toastOptions={{
                 duration: 4000,
-                className: '!bg-surface !backdrop-blur-xl !shadow-2xl !rounded-2xl !border !border-white/20 !text-text-primary !font-medium',
+                className: '!bg-surface !shadow-high !rounded-card !border !border-border !text-text-primary !font-medium',
                 success: {
                     icon: <div className="p-1 bg-emerald-500/10 rounded-full"><Check size={18} className="text-emerald-500" /></div>,
                     className: '!border-emerald-500/20',

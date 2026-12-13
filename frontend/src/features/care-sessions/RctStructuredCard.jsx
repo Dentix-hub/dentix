@@ -122,37 +122,37 @@ export default function RctStructuredCard({
         switch (status) {
             case 'completed':
                 return (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                    <span className="inline-flex items-center gap-1 rounded-control bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
                         <CheckCircle2 className="h-3 w-3" />
-                        Completed
+                        {t('care_session.step_completed', 'Completed')}
                     </span>
                 );
             case 'partial':
                 return (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                    <span className="inline-flex items-center gap-1 rounded-control bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
                         <AlertTriangle className="h-3 w-3" />
-                        Partial
+                        {t('care_session.step_partial', 'Partial')}
                     </span>
                 );
             case 'in_progress':
                 return (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-bold text-blue-800 dark:bg-blue-950/50 dark:text-blue-300">
-                        <Clock className="h-3 w-3 animate-pulse" />
-                        In Progress
+                    <span className="inline-flex items-center gap-1 rounded-control bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                        <Clock className="h-3 w-3" />
+                        {t('care_sessions.status_in_progress', 'In Progress')}
                     </span>
                 );
             case 'skipped':
                 return (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-1 rounded-control bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-text-secondary">
                         <SkipForward className="h-3 w-3" />
-                        Skipped
+                        {t('care_session.step_skipped', 'Skipped')}
                     </span>
                 );
             default:
                 return (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-1 rounded-control bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-text-muted">
                         <Clock className="h-3 w-3" />
-                        Pending
+                        {t('care_session.step_pending', 'Pending')}
                     </span>
                 );
         }
@@ -161,21 +161,21 @@ export default function RctStructuredCard({
     return (
         <div
             data-testid="rct-structured-card"
-            className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+            className="space-y-4 rounded-card border border-border bg-surface p-5"
         >
             {/* Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
                 <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-950/40 dark:text-blue-400">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-control bg-primary/10 text-primary">
                         <Activity className="h-5 w-5" aria-hidden="true" />
                     </div>
                     <div>
                         <div className="flex items-center gap-2">
-                            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                            <h3 className="text-base font-semibold text-text-primary">
                                 {t('care_session.rct_title', 'Root Canal Treatment (RCT) Workflow')}
                             </h3>
-                            <span className="rounded-md bg-purple-100 px-2 py-0.5 text-xs font-bold text-purple-800 dark:bg-purple-950/40 dark:text-purple-300">
-                                Tooth {toothKey || '46'}
+                            <span className="rounded-control border border-border bg-surface-subtle px-2 py-0.5 text-xs font-semibold text-text-secondary tabular-nums">
+                                {t('care_sessions.tooth', 'Tooth')} {toothKey || '46'}
                             </span>
                         </div>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -415,7 +415,7 @@ export default function RctStructuredCard({
                     {sessionImages.length === 0 ? (
                         <div
                             data-testid="session-empty-images"
-                            className="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-slate-500 dark:border-slate-800 dark:text-slate-400"
+                            className="rounded-card border border-dashed border-border p-8 text-center text-text-secondary"
                         >
                             <Camera className="mx-auto mb-2 h-8 w-8 opacity-30" />
                             <p className="text-xs">
@@ -432,23 +432,23 @@ export default function RctStructuredCard({
                                     key={img.id}
                                     data-testid={`session-image-thumbnail-${img.id}`}
                                     onClick={() => setSelectedImageForLightbox(img)}
-                                    className="group relative aspect-square cursor-pointer overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-sm transition-transform hover:scale-[1.02] dark:border-slate-800 dark:bg-slate-800"
+                                    className="group relative aspect-square cursor-pointer overflow-hidden rounded-control border border-border bg-surface-subtle transition-colors hover:border-border-strong"
                                 >
                                     <ProtectedImage
                                         filePath={img.file_path}
-                                thumbnail
+                                        thumbnail
                                         alt={img.filename || 'Session radiograph'}
                                         className="h-full w-full object-cover"
                                     />
-                                    <div className="absolute top-1.5 start-1.5 flex flex-wrap gap-1">
+                                    <div className="absolute top-1.5 start-1.5 flex flex-wrap gap-1 tabular-nums">
                                         <span
                                             data-testid={`session-image-purpose-${img.id}`}
-                                            className="rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-bold text-white backdrop-blur-xs"
+                                            className="rounded bg-slate-900/85 px-1.5 py-0.5 text-[10px] font-medium text-white"
                                         >
                                             {getPurposeLabel(img.purpose_code)}
                                         </span>
                                         {img.tooth_key && (
-                                            <span className="rounded bg-purple-700/80 px-1.5 py-0.5 text-[9px] font-bold text-white backdrop-blur-xs">
+                                            <span className="rounded bg-primary-700/90 px-1.5 py-0.5 text-[10px] font-medium text-white">
                                                 T{img.tooth_key}
                                             </span>
                                         )}

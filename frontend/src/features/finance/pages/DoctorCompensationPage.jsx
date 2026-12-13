@@ -39,19 +39,19 @@ export default function DoctorCompensationPage() {
         isLoading,
         isError,
         refetch,
-        updateDateRange,
         updateSearch,
         updateCompensation,
         isUpdating,
     } = useDoctorCompensation();
 
+    const isArabic = (i18n.resolvedLanguage || i18n.language || 'ar').startsWith('ar');
     const [doctorToConfigure, setDoctorToConfigure] = useState(null);
     const doctorDetailsUrl = (doctorId) => `/finance/team/doctors/${doctorId}?from=${from}&to=${to}`;
     const exportProviders = () => exportProvidersReport({
         start_date: from,
         end_date: to,
         ...(search.trim() ? { search: search.trim() } : {}),
-        locale: i18n.language?.startsWith('ar') ? 'ar' : 'en',
+        locale: isArabic ? 'ar' : 'en',
     });
 
     const columns = [
@@ -67,7 +67,7 @@ export default function DoctorCompensationPage() {
                     >
                         {row.doctor_name}
                     </Link>
-                    <span className="text-[11px] text-text-secondary">
+                    <span className="text-[11px] text-text-secondary tabular-nums">
                         {row.treatments} {t('appointments.treatments_count', 'إجراء علاجي')}
                     </span>
                 </div>
@@ -85,14 +85,14 @@ export default function DoctorCompensationPage() {
             header: t('finance.metrics.collected', 'المحصل'),
             align: 'end',
             sortable: false,
-            cell: (row) => <Money amount={row.collected} size="sm" colored />,
+            cell: (row) => <Money amount={row.collected} size="sm" tone="positive" />,
         },
         {
             id: 'lab_cost',
             header: t('finance.expenses.lab_total', 'المعامل'),
             align: 'end',
             sortable: false,
-            cell: (row) => <Money amount={row.lab_cost} size="sm" colored />,
+            cell: (row) => <Money amount={row.lab_cost} size="sm" />,
         },
         {
             id: 'rules',
@@ -100,13 +100,13 @@ export default function DoctorCompensationPage() {
             sortable: false,
             width: '140px',
             cell: (row) => (
-                <div className="space-y-0.5 text-xs">
+                <div className="space-y-0.5 text-xs tabular-nums">
                     <span className="font-semibold text-primary block">
                         {row.commission_percent}% {t('finance.compensation.commission_short', 'عمولة')}
                     </span>
                     {row.fixed_salary > 0 && (
-                        <span className="text-[11px] text-text-secondary block font-mono">
-                            + {row.fixed_salary} {t('common.egp', 'ج.م')}
+                        <span className="inline-flex items-center gap-1 text-[11px] text-text-secondary">
+                            + <Money amount={row.fixed_salary} size="xs" />
                         </span>
                     )}
                 </div>
@@ -117,7 +117,13 @@ export default function DoctorCompensationPage() {
             header: t('finance.compensation.total_due', 'المستحق للفترة'),
             align: 'end',
             sortable: false,
-            cell: (row) => <Money amount={row.total_due} size="sm" colored />,
+            cell: (row) => (
+                <Money
+                    amount={row.total_due}
+                    size="sm"
+                    tone={Number(row.total_due) > 0 ? 'warning' : 'neutral'}
+                />
+            ),
         },
         {
             id: 'actions',
@@ -156,7 +162,7 @@ export default function DoctorCompensationPage() {
     ];
 
     const renderMobileCard = (row) => (
-        <div key={row.doctor_id} className="p-4 rounded-xl border border-border bg-card space-y-3 shadow-xs">
+        <div key={row.doctor_id} className="p-4 rounded-card border border-border bg-card space-y-3">
             <div className="flex items-start justify-between">
                 <div className="space-y-0.5">
                     <Link
@@ -165,7 +171,7 @@ export default function DoctorCompensationPage() {
                     >
                         {row.doctor_name}
                     </Link>
-                    <p className="text-[11px] text-text-secondary">
+                    <p className="text-[11px] text-text-secondary tabular-nums">
                         {row.treatments} {t('appointments.treatments_count', 'إجراء')} • {row.commission_percent}% {t('finance.compensation.commission_short', 'عمولة')}
                     </p>
                 </div>
@@ -173,7 +179,11 @@ export default function DoctorCompensationPage() {
                     <span className="text-[10px] font-semibold text-text-secondary block">
                         {t('finance.compensation.total_due', 'المستحق')}
                     </span>
-                    <Money amount={row.total_due} colored size="sm" />
+                    <Money
+                        amount={row.total_due}
+                        tone={Number(row.total_due) > 0 ? 'warning' : 'neutral'}
+                        size="sm"
+                    />
                 </div>
             </div>
 
@@ -184,11 +194,11 @@ export default function DoctorCompensationPage() {
                 </div>
                 <div>
                     <span className="text-text-secondary block">{t('finance.metrics.collected', 'المحصل')}</span>
-                    <Money amount={row.collected} colored size="xs" />
+                    <Money amount={row.collected} tone="positive" size="xs" />
                 </div>
                 <div className="text-end">
                     <span className="text-text-secondary block">{t('finance.expenses.lab_total', 'المعامل')}</span>
-                    <Money amount={row.lab_cost} colored size="xs" />
+                    <Money amount={row.lab_cost} size="xs" />
                 </div>
             </div>
 
@@ -216,20 +226,22 @@ export default function DoctorCompensationPage() {
 
     return (
         <div className="space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <MetricCard
-                    title={t('finance.obligations.doctor_dues', 'إجمالي مستحقات الأطباء')}
-                    amount={totalDoctorDues}
-                    scope="period"
-                    subtitle={t('finance.compensation.dues_sub', 'مجموع العمولات المحتسبة والرواتب لجميع الأطباء')}
-                    icon={UserCheck}
-                    colored
-                    isLoading={isLoading}
-                />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="sm:col-span-2 lg:col-span-2">
+                    <MetricCard
+                        title={t('finance.obligations.doctor_dues', 'إجمالي مستحقات الأطباء')}
+                        amount={totalDoctorDues}
+                        emphasis="hero"
+                        tone={Number(totalDoctorDues) > 0 ? 'warning' : 'neutral'}
+                        subtitle={t('finance.compensation.dues_sub', 'مجموع العمولات المحتسبة والرواتب لجميع الأطباء')}
+                        icon={UserCheck}
+                        isLoading={isLoading}
+                        className="h-full"
+                    />
+                </div>
                 <MetricCard
                     title={t('finance.compensation.total_production', 'إنتاجية الأطباء الإجمالية')}
                     amount={totalDoctorRevenue}
-                    scope="period"
                     subtitle={t('finance.compensation.production_sub', 'إجمالي قيمة الخدمات العلاجية المنفذة')}
                     icon={TrendingUp}
                     isLoading={isLoading}
@@ -237,17 +249,16 @@ export default function DoctorCompensationPage() {
                 <MetricCard
                     title={t('finance.compensation.total_collected', 'المحصل منسوباً للأطباء')}
                     amount={totalDoctorCollected}
-                    scope="period"
                     subtitle={t('finance.compensation.collected_sub', 'إجمالي الدفعات المحصلة من حالات الأطباء')}
                     icon={DollarSign}
-                    colored
+                    tone="positive"
                     isLoading={isLoading}
                 />
             </div>
 
             <div className="space-y-3">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-                    <DateRangePicker value={{ from, to }} onChange={updateDateRange} />
+                    <DateRangePicker />
                     {canExportReports && (
                         <ExportCsvButton
                             onExport={exportProviders}
@@ -262,9 +273,7 @@ export default function DoctorCompensationPage() {
                     onSearchChange={updateSearch}
                     searchPlaceholder={t('finance.compensation.search_placeholder', 'البحث باسم الطبيب...')}
                     filters={[]}
-                    activeFilters={{}}
-                    onFilterChange={() => {}}
-                    onClearFilters={() => updateSearch('')}
+                    onReset={() => updateSearch('')}
                 />
             </div>
 

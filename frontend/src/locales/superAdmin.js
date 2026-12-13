@@ -11,6 +11,7 @@ export const superAdminAR = {
                 backup: 'النسخ الاحتياطي',
                 security: 'الأمان',
                 sessions: 'الجلسات',
+                commercial: 'الضوابط التجارية',
             },
         },
         profile: {
@@ -113,6 +114,7 @@ export const superAdminEN = {
                 backup: 'Backup',
                 security: 'Security',
                 sessions: 'Sessions',
+                commercial: 'Commercial Controls',
             },
         },
         profile: {

@@ -404,4 +404,51 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noInfoAvailable => 'No information available';
+
+  @override
+  String get currency => 'EGP';
+
+  @override
+  String get financial => 'Financial';
+
+  @override
+  String get pendingAppointments => 'Pending Appts';
+
+  @override
+  String get userFallback => 'User';
+
+  @override
+  String get patientAdded => 'Patient added successfully';
+
+  @override
+  String get startTime => 'Start Time';
+
+  @override
+  String get endTime => 'End Time';
+
+  @override
+  String get procedure => 'Procedure';
+
+  @override
+  String get enterPatientId => 'Enter Patient ID directly';
+
+  @override
+  String get unknown => 'Unknown';
+
+  @override
+  String get general => 'General';
+
+  @override
+  String get confirmCancelAppointment =>
+      'Are you sure you want to cancel this appointment?';
+
+  @override
+  String get yes => 'Yes';
+
+  @override
+  String get completeAppointmentQuestion => 'Complete Appointment?';
+
+  @override
+  String get markAppointmentCompleted =>
+      'Mark this appointment as completed?';
 }

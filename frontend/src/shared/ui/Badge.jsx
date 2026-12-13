@@ -1,5 +1,5 @@
 
-const Badge = ({ children, variant = 'default', size = 'md', className = '', ...props }) => {
+const Badge = ({ children, variant = 'default', size = 'md', shape = 'pill', className = '', ...props }) => {
     const variants = {
         default: "bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200",
         primary: "bg-primary/10 text-primary border border-primary/20",
@@ -15,8 +15,10 @@ const Badge = ({ children, variant = 'default', size = 'md', className = '', ...
         lg: "px-3 py-1 text-sm",
     };
 
+    const shapeClass = shape === 'square' ? 'rounded-md' : 'rounded-full';
+
     return (
-        <span className={`inline-flex items-center justify-center font-bold rounded-full ${variants[variant]} ${sizes[size]} ${className}`} {...props}>
+        <span className={`inline-flex items-center justify-center font-bold ${shapeClass} ${variants[variant]} ${sizes[size]} ${className}`} {...props}>
             {children}
         </span>
     );

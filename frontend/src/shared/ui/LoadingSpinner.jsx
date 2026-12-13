@@ -31,7 +31,7 @@ export default function LoadingSpinner({ variant = 'page', className = '' }) {
                 {/* Outer glow ring */}
                 <div className="absolute inset-0 rounded-full bg-primary/10 animate-ping" style={{ animationDuration: '2s' }} />
                 {/* Tooth icon container */}
-                <div className="relative w-14 h-14 bg-gradient-to-br from-primary/10 to-primary/5 dark:from-primary/20 dark:to-primary/10 rounded-2xl flex items-center justify-center shadow-lg shadow-primary/10">
+                <div className="relative w-14 h-14 bg-surface-subtle border border-border rounded-card flex items-center justify-center">
                     {/* Animated tooth SVG */}
                     <svg
                         viewBox="0 0 24 24"

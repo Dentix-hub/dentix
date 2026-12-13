@@ -23,14 +23,14 @@ export default function RecentActivityPreview({
 
     if (isLoading) {
         return (
-            <div className={`p-5 rounded-2xl border border-border bg-card shadow-sm space-y-4 ${className}`}>
+            <div className={`p-5 rounded-card border border-border bg-card space-y-4 ${className}`}>
                 <div className="flex items-center justify-between">
                     <div className="h-5 w-36 bg-muted rounded animate-pulse"></div>
                     <div className="h-4 w-20 bg-muted rounded animate-pulse"></div>
                 </div>
                 <div className="space-y-3">
                     {Array.from({ length: 5 }).map((_, i) => (
-                        <div key={i} className="h-12 bg-muted/40 rounded-xl animate-pulse"></div>
+                        <div key={i} className="h-12 bg-muted/40 rounded-control animate-pulse"></div>
                     ))}
                 </div>
             </div>
@@ -40,7 +40,7 @@ export default function RecentActivityPreview({
     return (
         <section
             aria-label={t('finance.activity.preview_title', 'آخر المعاملات المالية')}
-            className={`p-5 rounded-2xl border border-border bg-card shadow-sm space-y-4 ${className}`}
+            className={`p-5 rounded-card border border-border bg-card space-y-4 ${className}`}
         >
             <div className="flex items-center justify-between">
                 <div className="space-y-0.5">
@@ -97,7 +97,7 @@ export default function RecentActivityPreview({
                                             {item.title}
                                         </p>
                                         <div className="flex items-center gap-2 text-[11px] text-text-secondary">
-                                            <span className="font-mono">{formattedDate}</span>
+                                            <span className="font-mono tabular-nums">{formattedDate}</span>
                                             {item.subtitle && <span>• {item.subtitle}</span>}
                                         </div>
                                     </div>
@@ -107,13 +107,10 @@ export default function RecentActivityPreview({
                                     <Money
                                         amount={item.amount}
                                         currency={currency}
-                                        colored
+                                        tone={isIncome ? 'positive' : 'neutral'}
                                         showSign
                                         size="sm"
                                     />
-                                    <p className="text-[10px] font-semibold text-text-secondary">
-                                        {isIncome ? t('finance.metrics.payment', 'تحصيل') : t('finance.metrics.expense', 'مصروف')}
-                                    </p>
                                 </div>
                             </Link>
                         );
