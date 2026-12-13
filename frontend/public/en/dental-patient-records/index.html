@@ -105,6 +105,61 @@
           "item": "https://www.dentixs.app/en/dental-patient-records"
         }
       ]
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://www.dentixs.app/en/dental-patient-records#faq",
+      "inLanguage": "en",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is an odontogram?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "An odontogram is a visual dental chart showing every tooth. In Dentix the dentist records conditions on individual tooth surfaces (Mesial, Distal, Occlusal, Buccal, Lingual) and separates existing restorations, crowns, implants and missing teeth from proposed treatments."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does the Dentix chart support children's teeth?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. The odontogram covers adult and pediatric dental anatomy."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I attach X-rays to a patient's file?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Periapical, panoramic and bitewing X-rays can be attached directly to the patient profile."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can Dentix record root canal treatment details?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Endodontic care sessions can be documented with working lengths, MAF file sizes and taper measurements per canal."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How does treatment update the patient's balance?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Every procedure scheduled or completed in the dental chart updates the patient's financial balance, including plan totals, discounts, settled payments and the remaining amount. Receipts support cash, card and bank transfer."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is each clinic's patient data kept separate?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Dentix applies strict tenant isolation, so each clinic's records are separated from other clinics. Details are in the Privacy Policy."
+          }
+        }
+      ]
     }
   ]
 }
@@ -180,21 +235,42 @@
         <a class="toc-pill" href="#s2">Dental Charting</a>
         <a class="toc-pill" href="#s3">Patient Ledger</a>
         <a class="toc-pill" href="#s4">Data Security</a>
+        <a class="toc-pill" href="#faq">Frequently asked questions</a>
       </nav>
 
       <div class="prose-card">
+        <div class="quick-answer">
+          <p class="quick-answer-label">Quick answer</p>
+          <p>A dental patient record is a clinic&#39;s file for one patient: personal details, medical alerts and allergies, visit notes, attached X-rays, the dental chart and the payment ledger. Dentix keeps all of these in one electronic file that opens from patient search.</p>
+        </div>
+
         <section id="s1" class="prose-section">
-          <h2>The Clinical Value of Electronic Dental Records (EDR)</h2>
+          <h2>What does an electronic dental record include?</h2>
           <p>Dental treatments require millimeter-level precision and reliable historical documentation across multi-visit treatment plans. Dentix elevates clinical care standards by providing:</p>
           <ul class="prose-list">
             <li><strong>Medical Alert & Allergy Flags:</strong> Instant visibility of chronic conditions (cardiovascular issues, diabetes, hypertension) and drug/latex allergies upon opening any chart.</li>
             <li><strong>Chronological Clinical Visit Notes:</strong> Systematic documentation of clinical procedures, practitioner notes, and visit timestamps.</li>
             <li><strong>Diagnostic Radiograph & Document Storage:</strong> Direct attachment of periapical, panoramic, and bitewing X-rays alongside patient profiles.</li>
           </ul>
+          <div class="table-scroll" role="region" aria-label="What a Dentix patient file holds" tabindex="0">
+            <table class="facts-table">
+              <caption>What a Dentix patient file holds</caption>
+              <thead><tr><th scope="col">Part of the file</th><th scope="col">What it contains</th></tr></thead>
+              <tbody>
+              <tr><th scope="row">Medical alerts</th><td>Chronic conditions (cardiovascular issues, diabetes, hypertension) and drug or latex allergies</td></tr>
+              <tr><th scope="row">Visit notes</th><td>Procedures, practitioner notes and visit timestamps</td></tr>
+              <tr><th scope="row">Documents</th><td>Attached periapical, panoramic and bitewing X-rays</td></tr>
+              <tr><th scope="row">Dental chart</th><td>Adult and pediatric teeth, with conditions recorded per surface</td></tr>
+              <tr><th scope="row">Treatment plan</th><td>Phased plans matched to patient urgency and finances</td></tr>
+              <tr><th scope="row">Ledger</th><td>Plan totals, discounts, payments and remaining balance</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="source-note">Oral disease is widespread: the World Health Organization estimates that oral diseases affect nearly 3.7 billion people worldwide. Source: <a href="https://www.who.int/news-room/fact-sheets/detail/oral-health" rel="noopener">WHO, Oral health fact sheet (17 March 2025)</a>.</p>
         </section>
 
         <section id="s2" class="prose-section">
-          <h2>Interactive Clinical Dental Charting (Odontogram)</h2>
+          <h2>How does dental charting (odontogram) work in Dentix?</h2>
           <p>Dentix features an intuitive visual odontogram covering adult and pediatric dental anatomy, empowering clinicians to:</p>
           <ul class="prose-list">
             <li>Examine and record conditions across individual tooth surfaces (Mesial, Distal, Occlusal, Buccal, Lingual).</li>
@@ -212,10 +288,11 @@
         <img src="/marketing/screens/chart-en.webp" width="1440" height="1000" alt="Interactive dental chart and odontogram in Dentix software" loading="lazy" decoding="async">
         <figcaption>Dentix Odontogram — Visual surface-level diagnostic charting and procedure planning (fictional demonstration data).</figcaption>
       </figure>
+          <p class="source-note">Children have 20 primary (baby) teeth, all already formed in the jaw at birth, so a dental chart needs to cover children as well as adults. Source: <a href="https://www.mouthhealthy.org/all-topics-a-z/baby-teeth" rel="noopener">American Dental Association, MouthHealthy.org: Baby teeth</a>.</p>
         </section>
 
         <section id="s3" class="prose-section">
-          <h2>Integrated Patient Treatment Ledger</h2>
+          <h2>How does the patient ledger track payments?</h2>
           <p>Every clinical procedure scheduled or completed in the dental chart directly updates the patient's financial balance:</p>
           <ul class="prose-list">
             <li><strong>Transparent Ledger Balances:</strong> Real-time overview of treatment plan totals, discounts, settled payments, and remaining credit/debit balances.</li>
@@ -235,8 +312,23 @@
         </section>
 
         <section id="s4" class="prose-section">
-          <h2>Confidentiality and Strict Data Isolation</h2>
+          <h2>How is patient data kept confidential?</h2>
           <p>All clinical records in Dentix are safeguarded with strict tenant isolation and modern encryption. For detailed technical protections, read our <a href="/en/privacy">Privacy & Data Security Policy</a>, or review our guide on <a href="/en/appointments-finance">Appointment Scheduling & Clinic Finance</a>.</p>
+        </section>
+        <section id="faq" class="prose-section">
+          <h2>Frequently asked questions</h2>
+          <h3>What is an odontogram?</h3>
+          <p>An odontogram is a visual dental chart showing every tooth. In Dentix the dentist records conditions on individual tooth surfaces (Mesial, Distal, Occlusal, Buccal, Lingual) and separates existing restorations, crowns, implants and missing teeth from proposed treatments.</p>
+          <h3>Does the Dentix chart support children&#39;s teeth?</h3>
+          <p>Yes. The odontogram covers adult and pediatric dental anatomy.</p>
+          <h3>Can I attach X-rays to a patient&#39;s file?</h3>
+          <p>Yes. Periapical, panoramic and bitewing X-rays can be attached directly to the patient profile.</p>
+          <h3>Can Dentix record root canal treatment details?</h3>
+          <p>Yes. Endodontic care sessions can be documented with working lengths, MAF file sizes and taper measurements per canal.</p>
+          <h3>How does treatment update the patient&#39;s balance?</h3>
+          <p>Every procedure scheduled or completed in the dental chart updates the patient&#39;s financial balance, including plan totals, discounts, settled payments and the remaining amount. Receipts support cash, card and bank transfer.</p>
+          <h3>Is each clinic&#39;s patient data kept separate?</h3>
+          <p>Yes. Dentix applies strict tenant isolation, so each clinic&#39;s records are separated from other clinics. Details are in the Privacy Policy.</p>
         </section>
       </div>
 

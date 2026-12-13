@@ -101,6 +101,55 @@ describe('GEO / AI-visibility contract', () => {
         });
     });
 
+    describe('Answer-first content (phase 2)', () => {
+        const docOf = (canonical) => new JSDOM(readPage(canonical)).window.document;
+        const slugs = ['dental-clinic-management-software', 'dental-patient-records', 'appointments-finance'];
+        const guideUrls = slugs.flatMap((slug) => [`https://www.dentixs.app/ar/${slug}`, `https://www.dentixs.app/en/${slug}`]);
+        const supportUrls = ['about', 'plans'].flatMap((slug) => [`https://www.dentixs.app/ar/${slug}`, `https://www.dentixs.app/en/${slug}`]);
+
+        it.each(guideUrls)('leads with a quick answer, a fact table and a FAQ, and uses question headings: %s', (canonical) => {
+            const doc = docOf(canonical);
+            expect(doc.querySelector('.prose-card > .quick-answer p:not(.quick-answer-label)').textContent.length).toBeGreaterThan(80);
+            expect(doc.querySelectorAll('table.facts-table caption').length).toBeGreaterThan(0);
+            for (const row of doc.querySelectorAll('table.facts-table tbody tr')) {
+                expect(row.querySelector('th[scope="row"]')).toBeTruthy();
+            }
+            const questionHeadings = Array.from(doc.querySelectorAll('.prose-section > h2')).filter((h) => /[?؟]$/.test(h.textContent.trim()));
+            expect(questionHeadings.length).toBeGreaterThanOrEqual(3);
+            const faqItems = doc.querySelectorAll('#faq > h3');
+            expect(faqItems.length).toBeGreaterThanOrEqual(5);
+            const faq = parseGraph(readPage(canonical))['@graph'].find((node) => node['@type'] === 'FAQPage');
+            expect(faq.mainEntity).toHaveLength(faqItems.length);
+        });
+
+        it.each(supportUrls)('exposes a visible FAQ mirrored by FAQPage schema: %s', (canonical) => {
+            const doc = docOf(canonical);
+            const items = doc.querySelectorAll('#faq > h3');
+            expect(items.length).toBeGreaterThanOrEqual(4);
+            const faq = parseGraph(readPage(canonical))['@graph'].find((node) => node['@type'] === 'FAQPage');
+            expect(faq.mainEntity).toHaveLength(items.length);
+        });
+
+        it.each(['ar', 'en'])('cites named, linked sources for every external statistic on the /%s patient records guide', (lang) => {
+            const doc = docOf(`https://www.dentixs.app/${lang}/dental-patient-records`);
+            const notes = Array.from(doc.querySelectorAll('.source-note'));
+            expect(notes).toHaveLength(2);
+            const hrefs = notes.map((note) => note.querySelector('a').getAttribute('href'));
+            expect(hrefs).toEqual([
+                'https://www.who.int/news-room/fact-sheets/detail/oral-health',
+                'https://www.mouthhealthy.org/all-topics-a-z/baby-teeth',
+            ]);
+            expect(notes[0].textContent).toContain('3.7');
+            expect(notes[1].textContent).toContain('20');
+        });
+
+        it.each(['ar', 'en'])('answers "What is Dentix?" and the Dentrix disambiguation in the /%s landing FAQ', (lang) => {
+            const questions = Array.from(docOf(`https://www.dentixs.app/${lang}`).querySelectorAll('#faq summary')).map((el) => el.textContent);
+            expect(questions[0]).toMatch(lang === 'en' ? /What is Dentix\?/ : /إيه هو Dentix/);
+            expect(questions[1]).toContain('Dentrix');
+        });
+    });
+
     describe('llms.txt', () => {
         it('ships a valid plain-Markdown llms.txt that only links to indexable routes', () => {
             const text = readFileSync(path.resolve('public/llms.txt'), 'utf8');

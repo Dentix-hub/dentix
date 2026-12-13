@@ -30,6 +30,7 @@ import {
   formatDisplayDate,
   isArticlePage,
 } from './seo-shared.mjs';
+import { guideBlocks } from './guide-content.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -325,6 +326,7 @@ ${contentHtml}
 
 // 1. ABOUT PAGES
 function getAboutAr() {
+  const B = guideBlocks('about', 'ar', 'https://www.dentixs.app/ar/about');
   const contentHtml = `
       <div class="prose-card">
         <section class="prose-section">
@@ -409,6 +411,8 @@ function getAboutAr() {
           <h2>كيف تبدأ استخدام Dentix؟</h2>
           <p>يمكنك البدء فوراً بإنشاء حساب عيادتك عبر <a href="/register">صفحة إنشاء حساب عيادة</a>، أو تسجيل الدخول من <a href="/login">بوابة الدخول</a>. كما يمكنك الاطلاع على <a href="/ar/plans">خيارات الاشتراك</a> والتواصل مع فريق الدعم عبر <a href="/ar/contact">صفحة الاتصال والدعم</a>.</p>
         </section>
+
+        ${B.faqSection}
       </div>
       ${renderRelatedGuides('ar')}
       ${renderCtaBand('ar')}`;
@@ -457,11 +461,13 @@ function getAboutAr() {
       ],
     },
     breadcrumbName: 'عن Dentix',
+    extraStructuredNodes: [B.faqNode],
     contentHtml,
   });
 }
 
 function getAboutEn() {
+  const B = guideBlocks('about', 'en', 'https://www.dentixs.app/en/about');
   const contentHtml = `
       <div class="prose-card">
         <section class="prose-section">
@@ -545,6 +551,8 @@ function getAboutEn() {
           <h2>Getting Started with Dentix</h2>
           <p>You can begin today by opening your clinic account via the <a href="/register">Clinic Registration page</a>, or access your existing portal through <a href="/login">Login</a>. Explore our <a href="/en/plans">Subscription Inquiries</a> and get in touch with our team via the <a href="/en/contact">Contact & Support page</a>.</p>
         </section>
+
+        ${B.faqSection}
       </div>
       ${renderRelatedGuides('en')}
       ${renderCtaBand('en')}`;
@@ -593,6 +601,7 @@ function getAboutEn() {
       ],
     },
     breadcrumbName: 'About Dentix',
+    extraStructuredNodes: [B.faqNode],
     contentHtml,
   });
 }
@@ -784,6 +793,7 @@ function getContactEn() {
 // Active commercial records have not been supplied. Publish no price, tier
 // entitlement, trial or service-level promise until that verification is complete.
 function getPlans(lang) {
+  const B = guideBlocks('plans', lang, `https://www.dentixs.app/${lang}/plans`);
   const isAr = lang === 'ar';
   const canonicalUrl = `https://www.dentixs.app/${lang}/plans`;
   const title = isAr ? 'Dentix — خيارات الاشتراك والباقات' : 'Dentix — Subscription Plans & Inquiries';
@@ -826,6 +836,7 @@ function getPlans(lang) {
           </div>
         </aside>
       </div>
+      ${B.faqCard}
       ${renderRelatedGuides('ar')}` : `
       <div class="plans-split">
         <section class="info-card">
@@ -865,6 +876,7 @@ function getPlans(lang) {
           </div>
         </aside>
       </div>
+      ${B.faqCard}
       ${renderRelatedGuides('en')}`;
 
   return renderSubpageLayout({
@@ -892,12 +904,14 @@ function getPlans(lang) {
         { '@type': 'WebPage', '@id': `${canonicalUrl}#webpage`, url: canonicalUrl, name: title, inLanguage: lang },
       ],
     },
+    extraStructuredNodes: [B.faqNode],
     contentHtml,
   });
 }
 
 // 4. CONTENT PAGE 1: DENTAL CLINIC MANAGEMENT SOFTWARE
 function getClinicSoftwareAr() {
+  const B = guideBlocks('clinic', 'ar', 'https://www.dentixs.app/ar/dental-clinic-management-software');
   const contentHtml = `
       <nav class="toc-box" aria-label="محتويات الدليل">
         <span class="toc-label">محاور الدليل:</span>
@@ -905,11 +919,14 @@ function getClinicSoftwareAr() {
         <a class="toc-pill" href="#s2">أركان النظام الأربعة</a>
         <a class="toc-pill" href="#s3">لوحة المعلومات</a>
         <a class="toc-pill" href="#s4">خطوات التحول الرقمي</a>
+        ${B.faqPill}
       </nav>
 
       <div class="prose-card">
+        ${B.quick}
+
         <section id="s1" class="prose-section">
-          <h2>تحديات الإدارة الورقية في عيادة الأسنان</h2>
+          <h2>ما مشكلات الإدارة الورقية في عيادة الأسنان؟</h2>
           <p>تعتمد العديد من عيادات الأسنان على الدفاتر الورقية أو ملفات Excel المتفرقة، مما يؤدي إلى عقبات يومية تؤثر على جودة الرعاية السريرية وربحية العيادة:</p>
           <ul class="prose-list">
             <li><strong>تلف أو ضياع السجلات السريرية:</strong> صعوبة العثور على تاريخ المريض عند حضوره المفاجئ، أو نسيان التحسسات الدوائية السابقة.</li>
@@ -917,10 +934,11 @@ function getClinicSoftwareAr() {
             <li><strong>صعوبة توثيق خطط العلاج:</strong> غياب مخطط مرئي للأسنان يبين حالة كل سن قبل وبعد العلاج.</li>
             <li><strong>تسرب الإيرادات وعدم انضباط الحسابات:</strong> تراكم الديون غير المحصلة وصعوبة مطابقة تكاليف المعامل والمواد المستهلكة.</li>
           </ul>
+          ${B.compareTable}
         </section>
 
         <section id="s2" class="prose-section">
-          <h2>أركان برنامج إدارة العيادة السحابي الناجح</h2>
+          <h2>ما الذي يغطيه برنامج إدارة عيادة الأسنان السحابي؟</h2>
           <p>يقوم نظام Dentix على أربعة أركان أساسية تغطي كافة جوانب عمل العيادة:</p>
           <ol class="workflow-steps">
             <li class="step-card">
@@ -947,7 +965,7 @@ function getClinicSoftwareAr() {
         </section>
 
         <section id="s3" class="prose-section">
-          <h2>متابعة أداء العيادة من لوحة التحكم</h2>
+          <h2>كيف أتابع يوم العيادة من لوحة التحكم؟</h2>
           ${renderGuideFigure({
             src: '/marketing/screens/dashboard-ar.webp',
             width: 1440,
@@ -958,7 +976,7 @@ function getClinicSoftwareAr() {
         </section>
 
         <section id="s4" class="prose-section">
-          <h2>خطوات التحول الرقمي في عيادتك</h2>
+          <h2>كيف أنقل عيادتي إلى Dentix؟</h2>
           <p>لا يتطلب التحول الرقمي مع Dentix سوى خطوات بسيطة ومباشرة:</p>
           <ul class="prose-list">
             <li><strong>الخطوة الأولى:</strong> إنشاء حساب عيادتك عبر <a href="/register">صفحة التسجيل</a>.</li>
@@ -968,6 +986,9 @@ function getClinicSoftwareAr() {
           </ul>
           <p>اكتشف كيف يساعدك Dentix في تنظيم عيادتك عبر استعراض <a href="/ar/plans">خيارات الاشتراك</a>، أو راجع <a href="/ar/dental-patient-records">دليل إدارة ملفات المرضى إلكترونياً</a> لمعرفة تفاصيل التوثيق السريري ومخطط الأسنان.</p>
         </section>
+        ${B.glanceSection}
+
+        ${B.faqSection}
       </div>
       ${renderRelatedGuides('ar', 'dental-clinic-management-software')}
       ${renderCtaBand('ar')}`;
@@ -1017,6 +1038,7 @@ function getClinicSoftwareAr() {
     },
     breadcrumbName: 'إدارة عيادات الأسنان',
     extraStructuredNodes: [
+      B.faqNode,
       buildHowToNode({
         id: 'https://www.dentixs.app/ar/dental-clinic-management-software#howto',
         lang: 'ar',
@@ -1034,6 +1056,7 @@ function getClinicSoftwareAr() {
 }
 
 function getClinicSoftwareEn() {
+  const B = guideBlocks('clinic', 'en', 'https://www.dentixs.app/en/dental-clinic-management-software');
   const contentHtml = `
       <nav class="toc-box" aria-label="Guide sections">
         <span class="toc-label">In this guide:</span>
@@ -1041,11 +1064,14 @@ function getClinicSoftwareEn() {
         <a class="toc-pill" href="#s2">Core Pillars</a>
         <a class="toc-pill" href="#s3">Dashboard View</a>
         <a class="toc-pill" href="#s4">Onboarding Steps</a>
+        ${B.faqPill}
       </nav>
 
       <div class="prose-card">
+        ${B.quick}
+
         <section id="s1" class="prose-section">
-          <h2>The Challenges of Paper-Based Dental Administration</h2>
+          <h2>What problems does paper-based dental administration cause?</h2>
           <p>Relying on physical paper charts or disconnected spreadsheets creates recurring friction that affects patient retention and practice profitability:</p>
           <ul class="prose-list">
             <li><strong>Misplaced Clinical Folders:</strong> Searching for paper charts when a patient arrives without notice, risking missed medical alerts.</li>
@@ -1053,10 +1079,11 @@ function getClinicSoftwareEn() {
             <li><strong>Incomplete Treatment Documentation:</strong> Missing visual tooth charts that clearly delineate existing conditions from proposed procedures.</li>
             <li><strong>Uncollected Balances & Untracked Lab Expenses:</strong> Accumulated patient debts and difficult reconciliation with dental laboratories.</li>
           </ul>
+          ${B.compareTable}
         </section>
 
         <section id="s2" class="prose-section">
-          <h2>Core Pillars of Cloud Dental Management</h2>
+          <h2>What does cloud dental clinic software cover?</h2>
           <p>Dentix structures practice workflows across four connected architectural components:</p>
           <ol class="workflow-steps">
             <li class="step-card">
@@ -1083,7 +1110,7 @@ function getClinicSoftwareEn() {
         </section>
 
         <section id="s3" class="prose-section">
-          <h2>Real-Time Practice Visibility</h2>
+          <h2>How can a clinic owner see the day at a glance?</h2>
           ${renderGuideFigure({
             src: '/marketing/screens/dashboard-en.webp',
             width: 1440,
@@ -1094,7 +1121,7 @@ function getClinicSoftwareEn() {
         </section>
 
         <section id="s4" class="prose-section">
-          <h2>Steps to Digital Practice Modernization</h2>
+          <h2>How do I move my clinic to Dentix?</h2>
           <p>Adopting Dentix requires straightforward, non-disruptive steps:</p>
           <ul class="prose-list">
             <li><strong>Step 1:</strong> Create your clinic account on the <a href="/register">Registration page</a>.</li>
@@ -1104,6 +1131,9 @@ function getClinicSoftwareEn() {
           </ul>
           <p>Explore our options on the <a href="/en/plans">Subscription Plans page</a>, or discover our dedicated guide on <a href="/en/dental-patient-records">Digital Dental Patient Records</a> for in-depth charting details.</p>
         </section>
+        ${B.glanceSection}
+
+        ${B.faqSection}
       </div>
       ${renderRelatedGuides('en', 'dental-clinic-management-software')}
       ${renderCtaBand('en')}`;
@@ -1153,6 +1183,7 @@ function getClinicSoftwareEn() {
     },
     breadcrumbName: 'Dental Clinic Management',
     extraStructuredNodes: [
+      B.faqNode,
       buildHowToNode({
         id: 'https://www.dentixs.app/en/dental-clinic-management-software#howto',
         lang: 'en',
@@ -1171,6 +1202,7 @@ function getClinicSoftwareEn() {
 
 // 5. CONTENT PAGE 2: DENTAL PATIENT RECORDS MANAGEMENT
 function getPatientRecordsAr() {
+  const B = guideBlocks('records', 'ar', 'https://www.dentixs.app/ar/dental-patient-records');
   const contentHtml = `
       <nav class="toc-box" aria-label="محتويات الدليل">
         <span class="toc-label">محاور الدليل:</span>
@@ -1178,21 +1210,26 @@ function getPatientRecordsAr() {
         <a class="toc-pill" href="#s2">مخطط الأسنان (Odontogram)</a>
         <a class="toc-pill" href="#s3">حسابات المريض والمدفوعات</a>
         <a class="toc-pill" href="#s4">الخصوصية وعزل البيانات</a>
+        ${B.faqPill}
       </nav>
 
       <div class="prose-card">
+        ${B.quick}
+
         <section id="s1" class="prose-section">
-          <h2>أهمية السجل الطبي الإلكتروني في طب الأسنان</h2>
+          <h2>ماذا يتضمن السجل الطبي الإلكتروني لمريض الأسنان؟</h2>
           <p>يتطلب علاج الأسنان دقة متناهية وتتبعاً دقيقاً لتاريخ العلاجات السابقة لكل سن. يحقق الملف الإلكتروني في Dentix أعلى معايير الجودة السريرية من خلال:</p>
           <ul class="prose-list">
             <li><strong>التنبيهات الصحية والتاريخ الطبي:</strong> تسجيل الأمراض المزمنة (القلب، السكري، ضغط الدم) وأية حساسية تجاه الأدوية والمخدر الموضعي لتنبيه الطبيب فور فتح الملف.</li>
             <li><strong>توثيق تسلسل الزيارات:</strong> تدوين ملاحظات الطبيب في كل جلسة مع تسجيل التاريخ والوقت واسم الطبيب المعالج.</li>
             <li><strong>حفظ صور الأشعة والمرفقات:</strong> ربط الأشعة السينية (Periapical / Panoramic) بملف المريض للرجوع إليها في أي وقت.</li>
           </ul>
+          ${B.fileTable}
+          ${B.whoNote}
         </section>
 
         <section id="s2" class="prose-section">
-          <h2>مخطط الأسنان السريري التفاعلي (Odontogram)</h2>
+          <h2>كيف يعمل مخطط الأسنان (Odontogram) في Dentix؟</h2>
           <p>يقدم Dentix مخططاً بيانياً تفاعلياً لأسنان البالغين والأطفال، يتيح لطبيب الأسنان:</p>
           <ul class="prose-list">
             <li>فحص وتحديد حالة كل سن وأسطحه المختلفة (Mesial, Distal, Occlusal, Buccal, Lingual).</li>
@@ -1207,10 +1244,11 @@ function getPatientRecordsAr() {
             alt: 'مخطط الأسنان السريري التفاعلي في برنامج Dentix',
             caption: 'مخطط الأسنان السريري في Dentix — تسجيل التشخيص وحالة الأسنان لكل سطح بدقة متناهية (بيانات توضيحية افتراضية).',
           })}
+          ${B.adaNote}
         </section>
 
         <section id="s3" class="prose-section">
-          <h2>حسابات المريض وسجل المدفوعات السريرية</h2>
+          <h2>كيف يتتبع Dentix حساب المريض ومدفوعاته؟</h2>
           <p>يرتبط كل إجراء يتم توثيقه في المخطط مباشرة بالحساب المالي للمريض، مما يمنع نسيان إضافة أية تكلفة علاجية:</p>
           <ul class="prose-list">
             <li><strong>كشف حساب تفصيلي:</strong> عرض إجمالي تكلفة خطة العلاج، الخصومات الممنوحة، المبالغ المسددة، والمتبقي.</li>
@@ -1227,9 +1265,10 @@ function getPatientRecordsAr() {
         </section>
 
         <section id="s4" class="prose-section">
-          <h2>أمان وسرية السجلات الطبية</h2>
+          <h2>كيف تُحفظ سرية بيانات المرضى؟</h2>
           <p>تخضع كافة السجلات الطبية في Dentix لحماية مشددة وفق أفضل معايير الأمان وعزل البيانات بين العيادات. للاطلاع على تدابير الأمان التفصيلية، يمكنك قراءة <a href="/ar/privacy">سياسة الخصوصية وأمن البيانات</a> أو استعراض <a href="/ar/appointments-finance">دليل تنظيم المواعيد وحسابات العيادة</a>.</p>
         </section>
+        ${B.faqSection}
       </div>
       ${renderRelatedGuides('ar', 'dental-patient-records')}
       ${renderCtaBand('ar')}`;
@@ -1278,11 +1317,13 @@ function getPatientRecordsAr() {
       ],
     },
     breadcrumbName: 'ملفات المرضى ومخطط الأسنان',
+    extraStructuredNodes: [B.faqNode],
     contentHtml,
   });
 }
 
 function getPatientRecordsEn() {
+  const B = guideBlocks('records', 'en', 'https://www.dentixs.app/en/dental-patient-records');
   const contentHtml = `
       <nav class="toc-box" aria-label="Guide sections">
         <span class="toc-label">In this guide:</span>
@@ -1290,21 +1331,26 @@ function getPatientRecordsEn() {
         <a class="toc-pill" href="#s2">Dental Charting</a>
         <a class="toc-pill" href="#s3">Patient Ledger</a>
         <a class="toc-pill" href="#s4">Data Security</a>
+        ${B.faqPill}
       </nav>
 
       <div class="prose-card">
+        ${B.quick}
+
         <section id="s1" class="prose-section">
-          <h2>The Clinical Value of Electronic Dental Records (EDR)</h2>
+          <h2>What does an electronic dental record include?</h2>
           <p>Dental treatments require millimeter-level precision and reliable historical documentation across multi-visit treatment plans. Dentix elevates clinical care standards by providing:</p>
           <ul class="prose-list">
             <li><strong>Medical Alert & Allergy Flags:</strong> Instant visibility of chronic conditions (cardiovascular issues, diabetes, hypertension) and drug/latex allergies upon opening any chart.</li>
             <li><strong>Chronological Clinical Visit Notes:</strong> Systematic documentation of clinical procedures, practitioner notes, and visit timestamps.</li>
             <li><strong>Diagnostic Radiograph & Document Storage:</strong> Direct attachment of periapical, panoramic, and bitewing X-rays alongside patient profiles.</li>
           </ul>
+          ${B.fileTable}
+          ${B.whoNote}
         </section>
 
         <section id="s2" class="prose-section">
-          <h2>Interactive Clinical Dental Charting (Odontogram)</h2>
+          <h2>How does dental charting (odontogram) work in Dentix?</h2>
           <p>Dentix features an intuitive visual odontogram covering adult and pediatric dental anatomy, empowering clinicians to:</p>
           <ul class="prose-list">
             <li>Examine and record conditions across individual tooth surfaces (Mesial, Distal, Occlusal, Buccal, Lingual).</li>
@@ -1319,10 +1365,11 @@ function getPatientRecordsEn() {
             alt: 'Interactive dental chart and odontogram in Dentix software',
             caption: 'Dentix Odontogram — Visual surface-level diagnostic charting and procedure planning (fictional demonstration data).',
           })}
+          ${B.adaNote}
         </section>
 
         <section id="s3" class="prose-section">
-          <h2>Integrated Patient Treatment Ledger</h2>
+          <h2>How does the patient ledger track payments?</h2>
           <p>Every clinical procedure scheduled or completed in the dental chart directly updates the patient's financial balance:</p>
           <ul class="prose-list">
             <li><strong>Transparent Ledger Balances:</strong> Real-time overview of treatment plan totals, discounts, settled payments, and remaining credit/debit balances.</li>
@@ -1339,9 +1386,10 @@ function getPatientRecordsEn() {
         </section>
 
         <section id="s4" class="prose-section">
-          <h2>Confidentiality and Strict Data Isolation</h2>
+          <h2>How is patient data kept confidential?</h2>
           <p>All clinical records in Dentix are safeguarded with strict tenant isolation and modern encryption. For detailed technical protections, read our <a href="/en/privacy">Privacy & Data Security Policy</a>, or review our guide on <a href="/en/appointments-finance">Appointment Scheduling & Clinic Finance</a>.</p>
         </section>
+        ${B.faqSection}
       </div>
       ${renderRelatedGuides('en', 'dental-patient-records')}
       ${renderCtaBand('en')}`;
@@ -1390,12 +1438,14 @@ function getPatientRecordsEn() {
       ],
     },
     breadcrumbName: 'Patient Records & Charting',
+    extraStructuredNodes: [B.faqNode],
     contentHtml,
   });
 }
 
 // 6. CONTENT PAGE 3: APPOINTMENTS & CLINIC FINANCE
 function getAppointmentsFinanceAr() {
+  const B = guideBlocks('appointments', 'ar', 'https://www.dentixs.app/ar/appointments-finance');
   const contentHtml = `
       <nav class="toc-box" aria-label="محتويات الدليل">
         <span class="toc-label">محاور الدليل:</span>
@@ -1403,11 +1453,14 @@ function getAppointmentsFinanceAr() {
         <a class="toc-pill" href="#s2">الإدارة المالية والمعامل</a>
         <a class="toc-pill" href="#s3">لوحة التقارير</a>
         <a class="toc-pill" href="#s4">البدء مع Dentix</a>
+        ${B.faqPill}
       </nav>
 
       <div class="prose-card">
+        ${B.quick}
+
         <section id="s1" class="prose-section">
-          <h2>إدارة جدول المواعيد وقائمة الانتظار اليومية</h2>
+          <h2>كيف يدير Dentix المواعيد وقائمة الانتظار؟</h2>
           <p>يساعد جدول مواعيد Dentix على تقليل أوقات الانتظار ومنع التضارب بين غرف الكشف وأطباء العيادة:</p>
           <ul class="prose-list">
             <li><strong>تتبع حالات الحجز الحية:</strong> يوضح الجدول حالة كل مريض (محجوز، تم التأكيد، حضر إلى الاستقبال، داخل غرفة العلاج، انتهت الزيارة، أو ملغي).</li>
@@ -1424,7 +1477,7 @@ function getAppointmentsFinanceAr() {
         </section>
 
         <section id="s2" class="prose-section">
-          <h2>الإدارة المالية الشاملة لعيادة الأسنان</h2>
+          <h2>كيف يدير Dentix مالية العيادة وتكاليف المعامل؟</h2>
           <p>تختلف مالية عيادات الأسنان عن الأنشطة الأخرى لاشتمالها على فترات علاج طويلة وتكاليف معامل خارجية ومواد باهظة الثمن. يوفر Dentix رقابة مالية دقيقة من خلال:</p>
           <ul class="prose-list">
             <li><strong>فواتير العلاج وسندات القبض:</strong> إصدار فواتير واضحة تبين تفاصيل الخدمات الطبية المقدمة والمبالغ المدفوعة.</li>
@@ -1439,10 +1492,11 @@ function getAppointmentsFinanceAr() {
             alt: 'شاشة الإدارة المالية وتحصيلات العيادة ونسب الأطباء في Dentix',
             caption: 'الإدارة المالية في Dentix — متابعة التحصيلات، المصروفات، ومستحقات كل طبيب بالأرقام الفعلية (بيانات توضيحية افتراضية).',
           })}
+          ${B.financeTable}
         </section>
 
         <section id="s3" class="prose-section">
-          <h2>التقارير اليومية والشهرية لاتخاذ القرار</h2>
+          <h2>ما التقارير التي يوفرها Dentix؟</h2>
           <p>يوفر النظام تقارير تلخص أداء العيادة، بما في ذلك:</p>
           <ul class="prose-list">
             <li>إجمالي الإيرادات المحصلة حسب وسيلة الدفع (نقدي، تحويل، بطاقة).</li>
@@ -1462,6 +1516,7 @@ function getAppointmentsFinanceAr() {
           <h2>ابدأ بتنظيم مواعيد وحسابات عيادتك</h2>
           <p>انضم إلى عيادات الأسنان التي تنظم عملياتها اليومية مع Dentix. يمكنك البدء عبر <a href="/register">إنشاء حساب عيادة</a>، أو الاطلاع على <a href="/ar/plans">خيارات الاشتراك</a>، أو التواصل معنا عبر <a href="/ar/contact">صفحة الدعم والمبيعات</a>.</p>
         </section>
+        ${B.faqSection}
       </div>
       ${renderRelatedGuides('ar', 'appointments-finance')}
       ${renderCtaBand('ar')}`;
@@ -1510,11 +1565,13 @@ function getAppointmentsFinanceAr() {
       ],
     },
     breadcrumbName: 'المواعيد والحسابات',
+    extraStructuredNodes: [B.faqNode],
     contentHtml,
   });
 }
 
 function getAppointmentsFinanceEn() {
+  const B = guideBlocks('appointments', 'en', 'https://www.dentixs.app/en/appointments-finance');
   const contentHtml = `
       <nav class="toc-box" aria-label="Guide sections">
         <span class="toc-label">In this guide:</span>
@@ -1522,11 +1579,14 @@ function getAppointmentsFinanceEn() {
         <a class="toc-pill" href="#s2">Financial Controls</a>
         <a class="toc-pill" href="#s3">Summary Reports</a>
         <a class="toc-pill" href="#s4">Get Started</a>
+        ${B.faqPill}
       </nav>
 
       <div class="prose-card">
+        ${B.quick}
+
         <section id="s1" class="prose-section">
-          <h2>Streamlined Appointment Books & Daily Waiting Queues</h2>
+          <h2>How does Dentix manage appointments and the waiting queue?</h2>
           <p>Dentix appointment scheduling reduces patient wait times and helps coordinate appointments between the reception desk and dentists:</p>
           <ul class="prose-list">
             <li><strong>Live Appointment Statuses:</strong> Track each visit status in real time (Scheduled, Confirmed, Arrived/Waiting, In Chair, Completed, Cancelled).</li>
@@ -1543,7 +1603,7 @@ function getAppointmentsFinanceEn() {
         </section>
 
         <section id="s2" class="prose-section">
-          <h2>Comprehensive Practice Financial Controls</h2>
+          <h2>How does Dentix handle clinic finances and lab costs?</h2>
           <p>Dental finances require specialized accounting to handle multi-stage clinical treatments, external lab fees, and consumable material costs:</p>
           <ul class="prose-list">
             <li><strong>Procedure Invoicing & Payment Receipts:</strong> Immediate generation of itemized receipts detailing treatments rendered and amounts received.</li>
@@ -1558,10 +1618,11 @@ function getAppointmentsFinanceEn() {
             alt: 'Dentix finance billing, expenses, and doctor commissions view',
             caption: 'Dentix Finance & Billing — Monitor collected payments, outstanding balances, and clinic expenses (fictional demonstration data).',
           })}
+          ${B.financeTable}
         </section>
 
         <section id="s3" class="prose-section">
-          <h2>Actionable Reporting for Practice Growth</h2>
+          <h2>What reports does Dentix provide?</h2>
           <p>The platform compiles regular management summaries, including:</p>
           <ul class="prose-list">
             <li>Total revenue collections categorized by payment method (cash, card, bank transfer).</li>
@@ -1581,6 +1642,7 @@ function getAppointmentsFinanceEn() {
           <h2>Take Control of Your Clinic Today</h2>
           <p>Join dental practices organizing their workflows with Dentix. Start immediately by <a href="/register">Creating a Clinic Account</a>, review our <a href="/en/plans">Subscription Plans</a>, or reach out on our <a href="/en/contact">Contact & Support page</a>.</p>
         </section>
+        ${B.faqSection}
       </div>
       ${renderRelatedGuides('en', 'appointments-finance')}
       ${renderCtaBand('en')}`;
@@ -1629,6 +1691,7 @@ function getAppointmentsFinanceEn() {
       ],
     },
     breadcrumbName: 'Appointments & Finance',
+    extraStructuredNodes: [B.faqNode],
     contentHtml,
   });
 }
