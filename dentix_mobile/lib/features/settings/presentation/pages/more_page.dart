@@ -93,7 +93,10 @@ class MorePage extends ConsumerWidget {
     return ListTile(
       leading: Icon(icon, color: color, size: 22),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
-      trailing: Icon(isRtl ? Icons.chevron_left : Icons.chevron_right, size: 20),
+      trailing: Icon(
+        isRtl ? Icons.chevron_left : Icons.chevron_right,
+        size: 20,
+      ),
       onTap: onTap,
     );
   }

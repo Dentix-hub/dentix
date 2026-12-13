@@ -274,11 +274,7 @@ class _FinancialOverviewPageState extends ConsumerState<FinancialOverviewPage> {
         trailing: Text(
           transaction.formatWithCurrency(l10n.currency),
           style: AppTheme.numericStyle(
-            TextStyle(
-              color: color,
-              fontWeight: FontWeight.bold,
-              fontSize: 15,
-            ),
+            TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 15),
           ),
         ),
       ),

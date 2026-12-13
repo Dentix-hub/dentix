@@ -68,6 +68,7 @@ class _SplashPageState extends ConsumerState<SplashPage>
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
@@ -87,7 +88,7 @@ class _SplashPageState extends ConsumerState<SplashPage>
                     const SizedBox(height: 24),
                     Text(
                       AppLocalizations.of(context)!.appTitle,
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      style: textTheme.headlineMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                         color: colorScheme.onSurface,
                       ),
@@ -95,7 +96,7 @@ class _SplashPageState extends ConsumerState<SplashPage>
                     const SizedBox(height: 6),
                     Text(
                       AppLocalizations.of(context)!.dentalManagement,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      style: textTheme.bodyMedium?.copyWith(
                         color: isDark
                             ? AppColors.textSecondaryDark
                             : AppColors.textSecondary,

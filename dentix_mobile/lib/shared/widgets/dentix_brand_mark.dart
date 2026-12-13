@@ -27,7 +27,8 @@ class DentixBrandMark extends StatelessWidget {
         foregroundColor ??
         (isDark ? AppColors.primaryLight : AppColors.primaryDark);
     final resolvedBorder =
-        borderColor ?? AppColors.primary.withValues(alpha: isDark ? 0.35 : 0.22);
+        borderColor ??
+        AppColors.primary.withValues(alpha: isDark ? 0.35 : 0.22);
 
     return Container(
       width: size,

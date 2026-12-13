@@ -110,7 +110,9 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
                       items: ['Male', 'Female'].map((String value) {
                         return DropdownMenuItem<String>(
                           value: value,
-                          child: Text(value == 'Male' ? l10n.male : l10n.female),
+                          child: Text(
+                            value == 'Male' ? l10n.male : l10n.female,
+                          ),
                         );
                       }).toList(),
                       onChanged: (newValue) {
