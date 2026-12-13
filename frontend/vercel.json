@@ -22,6 +22,12 @@
         { "key": "Vary", "value": "Cookie" },
         { "key": "Cache-Control", "value": "private, no-cache, no-store, must-revalidate" }
       ]
+    },
+    {
+      "source": "/llms.txt",
+      "headers": [
+        { "key": "Content-Type", "value": "text/plain; charset=utf-8" }
+      ]
     }
   ],
   "redirects": [
@@ -235,6 +241,86 @@
       "source": "/en/appointments-finance/index.html",
       "destination": "/en/appointments-finance",
       "permanent": true
+    },
+    {
+      "source": "/ar/how-to-choose-dental-clinic-software/",
+      "destination": "/ar/how-to-choose-dental-clinic-software",
+      "permanent": true
+    },
+    {
+      "source": "/ar/how-to-choose-dental-clinic-software/index.html",
+      "destination": "/ar/how-to-choose-dental-clinic-software",
+      "permanent": true
+    },
+    {
+      "source": "/en/how-to-choose-dental-clinic-software/",
+      "destination": "/en/how-to-choose-dental-clinic-software",
+      "permanent": true
+    },
+    {
+      "source": "/en/how-to-choose-dental-clinic-software/index.html",
+      "destination": "/en/how-to-choose-dental-clinic-software",
+      "permanent": true
+    },
+    {
+      "source": "/ar/paper-vs-cloud-dental-software/",
+      "destination": "/ar/paper-vs-cloud-dental-software",
+      "permanent": true
+    },
+    {
+      "source": "/ar/paper-vs-cloud-dental-software/index.html",
+      "destination": "/ar/paper-vs-cloud-dental-software",
+      "permanent": true
+    },
+    {
+      "source": "/en/paper-vs-cloud-dental-software/",
+      "destination": "/en/paper-vs-cloud-dental-software",
+      "permanent": true
+    },
+    {
+      "source": "/en/paper-vs-cloud-dental-software/index.html",
+      "destination": "/en/paper-vs-cloud-dental-software",
+      "permanent": true
+    },
+    {
+      "source": "/ar/dental-odontogram-guide/",
+      "destination": "/ar/dental-odontogram-guide",
+      "permanent": true
+    },
+    {
+      "source": "/ar/dental-odontogram-guide/index.html",
+      "destination": "/ar/dental-odontogram-guide",
+      "permanent": true
+    },
+    {
+      "source": "/en/dental-odontogram-guide/",
+      "destination": "/en/dental-odontogram-guide",
+      "permanent": true
+    },
+    {
+      "source": "/en/dental-odontogram-guide/index.html",
+      "destination": "/en/dental-odontogram-guide",
+      "permanent": true
+    },
+    {
+      "source": "/ar/faq/",
+      "destination": "/ar/faq",
+      "permanent": true
+    },
+    {
+      "source": "/ar/faq/index.html",
+      "destination": "/ar/faq",
+      "permanent": true
+    },
+    {
+      "source": "/en/faq/",
+      "destination": "/en/faq",
+      "permanent": true
+    },
+    {
+      "source": "/en/faq/index.html",
+      "destination": "/en/faq",
+      "permanent": true
     }
   ],
   "rewrites": [
@@ -315,7 +401,39 @@
       "destination": "/en/appointments-finance/index.html"
     },
     {
-      "source": "/((?!api/|assets/|icons/|marketing/|ar(?:/.*)?$|en(?:/.*)?$|robots\\.txt$|sitemap\\.xml$|sw\\.js|workbox-|registerSW\\.js|manifest\\.webmanifest|favicon\\.ico).*)",
+      "source": "/ar/how-to-choose-dental-clinic-software",
+      "destination": "/ar/how-to-choose-dental-clinic-software/index.html"
+    },
+    {
+      "source": "/en/how-to-choose-dental-clinic-software",
+      "destination": "/en/how-to-choose-dental-clinic-software/index.html"
+    },
+    {
+      "source": "/ar/paper-vs-cloud-dental-software",
+      "destination": "/ar/paper-vs-cloud-dental-software/index.html"
+    },
+    {
+      "source": "/en/paper-vs-cloud-dental-software",
+      "destination": "/en/paper-vs-cloud-dental-software/index.html"
+    },
+    {
+      "source": "/ar/dental-odontogram-guide",
+      "destination": "/ar/dental-odontogram-guide/index.html"
+    },
+    {
+      "source": "/en/dental-odontogram-guide",
+      "destination": "/en/dental-odontogram-guide/index.html"
+    },
+    {
+      "source": "/ar/faq",
+      "destination": "/ar/faq/index.html"
+    },
+    {
+      "source": "/en/faq",
+      "destination": "/en/faq/index.html"
+    },
+    {
+      "source": "/((?!api/|assets/|icons/|marketing/|ar(?:/.*)?$|en(?:/.*)?$|robots\\.txt$|sitemap\\.xml$|llms\\.txt$|sw\\.js|workbox-|registerSW\\.js|manifest\\.webmanifest|favicon\\.ico).*)",
       "destination": "/index.html"
     }
   ]

@@ -217,6 +217,7 @@ frontend/public/*
 !frontend/public/marketing/
 !frontend/public/robots.txt
 !frontend/public/sitemap.xml
+!frontend/public/llms.txt
 !frontend/public/icons/
 frontend/public/icons/*
 !frontend/public/icons/icon-192.png
