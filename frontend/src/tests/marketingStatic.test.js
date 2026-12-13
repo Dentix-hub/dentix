@@ -144,7 +144,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
 
             // Title and description
             expect(html).toContain('<title>Dentix — Dental Clinic Management Software</title>');
-            expect(html).toContain('<meta name="description" content="Manage patient records, appointments, dental charts, and clinic finances with Dentix — cloud-based dental practice management software with bilingual Arabic and English support.">');
+            expect(html).toContain('<meta name="description" content="Dentix is cloud-based dental clinic management software with Arabic and English support: patient records, appointments, dental charting and clinic finances.">');
 
             // H1 and Core headings
             expect(html).toContain('<h1 class="hero-title">Run a calmer clinic. <span>Focus on your patients.</span></h1>');
@@ -159,7 +159,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
 
             // Open Graph
             expect(html).toContain('<meta property="og:title" content="Dentix — Dental Clinic Management Software">');
-            expect(html).toContain('<meta property="og:description" content="Manage patient records, appointments, dental charts, and clinic finances with Dentix — cloud-based dental practice management software with bilingual Arabic and English support.">');
+            expect(html).toContain('<meta property="og:description" content="Dentix is cloud-based dental clinic management software with Arabic and English support: patient records, appointments, dental charting and clinic finances.">');
             expect(html).toContain('<meta property="og:url" content="https://www.dentixs.app/en">');
             expect(html).toContain('<meta property="og:site_name" content="Dentix">');
             expect(html).toContain('<meta property="og:type" content="website">');
@@ -358,13 +358,13 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
             expect(existsSync(enContactPath)).toBe(true);
 
             const arHtml = readFileSync(arContactPath, 'utf8');
-            expect(arHtml).toContain('mailto:smartsentalclinicapp@gmail.com');
+            expect(arHtml).toContain('mailto:support@dentixs.app');
             expect(arHtml).toContain('https://wa.me/201010285288');
             expect(arHtml).toContain('+201010285288');
             expect(arHtml).toContain('<link rel="canonical" href="https://www.dentixs.app/ar/contact">');
 
             const enHtml = readFileSync(enContactPath, 'utf8');
-            expect(enHtml).toContain('mailto:smartsentalclinicapp@gmail.com');
+            expect(enHtml).toContain('mailto:support@dentixs.app');
             expect(enHtml).toContain('https://wa.me/201010285288');
             expect(enHtml).toContain('+201010285288');
             expect(enHtml).toContain('<link rel="canonical" href="https://www.dentixs.app/en/contact">');
@@ -378,7 +378,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
 
             const arHtml = readFileSync(arPlansPath, 'utf8');
             expect(arHtml).toContain('خيارات الاشتراك في Dentix');
-            expect(arHtml).toContain('mailto:smartsentalclinicapp@gmail.com');
+            expect(arHtml).toContain('mailto:support@dentixs.app');
             expect(arHtml).toContain('https://wa.me/201010285288');
             expect(arHtml).not.toContain('class="plan-price"');
             expect(arHtml).not.toContain('الاحترافية (Professional)');
@@ -386,7 +386,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
 
             const enHtml = readFileSync(enPlansPath, 'utf8');
             expect(enHtml).toContain('Dentix Subscription Plans');
-            expect(enHtml).toContain('mailto:smartsentalclinicapp@gmail.com');
+            expect(enHtml).toContain('mailto:support@dentixs.app');
             expect(enHtml).toContain('https://wa.me/201010285288');
             expect(enHtml).not.toContain('class="plan-price"');
             expect(enHtml).not.toContain('Most Popular');
@@ -620,6 +620,7 @@ describe('Marketing Static Arabic & English Pages Contract', () => {
             expect(pattern.test('/marketing/unknown.css')).toBe(false);
             expect(pattern.test('/robots.txt')).toBe(false);
             expect(pattern.test('/sitemap.xml')).toBe(false);
+            expect(pattern.test('/llms.txt')).toBe(false);
             expect(pattern.test('/api/v1/patients')).toBe(false);
         });
     });

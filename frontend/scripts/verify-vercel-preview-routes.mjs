@@ -22,6 +22,7 @@ import {
   validateMarketingHtml,
   validateSitemapXml,
   validateRobotsTxt,
+  validateLlmsTxt,
 } from './verify-marketing-artifacts.mjs';
 
 const targetUrl = process.argv[2] || process.env.VERCEL_PREVIEW_URL || 'http://localhost:3000';
@@ -215,6 +216,7 @@ export const routeTests = [
   })),
   { desc: 'Marketing CSS', path: '/marketing/marketing.css', expected: { status: 200, contentType: 'text/css' } },
   { desc: 'Robots policy', path: '/robots.txt', expected: { status: 200, contentType: 'text/plain', validator: validateRobotsTxt } },
+  { desc: 'llms.txt (AI discovery file) is plain text, never the SPA shell', path: '/llms.txt', expected: { status: 200, contentType: 'text/plain', contentTypeNot: 'text/html', validator: validateLlmsTxt } },
   { desc: 'Sitemap', path: '/sitemap.xml', expected: { status: 200, contentType: 'xml', validator: validateSitemapXml } },
   { desc: 'API liveness stays JSON, outside the SPA', path: '/api/v1/health/live', expected: { status: 200, contentType: 'application/json', bodyContains: ['alive'] } },
   { desc: 'PWA service worker', path: '/sw.js', expected: { status: 200, contentType: 'javascript' } },

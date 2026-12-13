@@ -39,10 +39,23 @@ export const PR_B_INDEXABLE_ROUTES = [
   'https://www.dentixs.app/en/appointments-finance',
 ];
 
-// Current full active indexable routes for sitemap (18 public routes; runtime delivery remains unverified)
+// 2b. Dedicated GEO / AI-search bilingual content pages (PR-C)
+export const PR_C_GEO_INDEXABLE_ROUTES = [
+  'https://www.dentixs.app/ar/how-to-choose-dental-clinic-software',
+  'https://www.dentixs.app/en/how-to-choose-dental-clinic-software',
+  'https://www.dentixs.app/ar/paper-vs-cloud-dental-software',
+  'https://www.dentixs.app/en/paper-vs-cloud-dental-software',
+  'https://www.dentixs.app/ar/dental-odontogram-guide',
+  'https://www.dentixs.app/en/dental-odontogram-guide',
+  'https://www.dentixs.app/ar/faq',
+  'https://www.dentixs.app/en/faq',
+];
+
+// Current full active indexable routes for sitemap (26 public routes)
 export const CURRENT_ACTIVE_INDEXABLE_ROUTES = [
   ...PR_A_INDEXABLE_ROUTES,
   ...PR_B_INDEXABLE_ROUTES,
+  ...PR_C_GEO_INDEXABLE_ROUTES,
 ];
 
 // Page identity and translation expectations come from the active inventory.

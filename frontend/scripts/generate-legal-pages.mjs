@@ -8,7 +8,7 @@
  * Guarantees:
  * - Single source of truth (zero duplicate manual legal text).
  * - Exact wording and structure preserved.
- * - Semantic HTML, accessible headings, responsive layout.
+ * - Semantic HTML, accessible headings, responsive Clinical Studio layout.
  * - Proper HTML lang/dir, canonical, reciprocal hreflang, structured data.
  * - Zero executable JavaScript.
  */
@@ -16,20 +16,11 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { escapeHtml, renderSubpageLayout } from './generate-content-pages.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const frontendRoot = path.resolve(__dirname, '..');
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 function loadLocales() {
   const arPath = path.join(frontendRoot, 'src/locales/ar/translation.json');
@@ -41,7 +32,20 @@ function loadLocales() {
   return { ar, en };
 }
 
-function renderPrivacyBody(data, lang) {
+function renderLegalToc(sections, isAr) {
+  const sortedKeys = Object.keys(sections || {}).sort((a, b) => Number(a) - Number(b));
+  const links = sortedKeys
+    .filter((key) => sections[key]?.title)
+    .map((key) => `<a class="toc-pill" href="#section-${key}">${escapeHtml(sections[key].title)}</a>`)
+    .join('\n        ');
+  if (!links) return '';
+  return `      <nav class="toc-box" aria-label="${isAr ? 'أقسام الوثيقة' : 'Document sections'}">
+        <span class="toc-label">${isAr ? 'أقسام الوثيقة:' : 'Sections:'}</span>
+        ${links}
+      </nav>\n`;
+}
+
+function renderPrivacyBody(data) {
   const sections = data.sections || {};
   let html = '';
 
@@ -114,7 +118,7 @@ function renderPrivacyBody(data, lang) {
   return html;
 }
 
-function renderTermsBody(data, lang) {
+function renderTermsBody(data) {
   const sections = data.sections || {};
   let html = '';
 
@@ -166,14 +170,17 @@ function generateLegalHtml({
 }) {
   const isAr = lang === 'ar';
   const homeUrl = isAr ? '/ar' : '/en';
-  const termsUrl = isAr ? '/ar/terms' : '/en/terms';
-  const privacyUrl = isAr ? '/ar/privacy' : '/en/privacy';
-  const breadcrumbName = isAr ? (pageType === 'privacy' ? 'سياسة الخصوصية' : 'الشروط والأحكام') : (pageType === 'privacy' ? 'Privacy Policy' : 'Terms of Service');
+  const breadcrumbName = isAr
+    ? (pageType === 'privacy' ? 'سياسة الخصوصية' : 'الشروط والأحكام')
+    : (pageType === 'privacy' ? 'Privacy Policy' : 'Terms of Service');
   const homeBreadcrumb = isAr ? 'الرئيسية' : 'Home';
 
   const bodyContent = pageType === 'privacy'
-    ? renderPrivacyBody(data, lang)
-    : renderTermsBody(data, lang);
+    ? renderPrivacyBody(data)
+    : renderTermsBody(data);
+
+  const tocHtml = renderLegalToc(data.sections, isAr);
+  const contentHtml = `${tocHtml}      <article class="legal-article">\n${bodyContent}      </article>`;
 
   const structuredData = {
     '@context': 'https://schema.org',
@@ -181,36 +188,36 @@ function generateLegalHtml({
       {
         '@type': 'Organization',
         '@id': 'https://www.dentixs.app/#organization',
-        'name': 'Dentix',
-        'url': 'https://www.dentixs.app',
-        'logo': 'https://www.dentixs.app/logo.webp',
+        name: 'Dentix',
+        url: 'https://www.dentixs.app',
+        logo: 'https://www.dentixs.app/logo.webp',
       },
       {
         '@type': 'WebPage',
         '@id': `${canonicalUrl}#webpage`,
-        'url': canonicalUrl,
-        'name': pageTitle,
-        'inLanguage': lang,
-        'isPartOf': {
+        url: canonicalUrl,
+        name: pageTitle,
+        inLanguage: lang,
+        isPartOf: {
           '@type': 'WebSite',
           '@id': 'https://www.dentixs.app/#website',
-          'url': 'https://www.dentixs.app',
-          'name': 'Dentix',
+          url: 'https://www.dentixs.app',
+          name: 'Dentix',
         },
-        'breadcrumb': {
+        breadcrumb: {
           '@type': 'BreadcrumbList',
-          'itemListElement': [
+          itemListElement: [
             {
               '@type': 'ListItem',
-              'position': 1,
-              'name': homeBreadcrumb,
-              'item': `https://www.dentixs.app${homeUrl}`,
+              position: 1,
+              name: homeBreadcrumb,
+              item: `https://www.dentixs.app${homeUrl}`,
             },
             {
               '@type': 'ListItem',
-              'position': 2,
-              'name': breadcrumbName,
-              'item': canonicalUrl,
+              position: 2,
+              name: breadcrumbName,
+              item: canonicalUrl,
             },
           ],
         },
@@ -218,100 +225,30 @@ function generateLegalHtml({
     ],
   };
 
-  return `<!DOCTYPE html>
-<html lang="${lang}" dir="${dir}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${escapeHtml(pageTitle)}</title>
-  <meta name="description" content="${escapeHtml(metaDescription)}">
-  <link rel="canonical" href="${canonicalUrl}">
-  <link rel="alternate" hreflang="ar" href="${hreflangAr}">
-  <link rel="alternate" hreflang="en" href="${hreflangEn}">
-  <link rel="alternate" hreflang="x-default" href="${hreflangDefault}">
-  <meta property="og:title" content="${escapeHtml(pageTitle)}">
-  <meta property="og:description" content="${escapeHtml(metaDescription)}">
-  <meta property="og:url" content="${canonicalUrl}">
-  <meta property="og:site_name" content="Dentix">
-  <meta property="og:type" content="article">
-  <meta property="og:locale" content="${isAr ? 'ar_EG' : 'en_US'}">
-  <meta property="og:image" content="https://www.dentixs.app/logo.webp">
-  <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="${escapeHtml(pageTitle)}">
-  <meta name="twitter:description" content="${escapeHtml(metaDescription)}">
-  <meta name="twitter:image" content="https://www.dentixs.app/logo.webp">
-  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png">
-  ${isAr ? '<link rel="preload" href="/marketing/fonts/cairo-arabic.woff2" as="font" type="font/woff2" crossorigin>' : ''}
-  <link rel="stylesheet" href="/marketing/marketing.css">
-  <script type="application/ld+json">
-${JSON.stringify(structuredData, null, 2)}
-  </script>
-</head>
-<body>
-  <a class="skip-link" href="#main">${isAr ? 'انتقل للمحتوى' : 'Skip to content'}</a>
-
-  <header class="site-header">
-    <div class="container">
-      <nav class="navbar" aria-label="${isAr ? 'التنقل الرئيسي' : 'Main navigation'}">
-        <a class="brand-wrapper" href="${homeUrl}" aria-label="Dentix">
-          <img class="site-logo" src="/logo.webp" width="550" height="231" alt="Dentix — Smart Dental System">
-        </a>
-        <ul class="nav-links">
-          <li><a href="${homeUrl}">${isAr ? 'الرئيسية' : 'Home'}</a></li>
-          <li><a href="${termsUrl}">${isAr ? 'الشروط والأحكام' : 'Terms of Service'}</a></li>
-          <li><a href="${privacyUrl}">${isAr ? 'سياسة الخصوصية' : 'Privacy Policy'}</a></li>
-        </ul>
-        <div class="nav-actions">
-          <a class="btn-lang" href="${targetLangUrl}" hreflang="${targetLangCode}" aria-label="${targetLangAria}">${targetLangText}</a>
-          <a class="nav-login" href="/login">${isAr ? 'تسجيل الدخول' : 'Log in'}</a>
-          <a class="btn btn-primary" href="/register">${isAr ? 'إنشاء حساب عيادة' : 'Create Clinic Account'}</a>
-        </div>
-      </nav>
-    </div>
-  </header>
-
-  <main id="main" class="legal-main">
-    <div class="container legal-container">
-      <nav class="breadcrumbs" aria-label="${isAr ? 'مسار التنقل' : 'Breadcrumbs'}">
-        <a href="${homeUrl}">${homeBreadcrumb}</a>
-        <span aria-hidden="true">&rsaquo;</span>
-        <span aria-current="page">${breadcrumbName}</span>
-      </nav>
-
-      <header class="legal-header">
-        <h1 class="legal-title">${escapeHtml(data.title)}</h1>
-        <p class="legal-meta">${escapeHtml(data.last_updated)}</p>
-        <p class="legal-intro">${escapeHtml(data.intro)}</p>
-      </header>
-
-      <article class="legal-article">
-${bodyContent}      </article>
-    </div>
-  </main>
-
-  <footer class="site-footer">
-    <div class="container">
-      <div class="footer-top">
-        <a class="brand-wrapper" href="${homeUrl}" aria-label="Dentix">
-          <img class="site-logo" src="/logo.webp" width="550" height="231" alt="Dentix — Smart Dental System">
-        </a>
-        <nav aria-label="${isAr ? 'روابط التذييل' : 'Footer navigation'}">
-          <a href="${homeUrl}">${isAr ? 'الرئيسية' : 'Home'}</a>
-          <a href="${termsUrl}">${isAr ? 'الشروط والأحكام' : 'Terms'}</a>
-          <a href="${privacyUrl}">${isAr ? 'سياسة الخصوصية' : 'Privacy'}</a>
-          <a href="/login">${isAr ? 'تسجيل الدخول' : 'Log in'}</a>
-          <a href="/register">${isAr ? 'تسجيل عيادة جديدة' : 'Create Clinic'}</a>
-        </nav>
-      </div>
-      <div class="footer-bottom">
-        <p>&copy; 2026 Dentix. ${isAr ? 'جميع الحقوق محفوظة.' : 'All rights reserved.'}</p>
-      </div>
-    </div>
-  </footer>
-</body>
-</html>
-`;
+  return renderSubpageLayout({
+    lang,
+    dir,
+    canonicalUrl,
+    hreflangAr,
+    hreflangEn,
+    hreflangDefault,
+    targetLangUrl,
+    targetLangText,
+    targetLangAria,
+    targetLangCode,
+    title: pageTitle,
+    metaDescription,
+    structuredData,
+    breadcrumbName,
+    activeNav: pageType,
+    kicker: isAr ? 'وثيقة قانونية' : 'Legal Document',
+    heroTitle: data.title,
+    heroLead: data.intro,
+    heroMeta: data.last_updated,
+    contentHtml,
+    isLegal: true,
+    includeStickyBar: false,
+  });
 }
 
 export function generateAllLegalPages(outputBaseDir = null) {
