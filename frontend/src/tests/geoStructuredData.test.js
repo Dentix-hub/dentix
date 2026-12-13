@@ -10,6 +10,7 @@ import {
 import { CURRENT_ACTIVE_INDEXABLE_ROUTES, publicPageOptions } from '../../scripts/routeInventory.mjs';
 import { syncHomeStructuredData } from '../../scripts/sync-home-structured-data.mjs';
 import {
+    GEO_EXPANSION_DATE,
     PAGE_DATES,
     SAME_AS,
     buildOrganizationNode,
@@ -147,6 +148,56 @@ describe('GEO / AI-visibility contract', () => {
             const questions = Array.from(docOf(`https://www.dentixs.app/${lang}`).querySelectorAll('#faq summary')).map((el) => el.textContent);
             expect(questions[0]).toMatch(lang === 'en' ? /What is Dentix\?/ : /إيه هو Dentix/);
             expect(questions[1]).toContain('Dentrix');
+        });
+    });
+
+    describe('Dedicated GEO standalone pages (phase 2b)', () => {
+        const docOf = (canonical) => new JSDOM(readPage(canonical)).window.document;
+        const newGuideSlugs = [
+            'how-to-choose-dental-clinic-software',
+            'paper-vs-cloud-dental-software',
+            'dental-odontogram-guide',
+        ];
+        const newGuideUrls = newGuideSlugs.flatMap((slug) => [
+            `https://www.dentixs.app/ar/${slug}`,
+            `https://www.dentixs.app/en/${slug}`,
+        ]);
+
+        it.each(newGuideUrls)('publishes answer-first Article with dates, table, question headings, and mirrored FAQPage: %s', (canonical) => {
+            const html = readPage(canonical);
+            const doc = docOf(canonical);
+            const graph = parseGraph(html)['@graph'];
+            const article = graph.find((node) => node['@type'] === 'Article');
+            expect(article.datePublished).toBe(GEO_EXPANSION_DATE);
+            expect(article.dateModified).toBe(GEO_EXPANSION_DATE);
+            expect(article.speakable.cssSelector.length).toBeGreaterThan(0);
+
+            expect(doc.querySelector('.prose-card > .quick-answer p:not(.quick-answer-label)').textContent.length).toBeGreaterThan(80);
+            expect(doc.querySelectorAll('table.facts-table caption').length).toBeGreaterThan(0);
+            const questionHeadings = Array.from(doc.querySelectorAll('.prose-section > h2')).filter((h) => /[?؟]$/.test(h.textContent.trim()));
+            expect(questionHeadings.length).toBeGreaterThanOrEqual(3);
+            const faqItems = doc.querySelectorAll('#faq > h3');
+            expect(faqItems.length).toBeGreaterThanOrEqual(5);
+            const faq = graph.find((node) => node['@type'] === 'FAQPage');
+            expect(faq.mainEntity).toHaveLength(faqItems.length);
+        });
+
+        it.each(['ar', 'en'])('exposes a 4-step HowTo on /%s/how-to-choose-dental-clinic-software', (lang) => {
+            const html = readPage(`https://www.dentixs.app/${lang}/how-to-choose-dental-clinic-software`);
+            const howTo = parseGraph(html)['@graph'].find((node) => node['@type'] === 'HowTo');
+            expect(howTo.step).toHaveLength(4);
+        });
+
+        it.each(['ar', 'en'])('exposes a 12-question FAQ hub on /%s/faq mirrored by FAQPage schema', (lang) => {
+            const canonical = `https://www.dentixs.app/${lang}/faq`;
+            const html = readPage(canonical);
+            const doc = docOf(canonical);
+            const graph = parseGraph(html)['@graph'];
+            const faq = graph.find((node) => node['@type'] === 'FAQPage');
+            const webPage = graph.find((node) => node['@type'] === 'WebPage');
+            expect(doc.querySelectorAll('.prose-section > h3')).toHaveLength(12);
+            expect(faq.mainEntity).toHaveLength(12);
+            expect(webPage.speakable.cssSelector.length).toBeGreaterThan(0);
         });
     });
 

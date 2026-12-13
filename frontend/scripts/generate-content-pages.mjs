@@ -31,6 +31,7 @@ import {
   isArticlePage,
 } from './seo-shared.mjs';
 import { guideBlocks } from './guide-content.mjs';
+import { buildGeoStandalonePages } from './geo-standalone-pages.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -93,6 +94,27 @@ export function renderRelatedGuides(lang, currentSlug = '') {
       desc: 'تنظيم جدول الحجوزات، سندات القبض، ومتابعة تكاليف المعامل.',
       cta: 'عرض التفاصيل',
     },
+    {
+      slug: 'how-to-choose-dental-clinic-software',
+      href: '/ar/how-to-choose-dental-clinic-software',
+      title: 'كيف تختار برنامج عيادة أسنان؟',
+      desc: 'قائمة فحص عملية لمعايير الاختيار قبل تفعيل أي نظام سحابي.',
+      cta: 'قراءة الدليل',
+    },
+    {
+      slug: 'paper-vs-cloud-dental-software',
+      href: '/ar/paper-vs-cloud-dental-software',
+      title: 'الورق مقابل النظام السحابي',
+      desc: 'مقارنة عملية بين الدفاتر الورقية وExcel مقابل Dentix السحابي.',
+      cta: 'استعراض المقارنة',
+    },
+    {
+      slug: 'dental-odontogram-guide',
+      href: '/ar/dental-odontogram-guide',
+      title: 'ما هو مخطط الأسنان (Odontogram)؟',
+      desc: 'شرح أسطح السن الخمسة، أسنان الأطفال، وربط المخطط بالحساب.',
+      cta: 'قراءة الشرح',
+    },
   ] : [
     {
       slug: 'dental-clinic-management-software',
@@ -114,6 +136,27 @@ export function renderRelatedGuides(lang, currentSlug = '') {
       title: 'Appointments & Clinic Finance',
       desc: 'Organize waiting queues, treatment billing, receipts, and lab expenses.',
       cta: 'See workflow',
+    },
+    {
+      slug: 'how-to-choose-dental-clinic-software',
+      href: '/en/how-to-choose-dental-clinic-software',
+      title: 'How to Choose Clinic Software',
+      desc: 'Practical 6-point checklist to evaluate cloud dental platforms.',
+      cta: 'Read checklist',
+    },
+    {
+      slug: 'paper-vs-cloud-dental-software',
+      href: '/en/paper-vs-cloud-dental-software',
+      title: 'Paper Charts vs Cloud Software',
+      desc: 'Side-by-side comparison across seven daily dental clinic workflows.',
+      cta: 'See comparison',
+    },
+    {
+      slug: 'dental-odontogram-guide',
+      href: '/en/dental-odontogram-guide',
+      title: 'What Is a Dental Odontogram?',
+      desc: 'Five tooth surfaces, adult and pediatric charts, and billing links.',
+      cta: 'Read guide',
     },
   ];
 
@@ -173,6 +216,8 @@ export function renderSubpageLayout({
   isLegal = false,
   includeStickyBar = true,
   extraStructuredNodes = [],
+  datePublished = PAGE_DATES.published,
+  dateModified = PAGE_DATES.modified,
 }) {
   const isAr = lang === 'ar';
   const enrichedStructuredData = enrichSubpageStructuredData(structuredData, {
@@ -180,9 +225,11 @@ export function renderSubpageLayout({
     canonicalUrl,
     breadcrumbName,
     extraNodes: extraStructuredNodes,
+    datePublished,
+    dateModified,
   });
   const bylineHtml = isArticlePage(structuredData)
-    ? `<p class="page-meta">${isAr ? 'بواسطة فريق Dentix' : 'By the Dentix team'} · ${isAr ? 'نُشر في' : 'Published'} <time datetime="${PAGE_DATES.published}">${formatDisplayDate(PAGE_DATES.published, lang)}</time> · ${isAr ? 'آخر تحديث' : 'Last updated'} <time datetime="${PAGE_DATES.modified}">${formatDisplayDate(PAGE_DATES.modified, lang)}</time></p>`
+    ? `<p class="page-meta">${isAr ? 'بواسطة فريق Dentix' : 'By the Dentix team'} · ${isAr ? 'نُشر في' : 'Published'} <time datetime="${datePublished}">${formatDisplayDate(datePublished, lang)}</time> · ${isAr ? 'آخر تحديث' : 'Last updated'} <time datetime="${dateModified}">${formatDisplayDate(dateModified, lang)}</time></p>`
     : '';
   const homeUrl = isAr ? '/ar' : '/en';
   const homeBreadcrumb = isAr ? 'الرئيسية' : 'Home';
@@ -303,6 +350,10 @@ ${contentHtml}
           <a href="${isAr ? '/ar/dental-clinic-management-software' : '/en/dental-clinic-management-software'}">${isAr ? 'إدارة العيادات' : 'Clinic Guide'}</a>
           <a href="${isAr ? '/ar/dental-patient-records' : '/en/dental-patient-records'}">${isAr ? 'ملفات المرضى' : 'Patient Records'}</a>
           <a href="${isAr ? '/ar/appointments-finance' : '/en/appointments-finance'}">${isAr ? 'المواعيد والحسابات' : 'Appointments & Finance'}</a>
+          <a href="${isAr ? '/ar/how-to-choose-dental-clinic-software' : '/en/how-to-choose-dental-clinic-software'}">${isAr ? 'اختيار البرنامج' : 'Choose Software'}</a>
+          <a href="${isAr ? '/ar/paper-vs-cloud-dental-software' : '/en/paper-vs-cloud-dental-software'}">${isAr ? 'الورق مقابل السحابة' : 'Paper vs Cloud'}</a>
+          <a href="${isAr ? '/ar/dental-odontogram-guide' : '/en/dental-odontogram-guide'}">${isAr ? 'دليل Odontogram' : 'Odontogram Guide'}</a>
+          <a href="${isAr ? '/ar/faq' : '/en/faq'}">${isAr ? 'الأسئلة الشائعة' : 'FAQ'}</a>
           <a href="${isAr ? '/ar/terms' : '/en/terms'}">${isAr ? 'الشروط والأحكام' : 'Terms'}</a>
           <a href="${isAr ? '/ar/privacy' : '/en/privacy'}">${isAr ? 'سياسة الخصوصية' : 'Privacy'}</a>
           <a href="/login">${isAr ? 'تسجيل الدخول' : 'Log in'}</a>
@@ -1714,6 +1765,12 @@ export function generateAllContentPages(outputBaseDir = null) {
     { path: 'en/dental-patient-records/index.html', html: getPatientRecordsEn() },
     { path: 'ar/appointments-finance/index.html', html: getAppointmentsFinanceAr() },
     { path: 'en/appointments-finance/index.html', html: getAppointmentsFinanceEn() },
+    ...buildGeoStandalonePages({
+      renderSubpageLayout,
+      renderGuideFigure,
+      renderRelatedGuides,
+      renderCtaBand,
+    }),
   ];
 
   for (const p of pages) {

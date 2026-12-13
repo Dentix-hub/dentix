@@ -33,6 +33,8 @@ export const PAGE_DATES = {
   modified: '2026-12-10',
 };
 
+export const GEO_EXPANSION_DATE = '2026-12-13';
+
 const ORG_COPY = {
   en: {
     description:
@@ -143,7 +145,10 @@ export function isArticlePage(structuredData) {
  * - enriches Article nodes with author, publisher, dates and speakable
  * - appends BreadcrumbList and any page-specific nodes (FAQPage, HowTo)
  */
-export function enrichSubpageStructuredData(structuredData, { lang, canonicalUrl, breadcrumbName, extraNodes = [] }) {
+export function enrichSubpageStructuredData(
+  structuredData,
+  { lang, canonicalUrl, breadcrumbName, extraNodes = [], datePublished = PAGE_DATES.published, dateModified = PAGE_DATES.modified },
+) {
   const graph = (structuredData?.['@graph'] || []).map((node) => {
     if (node['@type'] === 'Organization') return buildOrganizationNode(lang);
     if (node['@type'] === 'Article') {
@@ -151,8 +156,8 @@ export function enrichSubpageStructuredData(structuredData, { lang, canonicalUrl
         ...node,
         author: buildOrganizationReference(),
         publisher: buildOrganizationReference(),
-        datePublished: PAGE_DATES.published,
-        dateModified: PAGE_DATES.modified,
+        datePublished,
+        dateModified,
         mainEntityOfPage: canonicalUrl,
         speakable: buildSpeakable(),
       };
