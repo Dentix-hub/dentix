@@ -194,7 +194,7 @@ abstract class AppLocalizations {
   /// **'An error occurred'**
   String get error;
 
-  /// Retry button label
+  /// Retry button
   ///
   /// In en, this message translates to:
   /// **'Retry'**
@@ -308,7 +308,7 @@ abstract class AppLocalizations {
   /// **'Dark Mode'**
   String get darkMode;
 
-  /// Language setting label
+  /// Language setting
   ///
   /// In en, this message translates to:
   /// **'Language'**
@@ -320,7 +320,7 @@ abstract class AppLocalizations {
   /// **'Account'**
   String get account;
 
-  /// Change password option
+  /// Change password setting
   ///
   /// In en, this message translates to:
   /// **'Change Password'**

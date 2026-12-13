@@ -35,6 +35,7 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final genderLabels = {'Male': l10n.male, 'Female': l10n.female};
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.addPatient)),
@@ -110,9 +111,7 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
                       items: ['Male', 'Female'].map((String value) {
                         return DropdownMenuItem<String>(
                           value: value,
-                          child: Text(
-                            value == 'Male' ? l10n.male : l10n.female,
-                          ),
+                          child: Text(genderLabels[value]!),
                         );
                       }).toList(),
                       onChanged: (newValue) {
@@ -209,9 +208,9 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
     if (success && mounted) {
       final l10n = AppLocalizations.of(context)!;
       Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.patientAdded)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10n.patientAdded)));
     }
   }
 }

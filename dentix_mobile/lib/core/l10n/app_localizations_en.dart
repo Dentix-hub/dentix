@@ -449,6 +449,5 @@ class AppLocalizationsEn extends AppLocalizations {
   String get completeAppointmentQuestion => 'Complete Appointment?';
 
   @override
-  String get markAppointmentCompleted =>
-      'Mark this appointment as completed?';
+  String get markAppointmentCompleted => 'Mark this appointment as completed?';
 }
