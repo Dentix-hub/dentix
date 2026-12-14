@@ -51,16 +51,22 @@ function saveBlob(response, fallbackName) {
     URL.revokeObjectURL(url);
 }
 
-const METRIC_LABELS = {
-    net_invoiced: 'صافي المحتسب',
-    collected: 'التحصيلات',
-    manual_expenses: 'المصروفات التشغيلية',
-    lab_costs: 'مدفوعات المعامل',
-    doctor_dues: 'مستحقات الأطباء',
-    staff_dues: 'مستحقات الموظفين',
-    total_deductions: 'إجمالي الاستقطاعات',
-    net_operational_result: 'صافي النتيجة التشغيلية',
+const METRIC_FALLBACKS = {
+    net_invoiced: { ar: 'صافي الإيراد المحتسب', en: 'Net Invoiced Revenue' },
+    collected: { ar: 'التحصيلات النقدية', en: 'Cash Collected' },
+    manual_expenses: { ar: 'المصروفات التشغيلية', en: 'Operating Expenses' },
+    lab_costs: { ar: 'تكاليف المعامل', en: 'Lab Order Costs' },
+    doctor_dues: { ar: 'مستحقات الأطباء', en: 'Doctor Dues' },
+    staff_dues: { ar: 'رواتب الموظفين', en: 'Staff Payroll' },
+    total_deductions: { ar: 'إجمالي الاستقطاعات', en: 'Total Deductions' },
+    net_operational_result: { ar: 'صافي النتيجة التشغيلية', en: 'Net Operational Result' },
 };
+
+function getMetricLabel(metric, t, isRtl) {
+    const entry = METRIC_FALLBACKS[metric];
+    const fallback = entry ? (isRtl ? entry.ar : entry.en) : metric;
+    return t(`finance.reports.metric_${metric}`, fallback);
+}
 
 function ReliabilityBadge({ status, confidence, t }) {
     const statusLabel = {
@@ -77,7 +83,7 @@ function ReliabilityBadge({ status, confidence, t }) {
     }[confidence] || confidence;
 
     return (
-        <div className="inline-flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+        <div className="inline-flex flex-wrap items-center gap-1.5 text-xs font-medium">
             <span className="rounded-control border border-border bg-muted/40 px-2 py-0.5 font-semibold text-text-primary">
                 {statusLabel}
             </span>
@@ -237,7 +243,7 @@ export default function ReportsPage() {
     return (
         <div className="space-y-6" data-testid="reports-insights-workspace">
             <section className="space-y-1">
-                <div className="flex items-center gap-2 text-primary">
+                <div className="flex items-center gap-2 text-primary-700 dark:text-primary-400">
                     <LineChart className="h-5 w-5" aria-hidden="true" />
                     <h2 className="text-lg font-bold text-text-primary sm:text-xl">
                         {t('finance.reports.insights_title', 'التقارير والرؤى')}
@@ -294,7 +300,7 @@ export default function ReportsPage() {
                         <p className="text-sm font-semibold text-destructive">
                             {t('finance.reports.comparison_error', 'تعذر تحميل مقارنة الفترة، ولا يتم عرض قيم بديلة.')}
                         </p>
-                        <button type="button" onClick={() => comparisonQuery.refetch()} className="inline-flex items-center gap-2 text-xs font-bold text-primary">
+                        <button type="button" onClick={() => comparisonQuery.refetch()} className="inline-flex items-center gap-2 text-xs font-bold text-primary-700 dark:text-primary-400">
                             <RefreshCw className="h-4 w-4" aria-hidden="true" />
                             {t('common.retry', 'إعادة المحاولة')}
                         </button>
@@ -309,10 +315,10 @@ export default function ReportsPage() {
                             <table className="w-full text-sm">
                                 <thead>
                                     <tr className="border-b border-border text-xs font-semibold text-text-secondary">
-                                        <th className="px-3 py-2.5 text-start">{t('finance.reports.col_metric', 'المؤشر')}</th>
-                                        <th className="px-3 py-2.5 text-end">{t('finance.reports.col_current_period', 'الفترة الحالية')}</th>
-                                        <th className="px-3 py-2.5 text-end">{t('finance.reports.col_previous_period', 'الفترة السابقة')}</th>
-                                        <th className="px-3 py-2.5 text-end">{t('finance.reports.col_change', 'التغير %')}</th>
+                                        <th scope="col" className="px-3 py-2.5 text-start">{t('finance.reports.col_metric', 'المؤشر')}</th>
+                                        <th scope="col" className="px-3 py-2.5 text-end">{t('finance.reports.col_current_period', 'الفترة الحالية')}</th>
+                                        <th scope="col" className="px-3 py-2.5 text-end">{t('finance.reports.col_previous_period', 'الفترة السابقة')}</th>
+                                        <th scope="col" className="px-3 py-2.5 text-end">{t('finance.reports.col_change', 'التغير %')}</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-border/60">
@@ -325,7 +331,7 @@ export default function ReportsPage() {
                                                 className={isNetRow ? 'bg-surface-subtle/70 font-semibold' : 'hover:bg-muted/20 transition-colors'}
                                             >
                                                 <td className="px-3 py-3 text-text-primary font-semibold">
-                                                    {t(`finance.reports.metric_${row.metric}`, METRIC_LABELS[row.metric] || row.metric)}
+                                                    {getMetricLabel(row.metric, t, isRtl)}
                                                 </td>
                                                 <td className="px-3 py-3 text-end">
                                                     <Money amount={row.current} size="sm" maximumFractionDigits={2} />
@@ -353,11 +359,11 @@ export default function ReportsPage() {
                                     <article key={row.metric} className={`space-y-2 p-3.5 ${isNetRow ? 'bg-surface-subtle/70' : ''}`}>
                                         <div className="flex items-center justify-between gap-2">
                                             <h4 className="text-xs font-bold text-text-primary">
-                                                {t(`finance.reports.metric_${row.metric}`, METRIC_LABELS[row.metric] || row.metric)}
+                                                {getMetricLabel(row.metric, t, isRtl)}
                                             </h4>
                                             <Money amount={row.current} size="sm" maximumFractionDigits={2} />
                                         </div>
-                                        <div className="flex items-center justify-between text-[11px] text-text-secondary">
+                                        <div className="flex items-center justify-between text-xs text-text-secondary">
                                             <span className="inline-flex items-center gap-1.5">
                                                 <span>{t('finance.reports.previous_period', 'الفترة السابقة')}:</span>
                                                 <Money amount={row.comparison} size="xs" maximumFractionDigits={2} />
@@ -452,7 +458,7 @@ export default function ReportsPage() {
                         <p className="text-sm font-semibold text-destructive">
                             {t('finance.reports.material_error', 'تعذر تحميل هامش المواد، ولا يتم عرض أصفار بديلة.')}
                         </p>
-                        <button type="button" onClick={() => materialQuery.refetch()} className="inline-flex items-center gap-2 text-xs font-bold text-primary">
+                        <button type="button" onClick={() => materialQuery.refetch()} className="inline-flex items-center gap-2 text-xs font-bold text-primary-700 dark:text-primary-400">
                             <RefreshCw className="h-4 w-4" aria-hidden="true" />
                             {t('common.retry', 'إعادة المحاولة')}
                         </button>
@@ -467,11 +473,11 @@ export default function ReportsPage() {
                             <table className="w-full min-w-[760px] text-sm">
                                 <thead>
                                     <tr className="border-b border-border text-start text-xs font-semibold text-text-secondary">
-                                        <th className="px-3 py-3 text-start">{t('finance.reports.procedure', 'الإجراء')}</th>
-                                        <th className="px-3 py-3 text-end">{t('finance.reports.price', 'السعر')}</th>
-                                        <th className="px-3 py-3 text-end">{t('finance.reports.material_cost', 'تكلفة المواد')}</th>
-                                        <th className="px-3 py-3 text-end">{t('finance.reports.margin', 'الهامش')}</th>
-                                        <th className="px-3 py-3 text-start">{t('finance.reports.coverage_confidence', 'الاكتمال / الثقة')}</th>
+                                        <th scope="col" className="px-3 py-3 text-start">{t('finance.reports.procedure', 'الإجراء')}</th>
+                                        <th scope="col" className="px-3 py-3 text-end">{t('finance.reports.price', 'السعر')}</th>
+                                        <th scope="col" className="px-3 py-3 text-end">{t('finance.reports.material_cost', 'تكلفة المواد')}</th>
+                                        <th scope="col" className="px-3 py-3 text-end">{t('finance.reports.margin', 'الهامش')}</th>
+                                        <th scope="col" className="px-3 py-3 text-start">{t('finance.reports.coverage_confidence', 'الاكتمال / الثقة')}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -488,13 +494,13 @@ export default function ReportsPage() {
                                                 ) : (
                                                     <div className="space-y-0.5">
                                                         <Money amount={row.material_margin} size="sm" />
-                                                        <span className="block text-[11px] font-mono tabular-nums text-text-secondary" dir="ltr">{row.margin_percent}%</span>
+                                                        <span className="block text-xs font-mono tabular-nums text-text-secondary" dir="ltr">{row.margin_percent}%</span>
                                                     </div>
                                                 )}
                                             </td>
                                             <td className="px-3 py-3">
                                                 <div className="space-y-1">
-                                                    <span className="text-[11px] font-mono tabular-nums text-text-secondary" dir="ltr">{row.coverage_percent}%</span>
+                                                    <span className="text-xs font-mono tabular-nums text-text-secondary" dir="ltr">{row.coverage_percent}%</span>
                                                     <ReliabilityBadge status={row.status} confidence={row.confidence} t={t} />
                                                 </div>
                                             </td>
@@ -524,7 +530,7 @@ export default function ReportsPage() {
                                             {row.material_margin === null ? <strong>{t('finance.reports.not_available', 'غير متاح')}</strong> : <Money amount={row.material_margin} size="xs" />}
                                         </div>
                                     </div>
-                                    <p className="text-[11px] text-text-secondary tabular-nums">
+                                    <p className="text-xs text-text-secondary tabular-nums">
                                         {t('finance.reports.coverage', 'الاكتمال')}: <span dir="ltr">{row.coverage_percent}%</span>
                                     </p>
                                 </article>
@@ -563,7 +569,7 @@ export default function ReportsPage() {
                 aria-label={t('finance.reports.canonical_sources', 'مصادر البيانات المالية المعتمدة')}
             >
                 <div className="flex items-center gap-2 shrink-0">
-                    <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <ShieldCheck className="h-4 w-4 text-primary-700 dark:text-primary-400" aria-hidden="true" />
                     <h3 className="text-xs font-bold text-text-primary">
                         {t('finance.reports.operational_sources', 'المصادر التشغيلية الأصلية')}
                     </h3>
@@ -575,7 +581,7 @@ export default function ReportsPage() {
                             <Link
                                 key={source.id}
                                 to={source.to}
-                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-700 dark:text-primary-400 hover:underline"
                             >
                                 <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                 <span>{source.title}</span>

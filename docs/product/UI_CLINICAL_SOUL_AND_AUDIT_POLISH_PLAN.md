@@ -1,7 +1,7 @@
 <!-- CLASSIFICATION: ACTIVE -->
 # DENTIX Clinical Soul & Design-Audit Polish Plan
 
-- **Status:** `IN_PROGRESS` (`6 / 10` tasks completed)
+- **Status:** `IN_PROGRESS` (`7 / 10` tasks completed)
 - **Date:** `2026-12-14`
 - **Base Branch & Commit:** `staging` (`9776e3ee` — immediately following PR `#414` *Dentix Clinical Workspace 6-wave redesign*)
 - **Target Feature Branch:** `feat/ui-clinical-soul-and-audit-polish` (all 10 tasks implemented and verified locally on this single branch, then pushed and opened as **one consolidated Pull Request** into `staging` so GitHub CI runs once)
@@ -69,8 +69,8 @@ PR `#414` successfully removed rainbow gradients, `glass-card` translucency, and
 | **Task 3** | Wave 1 | Clinical Soul in `Layout`, `Dashboard` (mobile order + onboarding mount), `PatientInfoCard`, `PatientTimeline`, `AuthLayout` | `DONE` | `4feb36fc` | `vitest` 6 files / 52 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
 | **Task 4** | Wave 2 | Migrate legacy overlays (`PrescriptionModal` + full i18n/labels, `EditPatientModal`, `PatientScanner`) | `DONE` | `cc42d7ff` | `vitest` 3 files / 22 passed (exit 0), `lint` 0 warn, legacy guardrails 31->25, diff guardrails 0 new |
 | **Task 5** | Wave 2 | Migrate 5 Inventory/Labs legacy overlays + `ReceiveStockModal` contrast + remove all 9 raw emojis | `DONE` | `f1f567dd` | `vitest` 33 files / 360 passed (exit 0), `lint` 0 warn, legacy guardrails 25->4 (`z-[...]=0`, `emoji=0`), diff guardrails 0 new |
-| **Task 6** | Wave 2 | Appointments, `WeeklyCalendar.css` missing statuses, `FollowUpDashboard` i18n/mobile, `CommandPalette` URL fix | `DONE` | `Task 6 commit` | `vitest` 5 files / 43 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
-| **Task 7** | Wave 3 | Finance V2 contrast, `PatientAccountsPage` column order & sorting, `PayrollPage` empty CTA, `ReportsPage` i18n | `PENDING` | — | — |
+| **Task 6** | Wave 2 | Appointments, `WeeklyCalendar.css` missing statuses, `FollowUpDashboard` i18n/mobile, `CommandPalette` URL fix | `DONE` | `59561ce5` | `vitest` 5 files / 43 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
+| **Task 7** | Wave 3 | Finance V2 contrast, `PatientAccountsPage` column order & sorting, `PayrollPage` empty CTA, `ReportsPage` i18n | `DONE` | `Task 7 commit` | `vitest` 15 files / 89 passed (exit 0), `lint` 0 warn, diff guardrails 0 new, i18n diff=0 |
 | **Task 8** | Wave 3 | Progressive disclosure (`DentixMenu`) in `PatientTable`/`PatientBilling`, `PatientFiles` mobile bar, `AIChat` draft controls, `UsersManager`/`ServicesSettings` | `PENDING` | — | — |
 | **Task 9** | Wave 3 | Replace 4 `PieChart`s with sorted horizontal `BarChart`s + sweep `text-slate-400`, `font-black` & `<12px` micro-text | `PENDING` | — | — |
 | **Task 10** | Wave 4 | Expand `check-design-system-guardrails.mjs`, run full local verification matrix, refresh visual snapshots if needed & open ONE PR to `staging` | `PENDING` | — | — |
@@ -273,19 +273,19 @@ After completing each task (and before moving to the next task):
   - `frontend/src/features/finance/pages/ReportsPage.jsx`
   - `frontend/src/locales/ar/translation.json` & `frontend/src/locales/en/translation.json`
 - **Checklist:**
-  - [ ] **`FinanceNav.jsx` & Finance `DataTable.jsx` & `OverviewPage.jsx`:**
+  - [x] **`FinanceNav.jsx` & Finance `DataTable.jsx` & `OverviewPage.jsx`:**
     - Upgrade active navigation item (`FinanceNav.jsx:102`) and retry buttons (`DataTable.jsx:124`, `OverviewPage.jsx:57`) from `bg-primary text-white` (`2.77:1`) to `bg-primary-700 text-white` (`5.93:1`).
-  - [ ] **`PatientAccountsPage.jsx`:**
+  - [x] **`PatientAccountsPage.jsx`:**
     - Move **Patient Name** (`patient_name` + phone) to Column 1 and `#file_number` to Column 2 (per NN/g Data Table guidelines: first column = scannable human-readable identifier).
     - Enable sorting (`sortable: true` wired cleanly through `DataTable` `onSort`) on `patient_name`, `total_invoiced`, `total_paid`, and `all_time_outstanding` (client-side sort on visible dataset or query-backed where supported) so staff can immediately sort by highest receivables.
     - Convert mobile account cards (`L199-203`) from `<div onClick>` to accessible `<button type="button">` or `<article>` with explicit open trigger, and upgrade row action buttons (`L172-191`) to `h-10 w-10` with `gap-2`.
-  - [ ] **`PayrollPage.jsx`:**
+  - [x] **`PayrollPage.jsx`:**
     - Enhance empty state (`L408`) when no staff exist: render an empty-state action button/link routing admins directly to `/users` (`t('finance.payroll.add_staff_cta', 'Add Staff Member')`), directly resolving QA Report item #22.
     - Fix status pill contrast (`L62,69,75` -> `-800` text on `-50` background) and enable column sorting (`base_salary`, `payable`, `remaining`).
-  - [ ] **`ReportsPage.jsx`:**
+  - [x] **`ReportsPage.jsx`:**
     - Replace hardcoded Arabic fallback object `METRIC_LABELS` (`L54-63`) with `t('finance.reports.metrics.<key>', fallback)` and localize both `ar` and `en` keys.
 - **Local Verification:**
-  - [ ] Run all Finance Vitest suites (`vitest run src/features/finance src/tests/finance*`) + `npm run lint`.
+  - [x] Run all Finance Vitest suites (`vitest run src/features/finance src/tests/finance*`) + `npm run lint`.
 
 #### Task 8: Progressive Disclosure (`DentixMenu`), Mobile Touch Ergonomics & AI Draft Controls
 - **Files to Update:**
@@ -371,3 +371,4 @@ After completing each task (and before moving to the next task):
 | 2026-12-14 | Task 4 | `PrescriptionModal.jsx`, `EditPatientModal.jsx`, deleted `PatientScanner.jsx`, `EditPatientModal.test.jsx`, `qaReportRegressions.test.jsx`, `en/ar` `translation.json`, plan doc | `git grep PatientScanner`; `vitest run src/tests/EditPatientModal.test.jsx src/tests/qaReportRegressions.test.jsx src/tests/PatientInfoCard.test.jsx`; `npm run lint`; `npm run design:guardrails`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 0 callers for `PatientScanner`; 3 files / 22 tests pass (exit 0); `lint` exit 0 (0 warn); legacy guardrails 31->25 (0 in EditPatientModal/PatientScanner); diff guardrails 0 new (exit 0) |
 | 2026-12-14 | Task 5 | `AddWarehouseModal.jsx`, `MaterialDetailsModal.jsx`, `SmartLearningModal.jsx`, `WarehouseDetailsModal.jsx`, `ReceiveStockModal.jsx`, `GlobalLabOrdersModal.jsx`, `SmartMaterialRow.jsx`, `QuickTreatmentSheet.jsx`, `ProcedureStatusControl.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/features/inventory src/tests/ProcedureStatusControl.test.jsx src/tests/LabStatusMappingAndBadges.test.jsx src/tests/LabHandoffSheet.test.jsx src/features/clinical-chart/tests`; `npm run lint`; `npm run design:guardrails`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 33 files / 360 tests pass (exit 0); `lint` exit 0 (0 warn); legacy guardrails 25->4 (`arbitrary-z-index=0`, `raw-ui-emoji=0`, `raw-fullscreen-overlay=1`, `content-backdrop-blur=1`); diff guardrails 0 new (exit 0) |
 | 2026-12-14 | Task 6 | `WeeklyCalendar.css`, `WeeklyCalendar.jsx`, `CommandPalette.jsx`, `FollowUpDashboard.jsx`, `Appointments.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/tests/Appointments.test.jsx src/tests/NextVisitQueue.test.jsx src/features/appointments/FollowUpDashboard.test.jsx src/tests/FollowUpManagement.test.jsx src/tests/qaReportRegressions.test.jsx`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 5 files / 43 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0) |
+| 2026-12-14 | Task 7 | `FinanceNav.jsx`, `DataTable.jsx`, `OverviewPage.jsx`, `PatientAccountsPage.jsx`, `PayrollPage.jsx`, `ReportsPage.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/features/finance src/tests/finance_*.test.*`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging`; `python3` i18n key parity | 15 files / 89 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0); i18n parity 3995/3995 diff=0 |

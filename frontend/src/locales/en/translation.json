@@ -3838,6 +3838,7 @@
       "remaining_sub": "Pending salaries not yet disbursed",
       "search_placeholder": "Search by employee name...",
       "no_employees": "No employees registered in payroll",
+      "add_staff_cta": "Add Staff Member",
       "current_month": "Current Month",
       "invalid_amount": "Please enter a valid amount greater than zero",
       "record_payment_title": "Disburse Staff Salary",

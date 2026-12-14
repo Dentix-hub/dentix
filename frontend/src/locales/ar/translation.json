@@ -3816,6 +3816,7 @@
       "remaining_sub": "مستحقات معلقة لم تصرف بعد",
       "search_placeholder": "البحث باسم الموظف...",
       "no_employees": "لا يوجد موظفون مسجلون في كشف المرتبات",
+      "add_staff_cta": "إضافة موظف",
       "current_month": "الشهر الحالي",
       "invalid_amount": "يرجى إدخال مبلغ صحيح أكبر من صفر",
       "record_payment_title": "صرف راتب الموظف",
