@@ -558,7 +558,22 @@
     "years_short": "y",
     "timeline": {
       "lab_order": "Lab Order",
-      "attachment": "Attachment Uploaded"
+      "attachment": "Attachment Uploaded",
+      "filters": {
+        "all": "All",
+        "clinical": "Clinical",
+        "payments": "Payments",
+        "labs": "Labs",
+        "files": "Files"
+      },
+      "lab_status": {
+        "pending": "Pending",
+        "in_progress": "In Progress",
+        "completed": "Completed",
+        "cancelled": "Cancelled",
+        "received": "Received",
+        "sent": "Sent"
+      }
     }
   },
   "patientDetails": {
@@ -2273,6 +2288,7 @@
   "auth": {
     "show_password": "Show password",
     "hide_password": "Hide password",
+    "clinical_trust_cue": "Secure clinical workspace for dental teams",
     "login": {
       "dark_mode": "Dark mode",
       "title": "Smart Clinic",

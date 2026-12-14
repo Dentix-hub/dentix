@@ -164,18 +164,6 @@ const Layout = () => {
             { icon: Package, label: t('sidebar.inventory'), path: '/inventory' },
         ];
 
-        const canAccessFinance = isAdmin || role === 'manager' || role === 'accountant' || role === 'receptionist' || role === 'doctor';
-        if (canAccessFinance) {
-            navItems.push({ icon: Banknote, label: t('sidebar.finance', 'المالية'), path: '/finance' });
-        }
-
-        if (isAdmin) {
-            navItems.push(
-                { icon: UserCog, label: t('sidebar.users'), path: '/users' },
-                { icon: SettingsIcon, label: t('sidebar.settings'), path: '/settings' },
-            );
-        }
-
         let hasLabPermission = isAdmin;
         if (!isAdmin && currentUser?.permissions) {
             try {
@@ -189,6 +177,18 @@ const Layout = () => {
         }
         if (hasLabPermission && hasFeature('LABORATORIES')) {
             navItems.push({ icon: FlaskConical, label: t('sidebar.labs'), path: '/labs' });
+        }
+
+        const canAccessFinance = isAdmin || role === 'manager' || role === 'accountant' || role === 'receptionist' || role === 'doctor';
+        if (canAccessFinance) {
+            navItems.push({ icon: Banknote, label: t('sidebar.finance', 'المالية'), path: '/finance' });
+        }
+
+        if (isAdmin) {
+            navItems.push(
+                { icon: UserCog, label: t('sidebar.users'), path: '/users' },
+                { icon: SettingsIcon, label: t('sidebar.settings'), path: '/settings' },
+            );
         }
     }
 
@@ -330,7 +330,7 @@ const Layout = () => {
                                     className="max-h-12 max-w-full object-contain"
                                 />
                             ) : (
-                                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-primary/10 text-primary">
+                                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-primary-200/70 bg-primary-50 text-primary-700 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-300">
                                     <Building2 size={isDesktop && isSidebarCollapsed ? 20 : 24} />
                                 </div>
                             )}
@@ -374,9 +374,9 @@ const Layout = () => {
                                     }}
                                     onMouseEnter={() => handlePrefetch(item.path)}
                                     onFocus={() => handlePrefetch(item.path)}
-                                    className={`relative flex min-h-11 items-center gap-3 rounded-control px-3 py-2.5 transition-colors duration-fast group sm:px-3.5 ${isActive ? 'bg-primary/10 font-semibold text-primary-700 dark:text-primary-300' : 'font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
+                                    className={`relative flex min-h-11 items-center gap-3 rounded-control px-3 py-2.5 transition-colors duration-fast group sm:px-3.5 ${isActive ? 'bg-primary-50 border border-primary-200/80 font-semibold text-primary-800 dark:bg-primary-950/50 dark:border-primary-800/60 dark:text-primary-200' : 'border border-transparent font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
                                 >
-                                    {isActive && <div className="absolute start-0 top-1/2 h-6 w-1 -translate-y-1/2 rounded-e-full bg-primary" />}
+                                    {isActive && <div className="absolute start-0 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-e-full bg-primary-700 dark:bg-primary-400" />}
                                     <Icon size={20} className="shrink-0" aria-hidden="true" />
                                     {!(isDesktop && isSidebarCollapsed) && <span className="min-w-0 break-words text-sm">{item.label}</span>}
                                 </Link>
@@ -395,7 +395,7 @@ const Layout = () => {
                         <div className="mt-auto border-t border-border pt-4">
                             {!(isDesktop && isSidebarCollapsed) && currentUser && (
                                 <div className="mb-3 flex min-w-0 items-center gap-3 rounded-control border border-border bg-surface-subtle p-2.5">
-                                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-primary/10 font-semibold text-primary-700 dark:text-primary-300">
+                                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-primary-200/70 bg-primary-50 font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200">
                                         {currentUser.name ? currentUser.name.charAt(0).toUpperCase() : <User size={18} />}
                                     </div>
                                     <div className="min-w-0 flex-1">
@@ -412,7 +412,7 @@ const Layout = () => {
                                         <button
                                             type="button"
                                             onClick={() => i18n.changeLanguage(isArabicUi ? 'en' : 'ar')}
-                                            className="flex min-h-11 items-center justify-center gap-1.5 rounded-control bg-surface-subtle text-text-secondary transition-colors duration-fast hover:bg-surface-hover hover:text-text-primary"
+                                            className="flex min-h-11 items-center justify-center gap-1.5 rounded-control bg-surface-subtle text-text-secondary transition-colors duration-fast hover:bg-primary-50 hover:text-primary-700 dark:hover:bg-primary-950/40 dark:hover:text-primary-300"
                                             title={t('common.language')}
                                             aria-label={t('common.language')}
                                         >
@@ -426,7 +426,7 @@ const Layout = () => {
                                 <button
                                     type="button"
                                     onClick={toggleDarkMode}
-                                    className="flex min-h-11 items-center justify-center rounded-control bg-surface-subtle text-text-secondary transition-colors duration-fast hover:bg-surface-hover hover:text-text-primary"
+                                    className="flex min-h-11 items-center justify-center rounded-control bg-surface-subtle text-text-secondary transition-colors duration-fast hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-950/40 dark:hover:text-amber-300"
                                     title={isDarkMode ? t('sidebar.mode.light') : t('sidebar.mode.dark')}
                                     aria-label={isDarkMode ? t('sidebar.mode.light') : t('sidebar.mode.dark')}
                                 >
@@ -439,7 +439,7 @@ const Layout = () => {
                                 onClick={() => {
                                     if (!isDesktop) setSidebarOpen(false);
                                 }}
-                                className={`flex min-h-11 w-full items-center justify-center gap-3 rounded-control px-3.5 py-2.5 transition-colors duration-fast lg:justify-start ${location.pathname === '/support' ? 'bg-primary/10 font-semibold text-primary-700 dark:text-primary-300' : 'font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
+                                className={`flex min-h-11 w-full items-center justify-center gap-3 rounded-control px-3.5 py-2.5 transition-colors duration-fast lg:justify-start ${location.pathname === '/support' ? 'bg-primary-50 border border-primary-200/80 font-semibold text-primary-800 dark:bg-primary-950/50 dark:border-primary-800/60 dark:text-primary-200' : 'border border-transparent font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
                             >
                                 <HelpCircle size={20} className="shrink-0" aria-hidden="true" />
                                 {!(isDesktop && isSidebarCollapsed) && <span className="text-sm">{t('common.help_support')}</span>}
@@ -490,10 +490,10 @@ const Layout = () => {
                                     className="flex min-h-11 w-full max-w-md items-center justify-between rounded-control border border-border bg-surface-subtle px-4 py-2 text-sm font-medium text-text-muted transition-colors hover:border-border-strong hover:bg-surface cursor-pointer"
                                 >
                                     <span className="flex items-center gap-2">
-                                        <Search size={18} className="text-slate-400 shrink-0" />
+                                        <Search size={18} className="text-text-muted shrink-0" />
                                         <span className="truncate">{t('super_admin.palette.search_placeholder', 'ابحث عن عيادة، مستخدم، أو صفحة إدارية...')}</span>
                                     </span>
-                                    <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface px-2 py-0.5 font-mono text-[11px] font-bold text-slate-500 shrink-0">
+                                    <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface px-2 py-0.5 font-mono text-xs font-bold text-text-secondary shrink-0">
                                         <span>Ctrl</span>+<span>K</span>
                                     </kbd>
                                 </button>

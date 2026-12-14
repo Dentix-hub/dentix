@@ -558,7 +558,22 @@
     "years_short": "سنة",
     "timeline": {
       "lab_order": "طلب معمل",
-      "attachment": "ملف مرفق"
+      "attachment": "ملف مرفق",
+      "filters": {
+        "all": "الكل",
+        "clinical": "إكلينيكي",
+        "payments": "المدفوعات",
+        "labs": "المعامل",
+        "files": "الملفات"
+      },
+      "lab_status": {
+        "pending": "معلق",
+        "in_progress": "قيد التنفيذ",
+        "completed": "مكتمل",
+        "cancelled": "ملغي",
+        "received": "تم الاستلام",
+        "sent": "تم الإرسال"
+      }
     }
   },
   "patientDetails": {
@@ -2402,6 +2417,7 @@
   "auth": {
     "show_password": "إظهار كلمة المرور",
     "hide_password": "إخفاء كلمة المرور",
+    "clinical_trust_cue": "مساحة عمل سريرية مؤمنة لعيادات الأسنان",
     "login": {
       "dark_mode": "الوضع الداكن",
       "title": "Smart Clinic",

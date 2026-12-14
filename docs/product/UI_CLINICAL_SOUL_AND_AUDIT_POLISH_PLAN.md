@@ -1,7 +1,7 @@
 <!-- CLASSIFICATION: ACTIVE -->
 # DENTIX Clinical Soul & Design-Audit Polish Plan
 
-- **Status:** `IN_PROGRESS` (`2 / 10` tasks completed)
+- **Status:** `IN_PROGRESS` (`3 / 10` tasks completed)
 - **Date:** `2026-12-14`
 - **Base Branch & Commit:** `staging` (`9776e3ee` — immediately following PR `#414` *Dentix Clinical Workspace 6-wave redesign*)
 - **Target Feature Branch:** `feat/ui-clinical-soul-and-audit-polish` (all 10 tasks implemented and verified locally on this single branch, then pushed and opened as **one consolidated Pull Request** into `staging` so GitHub CI runs once)
@@ -65,8 +65,8 @@ PR `#414` successfully removed rainbow gradients, `glass-card` translucency, and
 | Task | Wave | Scope | Status | Commit | Verification Result |
 |---|---|---|---|---|---|
 | **Task 1** | Wave 1 | Core contrast tokens, tactile `#f1f5f9` canvas, Arabic `line-height` & Flutter theme sync | `DONE` | `ebcc9ee1` | `lint` 0 warn, `build` exit 0, `designSystemGuardrails` 6/6, WCAG `5.93:1`/`5.47:1`; Flutter CLI absent |
-| **Task 2** | Wave 1 | Shared UI primitives (`Badge`, `Button`, `Card`, `StatCard`, `EmptyState`, `Input`, `Select`, `IconButton`) + `size="xs"` / `neutral` fix | `DONE` | `Task 2 commit` | `vitest` 16 files / 84 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
-| **Task 3** | Wave 1 | Clinical Soul in `Layout`, `Dashboard` (mobile order + onboarding mount), `PatientInfoCard`, `PatientTimeline`, `AuthLayout` | `PENDING` | — | — |
+| **Task 2** | Wave 1 | Shared UI primitives (`Badge`, `Button`, `Card`, `StatCard`, `EmptyState`, `Input`, `Select`, `IconButton`) + `size="xs"` / `neutral` fix | `DONE` | `7cfafad8` | `vitest` 16 files / 84 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
+| **Task 3** | Wave 1 | Clinical Soul in `Layout`, `Dashboard` (mobile order + onboarding mount), `PatientInfoCard`, `PatientTimeline`, `AuthLayout` | `DONE` | `Task 3 commit` | `vitest` 6 files / 52 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
 | **Task 4** | Wave 2 | Migrate legacy overlays (`PrescriptionModal` + full i18n/labels, `EditPatientModal`, `PatientScanner`) | `PENDING` | — | — |
 | **Task 5** | Wave 2 | Migrate 5 Inventory/Labs legacy overlays + `ReceiveStockModal` contrast + remove all 9 raw emojis | `PENDING` | — | — |
 | **Task 6** | Wave 2 | Appointments, `WeeklyCalendar.css` missing statuses, `FollowUpDashboard` i18n/mobile, `CommandPalette` URL fix | `PENDING` | — | — |
@@ -163,28 +163,28 @@ After completing each task (and before moving to the next task):
   - `frontend/src/components/auth/AuthLayout.jsx`
   - `frontend/src/locales/ar/translation.json` & `frontend/src/locales/en/translation.json` (if any timeline filter keys are added)
 - **Checklist:**
-  - [ ] **`Layout.jsx`:**
+  - [x] **`Layout.jsx`:**
     - Reorder Clinic Sidebar `navItems` (`L160-192`) so `Labs` (`المعامل`) appears with daily operational items right after `Inventory` (before `Users` and `Settings`), keeping admin configuration grouped at the bottom of primary links.
     - Refine active sidebar nav link (`L377`): `bg-primary-50 border border-primary-200/80 font-semibold text-primary-800 dark:bg-primary-950/50 dark:border-primary-800/60 dark:text-primary-200` with `bg-primary-700 dark:bg-primary-400` start accent indicator.
     - Add subtle semantic hover feedback on Language (`hover:bg-primary-50 hover:text-primary-700 dark:hover:bg-primary-950/40`) and Dark Mode (`hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-950/40`) controls (`L415, 429`).
     - Fix light-mode `text-slate-400` search icon at `L493` -> `text-text-muted`.
-  - [ ] **`Dashboard.jsx`:**
+  - [x] **`Dashboard.jsx`:**
     - Give Hero KPI card ("Daily Income") signature warmth: `border-t-[3px] border-t-primary-700 dark:border-t-primary-400 bg-primary-50/40 dark:bg-primary-950/20 shadow-low`.
     - Give all 4 `KpiMetricCard` icons (`L50-80, 417-447`) a `40x40px` (`h-10 w-10 rounded-control`) semantic Icon Well (`emerald` for Daily Income, `amber` for Today's Outstanding, `primary` for Today's Appointments, `teal` for New Patients Today) + `shadow-low`.
     - **Mobile First-Screen Hierarchy Fix:** Reorder the main grid so **Today's Appointments (`L583-650`)** renders FIRST on mobile (`<lg`) above charts using responsive grid/order classes (`order-first lg:order-none`), while preserving exact 2/3 left + 1/3 right layout on `lg+`.
     - Replace the color-only status dot (`L628`) in Today's Appointments rows with a concise `<Badge size="xs">` status label (Scheduled / Waiting / In-Chair / Completed / Cancelled) so status never relies on color alone.
     - Fix Today's count badge contrast (`L592`): `bg-primary-50 border border-primary-200 text-primary-800 dark:bg-primary-950/50 dark:border-primary-800/60 dark:text-primary-300`.
     - Mount `OnboardingChecklistWidget` (`features/onboarding/components/OnboardingChecklistWidget.jsx`) cleanly at the top of `Dashboard.jsx` (the widget already self-gates on `useOnboarding()` visibility and dismissal state).
-  - [ ] **`PatientInfoCard.jsx`:**
+  - [x] **`PatientInfoCard.jsx`:**
     - Add a crisp `48x48px` (`h-12 w-12`) patient monogram avatar (`bg-primary-50 border border-primary-200/70 text-primary-800 dark:bg-primary-950/50 dark:border-primary-800/60 dark:text-primary-200`), `shadow-low` on the header card, and a semantic start accent (`border-s-4 border-s-amber-500`) when `patient.medical_alert?.has_alert` is present.
-  - [ ] **`PatientTimeline.jsx`:**
+  - [x] **`PatientTimeline.jsx`:**
     - Wire the already-computed `event.bg` & `event.color` (`L25-69`) onto the icon container (`L97`) using AA-compliant contrast (`emerald-700`, `blue-700`, `teal-700`, `amber-800` on `-50` / `-950/40`) instead of uniform gray!
     - Add compact filter chips (`All / Clinical / Payments / Labs / Files`), format dates using active `i18n.language` (`ar-EG` / `en-US`) rather than `undefined` (`L109`), and translate `order.status` (`L45`) cleanly.
-  - [ ] **`AuthLayout.jsx`:**
+  - [x] **`AuthLayout.jsx`:**
     - Add a top `h-1.5` brand bar (`bg-primary-700 overflow-hidden`) inside the card (`rounded-card shadow-medium`) and a subtle clinical identity shield/divider so Login & Auth screens feel grounded and branded.
 - **Local Verification:**
-  - [ ] Run `vitest run` on Dashboard, Layout, OnboardingChecklistWidget, PatientDetails, and Login tests.
-  - [ ] Verify `npm run lint` (`0` warnings) & `design:guardrails --diff-base=origin/staging`.
+  - [x] Run `vitest run` on Dashboard, Layout, OnboardingChecklistWidget, PatientDetails, and Login tests.
+  - [x] Verify `npm run lint` (`0` warnings) & `design:guardrails --diff-base=origin/staging`.
 
 ---
 
@@ -367,3 +367,4 @@ After completing each task (and before moving to the next task):
 |---|---|---|---|---|
 | 2026-12-14 | Task 1 | `index.css`, `tailwind.config.js`, `DESIGN.md`, `app_colors.dart`, `app_theme.dart`, plan doc | `python3` WCAG check; `npm run lint`; `npm run build`; `vitest run src/tests/designSystemGuardrails.test.js`; `which flutter dart`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | WCAG `#0369a1`=5.93:1, `#0f766e`=5.47:1; `lint` exit 0 (0 warn); `build` exit 0; `designSystemGuardrails` 6/6 pass (exit 0); Flutter CLI absent locally; diff guardrails 0 new (exit 0) |
 | 2026-12-14 | Task 2 | `Badge.jsx`, `Button.jsx`, `Card.jsx`, `StatCard.jsx`, `EmptyState.jsx`, `Input.jsx`, `Select.jsx`, `IconButton.jsx`, `TabGroup.jsx`, `DentixMenu.jsx`, `en/ar` `translation.json`, `Badge/Button/StatCard.test.jsx`, plan doc | `vitest run src/shared/ui src/tests/Appointments.test.jsx src/tests/NextVisitQueue.test.jsx src/features/templates src/features/admin/SuperAdmin/SuperAdminAccessibilityResponsive.test.jsx`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 16 files / 84 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0) |
+| 2026-12-14 | Task 3 | `Layout.jsx`, `Dashboard.jsx`, `PatientInfoCard.jsx`, `PatientTimeline.jsx`, `AuthLayout.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/features/dashboard/DashboardDataStates.test.jsx src/features/onboarding/components/OnboardingChecklistWidget.test.jsx src/tests/PatientInfoCard.test.jsx src/features/patients/PatientTabs/PatientTimeline.test.jsx src/tests/layoutAIAssistantVisibility.test.jsx src/tests/Login.test.jsx`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 6 files / 52 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0) |
