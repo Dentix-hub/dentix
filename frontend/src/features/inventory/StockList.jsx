@@ -143,7 +143,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                 <span className="inline-flex flex-wrap items-baseline gap-x-1 tabular-nums" dir="ltr">
                     <strong className={compact ? 'text-base text-primary' : 'text-lg text-primary'}>{Math.floor(item.total_quantity / item.packaging_ratio)}</strong>
                     <span className="text-xs text-text-secondary">{t('inventory.types.package')}</span>
-                    <span className="text-[10px] text-text-muted">({item.total_quantity} {item.unit})</span>
+                    <span className="text-xs text-text-muted">({item.total_quantity} {item.unit})</span>
                 </span>
             );
         }
@@ -419,7 +419,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                                 >
                                                     <Square size={18} aria-hidden="true" />
                                                     {sessions.length > 1 && (
-                                                        <span className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold tabular-nums text-white">{sessions.length}</span>
+                                                        <span className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-xs font-bold tabular-nums text-white">{sessions.length}</span>
                                                     )}
                                                 </button>
                                             ) : (

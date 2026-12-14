@@ -155,7 +155,7 @@ const PlanComparisonModal = memo(({
                     {/* Quick Metrics Bar */}
                     <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
                         <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
-                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                                 {t('clinical_plans.estimate', 'Estimate')}
                             </span>
                             <div
@@ -176,7 +176,7 @@ const PlanComparisonModal = memo(({
                         </div>
 
                         <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
-                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                                 {t('clinical_plans.comparison.phases', 'Phases')}
                             </span>
                             <div
@@ -233,7 +233,7 @@ const PlanComparisonModal = memo(({
                 {/* Phases and Procedures */}
                 <div className="mt-4 flex-1 space-y-3 overflow-y-auto max-h-[420px] ltr:pr-1 rtl:pl-1">
                     {phases.length === 0 ? (
-                        <p className="py-4 text-center text-xs text-slate-400 dark:text-slate-500">
+                        <p className="py-4 text-center text-xs text-text-muted dark:text-slate-500">
                             {t('clinical_plans.comparison.no_procedures', 'No procedures attached to this plan.')}
                         </p>
                     ) : (
@@ -246,14 +246,14 @@ const PlanComparisonModal = memo(({
                                     <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
                                         {formatPhaseName(phase.name, t)}
                                     </span>
-                                    <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                    <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                                         {formatCurrency(phase.phase_estimated_total ?? 0, 'EGP', i18n.language)}
                                     </span>
                                 </div>
 
                                 <div className="mt-2 space-y-2">
                                     {(phase.items || []).length === 0 ? (
-                                        <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                                        <p className="text-xs text-text-muted dark:text-slate-500">
                                             {t('clinical_plans.no_procedures_in_phase', 'No procedures attached to this phase yet.')}
                                         </p>
                                     ) : (
@@ -277,21 +277,21 @@ const PlanComparisonModal = memo(({
                                                         {isShared ? (
                                                             <span
                                                                 data-testid={`procedure-shared-badge-${item.id}`}
-                                                                className="shrink-0 inline-flex items-center rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
+                                                                className="shrink-0 inline-flex items-center rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-xs font-medium text-sky-700 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
                                                             >
                                                                 {t('clinical_plans.comparison.shared', 'Shared')}
                                                             </span>
                                                         ) : (
                                                             <span
                                                                 data-testid={`procedure-unique-badge-${item.id}`}
-                                                                className="shrink-0 inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                                                                className="shrink-0 inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
                                                             >
                                                                 {t('clinical_plans.comparison.unique', 'Unique')}
                                                             </span>
                                                         )}
                                                     </div>
 
-                                                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                                                    <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                                                         <span>{toothLabels ? `${t('clinical_plans.add_procedure_dialog.teeth', 'Teeth')}: ${toothLabels}` : ''}</span>
                                                         <span className="font-medium text-slate-700 dark:text-slate-300">
                                                             {item.unpriced
@@ -359,7 +359,7 @@ const PlanComparisonModal = memo(({
                             </select>
                         </div>
 
-                        <div className="hidden md:flex items-center justify-center pt-5 text-slate-400">
+                        <div className="hidden md:flex items-center justify-center pt-5 text-text-muted">
                             <ArrowLeftRight size={18} />
                         </div>
 
@@ -409,7 +409,7 @@ const PlanComparisonModal = memo(({
                     className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/20"
                 >
                     <div className="text-center">
-                        <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="block text-xs text-slate-500 dark:text-slate-400">
                             {t('clinical_plans.comparison.shared_procedures', 'Shared Procedures')}
                         </span>
                         <span
@@ -421,7 +421,7 @@ const PlanComparisonModal = memo(({
                     </div>
 
                     <div className="text-center">
-                        <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="block text-xs text-slate-500 dark:text-slate-400">
                             {planA?.title || t('clinical_plans.comparison.select_plan_a', 'Plan A')} ({t('clinical_plans.comparison.unique', 'Unique')})
                         </span>
                         <span
@@ -433,7 +433,7 @@ const PlanComparisonModal = memo(({
                     </div>
 
                     <div className="text-center">
-                        <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="block text-xs text-slate-500 dark:text-slate-400">
                             {planB?.title || t('clinical_plans.comparison.select_plan_b', 'Plan B')} ({t('clinical_plans.comparison.unique', 'Unique')})
                         </span>
                         <span
@@ -445,7 +445,7 @@ const PlanComparisonModal = memo(({
                     </div>
 
                     <div className="text-center">
-                        <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="block text-xs text-slate-500 dark:text-slate-400">
                             {t('clinical_plans.comparison.cost_difference', 'Cost Difference')}
                         </span>
                         <span

@@ -176,7 +176,7 @@ export default function DoctorCompensationPage() {
                     </p>
                 </div>
                 <div className="text-end">
-                    <span className="text-[10px] font-semibold text-text-secondary block">
+                    <span className="text-xs font-semibold text-text-secondary block">
                         {t('finance.compensation.total_due', 'المستحق')}
                     </span>
                     <Money

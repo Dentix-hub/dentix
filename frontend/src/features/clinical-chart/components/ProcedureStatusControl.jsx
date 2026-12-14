@@ -193,7 +193,7 @@ export default function ProcedureStatusControl({
                             : t('clinical.status.active', 'In Progress')}
                     </span>
                     {!compact && (
-                        <span className="text-[10px] opacity-75 underline ms-1 group-hover:opacity-100">
+                        <span className="text-xs opacity-75 underline ms-1 group-hover:opacity-100">
                             {isCompleted
                                 ? t('clinical.status.reopen', 'Reopen')
                                 : t('clinical.status.mark_done', 'Mark Done')}

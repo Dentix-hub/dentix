@@ -266,7 +266,7 @@ const PlansManager = ({ plans, editingPlan, setEditingPlan, editedPlanData, setE
                                         )}
                                     </div>
                                     <div className="flex items-baseline gap-1.5 tabular-nums">
-                                        <span className="text-3xl font-black text-indigo-600 dark:text-indigo-400">{plan.price}</span>
+                                        <span className="text-3xl font-bold text-indigo-600 dark:text-indigo-400">{plan.price}</span>
                                         <span className="text-xs font-bold text-slate-500 dark:text-slate-400">{t('super_admin.finance.currency') || 'ج.م'} / {formatBillingTerm(plan, isRtl)}</span>
                                     </div>
                                 </div>

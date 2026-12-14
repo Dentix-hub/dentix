@@ -222,7 +222,7 @@ export default function TwoFactorSetup({ isEnabled, onToggle }) {
                                 placeholder="000000"
                                 value={verificationCode}
                                 onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ''))}
-                                className="w-full p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-emerald-500 outline-none text-center text-xl font-black tracking-[0.4em] tabular-nums text-slate-800 dark:text-slate-200"
+                                className="w-full p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-emerald-500 outline-none text-center text-xl font-bold tracking-[0.4em] tabular-nums text-slate-800 dark:text-slate-200"
                             />
                         </div>
 

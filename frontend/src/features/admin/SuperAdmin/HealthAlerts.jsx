@@ -39,17 +39,17 @@ export default function HealthAlerts() {
                         <config.icon size={32} />
                     </div>
                     <div className="text-start">
-                        <h3 className="text-2xl font-black text-slate-800 dark:text-white">{t('super_admin.health.health_score') || 'درجة صحة النظام'}</h3>
+                        <h3 className="text-2xl font-bold text-slate-800 dark:text-white">{t('super_admin.health.health_score') || 'درجة صحة النظام'}</h3>
                         <div className="flex items-center gap-2 mt-1">
                             <span className={`w-2 h-2 rounded-full ${classes.dot} animate-pulse`}></span>
-                            <p className={`font-black text-sm ${classes.text}`}>{config.label}</p>
+                            <p className={`font-bold text-sm ${classes.text}`}>{config.label}</p>
                         </div>
                     </div>
                 </div>
 
                 <div className="flex flex-col md:items-end text-start md:text-end">
-                    <div className="text-3xl font-black text-slate-900 dark:text-white tabular-nums">
-                        {health?.score !== null && health?.score !== undefined ? health.score : '—'}<span className="text-base text-slate-400 font-bold">%</span>
+                    <div className="text-3xl font-bold text-slate-900 dark:text-white tabular-nums">
+                        {health?.score !== null && health?.score !== undefined ? health.score : '—'}<span className="text-base text-text-muted font-bold">%</span>
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold mt-1">{t('super_admin.health.analysis_title') || 'مؤشر أداء الخدمات الأساسية'}</p>
                 </div>
@@ -63,7 +63,7 @@ export default function HealthAlerts() {
                         </div>
                         <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{t('super_admin.health.critical_errors') || 'أخطاء حرجة'}</span>
                     </div>
-                    <div className="text-2xl font-black text-slate-900 dark:text-white tabular-nums">{health?.critical_errors || 0}</div>
+                    <div className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">{health?.critical_errors || 0}</div>
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-1">{t('super_admin.health.last_24h') || 'خلال 24 ساعة'}</p>
                 </div>
 
@@ -74,7 +74,7 @@ export default function HealthAlerts() {
                         </div>
                         <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{t('super_admin.health.security_alerts') || 'تنبيهات أمنية'}</span>
                     </div>
-                    <div className="text-2xl font-black text-slate-900 dark:text-white tabular-nums">{health?.security_alerts || 0}</div>
+                    <div className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">{health?.security_alerts || 0}</div>
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-1">{t('super_admin.health.high_level') || 'مستوى عالي الأهمية'}</p>
                 </div>
 
@@ -85,7 +85,7 @@ export default function HealthAlerts() {
                         </div>
                         <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{t('super_admin.health.backups') || 'النسخ الاحتياطي'}</span>
                     </div>
-                    <div className="text-2xl font-black text-slate-900 dark:text-white tabular-nums">
+                    <div className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
                         {health?.failed_backups_count > 0 ? (
                             <span className="text-rose-600 dark:text-rose-400 flex items-center gap-1">
                                 {health.failed_backups_count} <span className="text-xs">{t('super_admin.health.failed') || 'فشل'}</span>

@@ -36,7 +36,7 @@ const TenantsManager = ({
                         onSubmit={handleSearchSubmit}
                         className="flex items-center gap-2 w-full md:w-1/2 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 focus-within:border-indigo-500 transition-colors"
                     >
-                        <Search className="text-slate-400 shrink-0" size={17} />
+                        <Search className="text-text-muted shrink-0" size={17} />
                         <input
                             type="text"
                             placeholder={t('super_admin.tenants.search_placeholder', 'ابحث باسم العيادة أو النطاق أو الهاتف...')}
@@ -84,7 +84,7 @@ const TenantsManager = ({
                                             </div>
                                             <div className="flex flex-col text-start">
                                                 <span className="group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors text-sm font-bold">{tenant.name || 'بدون اسم'}</span>
-                                                <span className="text-xs text-slate-400 font-medium" dir="ltr">{domainDisplay}</span>
+                                                <span className="text-xs text-text-muted font-medium" dir="ltr">{domainDisplay}</span>
                                                 {isDeleted && <span className="text-xs text-rose-500 font-bold">({t('super_admin.tenants.archived', 'مؤرشفة')})</span>}
                                             </div>
                                         </div>
@@ -102,10 +102,10 @@ const TenantsManager = ({
                                                         <option key={p.id} value={p.id}>{i18n.language?.startsWith('ar') ? (p.display_name_ar || p.name) : (p.display_name_en || p.name)}</option>
                                                     ))}
                                                 </select>
-                                                <Edit3 size={14} className={`absolute ${isRtl ? 'start-3' : 'end-3'} top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none`} />
+                                                <Edit3 size={14} className={`absolute ${isRtl ? 'start-3' : 'end-3'} top-1/2 -translate-y-1/2 text-text-muted pointer-events-none`} />
                                             </div>
                                         ) : (
-                                            <span className="text-slate-400 text-sm font-bold">—</span>
+                                            <span className="text-text-muted text-sm font-bold">—</span>
                                         )}
                                     </td>
                                     <td className="px-4 py-3.5 text-center">
@@ -126,7 +126,7 @@ const TenantsManager = ({
                                                     <span>{daysLeft} {t('common.days', 'يوم')}</span>
                                                 </div>
                                             ) : (
-                                                <span className="text-slate-400 text-lg font-bold">∞</span>
+                                                <span className="text-text-muted text-lg font-bold">∞</span>
                                             )}
                                         </div>
                                     </td>
@@ -196,7 +196,7 @@ const TenantsManager = ({
                         })}
                         {tenants.length === 0 && (
                             <tr>
-                                <td colSpan="6" className="p-10 text-center text-slate-400 font-bold">
+                                <td colSpan="6" className="p-10 text-center text-text-muted font-bold">
                                     {searchTerm
                                         ? t('super_admin.tenants.no_search_results', 'لم يتم العثور على عيادات تطابق البحث')
                                         : t('super_admin.tenants.no_tenants', 'لا توجد عيادات مسجلة')}

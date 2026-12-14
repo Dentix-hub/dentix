@@ -7,7 +7,7 @@ const ShortcutItem = ({ keys, description }) => (
         <span className="text-sm font-bold text-slate-600 dark:text-slate-400">{description}</span>
         <div className="flex gap-1.5">
             {keys.map((key, i) => (
-                <kbd key={i} className="px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-white/10 rounded-lg text-[10px] font-black shadow-sm text-slate-700 dark:text-slate-200 uppercase tracking-widest min-w-[24px] text-center">
+                <kbd key={i} className="px-2 py-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-white/10 rounded-lg text-xs font-bold shadow-sm text-slate-700 dark:text-slate-200 uppercase tracking-widest min-w-[24px] text-center">
                     {key}
                 </kbd>
             ))}
@@ -46,7 +46,7 @@ const KeyboardShortcutsModal = ({ isOpen, onClose }) => {
             <div className="space-y-8">
                 {shortcuts.map((group, i) => (
                     <div key={i}>
-                        <h4 className="text-[10px] font-extrabold text-primary uppercase tracking-[0.2em] mb-4">{group.title}</h4>
+                        <h4 className="text-xs font-extrabold text-primary uppercase tracking-[0.2em] mb-4">{group.title}</h4>
                         <div className="bg-slate-50/50 dark:bg-white/5 rounded-2xl px-4 border border-border/50">
                             {group.items.map((item, j) => (
                                 <ShortcutItem key={j} {...item} />

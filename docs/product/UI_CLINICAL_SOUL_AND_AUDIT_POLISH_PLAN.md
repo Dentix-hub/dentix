@@ -1,7 +1,7 @@
 <!-- CLASSIFICATION: ACTIVE -->
 # DENTIX Clinical Soul & Design-Audit Polish Plan
 
-- **Status:** `IN_PROGRESS` (`8 / 10` tasks completed)
+- **Status:** `IN_PROGRESS` (`9 / 10` tasks completed)
 - **Date:** `2026-12-14`
 - **Base Branch & Commit:** `staging` (`9776e3ee` — immediately following PR `#414` *Dentix Clinical Workspace 6-wave redesign*)
 - **Target Feature Branch:** `feat/ui-clinical-soul-and-audit-polish` (all 10 tasks implemented and verified locally on this single branch, then pushed and opened as **one consolidated Pull Request** into `staging` so GitHub CI runs once)
@@ -71,8 +71,8 @@ PR `#414` successfully removed rainbow gradients, `glass-card` translucency, and
 | **Task 5** | Wave 2 | Migrate 5 Inventory/Labs legacy overlays + `ReceiveStockModal` contrast + remove all 9 raw emojis | `DONE` | `f1f567dd` | `vitest` 33 files / 360 passed (exit 0), `lint` 0 warn, legacy guardrails 25->4 (`z-[...]=0`, `emoji=0`), diff guardrails 0 new |
 | **Task 6** | Wave 2 | Appointments, `WeeklyCalendar.css` missing statuses, `FollowUpDashboard` i18n/mobile, `CommandPalette` URL fix | `DONE` | `59561ce5` | `vitest` 5 files / 43 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
 | **Task 7** | Wave 3 | Finance V2 contrast, `PatientAccountsPage` column order & sorting, `PayrollPage` empty CTA, `ReportsPage` i18n | `DONE` | `8d089cee` | `vitest` 15 files / 89 passed (exit 0), `lint` 0 warn, diff guardrails 0 new, i18n diff=0 |
-| **Task 8** | Wave 3 | Progressive disclosure (`DentixMenu`) in `PatientTable`/`PatientBilling`, `PatientFiles` mobile bar, `AIChat` draft controls, `UsersManager`/`ServicesSettings` | `DONE` | `Task 8 commit` | `vitest` 29 files / 208 passed (exit 0), `lint` 0 warn, diff guardrails 0 new, i18n diff=0 |
-| **Task 9** | Wave 3 | Replace 4 `PieChart`s with sorted horizontal `BarChart`s + sweep `text-slate-400`, `font-black` & `<12px` micro-text | `PENDING` | — | — |
+| **Task 8** | Wave 3 | Progressive disclosure (`DentixMenu`) in `PatientTable`/`PatientBilling`, `PatientFiles` mobile bar, `AIChat` draft controls, `UsersManager`/`ServicesSettings` | `DONE` | `c3974fcc` | `vitest` 29 files / 208 passed (exit 0), `lint` 0 warn, diff guardrails 0 new, i18n diff=0 |
+| **Task 9** | Wave 3 | Replace 4 `PieChart`s with sorted horizontal `BarChart`s + sweep `text-slate-400`, `font-black` & `<12px` micro-text | `DONE` | `Task 9 commit` | `vitest` 110 files / 764 passed (exit 0), `lint` 0 warn, diff guardrails 0 new; `PieChart`=0, `slate-400`=0, non-SVG `font-black`=0, non-SVG `<11px`=0 |
 | **Task 10** | Wave 4 | Expand `check-design-system-guardrails.mjs`, run full local verification matrix, refresh visual snapshots if needed & open ONE PR to `staging` | `PENDING` | — | — |
 
 ---
@@ -323,14 +323,14 @@ After completing each task (and before moving to the next task):
   - `frontend/src/features/admin/SuperAdmin/FinanceReports.jsx`
   - Top light-mode `text-slate-400` / `font-black` / `<12px` files (`TenantDetailPanel.jsx`, `SessionManager.jsx`, `TenantsManager.jsx`, `HealthAlerts.jsx`, `SupportInbox.jsx`, `ChartQuickActionLauncher.jsx`, `TreatmentHistory.jsx`, `PatientStatementDrawer.jsx`, `FollowUpDashboard.jsx`, `PlanComparisonModal.jsx`, `QuickTreatmentSheet.jsx`)
 - **Checklist:**
-  - [ ] Replace the 4 `<PieChart>` components (`DashboardCharts.jsx:StatusChart`, `ExpensesPage.jsx`, `AdminCharts.jsx:PlanDistribution`, `FinanceReports.jsx`) with sorted descending horizontal `<BarChart layout="vertical">` visualizations (per NN/g Dashboards guideline: length beats angles/area for quantitative comparison), using flat semantic palette fills, `tabular-nums`, and accessible `#64748b` `12px` axis labels.
-  - [ ] Fix `#94a3b8` (`2.56:1`) and `11px` chart axis ticks in `AdminCharts.jsx` (`L76, 83, 123, 129`) -> `#64748b`, `fontSize: 12`.
-  - [ ] Eliminate all remaining unprefixed light-mode `text-slate-400` / `text-gray-400` (`58` occurrences across `24` files) by replacing with `text-text-muted` (`#64748b`, `4.76:1`).
-  - [ ] Downgrade remaining `font-black` (`20` occurrences across `9` files, mostly `HealthAlerts`, `FinanceReports`, `SupportInbox`, `WorkflowTemplateEditor`) to `font-bold` (`700`) for calm clinical hierarchy.
-  - [ ] Sweep `text-[10px]` / `text-[11px]` micro-fonts in tables, drawers, badges, and buttons (`TreatmentHistory`, `PatientStatementDrawer`, `FollowUpDashboard`, `PlanComparisonModal`, `QuickTreatmentLabSection`, `TenantDetailPanel`) up to `text-xs` (`12px`), preserving sub-12px sizing ONLY inside constrained SVG dental tooth diagrams (`DentalChartSVG.jsx`, `v3/components/SidePanel.jsx`) where anatomically required.
+  - [x] Replace the 4 `<PieChart>` components (`DashboardCharts.jsx:StatusChart`, `ExpensesPage.jsx`, `AdminCharts.jsx:PlanDistribution`, `FinanceReports.jsx`) with sorted descending horizontal `<BarChart layout="vertical">` visualizations (per NN/g Dashboards guideline: length beats angles/area for quantitative comparison), using flat semantic palette fills, `tabular-nums`, and accessible `#64748b` `12px` axis labels.
+  - [x] Fix `#94a3b8` (`2.56:1`) and `11px` chart axis ticks in `AdminCharts.jsx` (`L76, 83, 123, 129`) -> `#64748b`, `fontSize: 12`.
+  - [x] Eliminate all remaining unprefixed light-mode `text-slate-400` / `text-gray-400` (`58` occurrences across `24` files) by replacing with `text-text-muted` (`#64748b`, `4.76:1`).
+  - [x] Downgrade remaining `font-black` (`20` occurrences across `9` files, mostly `HealthAlerts`, `FinanceReports`, `SupportInbox`, `WorkflowTemplateEditor`) to `font-bold` (`700`) for calm clinical hierarchy.
+  - [x] Sweep `text-[10px]` / `text-[11px]` micro-fonts in tables, drawers, badges, and buttons (`TreatmentHistory`, `PatientStatementDrawer`, `FollowUpDashboard`, `PlanComparisonModal`, `QuickTreatmentLabSection`, `TenantDetailPanel`) up to `text-xs` (`12px`), preserving sub-12px sizing ONLY inside constrained SVG dental tooth diagrams (`DentalChartSVG.jsx`, `v3/components/SidePanel.jsx`) where anatomically required.
 - **Local Verification:**
-  - [ ] Run `Dashboard`, `Finance`, `SuperAdmin`, `ClinicalChart`, and `CareSession` Vitest suites.
-  - [ ] Re-run quantitative Python scan to confirm: `PieChart = 0`, `light-mode text-slate-400 = 0`, `font-black = 0` (or `<= 2` inside SVG), `Badge/Button size='xs' undefined = 0`.
+  - [x] Run `Dashboard`, `Finance`, `SuperAdmin`, `ClinicalChart`, and `CareSession` Vitest suites.
+  - [x] Re-run quantitative Python scan to confirm: `PieChart = 0`, `light-mode text-slate-400 = 0`, `font-black = 0` (or `<= 2` inside SVG), `Badge/Button size='xs' undefined = 0`.
 
 ---
 
@@ -373,3 +373,4 @@ After completing each task (and before moving to the next task):
 | 2026-12-14 | Task 6 | `WeeklyCalendar.css`, `WeeklyCalendar.jsx`, `CommandPalette.jsx`, `FollowUpDashboard.jsx`, `Appointments.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/tests/Appointments.test.jsx src/tests/NextVisitQueue.test.jsx src/features/appointments/FollowUpDashboard.test.jsx src/tests/FollowUpManagement.test.jsx src/tests/qaReportRegressions.test.jsx`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 5 files / 43 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0) |
 | 2026-12-14 | Task 7 | `FinanceNav.jsx`, `DataTable.jsx`, `OverviewPage.jsx`, `PatientAccountsPage.jsx`, `PayrollPage.jsx`, `ReportsPage.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/features/finance src/tests/finance_*.test.*`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging`; `python3` i18n key parity | 15 files / 89 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0); i18n parity 3995/3995 diff=0 |
 | 2026-12-14 | Task 8 | `TabGroup.jsx`, `PatientTable.jsx`, `Patients.archive.test.jsx`, `e2e/{test_patients,critical-path}.spec.ts`, `PatientBilling.jsx`, `PatientBilling.test.jsx`, `PatientFiles.jsx`, `AIChat.jsx`, `api/ai.js`, `UsersManager.jsx`, `ServicesSettings.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/pages/Patients.archive.test.jsx src/features/patients/ src/tests/ClinicalAttachmentViewers.test.jsx src/features/ai/ src/pages/UsersManager.test.jsx src/features/settings/ src/shared/ui/TabGroup.test.jsx src/pages/PatientDetails.workspace.test.jsx`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging`; `python3` i18n parity | 29 files / 208 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0); i18n parity 4037/4037 diff=0 |
+| 2026-12-14 | Task 9 | `DashboardCharts.jsx`, `DashboardCharts.test.jsx`, `AdminCharts.jsx`, `FinanceReports.jsx`, `FinanceReportsForecast.test.jsx`, `FinanceRuntime.test.jsx`, `ExpensesPage.jsx`, `DateTimePicker.jsx` + 46 swept components, plan doc | `python3` quantitative scan; `vitest run --maxWorkers=3` (110 files across Dashboard, Finance, SuperAdmin, ClinicalChart, CareSessions, Patients, Inventory, Shared UI); `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 110 files / 764 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0); feature `PieChart`=0, light `slate/gray-400`=0, non-SVG `font-black`=0 (2 in SVG), non-SVG `<11px`=0 |

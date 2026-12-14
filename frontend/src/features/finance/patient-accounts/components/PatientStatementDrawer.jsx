@@ -142,7 +142,7 @@ export default function PatientStatementDrawer({
                                 size="2xl"
                                 tone={allTimeDebt > 0 ? 'warning' : 'neutral'}
                             />
-                            <p className="text-[11px] text-text-secondary">
+                            <p className="text-xs text-text-secondary">
                                 {t('finance.receivables.debt_desc', 'إجمالي المبالغ غير المسددة عبر جميع الفترات العلاجية')}
                             </p>
                             {creditBalance > 0 && (
@@ -159,7 +159,7 @@ export default function PatientStatementDrawer({
                                     {t('finance.receivables.period_summary', 'ملخص الفترة المختارة')}
                                 </h4>
                                 {from && to && (
-                                    <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-text-secondary">
+                                    <span className="flex items-center gap-1 text-xs font-mono tabular-nums text-text-secondary">
                                         <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
                                         {from} – {to}
                                     </span>
@@ -168,21 +168,21 @@ export default function PatientStatementDrawer({
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x rtl:sm:divide-x-reverse divide-border overflow-hidden rounded-card border border-border bg-surface-subtle/40">
                                 <div className="p-3">
-                                    <div className="mb-1 flex items-center gap-1.5 text-[11px] text-text-secondary">
+                                    <div className="mb-1 flex items-center gap-1.5 text-xs text-text-secondary">
                                         <FileSpreadsheet className="h-3.5 w-3.5 text-text-muted" aria-hidden="true" />
                                         {t('finance.metrics.invoiced', 'المحتسب')}
                                     </div>
                                     <Money amount={totalInvoiced} size="sm" />
                                 </div>
                                 <div className="p-3">
-                                    <div className="mb-1 flex items-center gap-1.5 text-[11px] text-text-secondary">
+                                    <div className="mb-1 flex items-center gap-1.5 text-xs text-text-secondary">
                                         <CreditCard className="h-3.5 w-3.5 text-text-muted" aria-hidden="true" />
                                         {t('finance.metrics.collected', 'المسدد')}
                                     </div>
                                     <Money amount={totalPaid} size="sm" tone="positive" />
                                 </div>
                                 <div className="p-3">
-                                    <div className="mb-1 text-[11px] text-text-secondary">
+                                    <div className="mb-1 text-xs text-text-secondary">
                                         {t('finance.receivables.period_balance', 'فارق الفترة')}
                                     </div>
                                     <Money
@@ -208,8 +208,8 @@ export default function PatientStatementDrawer({
                                     ) : paymentHistory.map((entry) => (
                                         <div key={`payment-${entry.id}`} className="flex items-start justify-between gap-3 p-3">
                                             <div className="space-y-0.5">
-                                                <span className="block text-[11px] font-mono tabular-nums text-text-secondary">{formatDate(entry.date)}</span>
-                                                {entry.notes && <p className="text-[11px] text-text-secondary">{entry.notes}</p>}
+                                                <span className="block text-xs font-mono tabular-nums text-text-secondary">{formatDate(entry.date)}</span>
+                                                {entry.notes && <p className="text-xs text-text-secondary">{entry.notes}</p>}
                                             </div>
                                             <Money amount={entry.amount} size="xs" tone="positive" />
                                         </div>
@@ -231,14 +231,14 @@ export default function PatientStatementDrawer({
                                         <div key={`treatment-${entry.id}`} className="space-y-1.5 p-3">
                                             <div className="flex items-start justify-between gap-3">
                                                 <div className="space-y-0.5">
-                                                    <span className="block text-[11px] font-mono tabular-nums text-text-secondary">{formatDate(entry.date)}</span>
+                                                    <span className="block text-xs font-mono tabular-nums text-text-secondary">{formatDate(entry.date)}</span>
                                                     <p className="text-xs font-bold text-text-primary">{entry.procedure || '—'}</p>
-                                                    {entry.diagnosis && <p className="text-[11px] text-text-secondary">{entry.diagnosis}</p>}
+                                                    {entry.diagnosis && <p className="text-xs text-text-secondary">{entry.diagnosis}</p>}
                                                 </div>
                                                 <Money amount={entry.net} size="xs" />
                                             </div>
                                             {Number(entry.discount || 0) > 0 && (
-                                                <div className="border-t border-dashed border-border pt-1.5 text-[10px] text-text-secondary">
+                                                <div className="border-t border-dashed border-border pt-1.5 text-xs text-text-secondary">
                                                     {t('finance.receivables.discount', 'خصم')}: <Money amount={entry.discount} size="xs" />
                                                 </div>
                                             )}
@@ -260,13 +260,13 @@ export default function PatientStatementDrawer({
                                                 <p className="text-xs font-bold text-text-primary">
                                                     {t(`patientDetails.billing.adjustments.types.${adj.adjustment_type}`, adj.adjustment_type)}
                                                 </p>
-                                                <span className="block text-[11px] font-mono tabular-nums text-text-secondary">{formatDate(adj.date)}</span>
+                                                <span className="block text-xs font-mono tabular-nums text-text-secondary">{formatDate(adj.date)}</span>
                                                 {(adj.doctor_name || adj.counterparty_patient_name) && (
-                                                    <p className="text-[11px] text-text-secondary">
+                                                    <p className="text-xs text-text-secondary">
                                                         {[adj.doctor_name, adj.counterparty_patient_name].filter(Boolean).join(' • ')}
                                                     </p>
                                                 )}
-                                                {adj.notes && <p className="text-[11px] text-text-secondary">{adj.notes}</p>}
+                                                {adj.notes && <p className="text-xs text-text-secondary">{adj.notes}</p>}
                                             </div>
                                             <Money amount={adj.amount} size="xs" />
                                         </div>
@@ -278,7 +278,7 @@ export default function PatientStatementDrawer({
                         <div className="flex items-center justify-between rounded-card border border-border bg-surface-subtle p-4">
                             <div className="space-y-0.5">
                                 <p className="text-xs font-bold text-text-primary">{t('patients.full_record', 'الملف الطبي والمالي الكامل')}</p>
-                                <p className="text-[11px] text-text-secondary">{t('patients.view_timeline', 'عرض سجل المريض الكامل')}</p>
+                                <p className="text-xs text-text-secondary">{t('patients.view_timeline', 'عرض سجل المريض الكامل')}</p>
                             </div>
                             <Link
                                 to={`/patients/${resolvedPatient.patient_id || resolvedId}`}

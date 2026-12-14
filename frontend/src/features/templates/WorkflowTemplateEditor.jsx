@@ -427,7 +427,7 @@ export default function WorkflowTemplateEditor({
                                 data-testid={`step-item-${idx}`}
                                 className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface-elevated p-3 shadow-xs"
                             >
-                                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-surface font-black text-xs text-text-secondary border border-border">
+                                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-surface font-bold text-xs text-text-secondary border border-border">
                                     {idx + 1}
                                 </span>
 

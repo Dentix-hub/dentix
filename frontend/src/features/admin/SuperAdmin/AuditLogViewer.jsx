@@ -311,7 +311,7 @@ const AuditLogViewer = ({ tenants = [] }) => {
                                             </div>
                                             <div className="text-start">
                                                 <p className="text-sm font-bold text-slate-800 dark:text-white">{log.performed_by_username || (isRtl ? 'النظام' : 'System')}</p>
-                                                <p className="text-xs text-slate-400 font-medium tabular-nums">{t('super_admin.audit.ip')}: {log.ip_address || (isRtl ? 'داخلي' : 'Internal')}</p>
+                                                <p className="text-xs text-text-muted font-medium tabular-nums">{t('super_admin.audit.ip')}: {log.ip_address || (isRtl ? 'داخلي' : 'Internal')}</p>
                                             </div>
                                         </div>
                                     </td>
@@ -327,7 +327,7 @@ const AuditLogViewer = ({ tenants = [] }) => {
                                     </td>
                                     <td className="px-4 py-3.5 text-start">
                                         <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400">{log.entity_type}</p>
-                                        <p className="text-xs text-slate-400 font-medium mt-0.5 tabular-nums">{t('super_admin.audit.id_label')}: {log.entity_id}</p>
+                                        <p className="text-xs text-text-muted font-medium mt-0.5 tabular-nums">{t('super_admin.audit.id_label')}: {log.entity_id}</p>
                                     </td>
                                     <td className="px-4 py-3.5 text-end">
                                         <button 

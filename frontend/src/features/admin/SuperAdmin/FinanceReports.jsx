@@ -8,8 +8,8 @@ import {
     CartesianGrid,
     Tooltip,
     ResponsiveContainer,
-    PieChart,
-    Pie,
+    BarChart,
+    Bar,
     Cell,
     AreaChart,
     Area,
@@ -18,7 +18,7 @@ import {
 import {
     TrendingUp,
     AlertTriangle,
-    PieChart as PieIcon,
+    BarChart3 as ChartBarIcon,
     Download,
     Users,
     ShieldCheck
@@ -120,7 +120,7 @@ export default function FinanceReports() {
                     <div className="text-start">
                         <p className="text-emerald-700 dark:text-emerald-300 font-bold text-xs mb-1.5">{t('super_admin.finance.monthly_forecast_title')}</p>
                         <div className="flex items-baseline gap-2">
-                            <h3 className="text-3xl font-black text-emerald-950 dark:text-white tabular-nums">{monthlyForecast}</h3>
+                            <h3 className="text-3xl font-bold text-emerald-950 dark:text-white tabular-nums">{monthlyForecast}</h3>
                             <span className="text-lg font-bold text-emerald-700 dark:text-emerald-300">{t('super_admin.finance.currency')}</span>
                         </div>
                         <div className="mt-4 inline-flex items-center gap-2 text-xs font-semibold bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 px-3 py-1.5 rounded-full">
@@ -134,7 +134,7 @@ export default function FinanceReports() {
                     <div className="flex justify-between items-start gap-3">
                         <div className="text-start">
                             <p className="text-slate-500 dark:text-slate-400 font-semibold text-xs mb-1">{t('super_admin.finance.overdue_clinics')}</p>
-                            <h3 className="text-3xl font-black text-slate-900 dark:text-white tabular-nums">{overdueClinics.length}</h3>
+                            <h3 className="text-3xl font-bold text-slate-900 dark:text-white tabular-nums">{overdueClinics.length}</h3>
                         </div>
                         <div className="p-2.5 bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 rounded-xl shrink-0">
                             <AlertTriangle size={22} />
@@ -147,7 +147,7 @@ export default function FinanceReports() {
                     <div className="flex justify-between items-start gap-3">
                         <div className="text-start">
                             <p className="text-slate-500 dark:text-slate-400 font-semibold text-xs mb-1">{t('super_admin.finance.churn_risk_title')}</p>
-                            <h3 className="text-3xl font-black text-slate-900 dark:text-white tabular-nums">{churnRisks.length}</h3>
+                            <h3 className="text-3xl font-bold text-slate-900 dark:text-white tabular-nums">{churnRisks.length}</h3>
                         </div>
                         <div className="p-2.5 bg-amber-50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 rounded-xl shrink-0">
                             <Users size={22} />
@@ -162,7 +162,7 @@ export default function FinanceReports() {
                 <div className="bg-white dark:bg-slate-900 p-6 rounded-card border border-slate-200/80 dark:border-slate-800">
                     <div className="flex justify-between items-center mb-6">
                         <div className="flex items-center gap-3">
-                            <PieIcon className="text-emerald-500" size={20} />
+                            <ChartBarIcon className="text-emerald-600 dark:text-emerald-400" size={20} aria-hidden="true" />
                             <h3 className="text-lg font-bold text-slate-900 dark:text-white">{t('super_admin.finance.revenue_by_plan')}</h3>
                         </div>
                         <button type="button" onClick={() => handleExport('revenue_by_plan')} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer" aria-label="Export Revenue by Plan">
@@ -173,31 +173,45 @@ export default function FinanceReports() {
                     <div className="h-80">
                         <LazyChart>
                             <ResponsiveContainer width="100%" height="100%">
-                                <PieChart>
-                                    <Pie
-                                        data={revenueByPlan}
-                                        cx="50%"
-                                        cy="50%"
-                                        innerRadius={80}
-                                        outerRadius={110}
-                                        paddingAngle={5}
-                                        dataKey="value"
-                                    >
-                                        {revenueByPlan.map((entry, index) => (
-                                            <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                        ))}
-                                    </Pie>
+                                <BarChart
+                                    data={[...revenueByPlan].sort((a, b) => Number(b?.value || 0) - Number(a?.value || 0))}
+                                    layout="vertical"
+                                    margin={{ top: 8, right: 16, left: 8, bottom: 8 }}
+                                >
+                                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#E2E8F0" />
+                                    <XAxis
+                                        type="number"
+                                        axisLine={false}
+                                        tickLine={false}
+                                        tick={{ fill: '#64748b', fontSize: 12, fontWeight: 600 }}
+                                        tickFormatter={(value) => `${value >= 1000 ? `${value / 1000}k` : value}`}
+                                    />
+                                    <YAxis
+                                        type="category"
+                                        dataKey="name"
+                                        width={96}
+                                        axisLine={false}
+                                        tickLine={false}
+                                        tick={{ fill: '#64748b', fontSize: 12, fontWeight: 600 }}
+                                        orientation={isRtl ? 'right' : 'left'}
+                                    />
                                     <Tooltip 
+                                        cursor={{ fill: 'rgba(16, 185, 129, 0.06)' }}
                                         contentStyle={{borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)', direction: isRtl ? 'rtl' : 'ltr'}}
                                         formatter={(value) => `${(value != null ? Number(value) : 0).toLocaleString(isRtl ? 'ar-EG' : 'en-US')} ${t('super_admin.finance.currency')}`}
                                     />
-                                </PieChart>
+                                    <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={24}>
+                                        {[...revenueByPlan].sort((a, b) => Number(b?.value || 0) - Number(a?.value || 0)).map((entry, index) => (
+                                            <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                                        ))}
+                                    </Bar>
+                                </BarChart>
                             </ResponsiveContainer>
                         </LazyChart>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3 mt-4 text-start">
-                        {revenueByPlan.map((p, i) => (
+                        {[...revenueByPlan].sort((a, b) => Number(b?.value || 0) - Number(a?.value || 0)).map((p, i) => (
                             <div key={i} className="flex items-center gap-2 text-sm font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
                                 <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: COLORS[i % COLORS.length] }}></div>
                                 <span>{p.name || 'Plan'}: {(p.value != null ? Number(p.value) : 0).toLocaleString(isRtl ? 'ar-EG' : 'en-US')} {t('super_admin.finance.currency')}</span>
@@ -222,7 +236,7 @@ export default function FinanceReports() {
                         {overdueClinics.length > 0 ? overdueClinics.map((clinic, idx) => (
                             <div key={clinic.id || idx} className="flex items-center justify-between p-4 rounded-xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200/70 dark:border-rose-900/30 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors gap-3">
                                 <div className="flex items-center gap-3 text-start">
-                                    <div className="w-11 h-11 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center font-black tabular-nums shrink-0">
+                                    <div className="w-11 h-11 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center font-bold tabular-nums shrink-0">
                                         {clinic.days_overdue != null ? clinic.days_overdue : 0}
                                     </div>
                                     <div>
@@ -302,13 +316,13 @@ export default function FinanceReports() {
                                     dataKey="month" 
                                     axisLine={false} 
                                     tickLine={false} 
-                                    tick={{fill: '#94A3B8', fontSize: 12, fontWeight: 700}} 
+                                    tick={{fill: '#64748b', fontSize: 12, fontWeight: 700}} 
                                     dy={10} 
                                 />
                                 <YAxis 
                                     axisLine={false} 
                                     tickLine={false} 
-                                    tick={{fill: '#94A3B8', fontSize: 12, fontWeight: 700}} 
+                                    tick={{fill: '#64748b', fontSize: 12, fontWeight: 700}} 
                                     formatter={(value) => `${value / 1000}k`}
                                 />
                                 <Tooltip 

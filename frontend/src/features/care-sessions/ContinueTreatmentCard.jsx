@@ -105,7 +105,7 @@ export default function ContinueTreatmentCard({
                                 >
                                     {item.tooth_key && <span>{t('care_sessions.tooth', 'Tooth')} <bdi>{item.tooth_key}</bdi>:</span>}
                                     <span>{item.procedure_code === 'ENDO_RCT' ? 'RCT' : item.procedure_code}</span>
-                                    <span className="rounded bg-black/10 px-1 text-[10px] font-semibold dark:bg-white/10">
+                                    <span className="rounded bg-black/10 px-1 text-xs font-semibold dark:bg-white/10">
                                         {item.completed_steps_count || 0}/{item.total_steps || 0}
                                     </span>
                                 </button>

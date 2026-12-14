@@ -60,10 +60,10 @@ export default function PatientSelect({ patients = [], value, onChange, onQuickA
                                     {({ selected, focus }) => (
                                         <>
                                             <div className="flex items-center gap-3">
-                                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-[10px] ${focus ? 'bg-white/20 text-white' : 'bg-primary/10 text-primary'}`}>{patient.name?.charAt(0).toUpperCase() || '?'}</div>
+                                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs ${focus ? 'bg-white/20 text-white' : 'bg-primary/10 text-primary'}`}>{patient.name?.charAt(0).toUpperCase() || '?'}</div>
                                                 <div className="flex min-w-0 flex-1 flex-col">
                                                     <span className="truncate text-sm font-bold" dir="auto">{patient.name}</span>
-                                                    <span className={`text-[10px] font-bold ${focus ? 'text-white/70' : 'text-slate-500'}`}>
+                                                    <span className={`text-xs font-bold ${focus ? 'text-white/70' : 'text-slate-500'}`}>
                                                         <span dir="ltr">#{patient.file_number || patient.id}</span>{patient.phone ? <> · <span dir="ltr">{patient.phone}</span></> : null}
                                                     </span>
                                                 </div>

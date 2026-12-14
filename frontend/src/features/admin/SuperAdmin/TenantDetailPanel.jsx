@@ -592,7 +592,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         </div>
                                         <div className="text-lg font-bold text-slate-800 dark:text-white tabular-nums">
                                             {entitlements.capacities?.seats?.used || 0}
-                                            <span className="text-xs font-normal text-slate-400">
+                                            <span className="text-xs font-normal text-text-muted">
                                                 {' / '}
                                                 {entitlements.capacities?.seats?.limit != null
                                                     ? entitlements.capacities.seats.limit
@@ -615,7 +615,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         </div>
                                         <div className="text-lg font-bold text-slate-800 dark:text-white tabular-nums">
                                             {entitlements.capacities?.ai?.daily_limit || 0}
-                                            <span className="text-xs font-normal text-slate-400">
+                                            <span className="text-xs font-normal text-text-muted">
                                                 {' '}
                                                 {t('super_admin.tenant_detail.per_day', 'طلب / يوم')}
                                             </span>
@@ -649,7 +649,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                                         {cap.effective_allowed ? (
                                                             <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
                                                         ) : (
-                                                            <XCircle size={15} className="text-slate-400 shrink-0" />
+                                                            <XCircle size={15} className="text-text-muted shrink-0" />
                                                         )}
                                                         <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
                                                             {isRtl ? cap.display_name_ar : cap.display_name_en}
@@ -667,7 +667,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                                                 ? t('super_admin.tenant_detail.allowed', 'متاح')
                                                                 : t('super_admin.tenant_detail.denied', 'محجوب')}
                                                         </span>
-                                                        <span className="text-xs text-slate-400">
+                                                        <span className="text-xs text-text-muted">
                                                             ({cap.enforcement_status === 'enforced'
                                                                 ? t('super_admin.tenant_detail.status_enforced', 'مطبق')
                                                                 : t('super_admin.tenant_detail.status_shadow', 'ظل')})
@@ -732,7 +732,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                 <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
                                     <div className="flex items-center justify-between text-xs">
                                         <span className="font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
-                                            <ArrowDownCircle size={14} className="text-slate-400" />
+                                            <ArrowDownCircle size={14} className="text-text-muted" />
                                             {t('super_admin.tenant_detail.schedule_downgrade', 'جدولة تخفيض عند التجديد')}
                                         </span>
                                         {data.tenant?.scheduled_downgrade_plan_id && (
@@ -803,7 +803,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                     </span>
                                     <span className="text-xs text-slate-500">
                                         {t('super_admin.tenant_detail.effective_status', 'الحالة الفعلية')}:{' '}
-                                        <strong className={effectiveState ? 'text-emerald-500 font-bold' : 'text-slate-400 font-bold'}>
+                                        <strong className={effectiveState ? 'text-emerald-500 font-bold' : 'text-text-muted font-bold'}>
                                             {effectiveState
                                                 ? t('super_admin.tenant_detail.status_enabled', 'مفعل')
                                                 : t('super_admin.tenant_detail.status_disabled', 'معطل')}
@@ -882,19 +882,19 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                 {actionModal.preview && (
                                     <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl space-y-2 text-xs border border-slate-100 dark:border-slate-700/60">
                                         <div className="flex justify-between">
-                                            <span className="text-slate-400">{t('super_admin.tenant_detail.current_status', 'الحالة الحالية')}:</span>
+                                            <span className="text-text-muted">{t('super_admin.tenant_detail.current_status', 'الحالة الحالية')}:</span>
                                             <span className="font-bold text-slate-700 dark:text-slate-300">
                                                 {String(actionModal.preview.previous_state?.subscription_status || '')}
                                             </span>
                                         </div>
                                         <div className="flex justify-between">
-                                            <span className="text-slate-400">{t('super_admin.tenant_detail.resulting_status', 'الحالة الناتجة')}:</span>
+                                            <span className="text-text-muted">{t('super_admin.tenant_detail.resulting_status', 'الحالة الناتجة')}:</span>
                                             <span className="font-bold text-indigo-600 dark:text-indigo-400">
                                                 {String(actionModal.preview.resulting_state?.subscription_status || '')}
                                             </span>
                                         </div>
                                         {actionModal.preview.clinical_history_preserved && (
-                                            <div className="pt-2 border-t border-slate-200 dark:border-slate-700 text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                                            <div className="pt-2 border-t border-slate-200 dark:border-slate-700 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                                                 <Lock size={12} className="shrink-0" />
                                                 <span>{t('super_admin.tenant_detail.invariant_guarantee', 'قراءة السجلات السريرية السابقة تظل متاحة ومحمية قانونياً.')}</span>
                                             </div>
@@ -914,7 +914,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
                                     />
                                     {actionModal.reason && actionModal.reason.trim().length < 5 && (
-                                        <p className="text-[11px] text-rose-500 mt-1">
+                                        <p className="text-xs text-rose-500 mt-1">
                                             {t('super_admin.tenant_detail.min_reason', 'الحد الأدنى 5 أحرف')}
                                         </p>
                                     )}

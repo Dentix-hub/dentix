@@ -443,12 +443,12 @@ export default function RctStructuredCard({
                                     <div className="absolute top-1.5 start-1.5 flex flex-wrap gap-1 tabular-nums">
                                         <span
                                             data-testid={`session-image-purpose-${img.id}`}
-                                            className="rounded bg-slate-900/85 px-1.5 py-0.5 text-[10px] font-medium text-white"
+                                            className="rounded bg-slate-900/85 px-1.5 py-0.5 text-xs font-medium text-white"
                                         >
                                             {getPurposeLabel(img.purpose_code)}
                                         </span>
                                         {img.tooth_key && (
-                                            <span className="rounded bg-primary-700/90 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                                            <span className="rounded bg-primary-700/90 px-1.5 py-0.5 text-xs font-medium text-white">
                                                 T{img.tooth_key}
                                             </span>
                                         )}

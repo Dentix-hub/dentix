@@ -106,7 +106,7 @@ export default function ChartStickyToolBanner({
                 >
                     <X className="h-4 w-4" aria-hidden="true" />
                     <span>{t('patient_details.chart.exit_sticky', 'Exit Sticky Mode')}</span>
-                    <kbd className="ms-1 rounded bg-surface-subtle px-1.5 py-0.5 text-[10px] text-text-muted">
+                    <kbd className="ms-1 rounded bg-surface-subtle px-1.5 py-0.5 text-xs text-text-muted">
                         Esc
                     </kbd>
                 </button>
