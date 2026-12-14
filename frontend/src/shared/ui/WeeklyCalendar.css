@@ -8,10 +8,10 @@
     --fc-today-bg-color: rgba(14, 165, 233, 0.05); /* rgba version of --primary */
     --fc-button-bg-color: var(--surface-hover);
     --fc-button-border-color: var(--border);
-    --fc-button-hover-bg-color: var(--primary);
-    --fc-button-hover-border-color: var(--primary);
-    --fc-button-active-bg-color: var(--primary-hover);
-    --fc-button-active-border-color: var(--primary-hover);
+    --fc-button-hover-bg-color: #0369a1;
+    --fc-button-hover-border-color: #0369a1;
+    --fc-button-active-bg-color: #0369a1;
+    --fc-button-active-border-color: #0369a1;
     --fc-event-bg-color: var(--primary);
     --fc-event-border-color: var(--primary);
     --fc-page-bg-color: transparent;
@@ -36,16 +36,16 @@
 }
 
 .fc .fc-button:hover {
-    background: var(--primary) !important;
+    background: #0369a1 !important;
     color: white !important;
-    border-color: var(--primary) !important;
+    border-color: #0369a1 !important;
 }
 
 .fc .fc-button-primary:not(:disabled).fc-button-active,
 .fc .fc-button-primary:not(:disabled):active {
-    background: var(--primary) !important;
+    background: #0369a1 !important;
     color: white !important;
-    border-color: var(--primary) !important;
+    border-color: #0369a1 !important;
 }
 
 .fc .fc-button:focus {
@@ -129,6 +129,30 @@
     color: #334155 !important;
 }
 
+.appt-status-postponed {
+    background-color: #fff7ed !important;
+    border-color: #fed7aa !important;
+    border-style: dashed !important;
+    border-inline-start-style: solid !important;
+    border-inline-start-color: #c2410c !important;
+    color: #7c2d12 !important;
+}
+.appt-status-postponed .fc-event-main {
+    color: #7c2d12 !important;
+}
+
+.appt-status-no-show {
+    background-color: #fef2f2 !important;
+    border-color: #fecaca !important;
+    border-inline-start-color: #b91c1c !important;
+    color: #7f1d1d !important;
+    opacity: 0.9;
+}
+.appt-status-no-show .fc-event-main {
+    color: #7f1d1d !important;
+    text-decoration: line-through;
+}
+
 .dark .appt-status-scheduled {
     background-color: rgba(37, 99, 235, 0.2) !important;
     border-color: rgba(59, 130, 246, 0.35) !important;
@@ -174,6 +198,28 @@
 .dark .appt-status-cancelled .fc-event-main,
 .dark .appt-status-cancelled-noshow .fc-event-main {
     color: #e2e8f0 !important;
+}
+
+.dark .appt-status-postponed {
+    background-color: rgba(194, 65, 12, 0.22) !important;
+    border-color: rgba(251, 146, 60, 0.4) !important;
+    border-style: dashed !important;
+    border-inline-start-style: solid !important;
+    border-inline-start-color: #fb923c !important;
+}
+.dark .appt-status-postponed .fc-event-main {
+    color: #ffedd5 !important;
+}
+
+.dark .appt-status-no-show {
+    background-color: rgba(185, 28, 28, 0.22) !important;
+    border-color: rgba(248, 113, 113, 0.38) !important;
+    border-inline-start-color: #f87171 !important;
+    opacity: 0.9;
+}
+.dark .appt-status-no-show .fc-event-main {
+    color: #fee2e2 !important;
+    text-decoration: line-through;
 }
 
 .fc-timegrid-slot {

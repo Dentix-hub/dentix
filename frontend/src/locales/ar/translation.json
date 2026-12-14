@@ -892,6 +892,7 @@
     },
     "form": {
       "title": "حجز موعد جديد",
+      "schedule_followup_title": "تأكيد حجز موعد المتابعة",
       "select_patient": "اختر المريض",
       "select_patient_placeholder": "-- اختر مريض --",
       "datetime": "التاريخ والوقت",
@@ -899,6 +900,13 @@
       "notes_placeholder": "ملاحظات إضافية...",
       "confirm_btn": "تأكيد الحجز",
       "cancel_btn": "إلغاء"
+    },
+    "list": {
+      "search_placeholder": "بحث باسم المريض أو الملاحظات...",
+      "all_statuses": "كل الحالات",
+      "date_filter": "تصفية حسب التاريخ",
+      "clear_filters": "مسح الفلاتر",
+      "no_matching": "لا توجد مواعيد تطابق معايير البحث."
     },
     "messages": {
       "fill_all": "يرجى ملء جميع الحقول",
@@ -4552,7 +4560,22 @@
     "status_postponed": "مؤجل",
     "status_stopped": "متوقف",
     "status_completed": "مكتمل",
-    "status_cancelled": "ملغي"
+    "status_cancelled": "ملغي",
+    "days_overdue": "(متأخر {{count}} يوم)",
+    "due_today": "(اليوم)",
+    "in_days": "(خلال {{count}} يوم)",
+    "patient_fallback": "مريض #{{id}}",
+    "clinical_care": "رعاية إكلينيكية",
+    "tooth_number": "السن #{{tooth}}",
+    "duration_minutes": "المدة {{minutes}} دقيقة",
+    "procedures": {
+      "ENDO_RCT": "علاج جذور (RCT)",
+      "PROS_CROWN": "تركيبة / طربوش",
+      "PROS_BRIDGE": "جسر (Bridge)",
+      "REST_COMPOSITE": "حشو تجميلي",
+      "SURG_EXTRACTION": "خلع جراحي",
+      "PROS_DENTURE": "طقم أسنان"
+    }
   },
   "templates": {
     "page_title": "قوالب العلاج والحقول المخصصة",

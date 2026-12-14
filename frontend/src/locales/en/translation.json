@@ -892,6 +892,7 @@
     },
     "form": {
       "title": "Book New Appointment",
+      "schedule_followup_title": "Schedule Next-Visit Follow-up",
       "select_patient": "Select Patient",
       "select_patient_placeholder": "-- Select Patient --",
       "datetime": "Date & Time",
@@ -899,6 +900,13 @@
       "notes_placeholder": "Additional notes...",
       "confirm_btn": "Confirm Booking",
       "cancel_btn": "Cancel"
+    },
+    "list": {
+      "search_placeholder": "Search by patient name or notes...",
+      "all_statuses": "All Statuses",
+      "date_filter": "Filter by date",
+      "clear_filters": "Clear Filters",
+      "no_matching": "No appointments match the current filters."
     },
     "messages": {
       "fill_all": "Please fill all fields",
@@ -4552,7 +4560,22 @@
     "status_postponed": "Postponed",
     "status_stopped": "Stopped",
     "status_completed": "Completed",
-    "status_cancelled": "Cancelled"
+    "status_cancelled": "Cancelled",
+    "days_overdue": "({{count}}d overdue)",
+    "due_today": "(Today)",
+    "in_days": "(in {{count}}d)",
+    "patient_fallback": "Patient #{{id}}",
+    "clinical_care": "Clinical Care",
+    "tooth_number": "Tooth #{{tooth}}",
+    "duration_minutes": "{{minutes}} min duration",
+    "procedures": {
+      "ENDO_RCT": "Endodontics (RCT)",
+      "PROS_CROWN": "Crown",
+      "PROS_BRIDGE": "Bridge",
+      "REST_COMPOSITE": "Composite Restoration",
+      "SURG_EXTRACTION": "Extraction",
+      "PROS_DENTURE": "Denture"
+    }
   },
   "templates": {
     "page_title": "Clinical Workflow Templates & Custom Fields",

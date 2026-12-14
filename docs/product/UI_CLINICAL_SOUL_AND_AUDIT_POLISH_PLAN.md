@@ -1,7 +1,7 @@
 <!-- CLASSIFICATION: ACTIVE -->
 # DENTIX Clinical Soul & Design-Audit Polish Plan
 
-- **Status:** `IN_PROGRESS` (`5 / 10` tasks completed)
+- **Status:** `IN_PROGRESS` (`6 / 10` tasks completed)
 - **Date:** `2026-12-14`
 - **Base Branch & Commit:** `staging` (`9776e3ee` — immediately following PR `#414` *Dentix Clinical Workspace 6-wave redesign*)
 - **Target Feature Branch:** `feat/ui-clinical-soul-and-audit-polish` (all 10 tasks implemented and verified locally on this single branch, then pushed and opened as **one consolidated Pull Request** into `staging` so GitHub CI runs once)
@@ -68,8 +68,8 @@ PR `#414` successfully removed rainbow gradients, `glass-card` translucency, and
 | **Task 2** | Wave 1 | Shared UI primitives (`Badge`, `Button`, `Card`, `StatCard`, `EmptyState`, `Input`, `Select`, `IconButton`) + `size="xs"` / `neutral` fix | `DONE` | `7cfafad8` | `vitest` 16 files / 84 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
 | **Task 3** | Wave 1 | Clinical Soul in `Layout`, `Dashboard` (mobile order + onboarding mount), `PatientInfoCard`, `PatientTimeline`, `AuthLayout` | `DONE` | `4feb36fc` | `vitest` 6 files / 52 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
 | **Task 4** | Wave 2 | Migrate legacy overlays (`PrescriptionModal` + full i18n/labels, `EditPatientModal`, `PatientScanner`) | `DONE` | `cc42d7ff` | `vitest` 3 files / 22 passed (exit 0), `lint` 0 warn, legacy guardrails 31->25, diff guardrails 0 new |
-| **Task 5** | Wave 2 | Migrate 5 Inventory/Labs legacy overlays + `ReceiveStockModal` contrast + remove all 9 raw emojis | `DONE` | `Task 5 commit` | `vitest` 33 files / 360 passed (exit 0), `lint` 0 warn, legacy guardrails 25->4 (`z-[...]=0`, `emoji=0`), diff guardrails 0 new |
-| **Task 6** | Wave 2 | Appointments, `WeeklyCalendar.css` missing statuses, `FollowUpDashboard` i18n/mobile, `CommandPalette` URL fix | `PENDING` | — | — |
+| **Task 5** | Wave 2 | Migrate 5 Inventory/Labs legacy overlays + `ReceiveStockModal` contrast + remove all 9 raw emojis | `DONE` | `f1f567dd` | `vitest` 33 files / 360 passed (exit 0), `lint` 0 warn, legacy guardrails 25->4 (`z-[...]=0`, `emoji=0`), diff guardrails 0 new |
+| **Task 6** | Wave 2 | Appointments, `WeeklyCalendar.css` missing statuses, `FollowUpDashboard` i18n/mobile, `CommandPalette` URL fix | `DONE` | `Task 6 commit` | `vitest` 5 files / 43 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
 | **Task 7** | Wave 3 | Finance V2 contrast, `PatientAccountsPage` column order & sorting, `PayrollPage` empty CTA, `ReportsPage` i18n | `PENDING` | — | — |
 | **Task 8** | Wave 3 | Progressive disclosure (`DentixMenu`) in `PatientTable`/`PatientBilling`, `PatientFiles` mobile bar, `AIChat` draft controls, `UsersManager`/`ServicesSettings` | `PENDING` | — | — |
 | **Task 9** | Wave 3 | Replace 4 `PieChart`s with sorted horizontal `BarChart`s + sweep `text-slate-400`, `font-black` & `<12px` micro-text | `PENDING` | — | — |
@@ -243,21 +243,21 @@ After completing each task (and before moving to the next task):
   - `frontend/src/shared/ui/CommandPalette.jsx`
   - `frontend/src/locales/ar/translation.json` & `frontend/src/locales/en/translation.json`
 - **Checklist:**
-  - [ ] **`WeeklyCalendar.css`:**
+  - [x] **`WeeklyCalendar.css`:**
     - Add missing `.appt-status-postponed` and `.appt-status-no-show` styles (both light and `.dark` modes, matching `WeeklyCalendar.jsx:22` class generation so Postponed/No-Show appointments never look like active scheduled slots).
     - Upgrade `.fc .fc-button:hover` & `.fc .fc-button-active` background (`L39-48`) from `var(--primary)` (`#0ea5e9`, `2.77:1`) to `#0369a1` (`primary-700`, `5.93:1` contrast with white text).
-  - [ ] **`FollowUpDashboard.jsx`:**
+  - [x] **`FollowUpDashboard.jsx`:**
     - Localize ALL hardcoded English strings (`"3d overdue"`, `"Today"`, `"Requested"`, `"Postponed"`, `"Tooth #"`, `"min duration"`, filter dropdown options, category buttons, pagination text) with AR/EN keys.
     - Convert the 6 clickable KPI filter `<div onClick>` tiles (`L231-328`) into keyboard-accessible `<button type="button">` elements.
     - Add responsive mobile card fallback (`md:hidden`) for the 7-column follow-up table so mobile users never hit horizontal cramming.
-  - [ ] **`Appointments.jsx`:**
+  - [x] **`Appointments.jsx`:**
     - Add Doctor & Duration fields to the Create Booking modal (achieving parity with Edit Booking modal).
     - Add a compact search/status/date filter bar above `AppointmentList` (`L865+`) so List view supports finding records directly.
     - Tuck secondary row/card buttons (`Postpone`, `Edit`, `Delete`) cleanly or ensure `>= 8px` gap (`gap-2`) and accessible `title`/`aria-label` tooltips on every icon button.
-  - [ ] **`CommandPalette.jsx`:**
+  - [x] **`CommandPalette.jsx`:**
     - Fix line `80`: selecting an appointment from `Ctrl+K` navigates to `/appointments?id=${appt.id}`, which `Appointments.jsx` interprets as a `patient_id` to open a new booking modal! Change to `/appointments?view=list&appointment=${appt.id}` (or open patient record `/patients/${appt.patient_id}` when `appt.patient_id` exists, or filter list cleanly in `Appointments.jsx`), and add `rtl:rotate-180` on `<ArrowRight>` (`L220`) + `aria-label` on close button (`L160`) + replace `text-slate-400` (`L156,178,213,240,270,274`) with `text-text-muted`.
 - **Local Verification:**
-  - [ ] Run `vitest run` on `Appointments.test.jsx`, `NextVisitQueue.test.jsx`, and `FollowUpDashboard` tests + `npm run lint`.
+  - [x] Run `vitest run` on `Appointments.test.jsx`, `NextVisitQueue.test.jsx`, and `FollowUpDashboard` tests + `npm run lint`.
 
 ---
 
@@ -370,3 +370,4 @@ After completing each task (and before moving to the next task):
 | 2026-12-14 | Task 3 | `Layout.jsx`, `Dashboard.jsx`, `PatientInfoCard.jsx`, `PatientTimeline.jsx`, `AuthLayout.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/features/dashboard/DashboardDataStates.test.jsx src/features/onboarding/components/OnboardingChecklistWidget.test.jsx src/tests/PatientInfoCard.test.jsx src/features/patients/PatientTabs/PatientTimeline.test.jsx src/tests/layoutAIAssistantVisibility.test.jsx src/tests/Login.test.jsx`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 6 files / 52 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0) |
 | 2026-12-14 | Task 4 | `PrescriptionModal.jsx`, `EditPatientModal.jsx`, deleted `PatientScanner.jsx`, `EditPatientModal.test.jsx`, `qaReportRegressions.test.jsx`, `en/ar` `translation.json`, plan doc | `git grep PatientScanner`; `vitest run src/tests/EditPatientModal.test.jsx src/tests/qaReportRegressions.test.jsx src/tests/PatientInfoCard.test.jsx`; `npm run lint`; `npm run design:guardrails`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 0 callers for `PatientScanner`; 3 files / 22 tests pass (exit 0); `lint` exit 0 (0 warn); legacy guardrails 31->25 (0 in EditPatientModal/PatientScanner); diff guardrails 0 new (exit 0) |
 | 2026-12-14 | Task 5 | `AddWarehouseModal.jsx`, `MaterialDetailsModal.jsx`, `SmartLearningModal.jsx`, `WarehouseDetailsModal.jsx`, `ReceiveStockModal.jsx`, `GlobalLabOrdersModal.jsx`, `SmartMaterialRow.jsx`, `QuickTreatmentSheet.jsx`, `ProcedureStatusControl.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/features/inventory src/tests/ProcedureStatusControl.test.jsx src/tests/LabStatusMappingAndBadges.test.jsx src/tests/LabHandoffSheet.test.jsx src/features/clinical-chart/tests`; `npm run lint`; `npm run design:guardrails`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 33 files / 360 tests pass (exit 0); `lint` exit 0 (0 warn); legacy guardrails 25->4 (`arbitrary-z-index=0`, `raw-ui-emoji=0`, `raw-fullscreen-overlay=1`, `content-backdrop-blur=1`); diff guardrails 0 new (exit 0) |
+| 2026-12-14 | Task 6 | `WeeklyCalendar.css`, `WeeklyCalendar.jsx`, `CommandPalette.jsx`, `FollowUpDashboard.jsx`, `Appointments.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/tests/Appointments.test.jsx src/tests/NextVisitQueue.test.jsx src/features/appointments/FollowUpDashboard.test.jsx src/tests/FollowUpManagement.test.jsx src/tests/qaReportRegressions.test.jsx`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 5 files / 43 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0) |

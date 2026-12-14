@@ -30,7 +30,9 @@ import {
     GripVertical,
     StickyNote,
     Edit2,
-    CalendarClock
+    CalendarClock,
+    Search,
+    X
 } from 'lucide-react';
 import { createAppointment, deleteAppointment, updateAppointmentStatus } from '@/api';
 import { getDoctors } from '@/api/admin';
@@ -94,9 +96,10 @@ export default function Appointments() {
     const [searchParams, setSearchParams] = useSearchParams();
     const { t, i18n } = useTranslation();
     const preselectPatientId = searchParams.get('patient_id');
-    // Command palette links use ?action=new or ?id=<patientId>
+    // Command palette links use ?action=new, ?appointment=<apptId>, or legacy ?id=<patientId>
     const openNewAction = searchParams.get('action') === 'new';
     const commandPalettePatientId = preselectPatientId || searchParams.get('id');
+    const appointmentParam = searchParams.get('appointment');
     const urlViewParam = searchParams.get('view');
     const [viewMode, setViewMode] = useState(() => (
         normalizeViewParam(urlViewParam) || getInitialViewMode()
@@ -202,6 +205,19 @@ export default function Appointments() {
             notes: appt.notes || ''
         });
     }, []);
+
+    useEffect(() => {
+        if (!appointmentParam || apptsLoading || appointments.length === 0) return;
+        const matched = appointments.find((a) => String(a.id) === String(appointmentParam));
+        if (matched) {
+            handleOpenEdit(matched);
+        }
+        setSearchParams((prev) => {
+            const next = new URLSearchParams(prev);
+            next.delete('appointment');
+            return next;
+        }, { replace: true });
+    }, [appointmentParam, apptsLoading, appointments, handleOpenEdit, setSearchParams]);
 
     const handleUpdateAppointment = async () => {
         if (!editModal.appt) return;
@@ -592,7 +608,7 @@ export default function Appointments() {
                     setIsQuickAddOpen(false);
                     setActiveRequestId(null);
                 }}
-                title={activeRequestId ? (i18n.language?.startsWith('ar') ? 'تأكيد حجز موعد المتابعة' : 'Schedule Next-Visit Follow-up') : t('appointments.form.title')}
+                title={activeRequestId ? t('appointments.form.schedule_followup_title', i18n.language?.startsWith('ar') ? 'تأكيد حجز موعد المتابعة' : 'Schedule Next-Visit Follow-up') : t('appointments.form.title')}
                 size="md"
             >
                 <div className="min-w-0 space-y-4">
@@ -611,6 +627,31 @@ export default function Appointments() {
                                 value={newAppt.date_time}
                                 onChange={event => setNewAppt({ ...newAppt, date_time: event.target.value })}
                             />
+                            <div>
+                                <label className="mb-2 block text-sm font-bold text-text-primary">{t('appointments.edit_form.duration')}</label>
+                                <Input
+                                    type="number"
+                                    min="5"
+                                    step="5"
+                                    value={newAppt.duration_minutes}
+                                    onChange={event => setNewAppt({ ...newAppt, duration_minutes: event.target.value })}
+                                />
+                            </div>
+                            {doctors && doctors.length > 0 && (
+                                <div>
+                                    <label className="mb-2 block text-sm font-bold text-text-primary">{t('appointments.edit_form.doctor')}</label>
+                                    <select
+                                        className="w-full rounded-xl border border-border bg-surface p-3 text-sm font-bold text-text-primary outline-none focus:ring-2 focus:ring-primary/20"
+                                        value={newAppt.doctor_id}
+                                        onChange={event => setNewAppt({ ...newAppt, doctor_id: event.target.value })}
+                                    >
+                                        <option value="">{t('appointments.edit_form.select_doctor')}</option>
+                                        {doctors.map(doc => (
+                                            <option key={doc.id} value={doc.id}>{doc.full_name || doc.name || doc.username}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
                             <div>
                                 <label className="mb-2 block text-sm font-bold text-text-primary">{t('appointments.form.notes')}</label>
                                 <textarea
@@ -632,8 +673,8 @@ export default function Appointments() {
                         </>
                     ) : (
                         <div className="min-w-0 space-y-4">
-                            <div className="rounded-card border border-primary/15 bg-primary/5 p-3 sm:p-4">
-                                <h4 className="mb-1 text-sm font-semibold text-primary">{t('patients.quick_add_title', 'Quick Add New Patient')}</h4>
+                            <div className="rounded-card border border-primary-200 bg-primary-50 p-3 sm:p-4 dark:border-primary-800/60 dark:bg-primary-950/40">
+                                <h4 className="mb-1 text-sm font-semibold text-primary-800 dark:text-primary-300">{t('patients.quick_add_title', 'Quick Add New Patient')}</h4>
                                 <p className="text-xs text-text-secondary">{t('patients.quick_add_desc', 'Enter the basic details to register this patient immediately.')}</p>
                             </div>
                             <Input
@@ -802,7 +843,7 @@ function ViewButton({ active, onClick, title, icon: Icon }) {
             title={title}
             aria-label={title}
             aria-pressed={active}
-            className={`inline-flex min-h-9 min-w-11 flex-1 items-center justify-center rounded-lg px-3 transition-colors sm:flex-none ${active ? 'bg-primary text-white' : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
+            className={`inline-flex min-h-9 min-w-11 flex-1 items-center justify-center rounded-lg px-3 transition-colors sm:flex-none ${active ? 'bg-primary-700 text-white' : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
         >
             <Icon size={18} aria-hidden="true" />
         </button>
@@ -859,141 +900,237 @@ function AppointmentList({
     onEdit,
     onPostpone
 }) {
+    const [searchTerm, setSearchTerm] = useState('');
+    const [statusFilter, setStatusFilter] = useState('all');
+    const [dateFilter, setDateFilter] = useState('');
+
+    const filteredAppointments = useMemo(() => {
+        const q = searchTerm.trim().toLowerCase();
+        return appointments.filter((appt) => {
+            if (statusFilter !== 'all' && appt.status !== statusFilter) return false;
+            if (dateFilter && !String(appt.date_time || '').startsWith(dateFilter)) return false;
+            if (q) {
+                const patient = patients.find(p => p.id === appt.patient_id);
+                const haystack = [
+                    patient?.name,
+                    patient?.phone,
+                    appt.patient_name,
+                    appt.notes,
+                ]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
+                if (!haystack.includes(q)) return false;
+            }
+            return true;
+        });
+    }, [appointments, patients, searchTerm, statusFilter, dateFilter]);
+
+    const hasListFilters = Boolean(searchTerm.trim() || statusFilter !== 'all' || dateFilter);
+
+    const clearListFilters = () => {
+        setSearchTerm('');
+        setStatusFilter('all');
+        setDateFilter('');
+    };
+
     return (
-        <div className="min-w-0">
-            <div className="grid gap-3 md:hidden">
-                {appointments.map(appt => {
-                    const patient = patients.find(p => p.id === appt.patient_id);
-                    return (
-                        <article key={appt.id} className="min-w-0 rounded-card border border-border bg-surface p-3.5">
-                            <div className="flex min-w-0 items-start gap-3">
-                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-primary/10 text-sm font-semibold text-primary">
-                                    {patient?.name?.charAt(0) || '?'}
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                    <h3 className="truncate text-sm font-semibold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</h3>
-                                    <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary tabular-nums">
-                                        <Clock size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
-                                        <span dir="ltr" className="min-w-0 truncate">{formatAppointmentDateTime(appt.date_time)}</span>
-                                    </p>
-                                </div>
-                                <div className="flex items-center gap-1">
-                                    <button
-                                        type="button"
-                                        onClick={() => onPostpone(appt)}
-                                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-900/20"
-                                        title={t('appointments.actions.postpone')}
-                                        aria-label={t('appointments.actions.postpone')}
-                                    >
-                                        <CalendarClock size={16} aria-hidden="true" />
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => onEdit(appt)}
-                                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/20"
-                                        title={t('appointments.actions.edit')}
-                                        aria-label={t('appointments.actions.edit')}
-                                    >
-                                        <Edit2 size={16} aria-hidden="true" />
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => onDelete(appt.id)}
-                                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20"
-                                        aria-label={t('common.delete', 'Delete')}
-                                    >
-                                        <Trash2 size={16} aria-hidden="true" />
-                                    </button>
-                                </div>
-                            </div>
-
-                            {appt.notes && (
-                                <p className="mt-2.5 flex min-w-0 items-start gap-1.5 text-xs text-text-secondary">
-                                    <StickyNote size={13} className="mt-0.5 shrink-0 text-text-muted" aria-hidden="true" />
-                                    <span className="min-w-0 break-words line-clamp-2">{appt.notes}</span>
-                                </p>
-                            )}
-
-                            <div className="mt-3 border-t border-border pt-3">
-                                <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} />
-                            </div>
-                        </article>
-                    );
-                })}
-            </div>
-
-            <div className="hidden overflow-hidden rounded-card border border-border bg-surface md:block">
-                <div className="overflow-x-auto">
-                    <table className="w-full min-w-[700px] text-start">
-                        <thead className="border-b border-border bg-surface-subtle text-xs font-semibold text-text-secondary">
-                            <tr>
-                                <th className="px-4 py-3 text-start">{t('appointments.table.patient')}</th>
-                                <th className="px-4 py-3 text-start">{t('appointments.table.datetime')}</th>
-                                <th className="px-4 py-3 text-start">{t('appointments.table.notes')}</th>
-                                <th className="px-4 py-3 text-start">{t('appointments.table.status')}</th>
-                                <th className="px-4 py-3 text-center">{t('appointments.table.actions')}</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border">
-                            {appointments.map(appt => {
-                                const patient = patients.find(p => p.id === appt.patient_id);
-                                return (
-                                    <tr key={appt.id} className="transition-colors hover:bg-surface-hover">
-                                        <td className="px-4 py-3.5">
-                                            <div className="flex min-w-0 items-center gap-3">
-                                                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-primary/10 text-sm font-semibold text-primary">
-                                                    {patient?.name?.charAt(0) || '?'}
-                                                </div>
-                                                <span className="max-w-48 truncate font-semibold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</span>
-                                            </div>
-                                        </td>
-                                        <td className="px-4 py-3.5">
-                                            <div className="flex items-center gap-1.5 text-sm text-text-secondary tabular-nums">
-                                                <Calendar size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-                                                <span dir="ltr">{formatAppointmentDateTime(appt.date_time)}</span>
-                                            </div>
-                                        </td>
-                                        <td className="max-w-xs truncate px-4 py-3.5 text-sm text-text-secondary">{appt.notes || '-'}</td>
-                                        <td className="px-4 py-3.5">
-                                            <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} className="min-w-40 max-w-48" />
-                                        </td>
-                                        <td className="px-4 py-3.5">
-                                            <div className="flex justify-center gap-1">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onPostpone(appt)}
-                                                    className="inline-flex h-9 w-9 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-900/20"
-                                                    title={t('appointments.actions.postpone')}
-                                                    aria-label={t('appointments.actions.postpone')}
-                                                >
-                                                    <CalendarClock size={16} aria-hidden="true" />
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onEdit(appt)}
-                                                    className="inline-flex h-9 w-9 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/20"
-                                                    title={t('appointments.actions.edit')}
-                                                    aria-label={t('appointments.actions.edit')}
-                                                >
-                                                    <Edit2 size={16} aria-hidden="true" />
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onDelete(appt.id)}
-                                                    className="inline-flex h-9 w-9 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20"
-                                                    aria-label={t('common.delete', 'Delete')}
-                                                >
-                                                    <Trash2 size={16} aria-hidden="true" />
-                                                </button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
+        <div className="min-w-0 space-y-4">
+            <div className="flex flex-wrap items-center gap-2.5 rounded-card border border-border bg-surface p-3 shadow-low">
+                <div className="relative min-w-[200px] flex-1">
+                    <Search size={16} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-text-muted" aria-hidden="true" />
+                    <input
+                        type="search"
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        placeholder={t('appointments.list.search_placeholder', 'Search by patient name or notes...')}
+                        aria-label={t('appointments.list.search_placeholder', 'Search by patient name or notes...')}
+                        className="min-h-10 w-full rounded-control border border-border bg-input py-2 ps-9 pe-3 text-sm text-text-primary outline-none focus:border-focus focus:ring-1 focus:ring-focus"
+                    />
                 </div>
+                <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    aria-label={t('appointments.table.status')}
+                    className="min-h-10 rounded-control border border-border bg-input px-3 py-2 text-xs font-semibold text-text-primary outline-none focus:border-focus focus:ring-1 focus:ring-focus"
+                >
+                    <option value="all">{t('appointments.list.all_statuses', 'All Statuses')}</option>
+                    {STATUS_OPTIONS.map((status) => (
+                        <option key={status} value={status}>
+                            {status === 'Scheduled' ? t('appointments.status.scheduled') :
+                                status === 'Waiting' ? t('appointments.status.waiting') :
+                                    status === 'In-Chair' ? t('appointments.status.in_chair') :
+                                        status === 'Completed' ? t('appointments.status.completed') :
+                                            status === 'Postponed' ? t('appointments.status.postponed') :
+                                                status === 'No Show' ? t('appointments.status.no_show') : t('appointments.status.cancelled')}
+                        </option>
+                    ))}
+                </select>
+                <input
+                    type="date"
+                    value={dateFilter}
+                    onChange={(e) => setDateFilter(e.target.value)}
+                    aria-label={t('appointments.list.date_filter', 'Filter by date')}
+                    title={t('appointments.list.date_filter', 'Filter by date')}
+                    className="min-h-10 rounded-control border border-border bg-input px-3 py-2 text-xs text-text-primary tabular-nums outline-none focus:border-focus focus:ring-1 focus:ring-focus"
+                />
+                {hasListFilters && (
+                    <Button type="button" variant="ghost" size="sm" onClick={clearListFilters} icon={X}>
+                        {t('appointments.list.clear_filters', 'Clear Filters')}
+                    </Button>
+                )}
             </div>
+
+            {filteredAppointments.length === 0 ? (
+                <div className="rounded-card border border-border bg-surface p-8 text-center">
+                    <p className="text-sm font-medium text-text-secondary">
+                        {t('appointments.list.no_matching', 'No appointments match the current filters.')}
+                    </p>
+                    {hasListFilters && (
+                        <Button type="button" variant="secondary" size="sm" onClick={clearListFilters} className="mt-3">
+                            {t('appointments.list.clear_filters', 'Clear Filters')}
+                        </Button>
+                    )}
+                </div>
+            ) : (
+                <>
+                    <div className="grid gap-3 md:hidden">
+                        {filteredAppointments.map(appt => {
+                            const patient = patients.find(p => p.id === appt.patient_id);
+                            return (
+                                <article key={appt.id} className="min-w-0 rounded-card border border-border bg-surface p-3.5 shadow-low">
+                                    <div className="flex min-w-0 items-start gap-3">
+                                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-primary-200/70 bg-primary-50 text-sm font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200">
+                                            {patient?.name?.charAt(0) || '?'}
+                                        </div>
+                                        <div className="min-w-0 flex-1">
+                                            <h3 className="truncate text-sm font-semibold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</h3>
+                                            <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary tabular-nums">
+                                                <Clock size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
+                                                <span dir="ltr" className="min-w-0 truncate">{formatAppointmentDateTime(appt.date_time)}</span>
+                                            </p>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => onPostpone(appt)}
+                                                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-900/20"
+                                                title={t('appointments.actions.postpone')}
+                                                aria-label={t('appointments.actions.postpone')}
+                                            >
+                                                <CalendarClock size={16} aria-hidden="true" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => onEdit(appt)}
+                                                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-primary-50 hover:text-primary-700 dark:hover:bg-primary-950/40 dark:hover:text-primary-300"
+                                                title={t('appointments.actions.edit')}
+                                                aria-label={t('appointments.actions.edit')}
+                                            >
+                                                <Edit2 size={16} aria-hidden="true" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => onDelete(appt.id)}
+                                                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/30"
+                                                title={t('common.delete', 'Delete')}
+                                                aria-label={t('common.delete', 'Delete')}
+                                            >
+                                                <Trash2 size={16} aria-hidden="true" />
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {appt.notes && (
+                                        <p className="mt-2.5 flex min-w-0 items-start gap-1.5 text-xs text-text-secondary">
+                                            <StickyNote size={13} className="mt-0.5 shrink-0 text-text-muted" aria-hidden="true" />
+                                            <span className="min-w-0 break-words line-clamp-2">{appt.notes}</span>
+                                        </p>
+                                    )}
+
+                                    <div className="mt-3 border-t border-border pt-3">
+                                        <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} />
+                                    </div>
+                                </article>
+                            );
+                        })}
+                    </div>
+
+                    <div className="hidden overflow-hidden rounded-card border border-border bg-surface shadow-low md:block">
+                        <div className="overflow-x-auto">
+                            <table className="w-full min-w-[700px] text-start">
+                                <thead className="border-b border-border bg-surface-subtle text-xs font-semibold text-text-secondary">
+                                    <tr>
+                                        <th scope="col" className="px-4 py-3 text-start">{t('appointments.table.patient')}</th>
+                                        <th scope="col" className="px-4 py-3 text-start">{t('appointments.table.datetime')}</th>
+                                        <th scope="col" className="px-4 py-3 text-start">{t('appointments.table.notes')}</th>
+                                        <th scope="col" className="px-4 py-3 text-start">{t('appointments.table.status')}</th>
+                                        <th scope="col" className="px-4 py-3 text-center">{t('appointments.table.actions')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-border">
+                                    {filteredAppointments.map(appt => {
+                                        const patient = patients.find(p => p.id === appt.patient_id);
+                                        return (
+                                            <tr key={appt.id} className="transition-colors hover:bg-surface-hover">
+                                                <td className="px-4 py-3.5">
+                                                    <div className="flex min-w-0 items-center gap-3">
+                                                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-primary-200/70 bg-primary-50 text-sm font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200">
+                                                            {patient?.name?.charAt(0) || '?'}
+                                                        </div>
+                                                        <span className="max-w-48 truncate font-semibold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</span>
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-3.5">
+                                                    <div className="flex items-center gap-1.5 text-sm text-text-secondary tabular-nums">
+                                                        <Calendar size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
+                                                        <span dir="ltr">{formatAppointmentDateTime(appt.date_time)}</span>
+                                                    </div>
+                                                </td>
+                                                <td className="max-w-xs truncate px-4 py-3.5 text-sm text-text-secondary">{appt.notes || '-'}</td>
+                                                <td className="px-4 py-3.5">
+                                                    <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} className="min-w-40 max-w-48" />
+                                                </td>
+                                                <td className="px-4 py-3.5">
+                                                    <div className="flex justify-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => onPostpone(appt)}
+                                                            className="inline-flex h-9 w-9 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-900/20"
+                                                            title={t('appointments.actions.postpone')}
+                                                            aria-label={t('appointments.actions.postpone')}
+                                                        >
+                                                            <CalendarClock size={16} aria-hidden="true" />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => onEdit(appt)}
+                                                            className="inline-flex h-9 w-9 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-primary-50 hover:text-primary-700 dark:hover:bg-primary-950/40 dark:hover:text-primary-300"
+                                                            title={t('appointments.actions.edit')}
+                                                            aria-label={t('appointments.actions.edit')}
+                                                        >
+                                                            <Edit2 size={16} aria-hidden="true" />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => onDelete(appt.id)}
+                                                            className="inline-flex h-9 w-9 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/30"
+                                                            title={t('common.delete', 'Delete')}
+                                                            aria-label={t('common.delete', 'Delete')}
+                                                        >
+                                                            <Trash2 size={16} aria-hidden="true" />
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </>
+            )}
         </div>
     );
 }
@@ -1104,12 +1241,12 @@ const AppointmentCard = ({
                     <p className="text-xs text-text-muted tabular-nums">#{appt.id}</p>
                 </div>
                 {!isOverlay && (
-                    <div className="flex items-center gap-0.5">
+                    <div className="flex items-center gap-2">
                         <button
                             type="button"
                             onPointerDown={(event) => event.stopPropagation()}
                             onClick={() => onPostpone(appt)}
-                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-900/20"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-900/20"
                             title={t('appointments.actions.postpone')}
                             aria-label={t('appointments.actions.postpone')}
                         >
@@ -1119,7 +1256,7 @@ const AppointmentCard = ({
                             type="button"
                             onPointerDown={(event) => event.stopPropagation()}
                             onClick={() => onEdit(appt)}
-                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/20"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-primary-50 hover:text-primary-700 dark:hover:bg-primary-950/40 dark:hover:text-primary-300"
                             title={t('appointments.actions.edit')}
                             aria-label={t('appointments.actions.edit')}
                         >
@@ -1129,7 +1266,8 @@ const AppointmentCard = ({
                             type="button"
                             onPointerDown={(event) => event.stopPropagation()}
                             onClick={() => onDelete(appt.id)}
-                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/30"
+                            title={t('common.delete', 'Delete')}
                             aria-label={t('common.delete', 'Delete')}
                         >
                             <Trash2 size={14} aria-hidden="true" />
