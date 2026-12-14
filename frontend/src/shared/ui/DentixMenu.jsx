@@ -21,7 +21,7 @@ export default function DentixMenu({ trigger, children, align = 'end', sideOffse
 export function DentixMenuItem({ children, className = '', ...props }) {
     return (
         <DropdownMenu.Item
-            className={`flex cursor-default select-none items-center gap-2 rounded-control px-3 py-2 text-type-body outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-surface-subtle ${className}`}
+            className={`flex min-h-11 sm:min-h-9 cursor-default select-none items-center gap-2 rounded-control px-3 py-2 text-type-body outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-surface-subtle ${className}`}
             {...props}
         >
             {children}

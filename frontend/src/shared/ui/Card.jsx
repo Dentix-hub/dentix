@@ -1,7 +1,7 @@
 
 const Card = ({ children, className = '', title, subtitle, actions }) => {
     return (
-        <div className={`bg-surface border border-border rounded-card overflow-hidden ${className}`}>
+        <div className={`bg-surface border border-border rounded-card shadow-low overflow-hidden ${className}`}>
             {(title || actions) && (
                 <div className="px-6 py-4 border-b border-border flex justify-between items-center bg-surface-subtle">
                     <div>
@@ -11,7 +11,7 @@ const Card = ({ children, className = '', title, subtitle, actions }) => {
                     {actions && <div className="flex items-center gap-2">{actions}</div>}
                 </div>
             )}
-            <div className="p-6">
+            <div className="p-4 sm:p-6">
                 {children}
             </div>
         </div>

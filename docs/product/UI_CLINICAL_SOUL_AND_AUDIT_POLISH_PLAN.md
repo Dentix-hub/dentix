@@ -1,7 +1,7 @@
 <!-- CLASSIFICATION: ACTIVE -->
 # DENTIX Clinical Soul & Design-Audit Polish Plan
 
-- **Status:** `IN_PROGRESS` (`1 / 10` tasks completed)
+- **Status:** `IN_PROGRESS` (`2 / 10` tasks completed)
 - **Date:** `2026-12-14`
 - **Base Branch & Commit:** `staging` (`9776e3ee` — immediately following PR `#414` *Dentix Clinical Workspace 6-wave redesign*)
 - **Target Feature Branch:** `feat/ui-clinical-soul-and-audit-polish` (all 10 tasks implemented and verified locally on this single branch, then pushed and opened as **one consolidated Pull Request** into `staging` so GitHub CI runs once)
@@ -64,8 +64,8 @@ PR `#414` successfully removed rainbow gradients, `glass-card` translucency, and
 
 | Task | Wave | Scope | Status | Commit | Verification Result |
 |---|---|---|---|---|---|
-| **Task 1** | Wave 1 | Core contrast tokens, tactile `#f1f5f9` canvas, Arabic `line-height` & Flutter theme sync | `DONE` | `Task 1 commit` | `lint` 0 warn, `build` exit 0, `designSystemGuardrails` 6/6, WCAG `5.93:1`/`5.47:1`; Flutter CLI absent |
-| **Task 2** | Wave 1 | Shared UI primitives (`Badge`, `Button`, `Card`, `StatCard`, `EmptyState`, `Input`, `Select`, `IconButton`) + `size="xs"` / `neutral` fix | `PENDING` | — | — |
+| **Task 1** | Wave 1 | Core contrast tokens, tactile `#f1f5f9` canvas, Arabic `line-height` & Flutter theme sync | `DONE` | `ebcc9ee1` | `lint` 0 warn, `build` exit 0, `designSystemGuardrails` 6/6, WCAG `5.93:1`/`5.47:1`; Flutter CLI absent |
+| **Task 2** | Wave 1 | Shared UI primitives (`Badge`, `Button`, `Card`, `StatCard`, `EmptyState`, `Input`, `Select`, `IconButton`) + `size="xs"` / `neutral` fix | `DONE` | `Task 2 commit` | `vitest` 16 files / 84 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
 | **Task 3** | Wave 1 | Clinical Soul in `Layout`, `Dashboard` (mobile order + onboarding mount), `PatientInfoCard`, `PatientTimeline`, `AuthLayout` | `PENDING` | — | — |
 | **Task 4** | Wave 2 | Migrate legacy overlays (`PrescriptionModal` + full i18n/labels, `EditPatientModal`, `PatientScanner`) | `PENDING` | — | — |
 | **Task 5** | Wave 2 | Migrate 5 Inventory/Labs legacy overlays + `ReceiveStockModal` contrast + remove all 9 raw emojis | `PENDING` | — | — |
@@ -126,7 +126,7 @@ After completing each task (and before moving to the next task):
   - `frontend/src/shared/ui/Select.jsx`
   - `frontend/src/shared/ui/IconButton.jsx`
 - **Checklist:**
-  - [ ] **`Badge.jsx`:**
+  - [x] **`Badge.jsx`:**
     - Upgrade every light-mode variant to WCAG AA `>= 4.5:1`:
       - `default` & `neutral`: `bg-slate-100 text-slate-800 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700`
       - `primary`: `bg-primary-50 text-primary-800 border border-primary-200 dark:bg-primary-950/60 dark:text-primary-300 dark:border-primary-800/60`
@@ -135,23 +135,23 @@ After completing each task (and before moving to the next task):
       - `danger`: `bg-red-50 text-red-800 border border-red-200 dark:bg-red-950/60 dark:text-red-300 dark:border-red-800/60`
       - `info`: `bg-blue-50 text-blue-800 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/60`
     - Support `xs: 'px-2 py-0.5 text-xs'` (floor at `12px`, NEVER `10px`) and raise `sm` from `text-[10px]` to `px-2.5 py-0.5 text-xs`; fallback safely via `variants[variant] || variants.default` and `sizes[size] || sizes.md` so `"undefined"` can never be emitted.
-  - [ ] **`Button.jsx`:**
+  - [x] **`Button.jsx`:**
     - Add explicit `xs: 'px-2.5 py-1.5 text-xs min-h-9'` (with `h-3 w-3` icon sizing when `size === 'xs' || size === 'sm'`) and ensure `md` includes `min-h-11` for comfortable touch ergonomics.
-  - [ ] **`Card.jsx`:**
+  - [x] **`Card.jsx`:**
     - Add `shadow-low` onto the outer container (`bg-surface border border-border rounded-card shadow-low overflow-hidden`) and responsive padding `p-4 sm:p-6`.
-  - [ ] **`StatCard.jsx`:**
+  - [x] **`StatCard.jsx`:**
     - Render a keyboard-accessible `<button type="button">` wrapper when `onClick` is provided (fixes inaccessible clickable `<div>` at lines `18-27`).
     - Add semantic `h-10 w-10 rounded-control` Icon Well using `TONE_MAP` (`primary`, `emerald/success`, `amber/warning`, `red/rose/danger`, `neutral`), plus `shadow-low` and tactile hover (`hover:border-primary-300 dark:hover:border-primary-700 hover:shadow-low`).
-  - [ ] **`EmptyState.jsx`:**
+  - [x] **`EmptyState.jsx`:**
     - Style the centered icon tile (`L14`) with soft clinical warmth (`border-primary-200/80 bg-primary-50 text-primary-700 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-300`).
-  - [ ] **`Input.jsx` & `Select.jsx`:**
+  - [x] **`Input.jsx` & `Select.jsx`:**
     - Strengthen error state (`L51-52` / `L46`) to `border-2 border-danger` and render an `AlertCircle` icon (`size={14} aria-hidden="true"`) next to error text (`role="alert"`) so errors never rely on color alone (GOV.UK/NN/g).
     - Localize `Select.jsx`'s default placeholder via `useTranslation()` (`t('common.select_option', 'Select an option')`) instead of hardcoded English (`L10`), and support `placeholder={null}` when no blank option is desired.
-  - [ ] **`IconButton.jsx`:**
+  - [x] **`IconButton.jsx`:**
     - Replace unthemed `gray-*` classes (`L17-19`) with semantic dark-mode-safe tokens (`border-border bg-surface text-text-secondary hover:bg-surface-hover hover:text-text-primary`, `bg-primary-700 hover:bg-primary-800`, `bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300`), raise default touch target to `min-h-11 min-w-11` (`md`), add `focus-visible:ring-2 focus-visible:ring-focus`, and forward `title`/`aria-label`.
 - **Local Verification:**
-  - [ ] Run Vitest suites covering `shared/ui`, `Appointments.test.jsx`, `NextVisitQueue.test.jsx`, `WorkflowTemplate*.test.jsx`.
-  - [ ] Run `npm run lint` and `node scripts/check-design-system-guardrails.mjs --diff-base=origin/staging`.
+  - [x] Run Vitest suites covering `shared/ui`, `Appointments.test.jsx`, `NextVisitQueue.test.jsx`, `WorkflowTemplate*.test.jsx`.
+  - [x] Run `npm run lint` and `node scripts/check-design-system-guardrails.mjs --diff-base=origin/staging`.
 
 #### Task 3: Restoring Clinical Soul to App Shell, Dashboard, Patient Header/Timeline & Auth
 - **Files to Update:**
@@ -366,3 +366,4 @@ After completing each task (and before moving to the next task):
 | Date | Task | Files Touched | Commands Run | Result |
 |---|---|---|---|---|
 | 2026-12-14 | Task 1 | `index.css`, `tailwind.config.js`, `DESIGN.md`, `app_colors.dart`, `app_theme.dart`, plan doc | `python3` WCAG check; `npm run lint`; `npm run build`; `vitest run src/tests/designSystemGuardrails.test.js`; `which flutter dart`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | WCAG `#0369a1`=5.93:1, `#0f766e`=5.47:1; `lint` exit 0 (0 warn); `build` exit 0; `designSystemGuardrails` 6/6 pass (exit 0); Flutter CLI absent locally; diff guardrails 0 new (exit 0) |
+| 2026-12-14 | Task 2 | `Badge.jsx`, `Button.jsx`, `Card.jsx`, `StatCard.jsx`, `EmptyState.jsx`, `Input.jsx`, `Select.jsx`, `IconButton.jsx`, `TabGroup.jsx`, `DentixMenu.jsx`, `en/ar` `translation.json`, `Badge/Button/StatCard.test.jsx`, plan doc | `vitest run src/shared/ui src/tests/Appointments.test.jsx src/tests/NextVisitQueue.test.jsx src/features/templates src/features/admin/SuperAdmin/SuperAdminAccessibilityResponsive.test.jsx`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 16 files / 84 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0) |

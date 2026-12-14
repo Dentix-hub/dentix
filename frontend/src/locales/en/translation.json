@@ -38,6 +38,7 @@
     "select_month": "Select month & year",
     "select_date": "Select date",
     "select_date_time": "Select date & time",
+    "select_option": "Select an option",
     "searching": "Searching...",
     "close": "Close",
     "error": "Error",
