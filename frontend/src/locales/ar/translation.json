@@ -1589,7 +1589,19 @@
       "type": "النوع",
       "type_main": "مخزن رئيسي",
       "type_clinic": "عيادة / فرعي",
-      "delete_tooltip": "حذف المخزن"
+      "delete_tooltip": "حذف المخزن",
+      "details": {
+        "title": "محتويات: {{name}}",
+        "empty_title": "المخزن فارغ",
+        "empty_desc": "لا توجد مواد مخزنة هنا حالياً.",
+        "box_unit": "عبوة",
+        "table": {
+          "material": "المادة",
+          "type": "النوع",
+          "total_quantity": "الكمية الإجمالية",
+          "status": "الحالة"
+        }
+      }
     },
     "medical_conditions": {
       "none": "لا يوجد",
@@ -1735,6 +1747,11 @@
       "usage_bar": "هذه العبوة قيد الاستخدام",
       "started_at": "Started:",
       "close": "إغلاق",
+      "unit_placeholder": "مثال: ml, g, pcs",
+      "expiry_date": "تاريخ الصلاحية",
+      "supplier": "المورد",
+      "warehouse_label": "المستودع",
+      "main_warehouse": "الرئيسي",
       "messages": {
         "update_success": "تم تحديث خصائص المادة بنجاح",
         "update_fail": "فشل تحديث المادة"
@@ -1743,6 +1760,29 @@
   },
   "labs": {
     "title": "معامل الأسنان",
+    "global_modal": {
+      "title": "طلبات المعامل",
+      "orders_count": "{{count}} طلب",
+      "search_label": "بحث باسم المريض أو المعمل",
+      "search_placeholder": "بحث باسم المريض أو المعمل...",
+      "status_filter_label": "تصفية حسب حالة الطلب",
+      "all_statuses": "كل الحالات",
+      "empty": "لا توجد طلبات",
+      "status": {
+        "pending": "معلق",
+        "in_progress": "جاري التنفيذ",
+        "completed": "مكتمل",
+        "cancelled": "ملغي"
+      },
+      "table": {
+        "lab": "المعمل",
+        "patient": "المريض",
+        "work": "العمل",
+        "status": "الحالة",
+        "cost": "التكلفة",
+        "date": "تاريخ الطلب"
+      }
+    },
     "subtitle": "إدارة معامل التركيبات والأطقم",
     "add_button": "إضافة معمل",
     "search_placeholder": "بحث عن معمل...",
@@ -4357,6 +4397,7 @@
     "notes_label": "ملاحظات عامة",
     "edit_title": "تعديل بيانات العلاج",
     "create_title": "تسجيل إجراء جديد",
+    "manual_entry_option": "كتابة إجراء يدوي (غير مضاف)",
     "errors": {
       "surfaces_required_for_teeth": "يرجى تحديد أسطح للأسنان التالية: {{teeth}}",
       "tooth_prefix": "السن",

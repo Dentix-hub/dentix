@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import PropTypes from 'prop-types';
 import { useTranslation } from 'react-i18next';
 import { QueryClientContext } from '@tanstack/react-query';
-import { Check, AlertCircle, FlaskConical } from 'lucide-react';
+import { Check, AlertCircle, AlertTriangle, FlaskConical } from 'lucide-react';
 
 import DentixBottomSheet from '@/shared/ui/DentixBottomSheet';
 import { toast } from '@/shared/ui';
@@ -513,7 +513,7 @@ export default function QuickTreatmentSheet({
             toast((toastObj) => (
                 <div className="flex flex-col gap-2 max-w-xs" dir={isRtl ? 'rtl' : 'ltr'}>
                     <div className="flex items-center gap-2 text-red-700 font-bold text-sm">
-                        <span>⚠️</span>
+                        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
                         <span>{t('quick_treatment_sheet.stock_insufficient', 'نقص في المخزون')}</span>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">
@@ -1173,7 +1173,9 @@ export default function QuickTreatmentSheet({
                                     className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs font-bold text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                                 >
                                     <option value="">اختر الإجراء العلاجي...</option>
-                                    <option value="MANUAL_ENTRY_OPTION" className="font-bold text-blue-600 bg-blue-50">✍️ كتابة إجراء يدوي (غير مضاف)</option>
+                                    <option value="MANUAL_ENTRY_OPTION" className="font-bold text-blue-600 bg-blue-50">
+                                        {t('quick_treatment_sheet.manual_entry_option', 'كتابة إجراء يدوي (غير مضاف)')}
+                                    </option>
                                     {safeProcedures.map((p) => (
                                         <option key={p.id} value={p.name}>{p.name}</option>
                                     ))}

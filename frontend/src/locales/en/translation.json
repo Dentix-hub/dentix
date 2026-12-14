@@ -1589,7 +1589,19 @@
       "type": "Type",
       "type_main": "Main Warehouse",
       "type_clinic": "Clinic / Sub-store",
-      "delete_tooltip": "Delete warehouse"
+      "delete_tooltip": "Delete warehouse",
+      "details": {
+        "title": "Contents: {{name}}",
+        "empty_title": "Warehouse is empty",
+        "empty_desc": "There are currently no materials stored in this warehouse.",
+        "box_unit": "box",
+        "table": {
+          "material": "Material",
+          "type": "Type",
+          "total_quantity": "Total Quantity",
+          "status": "Status"
+        }
+      }
     },
     "materials": {
       "modal_add": "Add New Material",
@@ -1723,6 +1735,11 @@
       "usage_bar": "Package currently in use",
       "started_at": "Started:",
       "close": "Close",
+      "unit_placeholder": "e.g., ml, g, pcs",
+      "expiry_date": "Expiry Date",
+      "supplier": "Supplier",
+      "warehouse_label": "Warehouse",
+      "main_warehouse": "Main",
       "messages": {
         "update_success": "Material properties updated successfully",
         "update_fail": "Failed to update material"
@@ -1743,6 +1760,29 @@
   },
   "labs": {
     "title": "Dental Labs",
+    "global_modal": {
+      "title": "Lab Orders",
+      "orders_count": "{{count}} orders",
+      "search_label": "Search by patient or lab name",
+      "search_placeholder": "Search by patient or lab name...",
+      "status_filter_label": "Filter by order status",
+      "all_statuses": "All Statuses",
+      "empty": "No lab orders found",
+      "status": {
+        "pending": "Pending",
+        "in_progress": "In Progress",
+        "completed": "Completed",
+        "cancelled": "Cancelled"
+      },
+      "table": {
+        "lab": "Laboratory",
+        "patient": "Patient",
+        "work": "Work",
+        "status": "Status",
+        "cost": "Cost",
+        "date": "Order Date"
+      }
+    },
     "subtitle": "Manage Prosthetics and Denture Labs",
     "add_button": "Add Lab",
     "search_placeholder": "Search for a lab...",
@@ -4379,6 +4419,7 @@
     "notes_label": "General Notes",
     "edit_title": "Edit Treatment",
     "create_title": "Record Treatment",
+    "manual_entry_option": "Enter manual procedure (unlisted)",
     "errors": {
       "surfaces_required_for_teeth": "Please specify surfaces for the following teeth: {{teeth}}",
       "tooth_prefix": "Tooth",

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Badge, ConfirmDialog, IconButton, Input } from '@/shared/ui';
-import { X, Check } from 'lucide-react';
+import { X, Check, AlertTriangle, Lightbulb, Sparkles, Pencil } from 'lucide-react';
 import { cn } from '@/utils/cn';
 import { api } from '@/api';
 import { toast } from 'react-hot-toast';
@@ -53,20 +53,29 @@ export function SmartMaterialRow({
     const StockStatusBadge = ({ status, stockInfo: _stockInfo }) => {
         switch (status) {
             case 'session_active':
-                return <Badge variant="success" className="bg-green-100 text-green-700">✓ جلسة مفتوحة</Badge>;
+                return (
+                    <Badge variant="success" className="gap-1">
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>جلسة مفتوحة</span>
+                    </Badge>
+                );
             case 'out':
                 return (
                     <div className="flex flex-col gap-1">
-                        <Badge variant="destructive">⚠️ غير متاح</Badge>
-                        <span className="text-xs text-red-600 font-medium">
-                            💡 يجب فتح جلسة من صفحة المخزون
+                        <Badge variant="danger" className="gap-1">
+                            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>غير متاح</span>
+                        </Badge>
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-red-700 dark:text-red-400">
+                            <Lightbulb className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>يجب فتح جلسة من صفحة المخزون</span>
                         </span>
                     </div>
                 );
             case 'insufficient': return <Badge variant="warning">غير كافي</Badge>;
-            case 'low': return <Badge variant="warning" className="bg-yellow-100 text-yellow-800">منخفض</Badge>;
+            case 'low': return <Badge variant="warning">منخفض</Badge>;
             case 'ok': return <Badge variant="success">متوفر</Badge>;
-            default: return <Badge variant="secondary">تحقق...</Badge>;
+            default: return <Badge variant="neutral">تحقق...</Badge>;
         }
     };
     return (
@@ -84,17 +93,19 @@ export function SmartMaterialRow({
                             {material.material_name || material.name || material.materialName}
                         </h4>
                         {(!material.is_manual && !material.is_manual_override) && (
-                            <Badge variant="primary" size="sm" className="bg-blue-100 text-blue-700 hover:bg-blue-200">
-                                ✨ مقترح
+                            <Badge variant="primary" size="sm" className="gap-1">
+                                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                                <span>مقترح</span>
                             </Badge>
                         )}
                     </div>
                     {/* Suggestion Reason */}
                     {material.reason && material.suggested && (
-                        <p className="text-sm text-gray-500 mb-2 flex items-center gap-1">
-                            💡 {material.reason}
+                        <p className="mb-2 flex items-center gap-1.5 text-sm text-text-secondary">
+                            <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                            <span>{material.reason}</span>
                             {material.confidence && (
-                                <span className="text-xs opacity-70">
+                                <span className="text-xs opacity-75">
                                     ({Math.round(material.confidence * 100)}%)
                                 </span>
                             )}
@@ -119,13 +130,20 @@ export function SmartMaterialRow({
                                     )}
                                 </span>
                                 {stockInfo.material_type === 'REUSABLE' && (
-                                    <button 
+                                    <button
                                         type="button"
                                         onClick={() => setConfirmDisposeOpen(true)}
                                         disabled={isDisposing}
-                                        className="text-[10px] text-red-600 font-bold hover:underline text-right"
+                                        className="inline-flex items-center gap-1 text-start text-xs font-bold text-red-700 hover:underline dark:text-red-400"
                                     >
-                                        {isDisposing ? 'جاري الإتلاف...' : '⚠️ إتلاف الأداة الآن (أصبحت غير صالحة)'}
+                                        {isDisposing ? (
+                                            'جاري الإتلاف...'
+                                        ) : (
+                                            <>
+                                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                                <span>إتلاف الأداة الآن (أصبحت غير صالحة)</span>
+                                            </>
+                                        )}
                                     </button>
                                 )}
                             </div>
@@ -143,10 +161,10 @@ export function SmartMaterialRow({
                                         type="button"
                                         onClick={() => onChange({ ...material, quantity: value })}
                                         className={cn(
-                                            'px-2 py-2 rounded-lg border font-bold transition-all text-sm',
+                                            'px-2 py-2 rounded-control border font-bold transition-all text-sm',
                                             material.quantity === value
-                                                ? 'border-primary bg-primary text-white shadow-md'
-                                                : 'border-gray-200 hover:border-primary/50 hover:bg-primary/5 bg-white'
+                                                ? 'border-primary-700 bg-primary-700 text-white shadow-low'
+                                                : 'border-border hover:border-primary-300 hover:bg-surface-hover bg-surface text-text-primary'
                                         )}
                                     >
                                         {label}
@@ -156,9 +174,10 @@ export function SmartMaterialRow({
                             <button
                                 type="button"
                                 onClick={() => setMode('custom')}
-                                className="w-full text-xs text-primary hover:underline text-center mt-1"
+                                className="mt-1 flex w-full items-center justify-center gap-1 text-xs font-medium text-primary-700 hover:underline dark:text-primary-400"
                             >
-                                ✏️ كمية مخصصة
+                                <Pencil className="h-3 w-3" aria-hidden="true" />
+                                <span>كمية مخصصة</span>
                             </button>
                         </div>
                     ) : (
@@ -193,8 +212,10 @@ export function SmartMaterialRow({
                 </div>
                 {/* Remove Button */}
                 <button
+                    type="button"
                     onClick={onRemove}
-                    className="text-gray-400 hover:text-red-500 hover:bg-red-50 p-2 rounded-full transition-colors"
+                    aria-label="حذف المادة"
+                    className="rounded-full p-2 text-text-muted transition-colors hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40 dark:hover:text-red-300"
                 >
                     <X size={20} />
                 </button>

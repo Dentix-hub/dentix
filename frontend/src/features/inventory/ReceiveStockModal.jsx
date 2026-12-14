@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowDownLeft, Plus } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getMaterials, getWarehouses, receiveStock } from '@/api/inventory';
-import { Modal, toast, DateTimePicker } from '@/shared/ui';
+import { Button, Modal, toast, DateTimePicker } from '@/shared/ui';
 import AddWarehouseModal from './components/AddWarehouseModal';
 import { useTranslation } from 'react-i18next';
 
@@ -212,25 +212,23 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
                 </div>
 
                 <div className="sticky bottom-0 z-10 -mx-3 grid grid-cols-1 gap-2 border-t border-border bg-surface-elevated px-3 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-3 min-[360px]:grid-cols-2 sm:-mx-4 sm:px-4 md:col-span-2">
-                    <button
+                    <Button
                         type="button"
+                        variant="ghost"
                         onClick={onClose}
-                        className="min-h-11 rounded-xl px-4 py-2 font-medium text-text-secondary transition-colors hover:bg-surface-hover"
+                        className="min-h-11"
                     >
                         {t('common.cancel')}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                         type="submit"
-                        disabled={mutation.isPending}
-                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-secondary px-4 py-2 font-bold text-white shadow-low transition-colors hover:brightness-95 disabled:opacity-50"
+                        variant="primary"
+                        isLoading={mutation.isPending}
+                        icon={ArrowDownLeft}
+                        className="min-h-11"
                     >
-                        {mutation.isPending ? t('inventory.receive.receiving') : (
-                            <>
-                                <ArrowDownLeft size={18} aria-hidden="true" />
-                                <span>{t('inventory.receive.confirm')}</span>
-                            </>
-                        )}
-                    </button>
+                        {mutation.isPending ? t('inventory.receive.receiving') : t('inventory.receive.confirm')}
+                    </Button>
                 </div>
             </form>
 

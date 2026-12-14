@@ -202,8 +202,9 @@ export default function ProcedureStatusControl({
                 </button>
 
                 {errorMessage && (
-                    <span data-testid="status-error-badge" className="text-xs text-red-600 font-semibold" title={errorMessage}>
-                        ⚠ {errorMessage}
+                    <span data-testid="status-error-badge" className="inline-flex items-center gap-1 text-xs text-red-600 font-semibold" title={errorMessage}>
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{errorMessage}</span>
                     </span>
                 )}
             </div>
