@@ -10,8 +10,6 @@ import {
     ResponsiveContainer,
     BarChart,
     Bar,
-    PieChart,
-    Pie,
     Cell,
     LazyChart
 } from '@/components/charts/LazyChart';
@@ -50,12 +48,13 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
 
-    // Process Plan Data
+    // Process Plan Data (sorted descending for horizontal bar comparison)
     const planData = Object.entries(stats?.plan_distribution || {})
         .map(([name, value]) => ({ 
             name, 
             value: value != null ? Number(value) : 0 
-        }));
+        }))
+        .sort((a, b) => b.value - a.value);
 
     const COLORS = ['#6366f1', '#14b8a6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
@@ -73,14 +72,14 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
                                     dataKey="label" 
                                     axisLine={false} 
                                     tickLine={false} 
-                                    tick={{ fill: '#94a3b8', fontSize: 11, fontWeight: 600 }}
+                                    tick={{ fill: '#64748b', fontSize: 12, fontWeight: 600 }}
                                     orientation="bottom"
                                     reversed={isRtl}
                                 />
                                 <YAxis 
                                     axisLine={false} 
                                     tickLine={false} 
-                                    tick={{ fill: '#94a3b8', fontSize: 11, fontWeight: 600 }}
+                                    tick={{ fill: '#64748b', fontSize: 12, fontWeight: 600 }}
                                     orientation={isRtl ? 'right' : 'left'}
                                     tickFormatter={(value) => `${value >= 1000 ? `${value / 1000}k` : value}`}
                                 />
@@ -120,13 +119,13 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
                                     dataKey="label" 
                                     axisLine={false} 
                                     tickLine={false} 
-                                    tick={{ fill: '#94a3b8', fontSize: 11, fontWeight: 600 }}
+                                    tick={{ fill: '#64748b', fontSize: 12, fontWeight: 600 }}
                                     reversed={isRtl}
                                 />
                                 <YAxis 
                                     axisLine={false} 
                                     tickLine={false} 
-                                    tick={{ fill: '#94a3b8', fontSize: 11, fontWeight: 600 }}
+                                    tick={{ fill: '#64748b', fontSize: 12, fontWeight: 600 }}
                                     orientation={isRtl ? 'right' : 'left'}
                                     allowDecimals={false}
                                 />
@@ -160,21 +159,26 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
                     <div className="h-[280px] w-full max-w-md">
                         <LazyChart>
                             <ResponsiveContainer width="100%" height="100%">
-                                <PieChart>
-                                    <Pie
-                                        data={planData}
-                                        cx="50%"
-                                        cy="50%"
-                                        innerRadius={65}
-                                        outerRadius={105}
-                                        paddingAngle={5}
-                                        dataKey="value"
-                                    >
-                                        {planData.map((entry, index) => (
-                                            <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                        ))}
-                                    </Pie>
+                                <BarChart data={planData} layout="vertical" margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
+                                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#94a3b820" />
+                                    <XAxis
+                                        type="number"
+                                        allowDecimals={false}
+                                        axisLine={false}
+                                        tickLine={false}
+                                        tick={{ fill: '#64748b', fontSize: 12, fontWeight: 600 }}
+                                    />
+                                    <YAxis
+                                        type="category"
+                                        dataKey="name"
+                                        width={96}
+                                        axisLine={false}
+                                        tickLine={false}
+                                        tick={{ fill: '#64748b', fontSize: 12, fontWeight: 600 }}
+                                        orientation={isRtl ? 'right' : 'left'}
+                                    />
                                     <Tooltip 
+                                        cursor={{ fill: 'rgba(14, 165, 233, 0.06)' }}
                                         contentStyle={{ 
                                             borderRadius: '12px', 
                                             border: '1px solid rgba(148, 163, 184, 0.2)', 
@@ -184,7 +188,12 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
                                         }}
                                         formatter={(value) => [`${value} ${t('super_admin.tenants.title') || 'عيادة'}`, t('super_admin.tenants.plan') || 'الخطة'] }
                                     />
-                                </PieChart>
+                                    <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={24}>
+                                        {planData.map((entry, index) => (
+                                            <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                                        ))}
+                                    </Bar>
+                                </BarChart>
                             </ResponsiveContainer>
                         </LazyChart>
                     </div>

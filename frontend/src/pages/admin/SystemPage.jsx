@@ -371,7 +371,7 @@ export default function SystemPage() {
 
                         <div className="mb-6 p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200/80 dark:border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-4">
                             <div className="flex items-center gap-3">
-                                <Clock size={18} className="text-slate-400 shrink-0" />
+                                <Clock size={18} className="text-text-muted shrink-0" />
                                 <div>
                                     <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold">{t('super_admin.backup.last_run_label')}</p>
                                     <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 tabular-nums">

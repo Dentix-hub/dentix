@@ -135,18 +135,18 @@ const PlanCreateFormCard = ({
                                 onClick={() => isSellable && toggleNewFeature(feat.key)}
                                 className={`w-full flex items-center justify-between gap-3 p-2 rounded-xl text-xs font-bold transition-all text-start ${
                                     !isSellable
-                                        ? 'opacity-60 bg-slate-100/50 dark:bg-slate-800/40 text-slate-400 cursor-not-allowed'
+                                        ? 'opacity-60 bg-slate-100/50 dark:bg-slate-800/40 text-text-muted cursor-not-allowed'
                                         : isChecked
                                             ? 'bg-emerald-100/70 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
                                             : 'hover:bg-slate-200/50 dark:hover:bg-slate-700/50 text-slate-600 dark:text-slate-400'
                                 }`}
                             >
                                 <div className="flex items-center gap-3">
-                                    {isChecked ? <CheckSquare size={16} className={isSellable ? 'text-emerald-600 shrink-0' : 'text-slate-400 shrink-0'} /> : <Square size={16} className="text-slate-400 shrink-0" />}
+                                    {isChecked ? <CheckSquare size={16} className={isSellable ? 'text-emerald-600 shrink-0' : 'text-text-muted shrink-0'} /> : <Square size={16} className="text-text-muted shrink-0" />}
                                     <span>{isRtl ? feat.label_ar : feat.label_en}</span>
                                 </div>
                                 {!isSellable && (
-                                    <span className="text-[10px] px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-500 font-normal">
+                                    <span className="text-xs px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-500 font-normal">
                                         {t('super_admin.plans.feature_unavailable') || 'غير متاح'}
                                     </span>
                                 )}

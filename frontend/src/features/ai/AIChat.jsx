@@ -85,6 +85,49 @@ function unwrapApiData(response) {
 
 // T030: the T020 /send response is an AssistantTurnResult (already unwrapped
 // by apiClient), so action drafts live at the top level instead of under `data`.
+const KNOWN_DRAFT_FIELD_FALLBACKS = {
+    patient_name: 'Patient Name',
+    patient_id: 'Patient ID',
+    amount: 'Amount',
+    tooth_number: 'Tooth Number',
+    tooth_key: 'Tooth',
+    procedure: 'Procedure',
+    procedure_name: 'Procedure',
+    procedure_code: 'Procedure Code',
+    date: 'Date',
+    time: 'Time',
+    scheduled_at: 'Scheduled At',
+    duration_minutes: 'Duration (min)',
+    notes: 'Notes',
+    diagnosis: 'Diagnosis',
+    doctor_id: 'Doctor',
+    doctor_name: 'Doctor',
+    phone: 'Phone',
+    age: 'Age',
+    gender: 'Gender',
+    item_id: 'Item ID',
+    quantity: 'Quantity',
+    cost: 'Cost',
+    discount: 'Discount',
+    status: 'Status',
+    category: 'Category',
+    reason: 'Reason',
+    payment_notes: 'Payment Notes',
+    clinical_notes: 'Clinical Notes',
+    treatment_cost: 'Treatment Cost',
+    treatment_procedure: 'Treatment Procedure',
+};
+
+function formatDraftParamLabel(key, t) {
+    if (!key) return '';
+    if (Object.prototype.hasOwnProperty.call(KNOWN_DRAFT_FIELD_FALLBACKS, key)) {
+        return t(`ai_chat.action_draft.fields.${key}`, {
+            defaultValue: KNOWN_DRAFT_FIELD_FALLBACKS[key],
+        });
+    }
+    return String(key).replace(/_/g, ' ');
+}
+
 function extractDraftListFromTurn(turn) {
     if (!turn || typeof turn !== 'object') return [];
     // The T020 turn carries action_drafts at the top level. The legacy adapter
@@ -489,6 +532,7 @@ export default function AIChat() {
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
+    const [elapsedSeconds, setElapsedSeconds] = useState(0);
     const [isActionLoading, setIsActionLoading] = useState(false);
     const [activeDraft, setActiveDraft] = useState(null);
     const [draftList, setDraftList] = useState([]);
@@ -513,6 +557,7 @@ export default function AIChat() {
     const patientSwitchRef = useRef(null);
     const conversationIdRef = useRef(null);
     const sendSeqRef = useRef(0);
+    const sendAbortRef = useRef(null);
     const isChatPendingRef = useRef(false);
     const actionSeqRef = useRef(0);
     const draftGenRef = useRef(0);
@@ -545,6 +590,8 @@ export default function AIChat() {
     // old scope is invalidated, all temporary private state is purged, and the
     // scope stays blocked until an authorized server read revalidates it.
     const revokeScope = useCallback(() => {
+        sendAbortRef.current?.abort();
+        sendAbortRef.current = null;
         sendSeqRef.current += 1;
         loadSeqRef.current += 1;
         draftGenRef.current += 1;
@@ -573,6 +620,23 @@ export default function AIChat() {
     useEffect(() => {
         activeDraftRef.current = activeDraft;
     }, [activeDraft]);
+
+    useEffect(() => {
+        if (!isLoading) {
+            setElapsedSeconds(0);
+            return undefined;
+        }
+        setElapsedSeconds(0);
+        const timer = setInterval(() => {
+            setElapsedSeconds((prev) => prev + 1);
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [isLoading]);
+
+    useEffect(() => () => {
+        sendAbortRef.current?.abort();
+        sendAbortRef.current = null;
+    }, []);
 
     // A different authenticated owner (logout, account/clinic switch) must not
     // keep any prior panel state or owner-scoped selection marker.
@@ -620,6 +684,8 @@ export default function AIChat() {
     // A layout effect wipes private view state before paint, so no old PHI is
     // rendered under a newly bound context while history is resolving.
     useLayoutEffect(() => {
+        sendAbortRef.current?.abort();
+        sendAbortRef.current = null;
         sendSeqRef.current += 1;
         loadSeqRef.current += 1;
         draftGenRef.current += 1;
@@ -741,6 +807,8 @@ export default function AIChat() {
         }
         const seq = ++sendSeqRef.current;
         const guard = captureGuard();
+        const controller = new AbortController();
+        sendAbortRef.current = controller;
         isChatPendingRef.current = true;
         setInput('');
         setMessages(prev => [...prev, { role: 'user', content: messageText }]);
@@ -751,7 +819,7 @@ export default function AIChat() {
                 const created = await createConversation({
                     kind: context.kind,
                     patient_id: context.kind === 'patient' ? Number(context.patientId) : undefined,
-                });
+                }, { signal: controller.signal });
                 if (seq !== sendSeqRef.current || !isCurrentRef.current(guard)) return;
                 conversationId = created?.data?.id;
                 if (!conversationId) throw new Error('missing conversation id');
@@ -765,7 +833,7 @@ export default function AIChat() {
                     : undefined,
                 client_request_id: generateIdempotencyKey(),
                 scribe_mode: scribeMode,
-            });
+            }, { signal: controller.signal });
             if (seq !== sendSeqRef.current || !isCurrentRef.current(guard)) return;
             const turn = response?.data;
             if (turn?.conversation_id && turn.conversation_id !== conversationId) return;
@@ -842,6 +910,9 @@ export default function AIChat() {
                 setActiveDraft(null);
             }
         } catch (err) {
+            if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+                return;
+            }
             // Use the guard captured BEFORE the I/O. Comparing a freshly
             // captured snapshot against the live store would always pass and
             // let a revoked/stale request restore content.
@@ -863,6 +934,9 @@ export default function AIChat() {
                 useTenantStore.getState().fetchTenant();
             }
         } finally {
+            if (sendAbortRef.current === controller) {
+                sendAbortRef.current = null;
+            }
             useTenantStore.getState().fetchTenant();
             if (seq === sendSeqRef.current) {
                 isChatPendingRef.current = false;
@@ -870,6 +944,22 @@ export default function AIChat() {
             }
         }
     }, [context.kind, context.patientId, context.sourceRefs, input, i18n?.language, isAiSurfaceBlocked, isListening, isLoading, isQuotaExhausted, isScopeBlocked, revokeScope, scopeKey, selectConversation, scribeMode, speakText, stopListening, t, ttsEnabled]);
+
+    const handleCancelPendingRequest = useCallback(() => {
+        sendAbortRef.current?.abort();
+        sendAbortRef.current = null;
+        sendSeqRef.current += 1;
+        isChatPendingRef.current = false;
+        setIsLoading(false);
+        setMessages((prev) => [
+            ...prev,
+            {
+                role: 'assistant',
+                type: 'warning',
+                content: t('ai_chat.request_cancelled', { defaultValue: 'Request cancelled.' }),
+            },
+        ]);
+    }, [t]);
 
     // A stale response must never mutate a newer draft generation, a newer
     // action attempt, a pending chat turn or a rebound/revoked scope.
@@ -2112,7 +2202,7 @@ export default function AIChat() {
                                     <div className="space-y-1 bg-surface-subtle rounded-control p-2 border border-border">
                                         {paramEntries.length > 0 ? paramEntries.map(([k, v]) => (
                                             <div key={k} className="flex justify-between gap-2">
-                                                <span className="text-text-muted">{k}:</span>
+                                                <span className="text-text-muted">{formatDraftParamLabel(k, t)}:</span>
                                                 <span className="font-medium text-text-primary break-all tabular-nums">{String(v ?? '')}</span>
                                             </div>
                                         )) : (
@@ -2123,7 +2213,7 @@ export default function AIChat() {
                                     <div className="space-y-2 bg-surface-subtle rounded-control p-2 border border-border">
                                         {Object.entries(editedParams).map(([k, val]) => (
                                             <label key={k} className="block space-y-1">
-                                                <span className="text-text-secondary font-medium">{k}</span>
+                                                <span className="text-text-secondary font-medium">{formatDraftParamLabel(k, t)}</span>
                                                 <input
                                                     type="text"
                                                     dir="auto"
@@ -2140,7 +2230,7 @@ export default function AIChat() {
                                                 disabled={isDraftBusy}
                                                 onClick={() => setIsEditingDraft(false)}
                                                 aria-label={t('ai_chat.action_draft.cancel_edit', { defaultValue: 'إغلاق التعديل / Close edit' })}
-                                                className="px-2.5 py-1 rounded-control border border-border bg-surface text-text-secondary hover:bg-surface-hover disabled:opacity-50"
+                                                className="inline-flex min-h-9 items-center px-3 py-1.5 text-xs font-semibold rounded-control border border-border bg-surface text-text-secondary hover:bg-surface-hover disabled:opacity-50"
                                             >
                                                 {t('ai_chat.action_draft.cancel_edit', { defaultValue: 'Close edit' })}
                                             </button>
@@ -2149,23 +2239,23 @@ export default function AIChat() {
                                                 disabled={isDraftBusy}
                                                 onClick={handleSaveEditDraft}
                                                 aria-label={t('ai_chat.action_draft.save_edit', { defaultValue: 'حفظ التعديل / Save edit' })}
-                                                className="px-2.5 py-1 rounded-control bg-primary-700 hover:bg-primary-800 text-white disabled:opacity-50"
+                                                className="inline-flex min-h-9 items-center px-3 py-1.5 text-xs font-semibold rounded-control bg-primary-700 hover:bg-primary-800 text-white disabled:opacity-50"
                                             >
                                                 {t('ai_chat.action_draft.save_edit', { defaultValue: 'Save edit' })}
                                             </button>
                                         </div>
                                     </div>
                                 )}
-                                <div data-testid="action-draft-controls" className="flex flex-wrap gap-1.5 pt-1">
+                                <div data-testid="action-draft-controls" className="flex flex-wrap gap-2 pt-1">
                                     <button
                                         type="button"
                                         data-testid="action-draft-review"
                                         disabled={isDraftBusy}
                                         onClick={handleReviewDraft}
                                         aria-label={t('ai_chat.action_draft.review', { defaultValue: 'مراجعة المسودة / Review action draft' })}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control border border-border bg-surface-subtle text-text-primary hover:bg-surface-hover disabled:opacity-50"
+                                        className="inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-control border border-border bg-surface-subtle text-text-primary hover:bg-surface-hover disabled:opacity-50"
                                     >
-                                        <RefreshCw size={12} />
+                                        <RefreshCw size={12} aria-hidden="true" />
                                         <span>{t(effectiveDraftState === 'executing'
                                             ? 'ai_chat.action_draft.retrieve'
                                             : 'ai_chat.action_draft.review', { defaultValue: effectiveDraftState === 'executing' ? 'Retrieve result' : 'Review' })}</span>
@@ -2177,9 +2267,9 @@ export default function AIChat() {
                                             disabled={isDraftBusy}
                                             onClick={handleStartEditDraft}
                                             aria-label={t('ai_chat.action_draft.edit', { defaultValue: 'تعديل المسودة / Edit action draft' })}
-                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control border border-border bg-surface-subtle text-text-primary hover:bg-surface-hover disabled:opacity-50"
+                                            className="inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-control border border-border bg-surface-subtle text-text-primary hover:bg-surface-hover disabled:opacity-50"
                                         >
-                                            <Pencil size={12} />
+                                            <Pencil size={12} aria-hidden="true" />
                                             <span>{t('ai_chat.action_draft.edit', { defaultValue: 'Edit' })}</span>
                                         </button>
                                     )}
@@ -2190,9 +2280,9 @@ export default function AIChat() {
                                         aria-busy={isDraftBusy ? 'true' : 'false'}
                                         onClick={handleConfirmDraft}
                                         aria-label={t('ai_chat.action_draft.confirm', { defaultValue: 'تأكيد الإجراء المعلّق / Confirm pending action' })}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-50"
+                                        className="inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-control bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-50"
                                     >
-                                        <CheckCircle2 size={12} />
+                                        <CheckCircle2 size={12} aria-hidden="true" />
                                         <span>{t('ai_chat.action_draft.confirm', { defaultValue: 'Confirm' })}</span>
                                     </button>
                                     <button
@@ -2201,9 +2291,9 @@ export default function AIChat() {
                                         disabled={!canCancelDraft}
                                         onClick={handleCancelDraft}
                                         aria-label={t('ai_chat.action_draft.cancel', { defaultValue: 'إلغاء الإجراء المعلّق / Cancel pending action' })}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/50 disabled:opacity-50"
+                                        className="inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-control border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/50 disabled:opacity-50"
                                     >
-                                        <Ban size={12} />
+                                        <Ban size={12} aria-hidden="true" />
                                         <span>{t(effectiveDraftState === 'executing'
                                             ? 'ai_chat.action_draft.cancel_unavailable'
                                             : 'ai_chat.action_draft.cancel', { defaultValue: effectiveDraftState === 'executing' ? 'Cannot cancel while executing' : 'Cancel' })}</span>
@@ -2213,9 +2303,24 @@ export default function AIChat() {
                         )}
                         {isLoading && (
                             <div className="flex justify-start">
-                                <div className="bg-surface border border-border rounded-card rounded-bs-sm px-3.5 py-3 flex items-center gap-2">
-                                    <Loader2 size={16} className="animate-spin text-primary" />
+                                <div className="bg-surface border border-border rounded-card rounded-bs-sm px-3.5 py-3 flex flex-wrap items-center gap-2.5">
+                                    <Loader2 size={16} className="animate-spin text-primary-700 dark:text-primary-400" aria-hidden="true" />
                                     <span className="text-sm text-text-secondary">{t('ai_chat.processing')}</span>
+                                    {elapsedSeconds >= 10 && (
+                                        <>
+                                            <span className="text-xs font-mono tabular-nums text-text-muted">
+                                                {t('ai_chat.elapsed_seconds', { seconds: elapsedSeconds, defaultValue: `${elapsedSeconds}s` })}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                data-testid="ai-cancel-request"
+                                                onClick={handleCancelPendingRequest}
+                                                className="inline-flex min-h-9 items-center rounded-control border border-border bg-surface-subtle px-2.5 py-1 text-xs font-semibold text-text-primary hover:bg-surface-hover transition-colors"
+                                            >
+                                                {t('ai_chat.cancel_request', { defaultValue: 'Cancel request' })}
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
                             </div>
                         )}

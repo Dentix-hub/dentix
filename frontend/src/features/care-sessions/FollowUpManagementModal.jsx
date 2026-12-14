@@ -118,7 +118,7 @@ export default function FollowUpManagementModal({
                         <span className="font-bold text-slate-900 dark:text-slate-100">
                             Request #{request.id} &bull; {request.reason}
                         </span>
-                        <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
+                        <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-bold text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
                             {request.status}
                         </span>
                     </div>

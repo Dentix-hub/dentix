@@ -24,8 +24,9 @@ const Button = ({
     };
 
     const sizes = {
+        xs: 'px-2.5 py-1.5 text-xs min-h-9',
         sm: 'px-3 py-1.5 text-xs',
-        md: 'px-5 py-2.5 text-sm',
+        md: 'px-5 py-2.5 text-sm min-h-11',
         lg: 'px-6 py-3.5 text-base',
     };
 
@@ -44,7 +45,7 @@ const Button = ({
                 isValidElement(Icon) ? (
                     <span className="me-2" aria-hidden="true">{Icon}</span>
                 ) : (
-                    <Icon className={`me-2 ${size === 'sm' ? 'h-3 w-3' : 'h-4 w-4'}`} aria-hidden="true" />
+                    <Icon className={`me-2 ${size === 'xs' || size === 'sm' ? 'h-3 w-3' : 'h-4 w-4'}`} aria-hidden="true" />
                 )
             ) : null}
             {children}

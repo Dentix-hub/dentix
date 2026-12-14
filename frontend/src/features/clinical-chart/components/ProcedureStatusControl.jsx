@@ -193,7 +193,7 @@ export default function ProcedureStatusControl({
                             : t('clinical.status.active', 'In Progress')}
                     </span>
                     {!compact && (
-                        <span className="text-[10px] opacity-75 underline ms-1 group-hover:opacity-100">
+                        <span className="text-xs opacity-75 underline ms-1 group-hover:opacity-100">
                             {isCompleted
                                 ? t('clinical.status.reopen', 'Reopen')
                                 : t('clinical.status.mark_done', 'Mark Done')}
@@ -202,8 +202,9 @@ export default function ProcedureStatusControl({
                 </button>
 
                 {errorMessage && (
-                    <span data-testid="status-error-badge" className="text-xs text-red-600 font-semibold" title={errorMessage}>
-                        ⚠ {errorMessage}
+                    <span data-testid="status-error-badge" className="inline-flex items-center gap-1 text-xs text-red-600 font-semibold" title={errorMessage}>
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{errorMessage}</span>
                     </span>
                 )}
             </div>

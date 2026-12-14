@@ -6,7 +6,7 @@ import {
     Plus,
     Trash2,
     FlaskConical,
-    PieChart,
+    BarChart3,
     Tag,
     Info,
 } from 'lucide-react';
@@ -235,17 +235,17 @@ export default function ExpensesPage() {
                     title={t('finance.metrics.deductions', 'إجمالي الخصومات والالتزامات')}
                     amount={totalDeductions}
                     subtitle={t('finance.expenses.deductions_sub', 'تشمل المصروفات + المعامل + أتعاب الأطباء والرواتب')}
-                    icon={PieChart}
+                    icon={BarChart3}
                     isLoading={isLoading}
                 />
             </div>
 
             <div className="flex items-center gap-2 rounded-card bg-surface-subtle p-3 text-xs text-text-secondary border border-border">
-                <Info size={16} className="shrink-0 text-primary" aria-hidden="true" />
+                <Info size={16} className="shrink-0 text-primary-700 dark:text-primary-400" aria-hidden="true" />
                 <span>
                     {t('finance.expenses.lab_payments_note', 'مدفوعات المعامل تظهر في سجل المعاملات')}
                 </span>
-                <Link to="/finance/cash-movements/activity" className="font-semibold text-primary hover:underline ms-1">
+                <Link to="/finance/cash-movements/activity" className="font-semibold text-primary-700 dark:text-primary-400 hover:underline ms-1">
                     {t('finance.expenses.view_activity', 'عرض سجل المعاملات')}
                 </Link>
             </div>
@@ -267,7 +267,7 @@ export default function ExpensesPage() {
                             <button
                                 type="button"
                                 onClick={() => setIsAddDrawerOpen(true)}
-                                className="flex w-full items-center justify-center gap-2 rounded-control bg-primary px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-primary/90 sm:w-auto"
+                                className="flex min-h-10 w-full items-center justify-center gap-2 rounded-control bg-primary-700 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-primary-800 sm:w-auto"
                             >
                                 <Plus className="w-4 h-4" aria-hidden="true" />
                                 <span>{t('finance.expenses.add_btn', 'تسجيل مصروف')}</span>

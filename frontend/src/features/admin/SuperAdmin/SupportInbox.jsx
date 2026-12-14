@@ -58,7 +58,7 @@ const SupportInbox = ({ messages = [], setMessages, handleDeleteMessage, fetchDa
                 <div className="bg-white dark:bg-slate-900 p-5 rounded-card border border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
                     <div className="text-start">
                         <p className="text-slate-500 dark:text-slate-400 font-semibold text-xs mb-1">{t('super_admin.support.total_messages') || 'إجمالي الرسائل'}</p>
-                        <p className="text-2xl font-black text-slate-900 dark:text-white tabular-nums">{safeMessages.length}</p>
+                        <p className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">{safeMessages.length}</p>
                     </div>
                     <div className="p-3 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 rounded-xl">
                         <MessageSquare size={22} />
@@ -67,7 +67,7 @@ const SupportInbox = ({ messages = [], setMessages, handleDeleteMessage, fetchDa
                 <div className="bg-white dark:bg-slate-900 p-5 rounded-card border border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
                     <div className="text-start">
                         <p className="text-slate-500 dark:text-slate-400 font-semibold text-xs mb-1">{t('super_admin.support.unread_messages') || 'رسائل غير مقروءة'}</p>
-                        <p className="text-2xl font-black text-rose-600 dark:text-rose-400 tabular-nums">{unreadCount}</p>
+                        <p className="text-2xl font-bold text-rose-600 dark:text-rose-400 tabular-nums">{unreadCount}</p>
                     </div>
                     <div className="p-3 bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 rounded-xl">
                         <AlertCircle size={22} />
@@ -76,7 +76,7 @@ const SupportInbox = ({ messages = [], setMessages, handleDeleteMessage, fetchDa
                 <div className="bg-white dark:bg-slate-900 p-5 rounded-card border border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
                     <div className="text-start">
                         <p className="text-slate-500 dark:text-slate-400 font-semibold text-xs mb-1">{t('super_admin.support.high_priority') || 'أولوية عاجلة'}</p>
-                        <p className="text-2xl font-black text-amber-600 dark:text-amber-400 tabular-nums">{highPriorityCount}</p>
+                        <p className="text-2xl font-bold text-amber-600 dark:text-amber-400 tabular-nums">{highPriorityCount}</p>
                     </div>
                     <div className="p-3 bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 rounded-xl">
                         <ShieldCheck size={22} />

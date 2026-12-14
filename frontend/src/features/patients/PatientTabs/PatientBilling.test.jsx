@@ -49,53 +49,98 @@ vi.mock('@/api/clinicalCharges', () => ({
     voidClinicalCharge: vi.fn(),
 }));
 
-vi.mock('@/shared/ui', () => ({
-    toast: {
-        success: vi.fn(),
-        error: vi.fn(),
-    },
-    Modal: ({ isOpen, title, children }) =>
-        isOpen ? (
-            <div role="dialog" aria-label={title}>
-                <h2>{title}</h2>
-                {children}
+vi.mock('@/shared/ui', async () => {
+    const React = await import('react');
+    const DentixMenu = ({ trigger, children }) => {
+        const [open, setOpen] = React.useState(false);
+        return (
+            <div>
+                <div onClick={() => setOpen((prev) => !prev)}>{trigger}</div>
+                {open && <div role="menu">{children}</div>}
             </div>
-        ) : null,
-    Button: ({ children, ...props }) => <button {...props}>{children}</button>,
-    Input: ({ label, ...props }) => (
-        <label>
-            {label && <span>{label}</span>}
-            <input aria-label={label} {...props} />
-        </label>
-    ),
-    DateTimePicker: ({ label, value, onChange }) => (
-        <label>
-            {label && <span>{label}</span>}
-            <input
-                aria-label={label || 'date'}
-                value={value || ''}
-                onChange={(e) => onChange?.(e.target.value)}
-            />
-        </label>
-    ),
-    PatientSelect: ({ patients = [], value, onChange, label }) => (
-        <label>
-            {label && <span>{label}</span>}
-            <select
-                aria-label={label}
-                value={value || ''}
-                onChange={(e) => onChange?.({ target: { value: e.target.value } })}
-            >
-                <option value="">Select patient</option>
-                {patients.map((p) => (
-                    <option key={p.id} value={String(p.id)}>
-                        {p.name}
-                    </option>
-                ))}
-            </select>
-        </label>
-    ),
-}));
+        );
+    };
+    const DentixMenuItem = ({ children, onSelect, onClick, ...props }) => (
+        <button
+            type="button"
+            role="menuitem"
+            onClick={(e) => {
+                onSelect?.(e);
+                onClick?.(e);
+            }}
+            {...props}
+        >
+            {children}
+        </button>
+    );
+    const TabGroup = ({ tabs = [], activeTab, onChange }) => (
+        <div role="tablist">
+            {tabs.map((tab) => (
+                <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === tab.id}
+                    data-testid={tab.testId}
+                    onClick={() => onChange(tab.id)}
+                >
+                    <span>{tab.label}</span>
+                    {tab.badge !== undefined && tab.badge !== null && <span>{tab.badge}</span>}
+                </button>
+            ))}
+        </div>
+    );
+    return {
+        toast: {
+            success: vi.fn(),
+            error: vi.fn(),
+        },
+        Modal: ({ isOpen, title, children }) =>
+            isOpen ? (
+                <div role="dialog" aria-label={title}>
+                    <h2>{title}</h2>
+                    {children}
+                </div>
+            ) : null,
+        Button: ({ children, ...props }) => <button {...props}>{children}</button>,
+        Input: ({ label, ...props }) => (
+            <label>
+                {label && <span>{label}</span>}
+                <input aria-label={label} {...props} />
+            </label>
+        ),
+        DateTimePicker: ({ label, value, onChange }) => (
+            <label>
+                {label && <span>{label}</span>}
+                <input
+                    aria-label={label || 'date'}
+                    value={value || ''}
+                    onChange={(e) => onChange?.(e.target.value)}
+                />
+            </label>
+        ),
+        PatientSelect: ({ patients = [], value, onChange, label }) => (
+            <label>
+                {label && <span>{label}</span>}
+                <select
+                    aria-label={label}
+                    value={value || ''}
+                    onChange={(e) => onChange?.({ target: { value: e.target.value } })}
+                >
+                    <option value="">Select patient</option>
+                    {patients.map((p) => (
+                        <option key={p.id} value={String(p.id)}>
+                            {p.name}
+                        </option>
+                    ))}
+                </select>
+            </label>
+        ),
+        DentixMenu,
+        DentixMenuItem,
+        TabGroup,
+    };
+});
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
@@ -478,6 +523,7 @@ describe('PatientBilling Component - Account Adjustments & Role Gating', () => {
             await waitFor(() => {
                 expect(screen.getByTestId('credit-balance-badge')).toBeInTheDocument();
             });
+            expect(screen.queryByTestId('btn-account-adjustments-menu')).not.toBeInTheDocument();
             expect(screen.queryByTestId('btn-general-discount')).not.toBeInTheDocument();
             expect(screen.queryByTestId('btn-refund')).not.toBeInTheDocument();
             expect(screen.queryByTestId('btn-credit-transfer')).not.toBeInTheDocument();
@@ -497,11 +543,12 @@ describe('PatientBilling Component - Account Adjustments & Role Gating', () => {
         });
 
         await waitFor(() => {
-            expect(screen.getByTestId('btn-general-discount')).toBeInTheDocument();
+            expect(screen.getByTestId('btn-account-adjustments-menu')).toBeInTheDocument();
             expect(screen.getByTestId('credit-balance-badge')).toHaveTextContent('150');
         });
 
         // 1. General discount submission
+        fireEvent.click(screen.getByTestId('btn-account-adjustments-menu'));
         fireEvent.click(screen.getByTestId('btn-general-discount'));
         const discountDialog = screen.getByRole('dialog');
         fireEvent.change(within(discountDialog).getByLabelText('Amount'), {
@@ -519,6 +566,9 @@ describe('PatientBilling Component - Account Adjustments & Role Gating', () => {
         });
 
         // 1b. Refund submission
+        if (!screen.queryByTestId('btn-refund')) {
+            fireEvent.click(screen.getByTestId('btn-account-adjustments-menu'));
+        }
         fireEvent.click(screen.getByTestId('btn-refund'));
         const refundDialog = screen.getByRole('dialog');
         fireEvent.change(within(refundDialog).getByLabelText('Amount'), {
@@ -536,6 +586,9 @@ describe('PatientBilling Component - Account Adjustments & Role Gating', () => {
         });
 
         // 2. Credit transfer submission
+        if (!screen.queryByTestId('btn-credit-transfer')) {
+            fireEvent.click(screen.getByTestId('btn-account-adjustments-menu'));
+        }
         fireEvent.click(screen.getByTestId('btn-credit-transfer'));
         const transferDialog = screen.getByRole('dialog');
         await waitFor(() => {

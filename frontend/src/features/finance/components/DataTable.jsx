@@ -34,6 +34,7 @@ export default function DataTable({
     onRetry,
     renderMobileCard, // Optional custom mobile card renderer: (item, index) => ReactNode
     emptyMessage,
+    emptyAction = null,
     emptyIcon: EmptyIcon = Inbox,
     className = '',
 }) {
@@ -121,7 +122,7 @@ export default function DataTable({
                     <button
                         type="button"
                         onClick={onRetry}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-primary hover:bg-primary/90 rounded-control transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                        className="inline-flex min-h-10 items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-primary-700 hover:bg-primary-800 rounded-control transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2"
                     >
                         <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>{t('common.retry', 'إعادة المحاولة')}</span>
@@ -144,6 +145,11 @@ export default function DataTable({
                 <h4 className="text-sm font-semibold text-text-secondary">
                     {emptyMessage || t('common.no_data', 'لا توجد بيانات للعرض')}
                 </h4>
+                {emptyAction && (
+                    <div className="pt-1 flex justify-center">
+                        {emptyAction}
+                    </div>
+                )}
             </div>
         );
     }
@@ -174,15 +180,15 @@ export default function DataTable({
                                                 <button
                                                     type="button"
                                                     onClick={() => handleHeaderClick(col)}
-                                                    className={`inline-flex items-center gap-1.5 rounded-md hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${getAlignmentClass(col.align)}`}
+                                                    className={`inline-flex items-center gap-1.5 rounded-md hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2 ${getAlignmentClass(col.align)}`}
                                                 >
                                                     <span>{col.header}</span>
                                                     <span className="text-text-secondary/70" aria-hidden="true">
                                                         {isSorted ? (
                                                             sortDirection === 'asc' ? (
-                                                                <ChevronUp className="w-3.5 h-3.5 text-primary" />
+                                                                <ChevronUp className="w-3.5 h-3.5 text-primary-700 dark:text-primary-400" />
                                                             ) : (
-                                                                <ChevronDown className="w-3.5 h-3.5 text-primary" />
+                                                                <ChevronDown className="w-3.5 h-3.5 text-primary-700 dark:text-primary-400" />
                                                             )
                                                         ) : (
                                                             <ChevronsUpDown className="w-3.5 h-3.5 opacity-50" />

@@ -1,6 +1,5 @@
 import {
-    AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer,
-    PieChart, Pie, Cell, Legend,
+    AreaChart, Area, BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer,
 } from 'recharts';
 
 const TOOLTIP_CONTENT_STYLE = {
@@ -20,8 +19,8 @@ export function RevenueChart({ data, formatCurrency, revenueLabel }) {
     return (
         <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={data} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
-                <XAxis dataKey="name" interval="preserveStartEnd" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 11, fontWeight: 500 }} dy={8} minTickGap={18} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 11, fontWeight: 500 }} width={44} />
+                <XAxis dataKey="name" interval="preserveStartEnd" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12, fontWeight: 500 }} dy={8} minTickGap={18} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12, fontWeight: 500 }} width={44} />
                 <Tooltip
                     contentStyle={TOOLTIP_CONTENT_STYLE}
                     itemStyle={{ color: 'var(--text-primary)', fontWeight: 600, fontSize: '12px' }}
@@ -42,16 +41,31 @@ export function RevenueChart({ data, formatCurrency, revenueLabel }) {
     );
 }
 
-export function StatusChart({ data }) {
+export function StatusChart({ data = [] }) {
+    const sortedData = [...data].sort((a, b) => Number(b?.value || 0) - Number(a?.value || 0));
     return (
         <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
-                <Pie data={data} innerRadius="48%" outerRadius="68%" paddingAngle={3} dataKey="value">
-                    {data.map(item => <Cell key={item.name} fill={item.fill} />)}
-                </Pie>
+            <BarChart data={sortedData} layout="vertical" margin={{ top: 4, right: 16, left: 4, bottom: 4 }}>
+                <XAxis
+                    type="number"
+                    allowDecimals={false}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: '#64748b', fontSize: 12, fontWeight: 500 }}
+                />
+                <YAxis
+                    type="category"
+                    dataKey="name"
+                    width={92}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: '#64748b', fontSize: 12, fontWeight: 600 }}
+                />
                 <Tooltip contentStyle={TOOLTIP_CONTENT_STYLE} />
-                <Legend wrapperStyle={{ fontSize: '12px' }} />
-            </PieChart>
+                <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={22}>
+                    {sortedData.map((item) => <Cell key={item.name} fill={item.fill} />)}
+                </Bar>
+            </BarChart>
         </ResponsiveContainer>
     );
 }

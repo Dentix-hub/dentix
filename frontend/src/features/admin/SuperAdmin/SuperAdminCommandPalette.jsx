@@ -139,7 +139,7 @@ export default function SuperAdminCommandPalette({ isOpen, onClose }) {
             
             <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-overlay shadow-high border border-slate-200 dark:border-slate-800 overflow-hidden animate-scale-in">
                 <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3">
-                    <Search className="text-slate-400 shrink-0" size={20} />
+                    <Search className="text-text-muted shrink-0" size={20} />
                     <input
                         autoFocus
                         placeholder={t('super_admin.palette.search_placeholder', 'ابحث عن عيادة، مستخدم، أو صفحة إدارية...')}
@@ -155,7 +155,7 @@ export default function SuperAdminCommandPalette({ isOpen, onClose }) {
 
                 <div className="max-h-[60vh] overflow-y-auto p-2">
                     {loading && (
-                        <div className="p-8 text-center text-slate-400">
+                        <div className="p-8 text-center text-text-muted">
                             <div className="w-7 h-7 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
                             <span className="text-sm font-medium">{t('common.searching', 'جاري البحث...')}</span>
                         </div>

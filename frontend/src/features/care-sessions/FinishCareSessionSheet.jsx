@@ -402,7 +402,7 @@ export default function FinishCareSessionSheet({
                             <div className="text-sm font-extrabold text-emerald-700 dark:text-emerald-400">
                                 {completedSteps.length}
                             </div>
-                            <div className="text-[10px] font-medium text-emerald-600 dark:text-emerald-500">
+                            <div className="text-xs font-medium text-emerald-600 dark:text-emerald-500">
                                 Completed
                             </div>
                         </div>
@@ -410,7 +410,7 @@ export default function FinishCareSessionSheet({
                             <div className="text-sm font-extrabold text-amber-700 dark:text-amber-400">
                                 {partialSteps.length}
                             </div>
-                            <div className="text-[10px] font-medium text-amber-600 dark:text-amber-500">
+                            <div className="text-xs font-medium text-amber-600 dark:text-amber-500">
                                 Partial
                             </div>
                         </div>
@@ -418,7 +418,7 @@ export default function FinishCareSessionSheet({
                             <div className="text-sm font-extrabold text-slate-700 dark:text-slate-300">
                                 {pendingSteps.length}
                             </div>
-                            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                                 Pending
                             </div>
                         </div>
@@ -426,7 +426,7 @@ export default function FinishCareSessionSheet({
                             <div className="text-sm font-extrabold text-slate-600 dark:text-slate-400">
                                 {skippedSteps.length}
                             </div>
-                            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                                 Skipped
                             </div>
                         </div>

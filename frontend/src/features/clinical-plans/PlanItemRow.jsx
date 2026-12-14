@@ -57,7 +57,7 @@ export default function PlanItemRow({
                 {item.unpriced ? (
                     <span
                         data-testid={`item-unpriced-badge-${item.id}`}
-                        className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-300"
+                        className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-300"
                     >
                         {t('clinical_plans.unpriced', 'Unpriced')}
                     </span>

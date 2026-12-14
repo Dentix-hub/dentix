@@ -104,6 +104,8 @@ export default {
                 focus: 'var(--focus)',
                 disabled: 'var(--disabled)',
                 backdrop: 'var(--backdrop)',
+                'primary-solid': 'var(--primary-solid)',
+                'primary-text': 'var(--primary-text)',
             }
         },
     },

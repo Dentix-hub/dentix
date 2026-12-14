@@ -25,27 +25,31 @@ describe('Dentix shared Badge public contract', () => {
         );
     });
 
-    it('renders non-default variants with expected styles', () => {
+    it('renders non-default variants with expected WCAG AA styles', () => {
         const variantCases = [
             {
+                variant: 'neutral',
+                expectedClasses: ['bg-slate-100', 'text-slate-800', 'border', 'border-slate-200'],
+            },
+            {
                 variant: 'primary',
-                expectedClasses: ['bg-primary/10', 'text-primary', 'border', 'border-primary/20'],
+                expectedClasses: ['bg-primary-50', 'text-primary-800', 'border', 'border-primary-200'],
             },
             {
                 variant: 'success',
-                expectedClasses: ['bg-emerald-500/10', 'text-emerald-600', 'dark:text-emerald-400', 'border', 'border-emerald-500/20'],
+                expectedClasses: ['bg-emerald-50', 'text-emerald-800', 'dark:text-emerald-300', 'border', 'border-emerald-200'],
             },
             {
                 variant: 'warning',
-                expectedClasses: ['bg-amber-500/10', 'text-amber-600', 'dark:text-amber-400', 'border', 'border-amber-500/20'],
+                expectedClasses: ['bg-amber-50', 'text-amber-900', 'dark:text-amber-300', 'border', 'border-amber-200'],
             },
             {
                 variant: 'danger',
-                expectedClasses: ['bg-red-500/10', 'text-red-600', 'dark:text-red-400', 'border', 'border-red-500/20'],
+                expectedClasses: ['bg-red-50', 'text-red-800', 'dark:text-red-300', 'border', 'border-red-200'],
             },
             {
                 variant: 'info',
-                expectedClasses: ['bg-blue-500/10', 'text-blue-600', 'dark:text-blue-400', 'border', 'border-blue-500/20'],
+                expectedClasses: ['bg-blue-50', 'text-blue-800', 'dark:text-blue-300', 'border', 'border-blue-200'],
             },
         ];
 
@@ -57,10 +61,17 @@ describe('Dentix shared Badge public contract', () => {
         }
     });
 
-    it('applies sm size classes', () => {
-        render(<Badge size="sm">Small Badge</Badge>);
-        const badge = screen.getByText('Small Badge');
-        expect(badge).toHaveClass('px-2', 'py-0.5', 'text-[10px]');
+    it('applies xs and sm size classes floored at 12px and safely falls back on unknown props', () => {
+        const { rerender } = render(<Badge size="xs">XS Badge</Badge>);
+        expect(screen.getByText('XS Badge')).toHaveClass('px-2', 'py-0.5', 'text-xs');
+
+        rerender(<Badge size="sm">Small Badge</Badge>);
+        expect(screen.getByText('Small Badge')).toHaveClass('px-2.5', 'py-0.5', 'text-xs');
+
+        rerender(<Badge variant="unknown-variant" size="unknown-size">Fallback Badge</Badge>);
+        const fallbackBadge = screen.getByText('Fallback Badge');
+        expect(fallbackBadge.className).not.toContain('undefined');
+        expect(fallbackBadge).toHaveClass('bg-slate-100', 'px-2.5', 'text-xs');
     });
 
     it('applies lg size classes', () => {

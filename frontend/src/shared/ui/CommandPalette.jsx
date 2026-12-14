@@ -68,22 +68,37 @@ const CommandPalette = ({ isOpen, onClose, patients = [], appointments = [] }) =
         });
 
         // 4. Search Appointments (By patient name)
-        appointments.filter(appt => 
+        const dateLocale = isRtl ? 'ar-EG' : 'en-US';
+        appointments.filter(appt =>
             appt.patient_name?.toLowerCase().includes(q)
         ).slice(0, 3).forEach(appt => {
+            let formattedTime = '';
+            if (appt.date_time) {
+                const parsed = new Date(appt.date_time);
+                formattedTime = Number.isNaN(parsed.getTime())
+                    ? String(appt.date_time)
+                    : parsed.toLocaleString(dateLocale, {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                    });
+            } else if (appt.date || appt.time) {
+                formattedTime = [appt.date, appt.time].filter(Boolean).join(' @ ');
+            }
             items.push({
                 id: `appt-${appt.id}`,
                 type: 'appointment',
                 title: appt.patient_name,
-                subtitle: `${appt.date} @ ${appt.time}`,
+                subtitle: formattedTime,
                 icon: Calendar,
-                url: `/appointments?id=${appt.id}`,
+                url: `/appointments?view=list&appointment=${appt.id}`,
                 section: t('command_palette.sections.appointments')
             });
         });
 
         return items;
-    }, [query, t, patients, appointments]);
+    }, [query, t, patients, appointments, isRtl]);
 
     // Handle index bounds when results change
     useEffect(() => {
@@ -135,30 +150,39 @@ const CommandPalette = ({ isOpen, onClose, patients = [], appointments = [] }) =
                     />
                     
                     {/* Palette */}
-                    <motion.div 
+                    <motion.div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={t('command_palette.placeholder')}
                         initial={{ opacity: 0, scale: 0.95, y: -20 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.95, y: -20 }}
-                        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-overlay shadow-high border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col"
+                        className="relative w-full max-w-2xl bg-surface-elevated rounded-overlay shadow-high border border-border overflow-hidden flex flex-col"
                     >
                         {/* Search Input Area */}
-                        <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3">
-                            <div className="bg-primary/10 p-2 rounded-xl text-primary">
-                                <Search size={20} />
+                        <div className="p-4 border-b border-border flex items-center gap-3">
+                            <div className="bg-primary-50 dark:bg-primary-950/50 p-2 rounded-control text-primary-700 dark:text-primary-300">
+                                <Search size={20} aria-hidden="true" />
                             </div>
-                            <input 
+                            <input
                                 ref={inputRef}
-                                className="flex-1 bg-transparent border-none outline-none text-base font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-500 text-start"
+                                aria-label={t('command_palette.placeholder')}
+                                className="flex-1 bg-transparent border-none outline-none text-base font-bold text-text-primary placeholder:text-text-muted text-start"
                                 placeholder={t('command_palette.placeholder')}
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
                             />
-                            <div className="hidden md:flex items-center gap-1 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs font-bold text-slate-500 dark:text-slate-400">
-                                <Command size={12} />
+                            <div className="hidden md:flex items-center gap-1 px-2.5 py-1 bg-surface-subtle rounded-lg text-xs font-bold text-text-muted">
+                                <Command size={12} aria-hidden="true" />
                                 <span>K</span>
                             </div>
-                            <button type="button" onClick={onClose} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors cursor-pointer">
-                                <X size={18} className="text-slate-500" />
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                aria-label={t('common.close', 'Close')}
+                                className="inline-flex min-h-9 min-w-9 items-center justify-center p-2 hover:bg-surface-hover rounded-full transition-colors cursor-pointer"
+                            >
+                                <X size={18} className="text-text-secondary" aria-hidden="true" />
                             </button>
                         </div>
                         
@@ -175,7 +199,7 @@ const CommandPalette = ({ isOpen, onClose, patients = [], appointments = [] }) =
                                         }, {})
                                     ).map(([section, sectionItems]) => (
                                         <div key={section} className="space-y-1">
-                                            <p className="text-xs font-bold text-slate-500 dark:text-slate-400 px-3 mb-1.5 text-start">{section}</p>
+                                            <p className="text-xs font-bold text-text-muted px-3 mb-1.5 text-start">{section}</p>
                                             {sectionItems.map((res) => {
                                                 const globalIndex = results.indexOf(res);
                                                 const isSelected = selectedIndex === globalIndex;
@@ -188,8 +212,8 @@ const CommandPalette = ({ isOpen, onClose, patients = [], appointments = [] }) =
                                                         onMouseEnter={() => setSelectedIndex(globalIndex)}
                                                         className={`w-full flex items-center gap-3 p-3 rounded-xl transition-colors text-start group border relative cursor-pointer ${
                                                             isSelected 
-                                                            ? 'bg-primary/5 border-primary/20 shadow-low' 
-                                                            : 'bg-transparent border-transparent hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                                                            ? 'bg-primary-50/70 dark:bg-primary-950/30 border-primary-200 dark:border-primary-800 shadow-low' 
+                                                            : 'bg-transparent border-transparent hover:bg-surface-hover'
                                                         }`}
                                                     >
                                                         {isSelected && (
@@ -201,23 +225,23 @@ const CommandPalette = ({ isOpen, onClose, patients = [], appointments = [] }) =
                                                         )}
                                                         <div className={`p-2.5 rounded-lg transition-colors ${
                                                             isSelected 
-                                                            ? 'bg-primary/10 text-primary' 
-                                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                                                            ? 'bg-primary-50 dark:bg-primary-950/50 text-primary-700 dark:text-primary-300' 
+                                                            : 'bg-surface-subtle text-text-secondary'
                                                         }`}>
-                                                            <res.icon size={18} />
+                                                            <res.icon size={18} aria-hidden="true" />
                                                         </div>
                                                         <div className="flex-1 min-w-0 relative">
                                                             <h4 className={`font-bold text-sm tracking-tight truncate ${
-                                                                isSelected ? 'text-primary' : 'text-slate-800 dark:text-slate-100'
+                                                                isSelected ? 'text-primary-700 dark:text-primary-300' : 'text-text-primary'
                                                             }`}>{res.title}</h4>
-                                                            {res.subtitle && <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">{res.subtitle}</p>}
+                                                            {res.subtitle && <p className="text-xs font-medium text-text-muted mt-0.5 tabular-nums">{res.subtitle}</p>}
                                                         </div>
-                                                        <div className={`flex items-center gap-1.5 text-xs font-bold text-primary transition-all transform ${
+                                                        <div className={`flex items-center gap-1.5 text-xs font-bold text-primary-700 dark:text-primary-400 transition-all transform ${
                                                             isSelected ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-2'
                                                         }`}>
                                                             {t('command_palette.go_to')}
-                                                            <div className="bg-primary/10 p-1 rounded-md">
-                                                                <ArrowRight size={12} />
+                                                            <div className="bg-primary-50 dark:bg-primary-950/50 p-1 rounded-md">
+                                                                <ArrowRight size={12} className="rtl:rotate-180" aria-hidden="true" />
                                                             </div>
                                                         </div>
                                                     </button>
@@ -228,33 +252,33 @@ const CommandPalette = ({ isOpen, onClose, patients = [], appointments = [] }) =
                                 </div>
                             ) : query ? (
                                 <div className="py-16 text-center">
-                                    <div className="inline-flex p-5 rounded-card bg-slate-50 dark:bg-slate-800/50 mb-3">
-                                        <Search size={32} className="text-slate-300 dark:text-slate-600" />
+                                    <div className="inline-flex p-5 rounded-card bg-surface-subtle mb-3">
+                                        <Search size={32} className="text-text-muted" aria-hidden="true" />
                                     </div>
-                                    <p className="text-slate-600 dark:text-slate-300 font-bold text-base mb-1">{t('command_palette.no_results')}</p>
-                                    <p className="text-slate-500 text-sm">{t('command_palette.no_results_desc', { query })}</p>
+                                    <p className="text-text-primary font-bold text-base mb-1">{t('command_palette.no_results')}</p>
+                                    <p className="text-text-secondary text-sm">{t('command_palette.no_results_desc', { query })}</p>
                                 </div>
                             ) : (
                                 <div className="space-y-4 px-2">
                                      <div>
-                                        <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-3 text-start">{t('command_palette.quick_nav')}</p>
+                                        <p className="text-xs font-bold text-text-muted mb-3 text-start">{t('command_palette.quick_nav')}</p>
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                                             {[
-                                                { title: t('command_palette.add_patient'), icon: Users, url: '/patients?action=new', color: 'text-blue-500', bg: 'bg-blue-500/10' },
-                                                { title: t('command_palette.new_appointment'), icon: Calendar, url: '/appointments?action=new', color: 'text-indigo-500', bg: 'bg-indigo-500/10' },
-                                                { title: t('command_palette.inventory_check'), icon: Package, url: '/inventory', color: 'text-amber-500', bg: 'bg-amber-500/10' },
-                                                { title: t('command_palette.settings'), icon: Settings, url: '/settings', color: 'text-slate-500', bg: 'bg-slate-500/10' },
+                                                { title: t('command_palette.add_patient'), icon: Users, url: '/patients?action=new', color: 'text-blue-700 dark:text-blue-300', bg: 'bg-blue-50 dark:bg-blue-950/40' },
+                                                { title: t('command_palette.new_appointment'), icon: Calendar, url: '/appointments?action=new', color: 'text-primary-700 dark:text-primary-300', bg: 'bg-primary-50 dark:bg-primary-950/40' },
+                                                { title: t('command_palette.inventory_check'), icon: Package, url: '/inventory', color: 'text-amber-800 dark:text-amber-300', bg: 'bg-amber-50 dark:bg-amber-950/40' },
+                                                { title: t('command_palette.settings'), icon: Settings, url: '/settings', color: 'text-text-secondary', bg: 'bg-surface-subtle' },
                                             ].map(item => (
                                                 <button 
                                                     type="button"
                                                     key={item.title}
                                                     onClick={() => handleSelect(item.url)}
-                                                    className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-primary/30 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors text-start group cursor-pointer"
+                                                    className="flex items-center gap-3 p-3.5 rounded-xl border border-border hover:border-primary-300 dark:hover:border-primary-700 hover:bg-surface-hover transition-colors text-start group cursor-pointer"
                                                 >
                                                     <div className={`p-2.5 rounded-lg ${item.bg} ${item.color}`}>
-                                                        <item.icon size={18} />
+                                                        <item.icon size={18} aria-hidden="true" />
                                                     </div>
-                                                    <span className="font-bold text-sm text-slate-700 dark:text-slate-200">{item.title}</span>
+                                                    <span className="font-bold text-sm text-text-primary">{item.title}</span>
                                                 </button>
                                             ))}
                                         </div>
@@ -264,14 +288,14 @@ const CommandPalette = ({ isOpen, onClose, patients = [], appointments = [] }) =
                         </div>
                         
                         {/* Footer */}
-                        <div className="px-4 py-3 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-100 dark:border-slate-800 flex justify-center gap-6">
+                        <div className="px-4 py-3 bg-surface-subtle border-t border-border flex justify-center gap-6">
                             <div className="flex items-center gap-2">
-                                <kbd className="px-2 py-0.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-xs font-bold">ESC</kbd>
-                                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">{t('command_palette.to_close')}</span>
+                                <kbd className="px-2 py-0.5 bg-surface border border-border rounded text-xs font-bold">ESC</kbd>
+                                <span className="text-xs font-semibold text-text-muted">{t('command_palette.to_close')}</span>
                             </div>
                             <div className="flex items-center gap-2">
-                                <kbd className="px-2 py-0.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-xs font-bold">↵</kbd>
-                                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">{t('command_palette.to_select')}</span>
+                                <kbd className="px-2 py-0.5 bg-surface border border-border rounded text-xs font-bold">↵</kbd>
+                                <span className="text-xs font-semibold text-text-muted">{t('command_palette.to_select')}</span>
                             </div>
                         </div>
                     </motion.div>

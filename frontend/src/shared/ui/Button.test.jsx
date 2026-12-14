@@ -93,4 +93,12 @@ describe('Dentix shared Button public contract', () => {
         expect(outlineBtn).toHaveClass('text-primary-700', 'dark:text-primary-300', 'focus-visible:ring-2');
         expect(ghostBtn).toHaveClass('hover:text-primary-700', 'dark:hover:text-primary-300', 'focus-visible:ring-2');
     });
+
+    it('supports xs size with compact accessible height and h-3 icon sizing', () => {
+        const TinyIcon = (props) => <svg data-testid="xs-icon" {...props} />;
+        render(<Button size="xs" icon={TinyIcon}>Compact Action</Button>);
+        const button = screen.getByRole('button', { name: 'Compact Action' });
+        expect(button).toHaveClass('px-2.5', 'py-1.5', 'text-xs', 'min-h-9');
+        expect(screen.getByTestId('xs-icon')).toHaveClass('h-3', 'w-3');
+    });
 });

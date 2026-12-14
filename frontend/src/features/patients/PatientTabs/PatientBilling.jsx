@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeftRight, Percent, Printer, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, MoreVertical, Percent, Printer, RotateCcw, Trash2 } from 'lucide-react';
 import { fdiToPalmer } from '@/utils/toothUtils';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -10,7 +10,7 @@ import {
 } from '@/hooks/usePatientDetails';
 import { getPatientClinicalCharges, invoiceClinicalCharge, voidClinicalCharge } from '@/api/clinicalCharges';
 import { useFinancePermissions } from '@/features/finance/useFinancePermissions';
-import { Button, Input, Modal, toast } from '@/shared/ui';
+import { Button, DentixMenu, DentixMenuItem, Input, Modal, TabGroup, toast } from '@/shared/ui';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 import { formatApiError } from '@/utils/formatApiError';
 import PatientAccountAdjustmentModal from '../modals/PatientAccountAdjustmentModal';
@@ -159,79 +159,72 @@ const PatientBilling = ({
         <div className="space-y-5">
             {/* Sub Tabs and Actions */}
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 border-b border-border pb-4">
-                <div className="flex flex-wrap bg-surface-subtle border border-border p-1 rounded-control gap-1">
-                    <button
-                        type="button"
-                        onClick={() => setBillingTab('invoices')}
-                        className={`px-3.5 py-1.5 rounded-control text-sm font-semibold transition-colors ${billingTab === 'invoices' ? 'bg-surface text-primary border border-border' : 'text-text-secondary hover:text-text-primary'}`}
-                    >
-                        {t('patientDetails.billing.tabs.invoices')}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setBillingTab('payments')}
-                        className={`px-3.5 py-1.5 rounded-control text-sm font-semibold transition-colors ${billingTab === 'payments' ? 'bg-surface text-primary border border-border' : 'text-text-secondary hover:text-text-primary'}`}
-                    >
-                        {t('patientDetails.billing.tabs.payments')}
-                    </button>
-                    <button
-                        type="button"
-                        data-testid="tab-adjustments"
-                        onClick={() => setBillingTab('adjustments')}
-                        className={`px-3.5 py-1.5 rounded-control text-sm font-semibold transition-colors flex items-center gap-2 ${billingTab === 'adjustments' ? 'bg-surface text-primary border border-border' : 'text-text-secondary hover:text-text-primary'}`}
-                    >
-                        <span>{t('patientDetails.billing.tabs.adjustments', 'Account Adjustments')}</span>
-                        {adjustmentsList.length > 0 && (
-                            <span className="px-1.5 py-0.5 text-xs rounded bg-primary/10 text-primary tabular-nums">
-                                {adjustmentsList.length}
-                            </span>
-                        )}
-                    </button>
-                </div>
+                <TabGroup
+                    variant="pill"
+                    activeTab={billingTab}
+                    onChange={setBillingTab}
+                    tabs={[
+                        {
+                            id: 'invoices',
+                            label: t('patientDetails.billing.tabs.invoices'),
+                        },
+                        {
+                            id: 'payments',
+                            label: t('patientDetails.billing.tabs.payments'),
+                        },
+                        {
+                            id: 'adjustments',
+                            testId: 'tab-adjustments',
+                            label: t('patientDetails.billing.tabs.adjustments', 'Account Adjustments'),
+                            badge: adjustmentsList.length > 0 ? adjustmentsList.length : undefined,
+                        },
+                    ]}
+                />
                 <div className="flex flex-wrap items-center gap-2">
-                    {canAdjustPatientAccount && (
-                        <>
-                            <Button
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                data-testid="btn-general-discount"
-                                onClick={() => setAdjustmentModalMode('general_discount')}
-                                className="gap-1.5"
-                            >
-                                <Percent size={14} aria-hidden="true" />
-                                {t('patientDetails.billing.adjustments.discount_btn', 'General Discount')}
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                data-testid="btn-refund"
-                                onClick={() => setAdjustmentModalMode('refund')}
-                                className="gap-1.5"
-                            >
-                                <RotateCcw size={14} aria-hidden="true" />
-                                {t('patientDetails.billing.adjustments.refund_btn', 'Refund')}
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                data-testid="btn-credit-transfer"
-                                onClick={() => setAdjustmentModalMode('transfer')}
-                                className="gap-1.5"
-                            >
-                                <ArrowLeftRight size={14} aria-hidden="true" />
-                                {t('patientDetails.billing.adjustments.transfer_btn', 'Transfer Credit')}
-                            </Button>
-                        </>
-                    )}
                     <Button type="button" variant="primary" size="sm" onClick={onAddPayment}>
                         {t('patientDetails.billing.add_payment')}
                     </Button>
                     <Button type="button" variant="secondary" size="sm" onClick={onPrintInvoice} className="gap-1.5">
                         <Printer size={14} aria-hidden="true" /> {t('patientDetails.billing.print_invoice')}
                     </Button>
+                    {canAdjustPatientAccount && (
+                        <DentixMenu
+                            trigger={
+                                <Button
+                                    type="button"
+                                    variant="secondary"
+                                    size="sm"
+                                    data-testid="btn-account-adjustments-menu"
+                                    className="gap-1.5"
+                                >
+                                    <MoreVertical size={14} aria-hidden="true" />
+                                    <span>{t('patientDetails.billing.adjustments.menu_label', 'Adjustments')}</span>
+                                </Button>
+                            }
+                        >
+                            <DentixMenuItem
+                                data-testid="btn-general-discount"
+                                onSelect={() => setAdjustmentModalMode('general_discount')}
+                            >
+                                <Percent size={14} className="text-text-muted" aria-hidden="true" />
+                                <span>{t('patientDetails.billing.adjustments.discount_btn', 'General Discount')}</span>
+                            </DentixMenuItem>
+                            <DentixMenuItem
+                                data-testid="btn-refund"
+                                onSelect={() => setAdjustmentModalMode('refund')}
+                            >
+                                <RotateCcw size={14} className="text-text-muted" aria-hidden="true" />
+                                <span>{t('patientDetails.billing.adjustments.refund_btn', 'Refund')}</span>
+                            </DentixMenuItem>
+                            <DentixMenuItem
+                                data-testid="btn-credit-transfer"
+                                onSelect={() => setAdjustmentModalMode('transfer')}
+                            >
+                                <ArrowLeftRight size={14} className="text-text-muted" aria-hidden="true" />
+                                <span>{t('patientDetails.billing.adjustments.transfer_btn', 'Transfer Credit')}</span>
+                            </DentixMenuItem>
+                        </DentixMenu>
+                    )}
                 </div>
             </div>
 

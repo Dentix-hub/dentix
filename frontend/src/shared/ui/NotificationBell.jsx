@@ -167,7 +167,7 @@ const NotificationBell = () => {
                                     <span className={`min-w-0 break-words text-sm font-semibold ${notification.is_read ? 'text-slate-700 dark:text-slate-300' : 'text-slate-900 dark:text-white'}`}>
                                         {notification.title}
                                     </span>
-                                    <span className="shrink-0 text-[10px] text-slate-500">
+                                    <span className="shrink-0 text-xs text-slate-500">
                                         {new Date(notification.created_at).toLocaleDateString()}
                                     </span>
                                 </span>
@@ -179,7 +179,7 @@ const NotificationBell = () => {
                         <button
                             type="button"
                             onClick={() => handleDismiss(notification.id)}
-                            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/30"
+                            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-text-muted transition-colors hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/30"
                             title={t('notifications.dismiss', 'Dismiss notification')}
                             aria-label={t('notifications.dismiss', 'Dismiss notification')}
                         >
@@ -202,7 +202,7 @@ const NotificationBell = () => {
             >
                 <Bell size={22} aria-hidden="true" />
                 {unreadCount > 0 && (
-                    <span className="absolute end-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full border-2 border-white bg-rose-500 px-0.5 text-[9px] font-bold text-white dark:border-slate-900">
+                    <span className="absolute end-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full border-2 border-white bg-rose-500 px-0.5 text-xs font-bold text-white dark:border-slate-900">
                         {unreadCount > 9 ? '9+' : unreadCount}
                     </span>
                 )}

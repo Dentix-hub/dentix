@@ -80,7 +80,7 @@ const QuickTreatmentInventorySection = ({
                                         setConsumedMaterials(updated);
                                     }}
                                     aria-label={`حذف ${matName} من المواد المستهلكة`}
-                                    className="p-1 text-slate-400 hover:text-red-500"
+                                    className="p-1 text-text-muted hover:text-red-500"
                                 >
                                     <Trash2 size={13} />
                                 </button>

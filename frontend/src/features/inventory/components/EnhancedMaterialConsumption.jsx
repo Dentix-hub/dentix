@@ -250,11 +250,11 @@ export function EnhancedMaterialConsumption({
                                                             "font-bold transition-colors",
                                                             isCritical ? "text-red-700 group-hover:text-red-800" : "text-slate-800 group-hover:text-primary"
                                                         )}>{name}</span>
-                                                        <span className="text-[10px] text-slate-500">{m.brand || ''}</span>
+                                                        <span className="text-xs text-slate-500">{m.brand || ''}</span>
                                                     </div>
                                                     <div className="flex flex-col items-start text-left gap-1">
                                                         <Badge variant="outline" className={cn(
-                                                            "text-[10px]",
+                                                            "text-xs",
                                                             isCritical ? "bg-red-100 text-red-700 border-red-300" :
                                                             isLow ? "bg-amber-100 text-amber-700 border-amber-300" :
                                                             "bg-slate-50"
@@ -262,12 +262,12 @@ export function EnhancedMaterialConsumption({
                                                             {qtyDisplay} {unitDisplay} متوفر
                                                         </Badge>
                                                         {isCritical && (
-                                                            <span className="text-[9px] text-red-500 font-bold flex items-center gap-0.5">
+                                                            <span className="text-xs text-red-500 font-bold flex items-center gap-0.5">
                                                                 <AlertTriangle size={10} /> نفد المخزون
                                                             </span>
                                                         )}
                                                         {isLow && !isCritical && (
-                                                            <span className="text-[9px] text-amber-600 font-bold flex items-center gap-0.5">
+                                                            <span className="text-xs text-amber-600 font-bold flex items-center gap-0.5">
                                                                 <AlertTriangle size={10} /> مخزون منخفض
                                                             </span>
                                                         )}
@@ -309,7 +309,7 @@ export function EnhancedMaterialConsumption({
                                         مادة أخرى
                                     </Button>
                                 </div>
-                                <span className="text-[10px] text-gray-400 mt-1">
+                                <span className="text-xs text-text-muted mt-1">
                                     متاح: {availableMaterials?.length || 0} | مختار: {materials?.length || 0}
                                     {availableMaterials?.length > 0 && availableMaterialsList?.length === 0 && " (الكل مختار)"}
                                 </span>

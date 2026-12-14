@@ -195,7 +195,7 @@ export default function ActivityPage() {
                             </span>
                             <Money amount={row.amount} size="sm" tone={isInflow ? 'positive' : 'neutral'} />
                         </div>
-                        <span className="mt-0.5 block text-[10px] text-text-secondary">{formatted.date}</span>
+                        <span className="mt-0.5 block text-xs text-text-secondary">{formatted.date}</span>
                     </div>
                 </div>
             </div>

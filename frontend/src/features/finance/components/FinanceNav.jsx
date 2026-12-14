@@ -99,9 +99,10 @@ export default function FinanceNav({ className = '' }) {
                             }}
                             className={`inline-flex min-h-10 shrink-0 snap-start items-center gap-1.5 rounded-control px-3 py-2 text-xs font-semibold transition-colors select-none sm:gap-2 sm:px-3.5 sm:text-sm ${
                                 isActive
-                                    ? 'bg-primary text-white'
+                                    ? 'bg-primary-700 text-white hover:bg-primary-800'
                                     : 'text-text-secondary hover:bg-muted/80 hover:text-text-primary'
                             }`}
+                            aria-current={isActive ? 'page' : undefined}
                         >
                             <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                             <span className="whitespace-nowrap">{item.label}</span>

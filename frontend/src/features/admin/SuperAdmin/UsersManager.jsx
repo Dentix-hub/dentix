@@ -59,7 +59,7 @@ export default function UsersManager({
             {/* Search Header */}
             <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-white dark:bg-slate-900 p-4 rounded-card border border-slate-200/80 dark:border-slate-800">
                 <form onSubmit={handleSearch} className="flex items-center gap-2 w-full md:w-1/2 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 focus-within:border-indigo-500 transition-colors">
-                    <Search className="text-slate-400 shrink-0" size={17} />
+                    <Search className="text-text-muted shrink-0" size={17} />
                     <input
                         type="text"
                         placeholder={t('super_admin.users.search_placeholder', 'البحث بالاسم أو البريد الإلكتروني...')}
@@ -101,7 +101,7 @@ export default function UsersManager({
                                             </div>
                                             <div className="text-start">
                                                 <div className="font-bold text-slate-900 dark:text-slate-200 text-sm">{u.username || u.name || 'User'}</div>
-                                                <div className="text-xs text-slate-400 font-medium" dir="ltr">{u.email || '—'}</div>
+                                                <div className="text-xs text-text-muted font-medium" dir="ltr">{u.email || '—'}</div>
                                             </div>
                                         </div>
                                     </td>

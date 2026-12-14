@@ -389,7 +389,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                         <button
                             type="button"
                             onClick={() => resolveCareSessionDraftConflict({ overwrite: true })}
-                            className="underline text-[10px] ml-1 text-amber-700 hover:text-amber-900"
+                            className="underline text-xs ml-1 text-amber-700 hover:text-amber-900"
                         >
                             {t('common.overwrite', 'Overwrite')}
                         </button>

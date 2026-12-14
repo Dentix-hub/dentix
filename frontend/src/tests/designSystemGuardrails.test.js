@@ -6,8 +6,8 @@ import {
     scanAddedDiffText,
 } from '../../scripts/check-design-system-guardrails.mjs';
 
-describe('Design System V2 guardrails (Wave 6.3)', () => {
-    it('exports all six original rules and three Wave 6 anti-AI-slop rules', () => {
+describe('Design System V2 guardrails (Wave 6.3 + Audit Polish)', () => {
+    it('exports all six original rules, three Wave 6 anti-AI-slop rules, and three audit polish rules', () => {
         const ids = rules.map((r) => r.id);
         expect(ids).toEqual([
             'arbitrary-z-index',
@@ -19,6 +19,9 @@ describe('Design System V2 guardrails (Wave 6.3)', () => {
             'decorative-gradient',
             'content-backdrop-blur',
             'raw-ui-emoji',
+            'low-contrast-primary-button',
+            'light-mode-slate-400',
+            'micro-font-size',
         ]);
     });
 
@@ -102,5 +105,51 @@ describe('Design System V2 guardrails (Wave 6.3)', () => {
                 line: 13,
             }),
         ]);
+    });
+
+    it('flags low-contrast-primary-button, light-mode-slate-400, and micro-font-size in feature code and diffs', () => {
+        const sample = [
+            '<button className="bg-primary text-white px-3 py-1.5">Save</button>',
+            '<button className="text-white bg-primary">Save Inverted</button>',
+            '<span className="text-slate-400 text-[10px]">Hint</span>',
+            '<p className="text-gray-400 text-[9px]">Meta</p>',
+        ].join('\n');
+
+        const findings = scanSourceText(sample, 'src/features/finance/pages/Sample.jsx');
+        expect(findings.map((f) => [f.rule, f.line])).toEqual([
+            ['low-contrast-primary-button', 1],
+            ['low-contrast-primary-button', 2],
+            ['light-mode-slate-400', 3],
+            ['light-mode-slate-400', 4],
+            ['micro-font-size', 3],
+            ['micro-font-size', 4],
+        ]);
+
+        const diffText = [
+            'diff --git a/frontend/src/features/patients/Widget.jsx b/frontend/src/features/patients/Widget.jsx',
+            '--- a/frontend/src/features/patients/Widget.jsx',
+            '+++ b/frontend/src/features/patients/Widget.jsx',
+            '@@ -5,0 +5,2 @@',
+            '+<button className="bg-primary text-white">Bad</button>',
+            '+<span className="text-slate-400 text-[10px]">Tiny</span>',
+        ].join('\n');
+        const diffFindings = scanAddedDiffText(diffText);
+        expect(diffFindings.map((f) => f.rule)).toEqual([
+            'low-contrast-primary-button',
+            'light-mode-slate-400',
+            'micro-font-size',
+        ]);
+    });
+
+    it('allows bg-primary-700 text-white, dark:text-slate-400, text-xs, and dental SVG micro-fonts', () => {
+        const compliant = [
+            '<button className="bg-primary-700 text-white hover:bg-primary-800">Accessible</button>',
+            '<span className="text-text-muted dark:text-slate-400 text-xs">Legible</span>',
+        ].join('\n');
+        expect(scanSourceText(compliant, 'src/features/patients/Good.jsx')).toEqual([]);
+
+        const dentalSvg = '<text className="text-[10px] font-bold">11</text>';
+        expect(scanSourceText(dentalSvg, 'src/features/dental/DentalChartSVG.jsx')).toEqual([]);
+        expect(scanSourceText('<span className="bg-primary text-white text-slate-400 text-[9px]" />', 'src/features/patients/Good.test.jsx')).toEqual([]);
     });
 });

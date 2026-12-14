@@ -29,6 +29,7 @@ export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', 
                             type="button"
                             role="tab"
                             aria-selected={isActive}
+                            data-testid={tab.testId}
                             onClick={(event) => selectTab(event, tab.id, onChange)}
                             className={`relative -mb-px inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset sm:px-5 sm:py-3 lg:px-6 ${isActive ? 'text-primary-700 dark:text-primary-400' : 'text-text-secondary hover:text-text-primary'}`}
                         >
@@ -60,6 +61,7 @@ export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', 
                             type="button"
                             role="tab"
                             aria-selected={isActive}
+                            data-testid={tab.testId}
                             onClick={(event) => selectTab(event, tab.id, onChange)}
                             className={`relative flex min-h-11 w-full items-center gap-3 rounded-control px-4 py-2.5 text-sm font-semibold transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${isActive ? 'text-white' : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
                         >
@@ -95,6 +97,7 @@ export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', 
                         type="button"
                         role="tab"
                         aria-selected={isActive}
+                        data-testid={tab.testId}
                         onClick={(event) => selectTab(event, tab.id, onChange)}
                         className={`relative inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:px-4 ${isActive ? 'text-white' : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
                     >
@@ -108,6 +111,17 @@ export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', 
                         <span className="relative z-10 flex items-center gap-2">
                             {Icon && <Icon size={16} className="shrink-0" aria-hidden="true" />}
                             <span>{tab.label}</span>
+                            {tab.badge !== undefined && tab.badge !== null && (
+                                <span
+                                    className={`rounded px-1.5 py-0.5 text-xs font-bold tabular-nums ${
+                                        isActive
+                                            ? 'bg-white/20 text-white'
+                                            : 'border border-primary-200 bg-primary-50 text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200'
+                                    }`}
+                                >
+                                    {tab.badge}
+                                </span>
+                            )}
                         </span>
                     </button>
                 );

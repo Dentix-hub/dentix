@@ -615,7 +615,7 @@ export default function GenericVisitWorkspace({
                                             className="flex min-w-0 items-center gap-1.5 text-start"
                                         >
                                             {toothKey && (
-                                                <span className="rounded-md bg-surface px-1.5 py-0.5 text-xs font-black border border-border">
+                                                <span className="rounded-md bg-surface px-1.5 py-0.5 text-xs font-bold border border-border">
                                                     #{toothKey}
                                                 </span>
                                             )}

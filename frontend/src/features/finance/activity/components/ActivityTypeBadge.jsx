@@ -48,7 +48,7 @@ export default function ActivityTypeBadge({ sourceType, direction }) {
         <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${current.className}`}>
             <Icon className="w-3 h-3" aria-hidden="true" />
             <span>{current.label}</span>
-            <span className="text-[10px] opacity-75 font-mono tabular-nums">
+            <span className="text-xs opacity-75 font-mono tabular-nums">
                 ({isInflow ? '+' : '−'})
             </span>
         </span>

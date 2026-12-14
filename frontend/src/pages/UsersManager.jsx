@@ -2,8 +2,8 @@ import { passwordPolicyError, PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from '@
 import { useCallback, useState, useEffect, useRef } from 'react';
 import logger from '@/utils/logger';
 import { getUsers, registerUser, updateUser, deleteUser } from '../api';
-import { UserPlus, Trash2, Shield, User, Edit } from 'lucide-react';
-import { ConfirmDialog, Modal, PageHeader, Button, Badge, toast } from '@/shared/ui';
+import { UserPlus, Trash2, Shield, User, Users, Edit } from 'lucide-react';
+import { ConfirmDialog, EmptyState, Modal, PageHeader, Button, Badge, SkeletonBox, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 const CLINIC_USERS_PAGE_SIZE = 100;
 
@@ -16,6 +16,7 @@ export default function UsersManager() {
     const [loadError, setLoadError] = useState(false);
     const [hasMore, setHasMore] = useState(false);
     const [loadingMore, setLoadingMore] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [deleteUserId, setDeleteUserId] = useState(null);
     // Form
@@ -122,6 +123,7 @@ export default function UsersManager() {
             const policyError = passwordPolicyError(newUser.password, newUser.username);
             if (policyError) return toast.error(t(`auth.register.errors.${policyError}`));
         }
+        setIsSaving(true);
         try {
             const dataToSend = {
                 ...newUser,
@@ -138,6 +140,8 @@ export default function UsersManager() {
         } catch (err) {
             const detail = err.response?.data?.detail;
             toast.error(typeof detail === 'string' ? detail : t('users.messages.save_error', 'فشل حفظ بيانات المستخدم'));
+        } finally {
+            setIsSaving(false);
         }
     };
     const handleDelete = (id) => {
@@ -217,7 +221,12 @@ export default function UsersManager() {
                 }
             />
             {loading && users.length === 0 ? (
-                <div className="p-10 text-center text-text-secondary">{t('users.loading')}</div>
+                <div className="space-y-3 rounded-card border border-border bg-surface p-5" role="status">
+                    <p className="text-sm font-medium text-text-secondary">{t('users.loading')}</p>
+                    {Array.from({ length: 5 }).map((_, index) => (
+                        <SkeletonBox key={index} height="3.5rem" className="rounded-control" />
+                    ))}
+                </div>
             ) : loadError && users.length === 0 ? (
                 <div className="space-y-3 rounded-card border border-rose-200 bg-surface p-8 text-center dark:border-rose-900/50">
                     <p className="font-bold text-text-primary">{t('users.load_error')}</p>
@@ -230,9 +239,20 @@ export default function UsersManager() {
                     </Button>
                 </div>
             ) : users.length === 0 ? (
-                <div className="rounded-card border border-dashed border-border bg-surface-subtle/40 p-10 text-center text-text-secondary">
-                    {t('users.empty')}
-                </div>
+                <EmptyState
+                    icon={Users}
+                    title={t('users.empty')}
+                    action={
+                        <Button
+                            type="button"
+                            variant="primary"
+                            icon={UserPlus}
+                            onClick={() => handleOpenModal()}
+                        >
+                            {t('users.add_new')}
+                        </Button>
+                    }
+                />
             ) : (
                 <>
                     <div className="overflow-x-auto rounded-card border border-border bg-surface">
@@ -277,11 +297,11 @@ export default function UsersManager() {
                                             </td>
                                             <td className="px-4 py-3.5 text-end">
                                                 {user.role !== 'admin' && (
-                                                    <div className="inline-flex items-center justify-end gap-1.5">
+                                                    <div className="inline-flex items-center justify-end gap-2">
                                                         <button
                                                             type="button"
                                                             onClick={() => handleOpenModal(user)}
-                                                            className="rounded-control p-2 text-text-secondary transition-colors hover:bg-surface-hover hover:text-primary"
+                                                            className="inline-flex h-10 w-10 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-surface-hover hover:text-primary-700 dark:hover:text-primary-400"
                                                             title={t('users.edit_user')}
                                                             aria-label={t('users.edit_user')}
                                                         >
@@ -290,7 +310,7 @@ export default function UsersManager() {
                                                         <button
                                                             type="button"
                                                             onClick={() => handleDelete(user.id)}
-                                                            className="rounded-control p-2 text-text-secondary transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
+                                                            className="inline-flex h-10 w-10 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
                                                             title={t('common.delete', 'Delete')}
                                                             aria-label={t('common.delete', 'Delete')}
                                                         >
@@ -331,6 +351,7 @@ export default function UsersManager() {
                         <label htmlFor="user-modal-username" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('users.form.username')}</label>
                         <input
                             id="user-modal-username"
+                            name="username"
                             value={newUser.username}
                             onChange={e => setNewUser({ ...newUser, username: e.target.value })}
                             className="w-full rounded-control border border-border bg-surface p-3 text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
@@ -341,6 +362,7 @@ export default function UsersManager() {
                         <label htmlFor="user-modal-password" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('users.form.password')}</label>
                         <input
                             id="user-modal-password"
+                            name="password"
                             type="password"
                             minLength={PASSWORD_MIN_LENGTH}
                             maxLength={PASSWORD_MAX_LENGTH * 2}
@@ -354,6 +376,7 @@ export default function UsersManager() {
                         <label htmlFor="user-modal-role" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('users.form.role')}</label>
                         <select
                             id="user-modal-role"
+                            name="role"
                             value={newUser.role}
                             onChange={e => {
                                 const r = e.target.value;
@@ -436,10 +459,10 @@ export default function UsersManager() {
                         </div>
                     )}
                     <div className="flex justify-end gap-3 pt-4">
-                        <Button type="button" variant="secondary" onClick={() => setIsModalOpen(false)}>
+                        <Button type="button" variant="secondary" disabled={isSaving} onClick={() => setIsModalOpen(false)}>
                             {t('users.form.cancel')}
                         </Button>
-                        <Button type="button" variant="primary" onClick={handleSave}>
+                        <Button type="button" variant="primary" isLoading={isSaving} onClick={handleSave}>
                             {newUser.id ? t('users.form.update') : t('users.form.save')}
                         </Button>
                     </div>

@@ -70,27 +70,27 @@ const QuickTreatmentLabSection = ({
                     </span>
                     <span className="font-mono text-slate-500">#{linkedLabOrder.id}</span>
                 </div>
-                <div className="flex flex-wrap gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                <div className="flex flex-wrap gap-2 text-xs text-slate-600 dark:text-slate-400">
                     {linkedLabOrder.work_type && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{linkedLabOrder.work_type}</span>}
                     {linkedLabOrder.material && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{linkedLabOrder.material}</span>}
                     {linkedLabOrder.shade && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">Shade: {linkedLabOrder.shade}</span>}
                     {linkedLabOrder.delivery_date && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">Delivery: {linkedLabOrder.delivery_date}</span>}
                 </div>
                 {linkedLabOrder.notes && (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 italic">{linkedLabOrder.notes}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 italic">{linkedLabOrder.notes}</p>
                 )}
 
                 <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-center">
                     <div className="rounded-lg bg-slate-50 p-2 dark:bg-slate-800/50">
-                        <div className="text-[10px] text-slate-500">{t('quick_treatment_sheet.lab_cost_label', 'تكلفة المعمل')}</div>
+                        <div className="text-xs text-slate-500">{t('quick_treatment_sheet.lab_cost_label', 'تكلفة المعمل')}</div>
                         <div className="font-mono font-bold text-slate-800 dark:text-slate-200">{Number(linkedLabOrder.cost || 0)}</div>
                     </div>
                     <div className="rounded-lg bg-emerald-50/50 p-2 dark:bg-emerald-950/30">
-                        <div className="text-[10px] text-emerald-700 dark:text-emerald-400">{t('quick_treatment_sheet.lab_paid_amount', 'المسدد')}</div>
+                        <div className="text-xs text-emerald-700 dark:text-emerald-400">{t('quick_treatment_sheet.lab_paid_amount', 'المسدد')}</div>
                         <div className="font-mono font-bold text-emerald-600 dark:text-emerald-300">{Number(linkedLabOrder.paid_amount || 0)}</div>
                     </div>
                     <div className="rounded-lg bg-amber-50/50 p-2 dark:bg-amber-950/30">
-                        <div className="text-[10px] text-amber-700 dark:text-amber-400">{t('quick_treatment_sheet.lab_remaining_amount', 'المتبقي')}</div>
+                        <div className="text-xs text-amber-700 dark:text-amber-400">{t('quick_treatment_sheet.lab_remaining_amount', 'المتبقي')}</div>
                         <div className="font-mono font-bold text-amber-600 dark:text-amber-300">
                             {linkedLabOrder.remaining_amount != null
                                 ? Number(linkedLabOrder.remaining_amount)
@@ -128,17 +128,17 @@ const QuickTreatmentLabSection = ({
                                     <button
                                         type="button"
                                         onClick={() => setIsRecordingPayment(false)}
-                                        className="text-slate-400 hover:text-slate-600 text-xs font-bold"
+                                        className="text-text-muted hover:text-slate-600 text-xs font-bold"
                                     >
                                         {t('common.cancel', 'إلغاء')}
                                     </button>
                                 </div>
                                 {paymentError && (
-                                    <div className="text-[11px] text-red-600 dark:text-red-400 font-semibold">{paymentError}</div>
+                                    <div className="text-xs text-red-600 dark:text-red-400 font-semibold">{paymentError}</div>
                                 )}
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                     <div>
-                                        <label htmlFor="quick-sheet-payment-amount" className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                        <label htmlFor="quick-sheet-payment-amount" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                                             {t('labs.details.payments.form.amount', 'المبلغ')}
                                         </label>
                                         <input
@@ -153,7 +153,7 @@ const QuickTreatmentLabSection = ({
                                         />
                                     </div>
                                     <div>
-                                        <label htmlFor="quick-sheet-payment-notes" className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                        <label htmlFor="quick-sheet-payment-notes" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                                             {t('labs.details.payments.form.notes', 'ملاحظات')}
                                         </label>
                                         <input
@@ -249,12 +249,12 @@ const QuickTreatmentLabSection = ({
                 </div>
 
                 {parseFloat(labData.cost) > 0 && parseFloat(labData.paid_now) > parseFloat(labData.cost) && (
-                    <p className="text-[11px] text-red-600 dark:text-red-400 font-semibold">
+                    <p className="text-xs text-red-600 dark:text-red-400 font-semibold">
                         {t('quick_treatment_sheet.paid_now_exceeds_cost', 'المبلغ المدفوع الآن لا يمكن أن يتجاوز تكلفة الطلب')}
                     </p>
                 )}
 
-                <p className="text-[11px] text-teal-700 dark:text-teal-300 font-medium">
+                <p className="text-xs text-teal-700 dark:text-teal-300 font-medium">
                     {t('quick_treatment_sheet.lab_accounting_hint', 'التكلفة بتتسجل مديونية على المعمل، والمبلغ المدفوع بيتسجل كمصروف')}
                 </p>
 

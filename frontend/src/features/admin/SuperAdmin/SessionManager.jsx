@@ -126,7 +126,7 @@ export default function SessionManager() {
                         <RefreshCw size={18} className={isRefreshing ? 'animate-spin text-indigo-600' : 'text-slate-600 dark:text-slate-300'} />
                     </button>
                     <div className="relative flex-1 md:w-80">
-                        <Search className={`absolute ${isRtl ? 'start-3.5' : 'end-3.5'} top-1/2 -translate-y-1/2 text-slate-400`} size={18} />
+                        <Search className={`absolute ${isRtl ? 'start-3.5' : 'end-3.5'} top-1/2 -translate-y-1/2 text-text-muted`} size={18} />
                         <input 
                             type="text"
                             placeholder={t('super_admin.sessions.search_placeholder') || 'بحث بالاسم، العيادة، أو IP...'}
@@ -171,7 +171,7 @@ export default function SessionManager() {
                                                         {session.tenant || (isRtl ? 'النظام' : 'System')}
                                                     </div>
                                                     <div
-                                                        className="text-xs text-slate-400 truncate max-w-xs mt-0.5"
+                                                        className="text-xs text-text-muted truncate max-w-xs mt-0.5"
                                                         title={session.user_agent || t('super_admin.sessions.unknown_device', isRtl ? 'جهاز غير معروف' : 'Unknown device')}
                                                     >
                                                         {session.user_agent || t('super_admin.sessions.unknown_user_agent', isRtl ? 'متصفح غير معروف' : 'Unknown user agent')}
@@ -182,7 +182,7 @@ export default function SessionManager() {
                                         <td className="px-4 py-3.5 text-start">
                                             <div className="flex flex-col">
                                                 <span className="text-xs text-slate-700 dark:text-slate-300 font-mono tabular-nums flex items-center gap-1" dir="ltr">
-                                                    <Globe size={12} className="text-slate-400 shrink-0" />
+                                                    <Globe size={12} className="text-text-muted shrink-0" />
                                                     {session.ip_address || '—'}
                                                 </span>
                                                 {session.location && (
@@ -194,13 +194,13 @@ export default function SessionManager() {
                                         </td>
                                         <td className="px-4 py-3.5 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
                                             <span className="inline-flex items-center gap-1.5">
-                                                <Clock size={13} className="text-slate-400" />
+                                                <Clock size={13} className="text-text-muted" />
                                                 {session.last_active ? new Date(session.last_active).toLocaleString(i18n.language) : '—'}
                                             </span>
                                         </td>
                                         <td className="px-4 py-3.5 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
                                             <span className="inline-flex items-center gap-1.5">
-                                                <Calendar size={13} className="text-slate-400" />
+                                                <Calendar size={13} className="text-text-muted" />
                                                 {session.created_at ? new Date(session.created_at).toLocaleDateString(i18n.language) : '—'}
                                             </span>
                                         </td>
@@ -209,7 +209,7 @@ export default function SessionManager() {
                                                 type="button"
                                                 onClick={() => setTargetSession(session)}
                                                 disabled={isTerminating && targetSession?.id === session.id}
-                                                className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-xl transition-colors cursor-pointer disabled:opacity-40"
+                                                className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-xl transition-colors cursor-pointer disabled:opacity-40"
                                                 title={t('super_admin.sessions.terminate_btn') || 'إنهاء الجلسة'}
                                                 aria-label={`${t('super_admin.sessions.terminate_btn') || 'إنهاء الجلسة'} ${session.username || ''}`}
                                             >

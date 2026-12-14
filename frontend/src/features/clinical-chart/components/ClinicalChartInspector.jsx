@@ -419,7 +419,7 @@ export default function ClinicalChartInspector({
                                                     {item.name}
                                                 </span>
                                                 <span
-                                                    className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                                    className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-semibold ${
                                                         item.kind === 'finding'
                                                             ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
                                                             : 'bg-blue-100 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300'
@@ -428,14 +428,14 @@ export default function ClinicalChartInspector({
                                                     {item.kind === 'finding' ? (copy.findings || 'Finding') : (copy.procedures || 'Procedure')}
                                                 </span>
                                                 {item.surfaces && item.surfaces.length > 0 && (
-                                                    <span className="inline-flex items-center rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                                    <span className="inline-flex items-center rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                                                         {item.surfaces.join('')}
                                                     </span>
                                                 )}
                                                 {item.isLabReady && (
                                                     <span
                                                         data-testid={`lab-status-badge-${item.id}`}
-                                                        className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                                        className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-1.5 py-0.5 text-xs font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
                                                     >
                                                         <CheckCircle size={10} aria-hidden="true" />
                                                         {copy.labReady || 'Lab Ready'}
@@ -542,7 +542,7 @@ export default function ClinicalChartInspector({
                                         <div className="absolute top-1.5 start-1.5">
                                             <span
                                                 data-testid={`tooth-image-purpose-${img.id}`}
-                                                className="rounded bg-slate-900/85 px-1.5 py-0.5 text-[10px] font-medium text-white"
+                                                className="rounded bg-slate-900/85 px-1.5 py-0.5 text-xs font-medium text-white"
                                             >
                                                 {getPurposeLabel(img.purpose_code, isArabic)}
                                             </span>

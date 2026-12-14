@@ -30,7 +30,7 @@ const PriceListBadge = ({ priceListId, t }) => {
     return (
         <span className={`inline-flex min-h-6 max-w-full items-center gap-1 rounded-control border px-2.5 py-0.5 text-xs font-medium ${isInsurance
             ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-300'
-            : 'border-primary/20 bg-primary/10 text-primary-700 dark:text-primary-300'}`}>
+            : 'border-primary-200 bg-primary-50 text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-300'}`}>
             <span className="min-w-0 truncate">{name || t('common.loading', 'Loading...')}</span>
         </span>
     );
@@ -48,6 +48,13 @@ function calculateExactAge(dateOfBirth) {
     return Math.max(0, age);
 }
 
+function getPatientInitials(name) {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return '?';
+    if (parts.length === 1) return parts[0].charAt(0).toUpperCase();
+    return `${parts[0].charAt(0)}${parts[1].charAt(0)}`.toUpperCase();
+}
+
 const PatientInfoCard = ({ patient, onEdit, onPrescription, onNewAppointment }) => {
     const { t } = useTranslation();
     const computedAge = useMemo(() => {
@@ -59,41 +66,55 @@ const PatientInfoCard = ({ patient, onEdit, onPrescription, onNewAppointment }) 
 
     if (!patient) return null;
 
-    return (
-        <section className="flex min-w-0 flex-col gap-4 rounded-card border border-border bg-surface p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
-            <div className="min-w-0 space-y-2">
-                <div className="flex min-w-0 flex-col items-start gap-2 min-[360px]:flex-row min-[360px]:flex-wrap min-[360px]:items-center min-[360px]:gap-2.5">
-                    <h2 className="min-w-0 break-words text-xl font-bold tracking-tight text-text-primary sm:text-2xl" dir="auto">
-                        {patient.name}
-                    </h2>
-                    <MedicalAlertBadge alert={patient.medical_alert} />
-                    <PriceListBadge priceListId={patient.default_price_list_id} t={t} />
-                </div>
+    const hasMedicalAlert = Boolean(patient.medical_alert?.has_alert);
 
-                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs font-medium text-text-secondary sm:gap-x-4 sm:text-sm">
-                    <span dir="ltr" className="inline-flex min-h-6 items-center gap-1.5 tabular-nums">
-                        <Hash size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-                        <span className="break-all">{patient.file_number || patient.id}</span>
-                    </span>
-                    <span className="hidden text-border-strong md:block" aria-hidden="true">•</span>
-                    <span className="inline-flex min-h-6 items-center gap-1.5 tabular-nums">
-                        <UserIcon size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-                        <span>{computedAge !== null ? t('patientDetails.info_card.age_years', { age: computedAge }) : t('patientDetails.info_card.age_unknown')}</span>
-                    </span>
-                    <span className="hidden text-border-strong md:block" aria-hidden="true">•</span>
-                    <span dir="ltr" className="inline-flex min-h-6 max-w-full items-center gap-1.5 tabular-nums">
-                        <Phone size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-                        <span className="break-all">{patient.phone || t('patientDetails.info_card.no_phone')}</span>
-                    </span>
-                    {patient.address && (
-                        <>
-                            <span className="hidden text-border-strong md:block" aria-hidden="true">•</span>
-                            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5" dir="auto">
-                                <MapPin size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-                                <span className="min-w-0 break-words">{patient.address}</span>
-                            </span>
-                        </>
-                    )}
+    return (
+        <section
+            className={`flex min-w-0 flex-col gap-4 rounded-card border border-border bg-surface p-4 shadow-low sm:p-5 lg:flex-row lg:items-center lg:justify-between lg:gap-6 ${
+                hasMedicalAlert ? 'border-s-4 border-s-amber-500' : ''
+            }`}
+        >
+            <div className="flex min-w-0 items-start gap-3.5 sm:gap-4">
+                <div
+                    aria-hidden="true"
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-control border border-primary-200/70 bg-primary-50 text-base font-bold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200"
+                >
+                    {getPatientInitials(patient.name)}
+                </div>
+                <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex min-w-0 flex-col items-start gap-2 min-[360px]:flex-row min-[360px]:flex-wrap min-[360px]:items-center min-[360px]:gap-2.5">
+                        <h2 className="min-w-0 break-words text-xl font-bold tracking-tight text-text-primary sm:text-2xl" dir="auto">
+                            {patient.name}
+                        </h2>
+                        <MedicalAlertBadge alert={patient.medical_alert} />
+                        <PriceListBadge priceListId={patient.default_price_list_id} t={t} />
+                    </div>
+
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs font-medium text-text-secondary sm:gap-x-4 sm:text-sm">
+                        <span dir="ltr" className="inline-flex min-h-6 items-center gap-1.5 tabular-nums">
+                            <Hash size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
+                            <span className="break-all">{patient.file_number || patient.id}</span>
+                        </span>
+                        <span className="hidden text-border-strong md:block" aria-hidden="true">•</span>
+                        <span className="inline-flex min-h-6 items-center gap-1.5 tabular-nums">
+                            <UserIcon size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
+                            <span>{computedAge !== null ? t('patientDetails.info_card.age_years', { age: computedAge }) : t('patientDetails.info_card.age_unknown')}</span>
+                        </span>
+                        <span className="hidden text-border-strong md:block" aria-hidden="true">•</span>
+                        <span dir="ltr" className="inline-flex min-h-6 max-w-full items-center gap-1.5 tabular-nums">
+                            <Phone size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
+                            <span className="break-all">{patient.phone || t('patientDetails.info_card.no_phone')}</span>
+                        </span>
+                        {patient.address && (
+                            <>
+                                <span className="hidden text-border-strong md:block" aria-hidden="true">•</span>
+                                <span className="inline-flex min-w-0 max-w-full items-center gap-1.5" dir="auto">
+                                    <MapPin size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
+                                    <span className="min-w-0 break-words">{patient.address}</span>
+                                </span>
+                            </>
+                        )}
+                    </div>
                 </div>
             </div>
 

@@ -38,6 +38,8 @@
     "select_month": "Select month & year",
     "select_date": "Select date",
     "select_date_time": "Select date & time",
+    "select_option": "Select an option",
+    "more_actions": "More actions",
     "searching": "Searching...",
     "close": "Close",
     "error": "Error",
@@ -92,6 +94,9 @@
     "toggle_sidebar": "Toggle sidebar",
     "open_menu": "Open menu",
     "processing": "Processing...",
+    "cancel_request": "Cancel request",
+    "request_cancelled": "Request cancelled.",
+    "elapsed_seconds": "{{seconds}}s",
     "unknown": "Unknown",
     "patient": "Patient",
     "time": "Time",
@@ -557,7 +562,22 @@
     "years_short": "y",
     "timeline": {
       "lab_order": "Lab Order",
-      "attachment": "Attachment Uploaded"
+      "attachment": "Attachment Uploaded",
+      "filters": {
+        "all": "All",
+        "clinical": "Clinical",
+        "payments": "Payments",
+        "labs": "Labs",
+        "files": "Files"
+      },
+      "lab_status": {
+        "pending": "Pending",
+        "in_progress": "In Progress",
+        "completed": "Completed",
+        "cancelled": "Cancelled",
+        "received": "Received",
+        "sent": "Sent"
+      }
     }
   },
   "patientDetails": {
@@ -592,7 +612,13 @@
       "title": "X-Rays & Attachments",
       "upload": "Upload File",
       "refresh_tooltip": "Refresh List",
-      "empty": "No attached files"
+      "empty": "No attached files",
+      "actions": {
+        "preview": "Preview {{name}}",
+        "link_context": "Link clinical context for {{name}}",
+        "open": "Open {{name}}",
+        "delete": "Delete {{name}}"
+      }
     },
     "lab_orders": {
       "stats": {
@@ -745,6 +771,7 @@
         }
       },
       "adjustments": {
+        "menu_label": "Adjustments",
         "discount_btn": "General Discount",
         "refund_btn": "Refund",
         "transfer_btn": "Transfer Credit",
@@ -876,6 +903,7 @@
     },
     "form": {
       "title": "Book New Appointment",
+      "schedule_followup_title": "Schedule Next-Visit Follow-up",
       "select_patient": "Select Patient",
       "select_patient_placeholder": "-- Select Patient --",
       "datetime": "Date & Time",
@@ -883,6 +911,13 @@
       "notes_placeholder": "Additional notes...",
       "confirm_btn": "Confirm Booking",
       "cancel_btn": "Cancel"
+    },
+    "list": {
+      "search_placeholder": "Search by patient name or notes...",
+      "all_statuses": "All Statuses",
+      "date_filter": "Filter by date",
+      "clear_filters": "Clear Filters",
+      "no_matching": "No appointments match the current filters."
     },
     "messages": {
       "fill_all": "Please fill all fields",
@@ -1238,7 +1273,8 @@
       "doctor_select": "Select Doctor...",
       "doctor_hint": "Assigning a doctor allows them to view this patient.",
       "default_option": "-- Default --",
-      "insurance_tag": "(Insurance)"
+      "insurance_tag": "(Insurance)",
+      "save_changes": "Save Changes"
     },
     "alerts": {
       "tooth_update_fail": "Failed to update tooth status",
@@ -1554,7 +1590,11 @@
       "open_packages_tooltip": "{{count}} open packages. Click to close one by one.",
       "load_error": "Failed to load inventory data"
     },
+    "units": {
+      "unit": "units"
+    },
     "warehouses": {
+      "title": "Warehouses",
       "add_button": "Add New Warehouse",
       "empty_title": "No warehouses added",
       "empty_desc": "Start by adding your first warehouse.",
@@ -1572,7 +1612,19 @@
       "type": "Type",
       "type_main": "Main Warehouse",
       "type_clinic": "Clinic / Sub-store",
-      "delete_tooltip": "Delete warehouse"
+      "delete_tooltip": "Delete warehouse",
+      "details": {
+        "title": "Contents: {{name}}",
+        "empty_title": "Warehouse is empty",
+        "empty_desc": "There are currently no materials stored in this warehouse.",
+        "box_unit": "box",
+        "table": {
+          "material": "Material",
+          "type": "Type",
+          "total_quantity": "Total Quantity",
+          "status": "Status"
+        }
+      }
     },
     "materials": {
       "modal_add": "Add New Material",
@@ -1706,6 +1758,11 @@
       "usage_bar": "Package currently in use",
       "started_at": "Started:",
       "close": "Close",
+      "unit_placeholder": "e.g., ml, g, pcs",
+      "expiry_date": "Expiry Date",
+      "supplier": "Supplier",
+      "warehouse_label": "Warehouse",
+      "main_warehouse": "Main",
       "messages": {
         "update_success": "Material properties updated successfully",
         "update_fail": "Failed to update material"
@@ -1726,6 +1783,29 @@
   },
   "labs": {
     "title": "Dental Labs",
+    "global_modal": {
+      "title": "Lab Orders",
+      "orders_count": "{{count}} orders",
+      "search_label": "Search by patient or lab name",
+      "search_placeholder": "Search by patient or lab name...",
+      "status_filter_label": "Filter by order status",
+      "all_statuses": "All Statuses",
+      "empty": "No lab orders found",
+      "status": {
+        "pending": "Pending",
+        "in_progress": "In Progress",
+        "completed": "Completed",
+        "cancelled": "Cancelled"
+      },
+      "table": {
+        "lab": "Laboratory",
+        "patient": "Patient",
+        "work": "Work",
+        "status": "Status",
+        "cost": "Cost",
+        "date": "Order Date"
+      }
+    },
     "subtitle": "Manage Prosthetics and Denture Labs",
     "add_button": "Add Lab",
     "search_placeholder": "Search for a lab...",
@@ -1883,6 +1963,9 @@
     "welcome_message": "Hello! I am your smart assistant. I can help you with:\n• Searching patient files\n• Checking accounts\n• Viewing appointments\n• **Medical Scribe Mode** — Speak during treatment to record details\n\nType a message or press the microphone button to speak.",
     "listening": "Listening...",
     "processing": "Processing...",
+    "cancel_request": "Cancel request",
+    "request_cancelled": "Request cancelled.",
+    "elapsed_seconds": "{{seconds}}s",
     "toggle_sound_on": "Enable Sound",
     "toggle_sound_off": "Mute Sound",
     "quick_actions": {
@@ -1964,6 +2047,38 @@
       "confirm": "Confirm action",
       "cancel": "Cancel action",
       "no_parameters": "No fields to display",
+      "fields": {
+        "patient_name": "Patient Name",
+        "patient_id": "Patient ID",
+        "amount": "Amount",
+        "tooth_number": "Tooth Number",
+        "tooth_key": "Tooth",
+        "procedure": "Procedure",
+        "procedure_name": "Procedure",
+        "procedure_code": "Procedure Code",
+        "date": "Date",
+        "time": "Time",
+        "scheduled_at": "Scheduled At",
+        "duration_minutes": "Duration (min)",
+        "notes": "Notes",
+        "diagnosis": "Diagnosis",
+        "doctor_id": "Doctor",
+        "doctor_name": "Doctor",
+        "phone": "Phone",
+        "age": "Age",
+        "gender": "Gender",
+        "item_id": "Item ID",
+        "quantity": "Quantity",
+        "cost": "Cost",
+        "discount": "Discount",
+        "status": "Status",
+        "category": "Category",
+        "reason": "Reason",
+        "payment_notes": "Payment Notes",
+        "clinical_notes": "Clinical Notes",
+        "treatment_cost": "Treatment Cost",
+        "treatment_procedure": "Treatment Procedure"
+      },
       "scheduled_at": "Schedule",
       "timezone": "Timezone",
       "doctor": "Doctor",
@@ -2272,6 +2387,7 @@
   "auth": {
     "show_password": "Show password",
     "hide_password": "Hide password",
+    "clinical_trust_cue": "Secure clinical workspace for dental teams",
     "login": {
       "dark_mode": "Dark mode",
       "title": "Smart Clinic",
@@ -3772,6 +3888,7 @@
       "remaining_sub": "Pending salaries not yet disbursed",
       "search_placeholder": "Search by employee name...",
       "no_employees": "No employees registered in payroll",
+      "add_staff_cta": "Add Staff Member",
       "current_month": "Current Month",
       "invalid_amount": "Please enter a valid amount greater than zero",
       "record_payment_title": "Disburse Staff Salary",
@@ -4361,6 +4478,7 @@
     "notes_label": "General Notes",
     "edit_title": "Edit Treatment",
     "create_title": "Record Treatment",
+    "manual_entry_option": "Enter manual procedure (unlisted)",
     "errors": {
       "surfaces_required_for_teeth": "Please specify surfaces for the following teeth: {{teeth}}",
       "tooth_prefix": "Tooth",
@@ -4493,7 +4611,22 @@
     "status_postponed": "Postponed",
     "status_stopped": "Stopped",
     "status_completed": "Completed",
-    "status_cancelled": "Cancelled"
+    "status_cancelled": "Cancelled",
+    "days_overdue": "({{count}}d overdue)",
+    "due_today": "(Today)",
+    "in_days": "(in {{count}}d)",
+    "patient_fallback": "Patient #{{id}}",
+    "clinical_care": "Clinical Care",
+    "tooth_number": "Tooth #{{tooth}}",
+    "duration_minutes": "{{minutes}} min duration",
+    "procedures": {
+      "ENDO_RCT": "Endodontics (RCT)",
+      "PROS_CROWN": "Crown",
+      "PROS_BRIDGE": "Bridge",
+      "REST_COMPOSITE": "Composite Restoration",
+      "SURG_EXTRACTION": "Extraction",
+      "PROS_DENTURE": "Denture"
+    }
   },
   "templates": {
     "page_title": "Clinical Workflow Templates & Custom Fields",
@@ -4583,6 +4716,21 @@
     "reprint": "Print Again",
     "close_window": "Close Window",
     "back_to_patient": "Back to Patient"
+  },
+  "rx": {
+    "modal_title": "Write Prescription",
+    "saved_meds_show": "Choose from saved medications",
+    "saved_meds_hide": "Hide saved medications",
+    "drug_label": "Medication",
+    "drug_placeholder": "e.g., Amoxicillin 500mg",
+    "dose_label": "Dosage & Frequency",
+    "dose_placeholder": "e.g., 1 cap every 8 hours",
+    "notes_label": "Additional Instructions",
+    "notes_placeholder": "Additional instructions for the patient...",
+    "add_drug": "Add Another Medication",
+    "remove_drug": "Remove medication",
+    "print_save": "Print & Save",
+    "validation_empty": "Please add at least one medication before saving and printing"
   },
   "procedures_settings": {
     "materials_title": "Materials for: {{name}}",

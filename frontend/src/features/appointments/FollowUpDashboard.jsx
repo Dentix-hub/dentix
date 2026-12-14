@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -23,8 +23,27 @@ import { getDoctors } from '@/api/admin';
 import FollowUpManagementModal from '@/features/care-sessions/FollowUpManagementModal';
 import { useAuthStore } from '@/store/auth.store';
 
+function useIsCompactFollowUp() {
+    const getMatch = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches;
+    const [isCompact, setIsCompact] = useState(getMatch);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const media = window.matchMedia('(max-width: 767px)');
+        const onChange = (event) => setIsCompact(event.matches);
+        setIsCompact(media.matches);
+        media.addEventListener?.('change', onChange);
+        return () => media.removeEventListener?.('change', onChange);
+    }, []);
+
+    return isCompact;
+}
+
 export default function FollowUpDashboard({ onSchedule }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+    const isArabic = String(i18n?.resolvedLanguage || i18n?.language || 'en').toLowerCase().startsWith('ar');
+    const dateLocale = isArabic ? 'ar-EG' : 'en-US';
+    const isCompact = useIsCompactFollowUp();
     const queryClient = useQueryClient();
     const user = useAuthStore((state) => state.user);
     const role = String(user?.role || '').toLowerCase();
@@ -126,14 +145,15 @@ export default function FollowUpDashboard({ onSchedule }) {
 
             let relative = '';
             if (diffDays < 0) {
-                relative = `(${Math.abs(diffDays)}d overdue)`;
+                const count = Math.abs(diffDays);
+                relative = t('follow_up.days_overdue', { count, defaultValue: `(${count}d overdue)` });
             } else if (diffDays === 0) {
-                relative = '(Today)';
+                relative = t('follow_up.due_today', '(Today)');
             } else {
-                relative = `(in ${diffDays}d)`;
+                relative = t('follow_up.in_days', { count: diffDays, defaultValue: `(in ${diffDays}d)` });
             }
 
-            return `${dateObj.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })} ${relative}`;
+            return `${dateObj.toLocaleDateString(dateLocale, { month: 'short', day: 'numeric', year: 'numeric' })} ${relative}`;
         } catch {
             return String(d);
         }
@@ -173,19 +193,19 @@ export default function FollowUpDashboard({ onSchedule }) {
     const getStatusBadge = (st) => {
         switch (st) {
             case 'requested':
-                return <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300">{t('follow_up.status_requested', 'Requested')}</span>;
+                return <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-300">{t('follow_up.status_requested', 'Requested')}</span>;
             case 'scheduled':
-                return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">{t('follow_up.status_scheduled', 'Scheduled')}</span>;
+                return <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300">{t('follow_up.status_scheduled', 'Scheduled')}</span>;
             case 'postponed':
-                return <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800 dark:bg-orange-950 dark:text-orange-300">{t('follow_up.status_postponed', 'Postponed')}</span>;
+                return <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-semibold text-orange-900 dark:bg-orange-950/60 dark:text-orange-300">{t('follow_up.status_postponed', 'Postponed')}</span>;
             case 'stopped':
-                return <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-300">{t('follow_up.status_stopped', 'Stopped')}</span>;
+                return <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-800 dark:bg-slate-700 dark:text-slate-200">{t('follow_up.status_stopped', 'Stopped')}</span>;
             case 'completed':
-                return <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-semibold text-teal-800 dark:bg-teal-950 dark:text-teal-300">{t('follow_up.status_completed', 'Completed')}</span>;
+                return <span className="rounded-full bg-teal-100 px-2.5 py-0.5 text-xs font-semibold text-teal-900 dark:bg-teal-950/60 dark:text-teal-300">{t('follow_up.status_completed', 'Completed')}</span>;
             case 'cancelled':
-                return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{t('follow_up.status_cancelled', 'Cancelled')}</span>;
+                return <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">{t('follow_up.status_cancelled', 'Cancelled')}</span>;
             default:
-                return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">{st}</span>;
+                return <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">{st}</span>;
         }
     };
 
@@ -197,7 +217,7 @@ export default function FollowUpDashboard({ onSchedule }) {
             {/* Header & Refresh */}
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="flex items-center gap-2 text-lg font-bold text-text-primary">
-                    <CalendarClock className="h-5 w-5 text-primary" aria-hidden="true" />
+                    <CalendarClock className="h-5 w-5 text-primary-700 dark:text-primary-400" aria-hidden="true" />
                     <span>{t('follow_up.dashboard_title', 'Follow-Up & Clinical Recall Dashboard')}</span>
                 </h2>
                 <div className="flex items-center gap-2">
@@ -224,6 +244,7 @@ export default function FollowUpDashboard({ onSchedule }) {
                 <button
                     type="button"
                     data-testid="filter-cat-all"
+                    aria-pressed={dueCategory === 'all' && status === 'all'}
                     onClick={() => {
                         setDueCategory('all');
                         setStatus('all');
@@ -247,6 +268,7 @@ export default function FollowUpDashboard({ onSchedule }) {
                 <button
                     type="button"
                     data-testid="filter-cat-overdue"
+                    aria-pressed={overdueActive}
                     onClick={() => {
                         setDueCategory(overdueActive ? 'all' : 'overdue');
                         setPage(1);
@@ -274,21 +296,22 @@ export default function FollowUpDashboard({ onSchedule }) {
                 <button
                     type="button"
                     data-testid="filter-cat-upcoming"
+                    aria-pressed={dueCategory === 'upcoming'}
                     onClick={() => {
                         setDueCategory(dueCategory === 'upcoming' ? 'all' : 'upcoming');
                         setPage(1);
                     }}
                     className={`p-3.5 text-start transition-colors ${
                         dueCategory === 'upcoming'
-                            ? 'bg-primary/5 ring-1 ring-inset ring-primary/35'
+                            ? 'bg-primary-50/60 dark:bg-primary-950/30 ring-1 ring-inset ring-primary-300 dark:ring-primary-700'
                             : 'hover:bg-surface-hover'
                     }`}
                 >
                     <div className="flex items-center justify-between gap-1">
-                        <span className={`text-xs font-medium ${dueCategory === 'upcoming' ? 'text-primary' : 'text-text-secondary'}`}>
+                        <span className={`text-xs font-medium ${dueCategory === 'upcoming' ? 'text-primary-700 dark:text-primary-400' : 'text-text-secondary'}`}>
                             {t('follow_up.kpi_upcoming', 'Upcoming')}
                         </span>
-                        <Clock className={`h-3.5 w-3.5 ${dueCategory === 'upcoming' ? 'text-primary' : 'text-text-muted'}`} aria-hidden="true" />
+                        <Clock className={`h-3.5 w-3.5 ${dueCategory === 'upcoming' ? 'text-primary-700 dark:text-primary-400' : 'text-text-muted'}`} aria-hidden="true" />
                     </div>
                     <div className="mt-1 text-2xl font-bold text-text-primary tabular-nums">
                         {isLoading ? '--' : counts.upcoming || 0}
@@ -299,21 +322,22 @@ export default function FollowUpDashboard({ onSchedule }) {
                 <button
                     type="button"
                     data-testid="filter-cat-unscheduled"
+                    aria-pressed={dueCategory === 'unscheduled'}
                     onClick={() => {
                         setDueCategory(dueCategory === 'unscheduled' ? 'all' : 'unscheduled');
                         setPage(1);
                     }}
                     className={`p-3.5 text-start transition-colors ${
                         dueCategory === 'unscheduled'
-                            ? 'bg-primary/5 ring-1 ring-inset ring-primary/35'
+                            ? 'bg-primary-50/60 dark:bg-primary-950/30 ring-1 ring-inset ring-primary-300 dark:ring-primary-700'
                             : 'hover:bg-surface-hover'
                     }`}
                 >
                     <div className="flex items-center justify-between gap-1">
-                        <span className={`text-xs font-medium ${dueCategory === 'unscheduled' ? 'text-primary' : 'text-text-secondary'}`}>
+                        <span className={`text-xs font-medium ${dueCategory === 'unscheduled' ? 'text-primary-700 dark:text-primary-400' : 'text-text-secondary'}`}>
                             {t('follow_up.kpi_unscheduled', 'Unscheduled')}
                         </span>
-                        <CalendarClock className={`h-3.5 w-3.5 ${dueCategory === 'unscheduled' ? 'text-primary' : 'text-text-muted'}`} aria-hidden="true" />
+                        <CalendarClock className={`h-3.5 w-3.5 ${dueCategory === 'unscheduled' ? 'text-primary-700 dark:text-primary-400' : 'text-text-muted'}`} aria-hidden="true" />
                     </div>
                     <div className="mt-1 text-2xl font-bold text-text-primary tabular-nums">
                         {isLoading ? '--' : counts.unscheduled || 0}
@@ -323,6 +347,7 @@ export default function FollowUpDashboard({ onSchedule }) {
                 {/* Postponed */}
                 <button
                     type="button"
+                    aria-pressed={status === 'postponed'}
                     onClick={() => {
                         setStatus(status === 'postponed' ? 'all' : 'postponed');
                         setPage(1);
@@ -347,6 +372,7 @@ export default function FollowUpDashboard({ onSchedule }) {
                 {/* Stopped */}
                 <button
                     type="button"
+                    aria-pressed={status === 'stopped'}
                     onClick={() => {
                         setStatus(status === 'stopped' ? 'all' : 'stopped');
                         setPage(1);
@@ -453,12 +479,12 @@ export default function FollowUpDashboard({ onSchedule }) {
                             className="w-full rounded-control border border-border bg-surface py-2 px-3 text-xs font-medium text-text-primary focus:border-primary focus:outline-none"
                         >
                             <option value="all">{t('common.all_procedures', 'All Procedures')}</option>
-                            <option value="ENDO_RCT">Endodontics (RCT)</option>
-                            <option value="PROS_CROWN">Crown</option>
-                            <option value="PROS_BRIDGE">Bridge</option>
-                            <option value="REST_COMPOSITE">Composite Restoration</option>
-                            <option value="SURG_EXTRACTION">Extraction</option>
-                            <option value="PROS_DENTURE">Denture</option>
+                            <option value="ENDO_RCT">{t('follow_up.procedures.ENDO_RCT', 'Endodontics (RCT)')}</option>
+                            <option value="PROS_CROWN">{t('follow_up.procedures.PROS_CROWN', 'Crown')}</option>
+                            <option value="PROS_BRIDGE">{t('follow_up.procedures.PROS_BRIDGE', 'Bridge')}</option>
+                            <option value="REST_COMPOSITE">{t('follow_up.procedures.REST_COMPOSITE', 'Composite Restoration')}</option>
+                            <option value="SURG_EXTRACTION">{t('follow_up.procedures.SURG_EXTRACTION', 'Extraction')}</option>
+                            <option value="PROS_DENTURE">{t('follow_up.procedures.PROS_DENTURE', 'Denture')}</option>
                         </select>
                     </div>
 
@@ -524,18 +550,102 @@ export default function FollowUpDashboard({ onSchedule }) {
                                 : t('follow_up.no_pending_requests', 'No return visit requests currently recorded.')}
                         </p>
                     </div>
+                ) : isCompact ? (
+                    <div className="divide-y divide-border" data-testid="follow-ups-mobile-list">
+                        {items.map((req) => (
+                            <article key={req.id} data-testid={`follow-up-row-${req.id}`} className="space-y-3 p-4">
+                                <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                        <Link
+                                            to={`/patients/${req.patient_id}`}
+                                            className="font-semibold text-text-primary hover:text-primary-700 dark:hover:text-primary-400"
+                                        >
+                                            {req.patient_name || t('follow_up.patient_fallback', { id: req.patient_id, defaultValue: `Patient #${req.patient_id}` })}
+                                        </Link>
+                                        {req.patient_phone && (
+                                            <div className="mt-0.5 flex items-center gap-1 text-xs text-text-secondary tabular-nums" dir="ltr">
+                                                <Phone className="h-3 w-3" aria-hidden="true" />
+                                                <span>{req.patient_phone}</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className="flex shrink-0 flex-col items-end gap-1">
+                                        {getDueBadge(req.due_category)}
+                                        {getStatusBadge(req.status)}
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1 text-xs">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-medium text-text-primary">
+                                            {req.procedure_name || t('follow_up.clinical_care', 'Clinical Care')}
+                                        </span>
+                                        {req.tooth_number && (
+                                            <span className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-xs font-semibold text-text-secondary tabular-nums">
+                                                {t('follow_up.tooth_number', { tooth: req.tooth_number, defaultValue: `Tooth #${req.tooth_number}` })}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="font-medium text-text-primary">{req.reason}</p>
+                                    <div className="flex flex-wrap items-center gap-3 text-text-secondary tabular-nums">
+                                        <span>{formatTargetDate(req)}</span>
+                                        {req.suggested_duration_minutes && (
+                                            <span className="inline-flex items-center gap-1">
+                                                <Clock className="h-3 w-3" aria-hidden="true" />
+                                                <span>{t('follow_up.duration_minutes', { minutes: req.suggested_duration_minutes, defaultValue: `${req.suggested_duration_minutes} min duration` })}</span>
+                                            </span>
+                                        )}
+                                        <span className="inline-flex items-center gap-1">
+                                            <User className="h-3 w-3 text-text-muted" aria-hidden="true" />
+                                            <span>{req.assigned_doctor_name || t('common.unassigned', 'Unassigned')}</span>
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {(canSchedule && onSchedule && req.status === 'requested') || canManage ? (
+                                    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-2.5">
+                                        {canSchedule && onSchedule && req.status === 'requested' && (
+                                            <Button
+                                                variant="primary"
+                                                size="xs"
+                                                data-testid={`schedule-btn-${req.id}`}
+                                                onClick={() => onSchedule(req)}
+                                                className="font-semibold"
+                                            >
+                                                <Calendar className="h-3 w-3 me-1" aria-hidden="true" />
+                                                <span>{t('follow_up.schedule', 'Schedule')}</span>
+                                            </Button>
+                                        )}
+                                        {canManage && (
+                                            <Button
+                                                variant="ghost"
+                                                size="xs"
+                                                data-testid={`manage-request-btn-${req.id}`}
+                                                onClick={() => setManagingRequest(req)}
+                                                className="text-text-secondary hover:text-primary-700 dark:hover:text-primary-400"
+                                                title={t('common.manage', 'Manage')}
+                                            >
+                                                <Settings2 className="h-3.5 w-3.5 me-1" aria-hidden="true" />
+                                                <span>{t('common.manage', 'Manage')}</span>
+                                            </Button>
+                                        )}
+                                    </div>
+                                ) : null}
+                            </article>
+                        ))}
+                    </div>
                 ) : (
                     <div className="overflow-x-auto">
                         <table className="w-full text-start align-middle" data-testid="follow-ups-table">
                             <thead className="border-b border-border bg-surface-subtle text-xs font-semibold text-text-secondary">
                                 <tr>
-                                    <th className="p-3.5 text-start whitespace-nowrap">{t('follow_up.patient', 'Patient')}</th>
-                                    <th className="p-3.5 text-start whitespace-nowrap">{t('follow_up.procedure', 'Procedure / Tooth')}</th>
-                                    <th className="p-3.5 text-start whitespace-nowrap min-w-[200px]">{t('follow_up.reason', 'Next Action & Clinical Goal')}</th>
-                                    <th className="p-3.5 text-start whitespace-nowrap">{t('follow_up.due_date', 'Due / Target')}</th>
-                                    <th className="p-3.5 text-start whitespace-nowrap">{t('follow_up.doctor', 'Assigned Doctor')}</th>
-                                    <th className="p-3.5 text-start whitespace-nowrap">{t('follow_up.status', 'Status')}</th>
-                                    <th className="p-3.5 whitespace-nowrap text-end">{t('follow_up.actions', 'Actions')}</th>
+                                    <th scope="col" className="p-3.5 text-start whitespace-nowrap">{t('follow_up.patient', 'Patient')}</th>
+                                    <th scope="col" className="p-3.5 text-start whitespace-nowrap">{t('follow_up.procedure', 'Procedure / Tooth')}</th>
+                                    <th scope="col" className="p-3.5 text-start whitespace-nowrap min-w-[200px]">{t('follow_up.reason', 'Next Action & Clinical Goal')}</th>
+                                    <th scope="col" className="p-3.5 text-start whitespace-nowrap">{t('follow_up.due_date', 'Due / Target')}</th>
+                                    <th scope="col" className="p-3.5 text-start whitespace-nowrap">{t('follow_up.doctor', 'Assigned Doctor')}</th>
+                                    <th scope="col" className="p-3.5 text-start whitespace-nowrap">{t('follow_up.status', 'Status')}</th>
+                                    <th scope="col" className="p-3.5 whitespace-nowrap text-end">{t('follow_up.actions', 'Actions')}</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-border text-xs">
@@ -550,12 +660,12 @@ export default function FollowUpDashboard({ onSchedule }) {
                                             <div>
                                                 <Link
                                                     to={`/patients/${req.patient_id}`}
-                                                    className="font-semibold text-text-primary hover:text-primary"
+                                                    className="font-semibold text-text-primary hover:text-primary-700 dark:hover:text-primary-400"
                                                 >
-                                                    {req.patient_name || `Patient #${req.patient_id}`}
+                                                    {req.patient_name || t('follow_up.patient_fallback', { id: req.patient_id, defaultValue: `Patient #${req.patient_id}` })}
                                                 </Link>
                                                 {req.patient_phone && (
-                                                    <div className="mt-0.5 flex items-center gap-1 text-[11px] text-text-secondary tabular-nums" dir="ltr">
+                                                    <div className="mt-0.5 flex items-center gap-1 text-xs text-text-secondary tabular-nums" dir="ltr">
                                                         <Phone className="h-3 w-3" aria-hidden="true" />
                                                         <span>{req.patient_phone}</span>
                                                     </div>
@@ -566,11 +676,11 @@ export default function FollowUpDashboard({ onSchedule }) {
                                         {/* Procedure */}
                                         <td className="p-3.5 whitespace-nowrap">
                                             <span className="font-medium text-text-primary">
-                                                {req.procedure_name || 'Clinical Care'}
+                                                {req.procedure_name || t('follow_up.clinical_care', 'Clinical Care')}
                                             </span>
                                             {req.tooth_number && (
-                                                <span className="ms-1.5 rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-semibold text-text-secondary tabular-nums">
-                                                    Tooth #{req.tooth_number}
+                                                <span className="ms-1.5 rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-xs font-semibold text-text-secondary tabular-nums">
+                                                    {t('follow_up.tooth_number', { tooth: req.tooth_number, defaultValue: `Tooth #${req.tooth_number}` })}
                                                 </span>
                                             )}
                                         </td>
@@ -581,9 +691,9 @@ export default function FollowUpDashboard({ onSchedule }) {
                                                 {req.reason}
                                             </div>
                                             {req.suggested_duration_minutes && (
-                                                <span className="mt-0.5 flex items-center gap-1 text-[11px] text-text-secondary tabular-nums">
+                                                <span className="mt-0.5 flex items-center gap-1 text-xs text-text-secondary tabular-nums">
                                                     <Clock className="h-3 w-3" aria-hidden="true" />
-                                                    <span>{req.suggested_duration_minutes} min duration</span>
+                                                    <span>{t('follow_up.duration_minutes', { minutes: req.suggested_duration_minutes, defaultValue: `${req.suggested_duration_minutes} min duration` })}</span>
                                                 </span>
                                             )}
                                         </td>
@@ -592,7 +702,7 @@ export default function FollowUpDashboard({ onSchedule }) {
                                         <td className="p-3.5 whitespace-nowrap">
                                             <div className="flex flex-col items-start gap-1">
                                                 {getDueBadge(req.due_category)}
-                                                <span className="text-[11px] font-medium text-text-secondary tabular-nums">
+                                                <span className="text-xs font-medium text-text-secondary tabular-nums">
                                                     {formatTargetDate(req)}
                                                 </span>
                                             </div>
@@ -634,7 +744,7 @@ export default function FollowUpDashboard({ onSchedule }) {
                                                     size="xs"
                                                     data-testid={`manage-request-btn-${req.id}`}
                                                     onClick={() => setManagingRequest(req)}
-                                                    className="text-text-secondary hover:text-primary"
+                                                    className="text-text-secondary hover:text-primary-700 dark:hover:text-primary-400"
                                                     title={t('common.manage', 'Manage')}
                                                 >
                                                     <Settings2 className="h-3.5 w-3.5 me-1" aria-hidden="true" />
@@ -653,7 +763,16 @@ export default function FollowUpDashboard({ onSchedule }) {
                 {totalCount > 0 && (
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface-subtle/50 px-4 py-3">
                         <span className="text-xs text-text-secondary tabular-nums">
-                            {t('common.showing_results', `Showing ${Math.min((page - 1) * pageSize + 1, totalCount)} to ${Math.min(page * pageSize, totalCount)} of ${totalCount} follow-ups`)}
+                            {(() => {
+                                const from = Math.min((page - 1) * pageSize + 1, totalCount);
+                                const to = Math.min(page * pageSize, totalCount);
+                                return t('common.showing_results', {
+                                    from,
+                                    to,
+                                    total: totalCount,
+                                    defaultValue: `Showing ${from} to ${to} of ${totalCount} follow-ups`,
+                                });
+                            })()}
                         </span>
                         <div className="flex items-center gap-2">
                             <Button

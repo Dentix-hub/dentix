@@ -188,7 +188,7 @@ export default function LabHandoffSheet({
                                     {doctorName ? `Dr. ${doctorName} · ` : ''}
                                     Tooth {toothNumber || 'General'}
                                 </span>
-                                <span className="rounded-pill bg-teal-200/80 px-2 py-0.5 text-[10px] font-bold text-teal-900 dark:bg-teal-900/70 dark:text-teal-200">
+                                <span className="rounded-pill bg-teal-200/80 px-2 py-0.5 text-xs font-bold text-teal-900 dark:bg-teal-900/70 dark:text-teal-200">
                                     {workType}
                                 </span>
                             </div>
@@ -198,7 +198,7 @@ export default function LabHandoffSheet({
                             </p>
                         </div>
                     </div>
-                    <div className="hidden sm:flex items-center gap-1 rounded-pill border border-emerald-300 bg-emerald-100/70 px-2 py-1 text-[10px] font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                    <div className="hidden sm:flex items-center gap-1 rounded-pill border border-emerald-300 bg-emerald-100/70 px-2 py-1 text-xs font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
                         <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{t('lab_handoff.no_double_billing', '0 Duplicate Billing (R06)')}</span>
                     </div>

@@ -21,8 +21,9 @@ import { useDashboardStats } from '@/hooks/useDashboard';
 import { useAppointments } from '@/hooks/useAppointments';
 import { useAuth } from '@/auth/useAuth';
 import { useTenantStore } from '@/store/tenant.store';
-import { Card, Button, Modal, PageHeader, toast, AdvancedTable } from '@/shared/ui';
+import { Card, Button, Badge, Modal, PageHeader, toast, AdvancedTable } from '@/shared/ui';
 import DashboardQuickActions from '@/features/dashboard/DashboardQuickActions';
+import OnboardingChecklistWidget from '@/features/onboarding/components/OnboardingChecklistWidget';
 import {
     DashboardSourceError,
     DashboardStaleWarning,
@@ -47,37 +48,71 @@ const StatusChart = lazy(() => import('@/features/dashboard/DashboardCharts').th
 // Tracks only the last clinic/actor scope key seen per QueryClient instance (never stores data).
 const lastDashboardScopeByClient = new WeakMap();
 
-const KpiMetricCard = memo(({ title, value, meta, icon: Icon, hero = false, valueClassName = 'text-text-primary', onClick }) => (
-    <button
-        type="button"
-        onClick={onClick}
-        className={`group flex w-full min-w-0 flex-col justify-between rounded-card border border-border bg-surface text-start transition-colors duration-fast hover:border-border-strong hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
-            hero ? 'min-h-[124px] p-5 lg:col-span-2' : 'min-h-[112px] p-4'
-        }`}
-    >
-        <span className="flex items-center justify-between gap-2">
-            <span className="min-w-0 break-words text-xs font-medium text-text-secondary sm:text-sm">
-                {title}
-            </span>
-            <Icon size={16} className="shrink-0 text-text-muted transition-colors group-hover:text-primary" aria-hidden="true" />
-        </span>
-        <span className="mt-3 min-w-0">
-            <strong
-                className={`block min-w-0 break-words font-bold tracking-tight tabular-nums ${
-                    hero ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
-                } ${valueClassName}`}
-                dir="auto"
-            >
-                {value}
-            </strong>
-            {meta ? (
-                <span className="mt-1 block truncate text-xs text-text-muted">
-                    {meta}
+const KPI_ICON_WELLS = {
+    primary: 'bg-primary-50 border-primary-200/70 text-primary-700 dark:bg-primary-950/50 dark:border-primary-800/60 dark:text-primary-300',
+    emerald: 'bg-emerald-50 border-emerald-200/70 text-emerald-700 dark:bg-emerald-950/50 dark:border-emerald-800/60 dark:text-emerald-300',
+    amber: 'bg-amber-50 border-amber-200/70 text-amber-800 dark:bg-amber-950/50 dark:border-amber-800/60 dark:text-amber-300',
+    teal: 'bg-teal-50 border-teal-200/70 text-teal-700 dark:bg-teal-950/50 dark:border-teal-800/60 dark:text-teal-300',
+};
+
+function getAppointmentStatusBadge(status, t) {
+    switch (status) {
+        case 'Completed':
+            return { variant: 'success', label: t('appointments.status.completed', 'Completed') };
+        case 'In-Chair':
+        case 'In Chair':
+            return { variant: 'info', label: t('appointments.status.in_chair', 'In-Chair') };
+        case 'Waiting':
+            return { variant: 'warning', label: t('appointments.status.waiting', 'Waiting') };
+        case 'Cancelled':
+            return { variant: 'danger', label: t('appointments.status.cancelled', 'Cancelled') };
+        case 'Postponed':
+            return { variant: 'warning', label: t('appointments.status.postponed', 'Postponed') };
+        case 'No Show':
+            return { variant: 'danger', label: t('appointments.status.no_show', 'No Show') };
+        default:
+            return { variant: 'primary', label: t('appointments.status.scheduled', status || 'Scheduled') };
+    }
+}
+
+const KpiMetricCard = memo(({ title, value, meta, icon: Icon, hero = false, tone = 'primary', valueClassName = 'text-text-primary', onClick }) => {
+    const iconWellClass = KPI_ICON_WELLS[tone] || KPI_ICON_WELLS.primary;
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            className={`group flex w-full min-w-0 flex-col justify-between rounded-card border border-border text-start shadow-low transition-colors duration-fast hover:border-primary-300 dark:hover:border-primary-700 hover:shadow-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+                hero
+                    ? 'border-t-[3px] border-t-primary-700 dark:border-t-primary-400 bg-primary-50/40 dark:bg-primary-950/20 min-h-[124px] p-5 lg:col-span-2'
+                    : 'bg-surface min-h-[112px] p-4'
+            }`}
+        >
+            <span className="flex w-full items-center justify-between gap-2">
+                <span className="min-w-0 break-words text-xs font-medium text-text-secondary sm:text-sm">
+                    {title}
                 </span>
-            ) : null}
-        </span>
-    </button>
-));
+                <span className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control border ${iconWellClass}`}>
+                    <Icon size={18} aria-hidden="true" />
+                </span>
+            </span>
+            <span className="mt-3 min-w-0">
+                <strong
+                    className={`block min-w-0 break-words font-bold tracking-tight tabular-nums ${
+                        hero ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
+                    } ${valueClassName}`}
+                    dir="auto"
+                >
+                    {value}
+                </strong>
+                {meta ? (
+                    <span className="mt-1 block truncate text-xs text-text-muted">
+                        {meta}
+                    </span>
+                ) : null}
+            </span>
+        </button>
+    );
+});
 KpiMetricCard.displayName = 'KpiMetricCard';
 
 export default function Dashboard() {
@@ -357,6 +392,8 @@ export default function Dashboard() {
                 actions={<DashboardQuickActions onAddPatient={() => setIsPatientModalOpen(true)} />}
             />
 
+            <OnboardingChecklistWidget />
+
             {(statsState.isStale || appointmentsState.isStale) && (
                 <div className="space-y-2.5">
                     {statsState.isStale && (
@@ -416,6 +453,7 @@ export default function Dashboard() {
                     <>
                         <KpiMetricCard
                             hero
+                            tone="emerald"
                             title={t('dashboard.daily_income')}
                             value={formatCurrency(statsMetrics.revenue)}
                             meta={t('dashboard.cash_collection')}
@@ -423,6 +461,7 @@ export default function Dashboard() {
                             onClick={handleRevenueClick}
                         />
                         <KpiMetricCard
+                            tone="amber"
                             title={t('dashboard.outstanding_today')}
                             value={formatCurrency(statsMetrics.outstanding)}
                             meta={t('dashboard.to_collect')}
@@ -431,6 +470,7 @@ export default function Dashboard() {
                             onClick={handleOutstandingClick}
                         />
                         <KpiMetricCard
+                            tone="primary"
                             title={t('dashboard.appointments_today')}
                             value={statsMetrics.appointments}
                             meta={t('dashboard.confirmed_booking')}
@@ -438,6 +478,7 @@ export default function Dashboard() {
                             onClick={() => navigate('/appointments')}
                         />
                         <KpiMetricCard
+                            tone="teal"
                             title={t('dashboard.new_patients_today')}
                             value={statsMetrics.new_patients_today}
                             meta={t('dashboard.registered_today')}
@@ -454,7 +495,7 @@ export default function Dashboard() {
                         <div className="mb-4 flex min-w-0 items-start justify-between gap-3 sm:mb-6">
                             <div className="min-w-0">
                                 <h3 className="flex min-w-0 items-center gap-2 text-base font-semibold text-text-primary sm:text-lg">
-                                    <TrendingUp size={18} className="shrink-0 text-primary" aria-hidden="true" />
+                                    <TrendingUp size={18} className="shrink-0 text-primary-700 dark:text-primary-400" aria-hidden="true" />
                                     <span className="min-w-0 break-words">{t('dashboard.revenue_analysis')}</span>
                                 </h3>
                                 <p className="mt-0.5 break-words text-xs text-text-secondary sm:text-sm">{t('dashboard.revenue_growth')}</p>
@@ -493,7 +534,7 @@ export default function Dashboard() {
                     <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 lg:gap-5">
                         <Card className="min-w-0">
                             <h4 className="mb-4 flex min-w-0 items-center gap-2 text-base font-semibold text-text-primary">
-                                <Activity className="shrink-0 text-primary" size={18} aria-hidden="true" />
+                                <Activity className="shrink-0 text-primary-700 dark:text-primary-400" size={18} aria-hidden="true" />
                                 <span className="break-words">{t('dashboard.status_distribution')}</span>
                             </h4>
                             <div className="min-h-[180px] min-w-0 w-full sm:min-h-[200px]">
@@ -526,7 +567,7 @@ export default function Dashboard() {
                         <Card className="flex min-w-0 flex-col justify-between p-5">
                             <div>
                                 <h4 className="flex min-w-0 items-center gap-2 text-base font-semibold text-text-primary">
-                                    <TrendingUp size={18} className="shrink-0 text-primary" aria-hidden="true" />
+                                    <TrendingUp size={18} className="shrink-0 text-primary-700 dark:text-primary-400" aria-hidden="true" />
                                     <span className="break-words">{t('dashboard.clinic_efficiency')}</span>
                                 </h4>
                                 <p className="mt-1 break-words text-xs text-text-secondary sm:text-sm">
@@ -570,7 +611,7 @@ export default function Dashboard() {
                                             <motion.div
                                                 initial={{ width: 0 }}
                                                 animate={{ width: `${todayState.efficiency}%` }}
-                                                className="h-full rounded-full bg-primary"
+                                                className="h-full rounded-full bg-primary-700 dark:bg-primary-400"
                                             />
                                         </div>
                                     </div>
@@ -580,16 +621,16 @@ export default function Dashboard() {
                     </div>
                 </div>
 
-                <div className="min-w-0 space-y-5 lg:space-y-6">
+                <div className="order-first min-w-0 space-y-5 lg:order-none lg:space-y-6">
                     <Card className="relative flex h-full min-w-0 flex-col overflow-hidden">
                         <div className="mb-4 flex min-w-0 items-center justify-between gap-2">
                             <h3 className="flex min-w-0 items-center gap-2 text-base font-semibold text-text-primary">
-                                <Calendar className="shrink-0 text-primary" size={18} aria-hidden="true" />
+                                <Calendar className="shrink-0 text-primary-700 dark:text-primary-400" size={18} aria-hidden="true" />
                                 <span className="break-words">{t('dashboard.appointments_today')}</span>
                             </h3>
                             <span
                                 data-testid="dashboard-today-count"
-                                className="shrink-0 rounded-control bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary tabular-nums"
+                                className="shrink-0 rounded-control border border-primary-200 bg-primary-50 px-2.5 py-1 text-xs font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-300 tabular-nums"
                             >
                                 {todayCountLabel}
                             </span>
@@ -618,26 +659,33 @@ export default function Dashboard() {
                                     action={statsRetryAction}
                                 />
                             ) : todayState.todaysAppointments.length > 0 ? (
-                                todayState.todaysAppointments.map((appointment) => (
-                                    <button
-                                        key={appointment.id}
-                                        type="button"
-                                        onClick={() => navigate('/appointments')}
-                                        className="flex min-h-16 w-full min-w-0 items-start gap-3 rounded-card border border-border bg-surface-subtle p-3 text-start transition-colors duration-fast hover:border-border-strong hover:bg-surface-hover"
-                                    >
-                                        <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${appointment.status === 'Completed' ? 'bg-emerald-500' : appointment.status === 'Cancelled' ? 'bg-red-500' : 'bg-primary'}`} aria-hidden="true" />
-                                        <span className="min-w-0 flex-1">
-                                            <span className="flex min-w-0 flex-col gap-1 min-[360px]:flex-row min-[360px]:items-start min-[360px]:justify-between">
-                                                <strong className="min-w-0 break-words text-sm font-semibold text-text-primary" dir="auto">{appointment.patient_name}</strong>
-                                                <span className="inline-flex shrink-0 items-center gap-1 rounded-control border border-border bg-surface px-2 py-0.5 text-xs font-medium text-text-secondary tabular-nums" dir="ltr">
-                                                    <Clock size={12} aria-hidden="true" />
-                                                    {new Date(appointment.date_time).toLocaleTimeString(isArabic ? 'ar-EG' : 'en-US', { hour: '2-digit', minute: '2-digit' })}
+                                todayState.todaysAppointments.map((appointment) => {
+                                    const statusBadge = getAppointmentStatusBadge(appointment.status, t);
+                                    return (
+                                        <button
+                                            key={appointment.id}
+                                            type="button"
+                                            onClick={() => navigate('/appointments')}
+                                            className="flex min-h-16 w-full min-w-0 items-start gap-3 rounded-card border border-border bg-surface-subtle p-3 text-start transition-colors duration-fast hover:border-border-strong hover:bg-surface-hover"
+                                        >
+                                            <span className="min-w-0 flex-1">
+                                                <span className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                                                    <strong className="min-w-0 break-words text-sm font-semibold text-text-primary" dir="auto">{appointment.patient_name}</strong>
+                                                    <span className="inline-flex shrink-0 items-center gap-1.5">
+                                                        <Badge size="xs" variant={statusBadge.variant}>
+                                                            {statusBadge.label}
+                                                        </Badge>
+                                                        <span className="inline-flex items-center gap-1 rounded-control border border-border bg-surface px-2 py-0.5 text-xs font-medium text-text-secondary tabular-nums" dir="ltr">
+                                                            <Clock size={12} aria-hidden="true" />
+                                                            {new Date(appointment.date_time).toLocaleTimeString(isArabic ? 'ar-EG' : 'en-US', { hour: '2-digit', minute: '2-digit' })}
+                                                        </span>
+                                                    </span>
                                                 </span>
+                                                <span className="mt-1 line-clamp-2 block break-words text-xs text-text-secondary">{appointment.notes || t('appointments.table.regular_visit')}</span>
                                             </span>
-                                            <span className="mt-1 line-clamp-2 block break-words text-xs text-text-secondary">{appointment.notes || t('appointments.table.regular_visit')}</span>
-                                        </span>
-                                    </button>
-                                ))
+                                        </button>
+                                    );
+                                })
                             ) : (
                                 <div className="flex flex-col items-center justify-center py-8 text-center sm:py-12">
                                     <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-control bg-surface-subtle text-text-muted">

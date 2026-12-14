@@ -39,7 +39,10 @@ export default function OverviewPage() {
 
     if (isError) {
         return (
-            <div className="p-8 rounded-card border border-rose-200 dark:border-rose-900/50 bg-card text-center space-y-4">
+            <div
+                role="alert"
+                className="p-8 rounded-card border border-rose-200 dark:border-rose-900/50 bg-card text-center space-y-4"
+            >
                 <div className="w-12 h-12 rounded-full bg-rose-100 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 mx-auto flex items-center justify-center">
                     <AlertCircle className="w-6 h-6" aria-hidden="true" />
                 </div>
@@ -54,7 +57,7 @@ export default function OverviewPage() {
                 <button
                     type="button"
                     onClick={refetch}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-primary hover:bg-primary/90 rounded-control transition-colors"
+                    className="inline-flex min-h-10 items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-primary-700 hover:bg-primary-800 rounded-control transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2"
                 >
                     <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{t('common.retry', 'إعادة المحاولة')}</span>

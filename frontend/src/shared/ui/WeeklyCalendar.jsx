@@ -19,7 +19,7 @@ const WeeklyCalendar = ({ appointments, onEventClick, onEventDrop, onSelectSlot 
             start: appt.date_time,
             end: new Date(new Date(appt.date_time).getTime() + (appt.duration_minutes || 30) * 60000).toISOString(),
             extendedProps: { ...appt },
-            className: `appt-status-${appt.status.toLowerCase().replace(' ', '-')}`
+            className: `appt-status-${String(appt.status || 'scheduled').toLowerCase().replace(/\s+/g, '-')}`
         }));
     }, [appointments, t]);
 
