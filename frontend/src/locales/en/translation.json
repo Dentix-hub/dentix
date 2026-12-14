@@ -1254,7 +1254,8 @@
       "doctor_select": "Select Doctor...",
       "doctor_hint": "Assigning a doctor allows them to view this patient.",
       "default_option": "-- Default --",
-      "insurance_tag": "(Insurance)"
+      "insurance_tag": "(Insurance)",
+      "save_changes": "Save Changes"
     },
     "alerts": {
       "tooth_update_fail": "Failed to update tooth status",
@@ -4600,6 +4601,21 @@
     "reprint": "Print Again",
     "close_window": "Close Window",
     "back_to_patient": "Back to Patient"
+  },
+  "rx": {
+    "modal_title": "Write Prescription",
+    "saved_meds_show": "Choose from saved medications",
+    "saved_meds_hide": "Hide saved medications",
+    "drug_label": "Medication",
+    "drug_placeholder": "e.g., Amoxicillin 500mg",
+    "dose_label": "Dosage & Frequency",
+    "dose_placeholder": "e.g., 1 cap every 8 hours",
+    "notes_label": "Additional Instructions",
+    "notes_placeholder": "Additional instructions for the patient...",
+    "add_drug": "Add Another Medication",
+    "remove_drug": "Remove medication",
+    "print_save": "Print & Save",
+    "validation_empty": "Please add at least one medication before saving and printing"
   },
   "procedures_settings": {
     "materials_title": "Materials for: {{name}}",

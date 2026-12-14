@@ -256,7 +256,7 @@ describe('QA Report & Live Production Frontend Regressions', () => {
         const medInput = screen.getByLabelText('patients.form.medical_history');
         expect(medInput).toHaveValue('سكري');
         fireEvent.change(medInput, { target: { value: 'سكري، حساسية' } });
-        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+        fireEvent.click(screen.getByRole('button', { name: 'patient_details.edit_modal.save_changes' }));
         expect(onSaveEdit).toHaveBeenCalledWith(expect.objectContaining({ medical_history: 'سكري، حساسية' }));
 
         let resolveCreate;

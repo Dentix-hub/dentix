@@ -1,7 +1,7 @@
 <!-- CLASSIFICATION: ACTIVE -->
 # DENTIX Clinical Soul & Design-Audit Polish Plan
 
-- **Status:** `IN_PROGRESS` (`3 / 10` tasks completed)
+- **Status:** `IN_PROGRESS` (`4 / 10` tasks completed)
 - **Date:** `2026-12-14`
 - **Base Branch & Commit:** `staging` (`9776e3ee` — immediately following PR `#414` *Dentix Clinical Workspace 6-wave redesign*)
 - **Target Feature Branch:** `feat/ui-clinical-soul-and-audit-polish` (all 10 tasks implemented and verified locally on this single branch, then pushed and opened as **one consolidated Pull Request** into `staging` so GitHub CI runs once)
@@ -66,8 +66,8 @@ PR `#414` successfully removed rainbow gradients, `glass-card` translucency, and
 |---|---|---|---|---|---|
 | **Task 1** | Wave 1 | Core contrast tokens, tactile `#f1f5f9` canvas, Arabic `line-height` & Flutter theme sync | `DONE` | `ebcc9ee1` | `lint` 0 warn, `build` exit 0, `designSystemGuardrails` 6/6, WCAG `5.93:1`/`5.47:1`; Flutter CLI absent |
 | **Task 2** | Wave 1 | Shared UI primitives (`Badge`, `Button`, `Card`, `StatCard`, `EmptyState`, `Input`, `Select`, `IconButton`) + `size="xs"` / `neutral` fix | `DONE` | `7cfafad8` | `vitest` 16 files / 84 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
-| **Task 3** | Wave 1 | Clinical Soul in `Layout`, `Dashboard` (mobile order + onboarding mount), `PatientInfoCard`, `PatientTimeline`, `AuthLayout` | `DONE` | `Task 3 commit` | `vitest` 6 files / 52 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
-| **Task 4** | Wave 2 | Migrate legacy overlays (`PrescriptionModal` + full i18n/labels, `EditPatientModal`, `PatientScanner`) | `PENDING` | — | — |
+| **Task 3** | Wave 1 | Clinical Soul in `Layout`, `Dashboard` (mobile order + onboarding mount), `PatientInfoCard`, `PatientTimeline`, `AuthLayout` | `DONE` | `4feb36fc` | `vitest` 6 files / 52 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
+| **Task 4** | Wave 2 | Migrate legacy overlays (`PrescriptionModal` + full i18n/labels, `EditPatientModal`, `PatientScanner`) | `DONE` | `Task 4 commit` | `vitest` 3 files / 22 passed (exit 0), `lint` 0 warn, legacy guardrails 31->25, diff guardrails 0 new |
 | **Task 5** | Wave 2 | Migrate 5 Inventory/Labs legacy overlays + `ReceiveStockModal` contrast + remove all 9 raw emojis | `PENDING` | — | — |
 | **Task 6** | Wave 2 | Appointments, `WeeklyCalendar.css` missing statuses, `FollowUpDashboard` i18n/mobile, `CommandPalette` URL fix | `PENDING` | — | — |
 | **Task 7** | Wave 3 | Finance V2 contrast, `PatientAccountsPage` column order & sorting, `PayrollPage` empty CTA, `ReportsPage` i18n | `PENDING` | — | — |
@@ -198,19 +198,19 @@ After completing each task (and before moving to the next task):
   - `frontend/src/locales/ar/translation.json`
   - `frontend/src/locales/en/translation.json`
 - **Checklist:**
-  - [ ] **`PrescriptionModal.jsx`:**
+  - [x] **`PrescriptionModal.jsx`:**
     - Migrate from raw `fixed inset-0 z-50 backdrop-blur-sm shadow-2xl` (`L56-57`) to canonical `<Modal>` (`size="2xl"`, proper focus trap, Escape dismissal, mobile bottom-sheet adaptation).
     - Fully localize 100% of UI strings via `useTranslation()` (`rx.modal_title`, `rx.saved_meds`, `rx.drug_label`, `rx.dose_label`, `rx.notes_label`, `rx.add_drug`, `rx.print_save`, `rx.validation_empty`, etc.) with exact AR/EN key parity.
     - Add permanent `<label>`s above Drug Name, Dose, and Instructions inputs (no placeholder-only fields).
     - Replace `bg-teal-600` raw save button (`L145`) and `text-primary` link (`L132`) with `<Button variant="primary" ...>` and `<Button variant="ghost" size="sm" ...>`.
     - Replace raw text `"X"` remove-drug button (`L123`) with an accessible Lucide `<Trash2>` icon button (`aria-label`).
-  - [ ] **`EditPatientModal.jsx`:**
+  - [x] **`EditPatientModal.jsx`:**
     - Migrate from raw `fixed inset-0 z-50 backdrop-blur-sm shadow-2xl` (`L120-121`) to `<Modal>`, adopt `<Input>`/`<Select>`/`<Button>` with `isLoading` support during submission, close button via `<Modal>`, and explicit verb+noun CTA (`t('patient_details.edit_modal.save_changes', ...)`).
-  - [ ] **`PatientScanner.jsx`:**
+  - [x] **`PatientScanner.jsx`:**
     - Confirm via `grep` that it has zero callers anywhere in `frontend/src` (dead code carrying `z-[200]`, `backdrop-blur-md`, `shadow-2xl`, `rounded-3xl`, and 100% hardcoded Arabic). Either remove dead file safely (if zero references/tests) OR migrate it to `<Modal>` + full AR/EN i18n.
 - **Local Verification:**
-  - [ ] Run Patient & Prescription Vitest suites + `npm run lint`.
-  - [ ] Confirm `design:guardrails` drops `EditPatientModal.jsx` & `PatientScanner.jsx` violations to `0`.
+  - [x] Run Patient & Prescription Vitest suites + `npm run lint`.
+  - [x] Confirm `design:guardrails` drops `EditPatientModal.jsx` & `PatientScanner.jsx` violations to `0`.
 
 #### Task 5: Migrate 5 Inventory & Labs Legacy Modals + Remove All 9 Remaining Raw Emojis
 - **Files to Update:**
@@ -368,3 +368,4 @@ After completing each task (and before moving to the next task):
 | 2026-12-14 | Task 1 | `index.css`, `tailwind.config.js`, `DESIGN.md`, `app_colors.dart`, `app_theme.dart`, plan doc | `python3` WCAG check; `npm run lint`; `npm run build`; `vitest run src/tests/designSystemGuardrails.test.js`; `which flutter dart`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | WCAG `#0369a1`=5.93:1, `#0f766e`=5.47:1; `lint` exit 0 (0 warn); `build` exit 0; `designSystemGuardrails` 6/6 pass (exit 0); Flutter CLI absent locally; diff guardrails 0 new (exit 0) |
 | 2026-12-14 | Task 2 | `Badge.jsx`, `Button.jsx`, `Card.jsx`, `StatCard.jsx`, `EmptyState.jsx`, `Input.jsx`, `Select.jsx`, `IconButton.jsx`, `TabGroup.jsx`, `DentixMenu.jsx`, `en/ar` `translation.json`, `Badge/Button/StatCard.test.jsx`, plan doc | `vitest run src/shared/ui src/tests/Appointments.test.jsx src/tests/NextVisitQueue.test.jsx src/features/templates src/features/admin/SuperAdmin/SuperAdminAccessibilityResponsive.test.jsx`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 16 files / 84 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0) |
 | 2026-12-14 | Task 3 | `Layout.jsx`, `Dashboard.jsx`, `PatientInfoCard.jsx`, `PatientTimeline.jsx`, `AuthLayout.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/features/dashboard/DashboardDataStates.test.jsx src/features/onboarding/components/OnboardingChecklistWidget.test.jsx src/tests/PatientInfoCard.test.jsx src/features/patients/PatientTabs/PatientTimeline.test.jsx src/tests/layoutAIAssistantVisibility.test.jsx src/tests/Login.test.jsx`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 6 files / 52 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0) |
+| 2026-12-14 | Task 4 | `PrescriptionModal.jsx`, `EditPatientModal.jsx`, deleted `PatientScanner.jsx`, `EditPatientModal.test.jsx`, `qaReportRegressions.test.jsx`, `en/ar` `translation.json`, plan doc | `git grep PatientScanner`; `vitest run src/tests/EditPatientModal.test.jsx src/tests/qaReportRegressions.test.jsx src/tests/PatientInfoCard.test.jsx`; `npm run lint`; `npm run design:guardrails`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 0 callers for `PatientScanner`; 3 files / 22 tests pass (exit 0); `lint` exit 0 (0 warn); legacy guardrails 31->25 (0 in EditPatientModal/PatientScanner); diff guardrails 0 new (exit 0) |

@@ -1254,7 +1254,8 @@
       "doctor_select": "إختر طبيب...",
       "doctor_hint": "تحديد الطبيب يسمح له برؤية ملف المريض.",
       "default_option": "-- الافتراضي --",
-      "insurance_tag": "(تأمين)"
+      "insurance_tag": "(تأمين)",
+      "save_changes": "حفظ التغييرات"
     },
     "alerts": {
       "tooth_update_fail": "فشل تحديث حالة السن على المخطط",
@@ -4600,6 +4601,21 @@
     "reprint": "إعادة طباعة",
     "close_window": "إغلاق النافذة",
     "back_to_patient": "العودة للمريض"
+  },
+  "rx": {
+    "modal_title": "كتابة روشتة طبية",
+    "saved_meds_show": "اختر من الأدوية المحفوظة",
+    "saved_meds_hide": "إخفاء الأدوية المحفوظة",
+    "drug_label": "الدواء",
+    "drug_placeholder": "مثال: Amoxicillin 500mg",
+    "dose_label": "الجرعة",
+    "dose_placeholder": "مثال: كبسولة كل 8 ساعات",
+    "notes_label": "تعليمات إضافية",
+    "notes_placeholder": "تعليمات إضافية للمريض...",
+    "add_drug": "إضافة دواء آخر",
+    "remove_drug": "حذف الدواء",
+    "print_save": "طباعة وحفظ",
+    "validation_empty": "يرجى إضافة دواء واحد على الأقل قبل الحفظ والطباعة"
   },
   "procedures_settings": {
     "materials_title": "إدارة مواد: {{name}}",
