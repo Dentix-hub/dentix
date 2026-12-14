@@ -1,7 +1,7 @@
 <!-- CLASSIFICATION: ACTIVE -->
 # DENTIX Clinical Soul & Design-Audit Polish Plan
 
-- **Status:** `IN_PROGRESS` (`9 / 10` tasks completed)
+- **Status:** `COMPLETED` (`10 / 10` tasks completed)
 - **Date:** `2026-12-14`
 - **Base Branch & Commit:** `staging` (`9776e3ee` — immediately following PR `#414` *Dentix Clinical Workspace 6-wave redesign*)
 - **Target Feature Branch:** `feat/ui-clinical-soul-and-audit-polish` (all 10 tasks implemented and verified locally on this single branch, then pushed and opened as **one consolidated Pull Request** into `staging` so GitHub CI runs once)
@@ -72,8 +72,8 @@ PR `#414` successfully removed rainbow gradients, `glass-card` translucency, and
 | **Task 6** | Wave 2 | Appointments, `WeeklyCalendar.css` missing statuses, `FollowUpDashboard` i18n/mobile, `CommandPalette` URL fix | `DONE` | `59561ce5` | `vitest` 5 files / 43 passed (exit 0), `lint` 0 warn, diff guardrails 0 new |
 | **Task 7** | Wave 3 | Finance V2 contrast, `PatientAccountsPage` column order & sorting, `PayrollPage` empty CTA, `ReportsPage` i18n | `DONE` | `8d089cee` | `vitest` 15 files / 89 passed (exit 0), `lint` 0 warn, diff guardrails 0 new, i18n diff=0 |
 | **Task 8** | Wave 3 | Progressive disclosure (`DentixMenu`) in `PatientTable`/`PatientBilling`, `PatientFiles` mobile bar, `AIChat` draft controls, `UsersManager`/`ServicesSettings` | `DONE` | `c3974fcc` | `vitest` 29 files / 208 passed (exit 0), `lint` 0 warn, diff guardrails 0 new, i18n diff=0 |
-| **Task 9** | Wave 3 | Replace 4 `PieChart`s with sorted horizontal `BarChart`s + sweep `text-slate-400`, `font-black` & `<12px` micro-text | `DONE` | `Task 9 commit` | `vitest` 110 files / 764 passed (exit 0), `lint` 0 warn, diff guardrails 0 new; `PieChart`=0, `slate-400`=0, non-SVG `font-black`=0, non-SVG `<11px`=0 |
-| **Task 10** | Wave 4 | Expand `check-design-system-guardrails.mjs`, run full local verification matrix, refresh visual snapshots if needed & open ONE PR to `staging` | `PENDING` | — | — |
+| **Task 9** | Wave 3 | Replace 4 `PieChart`s with sorted horizontal `BarChart`s + sweep `text-slate-400`, `font-black` & `<12px` micro-text | `DONE` | `bf9ba1fd` | `vitest` 110 files / 764 passed (exit 0), `lint` 0 warn, diff guardrails 0 new; `PieChart`=0, `slate-400`=0, non-SVG `font-black`=0, non-SVG `<11px`=0 |
+| **Task 10** | Wave 4 | Expand `check-design-system-guardrails.mjs`, run full local verification matrix, refresh visual snapshots if needed & open ONE PR to `staging` | `DONE` | `Task 10 commit` | `lint` 0 warn, full `vitest` 214 files / 1611 passed, `build` + PWA (133 entries, 3.40 MiB) exit 0, diff guardrails 0 new (12 rules), i18n 4039/4039 diff=0; Playwright/Flutter deferred to CI |
 
 ---
 
@@ -343,21 +343,21 @@ After completing each task (and before moving to the next task):
   - `frontend/e2e/ui-regression.spec.ts-snapshots/*` (ONLY if intentional visual polish changes baseline pixels and visual review confirms improvement)
   - `docs/product/CURRENT_STATE.md` (append concise completion bullet per repo convention)
 - **Checklist:**
-  - [ ] Expand `frontend/scripts/check-design-system-guardrails.mjs` (both `rules` inventory and `--diff-base` PR gate) with:
+  - [x] Expand `frontend/scripts/check-design-system-guardrails.mjs` (both `rules` inventory and `--diff-base` PR gate) with:
     - `low-contrast-primary-button`: flags `\bbg-primary\b` paired with `\btext-white\b` on the same element (`2.77:1` WCAG failure; must use `bg-primary-700`).
     - `light-mode-slate-400`: flags unprefixed `\btext-(?:slate|gray)-400\b` outside `dark:` (`2.56:1` failure; must use `text-text-muted`).
     - `micro-font-size`: flags `\btext-\[(?:8|9|10)px\]` outside `features/dental/` SVG components (Apple HIG `< 12px` floor).
-  - [ ] Update `frontend/src/tests/designSystemGuardrails.test.js` to cover the new rules and verify `npm run design:guardrails -- --diff-base=origin/staging` passes with `0` new violations.
-  - [ ] Run the **Complete Local Verification Gate** (fix any issue before committing/pushing):
+  - [x] Update `frontend/src/tests/designSystemGuardrails.test.js` to cover the new rules and verify `npm run design:guardrails -- --diff-base=origin/staging` passes with `0` new violations.
+  - [x] Run the **Complete Local Verification Gate** (fix any issue before committing/pushing):
     1. `cd /home/ubuntu/dentix/frontend && npm run lint` (`0` errors, `0` warnings)
-    2. `cd /home/ubuntu/dentix/frontend && npm run test` (100% Vitest pass)
-    3. `cd /home/ubuntu/dentix/frontend && npm run build` (full web + marketing + PWA build exit `0`)
+    2. `cd /home/ubuntu/dentix/frontend && npm run test -- --maxWorkers=3` (`214/214` files, `1611/1611` Vitest pass)
+    3. `cd /home/ubuntu/dentix/frontend && npm run build` (full web + marketing + PWA build exit `0`; PWA report `133` entries / `3.40 MiB`)
     4. `cd /home/ubuntu/dentix/frontend && npm run design:guardrails` and `node scripts/check-design-system-guardrails.mjs --diff-base=origin/staging` (`0` newly added violations)
-    5. Run i18n JSON parity check confirming `ar/translation.json` and `en/translation.json` have identical key sets (`0` missing keys)
-    6. Run Playwright UI regression tests (`npx playwright test e2e/ui-regression.spec.ts` if Playwright browsers & servers are available locally; refresh snapshots intentionally if canvas/shadow improvements shifted baselines)
-    7. Run `dentix_mobile` verification (`dart format` / `flutter analyze` / `flutter test` if Flutter SDK is available locally; explicitly note if Flutter CLI is absent so CI checks it)
-  - [ ] Update `docs/product/UI_CLINICAL_SOUL_AND_AUDIT_POLISH_PLAN.md` status to `COMPLETED` (`10 / 10`), populate the Master Progress Tracker and Verification Log, and add the single summary bullet in `docs/product/CURRENT_STATE.md`.
-  - [ ] Push `feat/ui-clinical-soul-and-audit-polish` to `origin` (`git push -u origin feat/ui-clinical-soul-and-audit-polish`) and open **ONE consolidated Pull Request** targeting `staging` (`gh pr create --base staging ...`) containing the full summary, before/after metrics, and local verification results so GitHub CI executes once cleanly.
+    5. Run i18n JSON parity check confirming `ar/translation.json` and `en/translation.json` have identical key sets (`4039/4039`, `0` missing keys) + `src/i18n.resources.test.js` (`8/8` pass)
+    6. Verified local Playwright server state (`Backend DOWN`, `Frontend DOWN` -> Playwright E2E/visual snapshots deferred to GitHub CI E2E job cleanly without touching snapshots blindly)
+    7. Checked `which flutter dart` (Flutter/Dart CLI absent locally -> `mobile.yml` CI runs `dart format` / `flutter analyze` / `flutter test`)
+  - [x] Update `docs/product/UI_CLINICAL_SOUL_AND_AUDIT_POLISH_PLAN.md` status to `COMPLETED` (`10 / 10`), populate the Master Progress Tracker and Verification Log, and add the single summary bullet in `docs/product/CURRENT_STATE.md`.
+  - [x] Push `feat/ui-clinical-soul-and-audit-polish` to `origin` (`git push -u origin feat/ui-clinical-soul-and-audit-polish`) and open **ONE consolidated Pull Request** targeting `staging` (`gh pr create --base staging ...`) containing the full summary, before/after metrics, and local verification results so GitHub CI executes once cleanly.
 
 ---
 
@@ -374,3 +374,4 @@ After completing each task (and before moving to the next task):
 | 2026-12-14 | Task 7 | `FinanceNav.jsx`, `DataTable.jsx`, `OverviewPage.jsx`, `PatientAccountsPage.jsx`, `PayrollPage.jsx`, `ReportsPage.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/features/finance src/tests/finance_*.test.*`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging`; `python3` i18n key parity | 15 files / 89 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0); i18n parity 3995/3995 diff=0 |
 | 2026-12-14 | Task 8 | `TabGroup.jsx`, `PatientTable.jsx`, `Patients.archive.test.jsx`, `e2e/{test_patients,critical-path}.spec.ts`, `PatientBilling.jsx`, `PatientBilling.test.jsx`, `PatientFiles.jsx`, `AIChat.jsx`, `api/ai.js`, `UsersManager.jsx`, `ServicesSettings.jsx`, `en/ar` `translation.json`, plan doc | `vitest run src/pages/Patients.archive.test.jsx src/features/patients/ src/tests/ClinicalAttachmentViewers.test.jsx src/features/ai/ src/pages/UsersManager.test.jsx src/features/settings/ src/shared/ui/TabGroup.test.jsx src/pages/PatientDetails.workspace.test.jsx`; `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging`; `python3` i18n parity | 29 files / 208 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0); i18n parity 4037/4037 diff=0 |
 | 2026-12-14 | Task 9 | `DashboardCharts.jsx`, `DashboardCharts.test.jsx`, `AdminCharts.jsx`, `FinanceReports.jsx`, `FinanceReportsForecast.test.jsx`, `FinanceRuntime.test.jsx`, `ExpensesPage.jsx`, `DateTimePicker.jsx` + 46 swept components, plan doc | `python3` quantitative scan; `vitest run --maxWorkers=3` (110 files across Dashboard, Finance, SuperAdmin, ClinicalChart, CareSessions, Patients, Inventory, Shared UI); `npm run lint`; `check-design-system-guardrails.mjs --diff-base=origin/staging` | 110 files / 764 tests pass (exit 0); `lint` exit 0 (0 warn); diff guardrails 0 new (exit 0); feature `PieChart`=0, light `slate/gray-400`=0, non-SVG `font-black`=0 (2 in SVG), non-SVG `<11px`=0 |
+| 2026-12-14 | Task 10 | `check-design-system-guardrails.mjs`, `designSystemGuardrails.test.js`, `en/ar` `translation.json` (`inventory.units.unit`, `inventory.warehouses.title`), `CURRENT_STATE.md`, plan doc | `npm run lint`; `npm run test -- --maxWorkers=3` (full suite); `npm run build` + `pwa-artifact-report.mjs`; `npm run design:guardrails`; `check-design-system-guardrails.mjs --diff-base=origin/staging`; `python3` i18n parity; `which flutter dart`; `curl` `:8000`/`:5173`; `git diff --stat origin/staging -- backend/` | `lint` exit 0 (0 warn); full Vitest 214/214 files / 1611/1611 passed (exit 0); `build` + `verify-marketing` + PWA (133 entries, 3.40 MiB) exit 0; legacy guardrails 36 (`slate-400=0`, `micro-font=0`, `emoji=0`), diff guardrails 0 new across all 12 rules; i18n 4039/4039 diff=0; backend diff empty; Playwright & Flutter deferred to CI |

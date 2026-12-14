@@ -1590,7 +1590,11 @@
       "open_packages_tooltip": "{{count}} open packages. Click to close one by one.",
       "load_error": "Failed to load inventory data"
     },
+    "units": {
+      "unit": "units"
+    },
     "warehouses": {
+      "title": "Warehouses",
       "add_button": "Add New Warehouse",
       "empty_title": "No warehouses added",
       "empty_desc": "Start by adding your first warehouse.",

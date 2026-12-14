@@ -62,6 +62,25 @@ export const rules = [
       'src/utils/aiResponseFormatter.js',
     ],
   },
+  {
+    id: 'low-contrast-primary-button',
+    message: 'Use bg-primary-700 text-white (5.93:1 WCAG AA) instead of low-contrast bg-primary text-white (2.77:1).',
+    pattern: /(?<=^|[\s"'`])bg-primary(?=$|[\s"'`}])[^\n]*(?<=[\s"'`])text-white(?=$|[\s"'`}])|(?<=^|[\s"'`])text-white(?=$|[\s"'`}])[^\n]*(?<=[\s"'`])bg-primary(?=$|[\s"'`}])/gm,
+    skipTests: true,
+  },
+  {
+    id: 'light-mode-slate-400',
+    message: 'Use text-text-muted (#64748b, 4.76:1) instead of low-contrast light-mode text-slate-400/text-gray-400 (2.56:1).',
+    pattern: /(?<=^|[\s"'`])text-(?:slate|gray)-400(?=$|[\s"'`}])/gm,
+    skipTests: true,
+  },
+  {
+    id: 'micro-font-size',
+    message: 'Use text-xs (12px) minimum legible font size outside anatomical dental SVG diagrams.',
+    pattern: /\btext-\[(?:8|9|10)px\]/g,
+    skipTests: true,
+    allowPrefixes: ['src/features/dental/'],
+  },
 ];
 
 function normalizeRelativePath(raw) {
@@ -80,6 +99,7 @@ function shouldSkipRule(rule, rel) {
   if (rule.skipTests && isTestFile(normalized)) return true;
   if (rule.outsideSharedUiOnly && normalized.startsWith('src/shared/ui/')) return true;
   if (rule.allowlist?.includes(normalized)) return true;
+  if (rule.allowPrefixes?.some((prefix) => normalized.startsWith(prefix))) return true;
   return false;
 }
 
