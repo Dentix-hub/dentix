@@ -94,10 +94,11 @@ const PatientFiles = ({
                             setRetryGeneration((prev) => prev + 1);
                             if (reloadAttachments) reloadAttachments();
                         }}
-                        className="p-2 text-text-secondary hover:text-text-primary hover:bg-surface-hover rounded-control border border-border transition-colors"
+                        className="inline-flex h-10 w-10 items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-hover rounded-control border border-border transition-colors"
                         title={t('patientDetails.files.refresh_tooltip')}
+                        aria-label={t('patientDetails.files.refresh_tooltip')}
                     >
-                        <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+                        <RefreshCw size={16} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
                     </button>
                     <label className="inline-flex items-center gap-2 px-3.5 py-2 bg-primary-700 hover:bg-primary-800 text-white text-sm font-semibold rounded-control cursor-pointer transition-colors">
                         <Upload size={16} aria-hidden="true" />
@@ -171,8 +172,52 @@ const PatientFiles = ({
                                     {imageMessages[file.id] && <p>{imageMessages[file.id]}</p>}
                                 </div>}
 
-                                {/* Actions Overlay */}
-                                <div className="absolute inset-0 bg-slate-900/50 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity flex items-center justify-center gap-1.5">
+                            </div>
+
+                            {/* Clean Footer Strip (below radiograph — zero text or dark scrim overlaid on image) */}
+                            <div className="border-t border-border bg-surface p-2.5 space-y-2">
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                    <span className="truncate font-medium text-text-primary" title={file.filename}>{file.filename}</span>
+                                    <span className="shrink-0 text-xs text-text-muted tabular-nums">
+                                        {new Date(file.created_at).toLocaleDateString()}
+                                    </span>
+                                </div>
+                                {linksForFile.length > 0 && (
+                                    <div
+                                        data-testid={`attachment-context-badges-${file.id}`}
+                                        className="flex flex-wrap gap-1 tabular-nums"
+                                    >
+                                        {linksForFile.map((lnk) => (
+                                            <div key={lnk.id} className="flex flex-wrap gap-1">
+                                                {lnk.tooth_key && (
+                                                    <span
+                                                        data-testid={`badge-tooth-${lnk.tooth_key}`}
+                                                        className="rounded border border-border bg-surface-subtle text-text-secondary px-1.5 py-0.5 text-xs font-medium"
+                                                    >
+                                                        T{lnk.tooth_key}
+                                                    </span>
+                                                )}
+                                                {lnk.care_session_id && (
+                                                    <span
+                                                        data-testid={`badge-session-${lnk.care_session_id}`}
+                                                        className="rounded border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.5 text-xs font-medium"
+                                                    >
+                                                        S#{lnk.care_session_id}
+                                                    </span>
+                                                )}
+                                                {lnk.purpose_code && (
+                                                    <span
+                                                        data-testid={`badge-purpose-${lnk.purpose_code}`}
+                                                        className="rounded border border-primary-200 dark:border-primary-800/60 bg-primary-50 dark:bg-primary-950/40 text-primary-700 dark:text-primary-300 px-1.5 py-0.5 text-xs font-medium"
+                                                    >
+                                                        {getPurposeLabel(lnk.purpose_code, isArabic)}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                                <div className="flex items-center justify-end gap-1.5 border-t border-border/60 pt-2">
                                     {isImage && (
                                         <button
                                             type="button"
@@ -188,87 +233,42 @@ const PatientFiles = ({
                                                 });
                                             }}
                                             data-testid={`btn-preview-attachment-${file.id}`}
-                                            aria-label={`Preview ${file.filename}`}
-                                            className="p-2 bg-surface rounded-control text-text-primary hover:text-primary transition-colors shadow-low"
+                                            aria-label={t('patientDetails.files.actions.preview', { name: file.filename })}
+                                            title={t('patientDetails.files.actions.preview', { name: file.filename })}
+                                            className="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-secondary hover:text-primary-700 dark:hover:text-primary-400 hover:bg-surface-hover transition-colors"
                                         >
-                                            <Eye size={15} />
+                                            <Eye size={16} aria-hidden="true" />
                                         </button>
                                     )}
-
-                                    {/* Link Clinical Context Action (G15-M02..M05) */}
                                     <button
                                         type="button"
                                         onClick={(e) => handleOpenLinkModal(file, e)}
                                         data-testid={`btn-link-attachment-${file.id}`}
-                                        aria-label={`Link clinical context for ${file.filename}`}
-                                        className="p-2 bg-surface rounded-control text-text-primary hover:text-primary transition-colors shadow-low"
-                                        title={isArabic ? 'ربط بالسياق السريري' : 'Link Clinical Context'}
+                                        aria-label={t('patientDetails.files.actions.link_context', { name: file.filename })}
+                                        title={t('patientDetails.files.actions.link_context', { name: file.filename })}
+                                        className="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-secondary hover:text-primary-700 dark:hover:text-primary-400 hover:bg-surface-hover transition-colors"
                                     >
-                                        <Link2 size={15} />
+                                        <Link2 size={16} aria-hidden="true" />
                                     </button>
-
                                     <button
                                         type="button"
-                                        onClick={() => window.open(buildAttachmentUrl(file.file_path), '_blank')}
-                                        className="p-2 bg-surface rounded-control text-text-primary hover:text-primary transition-colors shadow-low"
-                                        aria-label={`Open ${file.filename}`}
+                                        onClick={() => window.open(buildAttachmentUrl(file.file_path), '_blank', 'noopener,noreferrer')}
+                                        aria-label={t('patientDetails.files.actions.open', { name: file.filename })}
+                                        title={t('patientDetails.files.actions.open', { name: file.filename })}
+                                        className="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-secondary hover:text-primary-700 dark:hover:text-primary-400 hover:bg-surface-hover transition-colors"
                                     >
-                                        <ExternalLink size={15} />
+                                        <ExternalLink size={16} aria-hidden="true" />
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => handleDeleteAttachment(file.id)}
-                                        className="p-2 bg-surface rounded-control text-text-primary hover:text-rose-600 transition-colors shadow-low"
-                                        aria-label={`Delete ${file.filename}`}
+                                        aria-label={t('patientDetails.files.actions.delete', { name: file.filename })}
+                                        title={t('patientDetails.files.actions.delete', { name: file.filename })}
+                                        className="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-secondary hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
                                     >
-                                        <Trash2 size={15} />
+                                        <Trash2 size={16} aria-hidden="true" />
                                     </button>
                                 </div>
-                            </div>
-
-                            {/* Clean Footer Strip (below radiograph — zero text overlaid on image) */}
-                            <div className="border-t border-border bg-surface p-2.5 space-y-1.5">
-                                <div className="flex items-center justify-between gap-2 text-xs">
-                                    <span className="truncate font-medium text-text-primary" title={file.filename}>{file.filename}</span>
-                                    <span className="shrink-0 text-[11px] text-text-muted tabular-nums">
-                                        {new Date(file.created_at).toLocaleDateString()}
-                                    </span>
-                                </div>
-                                {linksForFile.length > 0 && (
-                                    <div
-                                        data-testid={`attachment-context-badges-${file.id}`}
-                                        className="flex flex-wrap gap-1 tabular-nums"
-                                    >
-                                        {linksForFile.map((lnk) => (
-                                            <div key={lnk.id} className="flex flex-wrap gap-1">
-                                                {lnk.tooth_key && (
-                                                    <span
-                                                        data-testid={`badge-tooth-${lnk.tooth_key}`}
-                                                        className="rounded border border-border bg-surface-subtle text-text-secondary px-1.5 py-0.5 text-[10px] font-medium"
-                                                    >
-                                                        T{lnk.tooth_key}
-                                                    </span>
-                                                )}
-                                                {lnk.care_session_id && (
-                                                    <span
-                                                        data-testid={`badge-session-${lnk.care_session_id}`}
-                                                        className="rounded border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.5 text-[10px] font-medium"
-                                                    >
-                                                        S#{lnk.care_session_id}
-                                                    </span>
-                                                )}
-                                                {lnk.purpose_code && (
-                                                    <span
-                                                        data-testid={`badge-purpose-${lnk.purpose_code}`}
-                                                        className="rounded border border-primary/20 bg-primary/10 text-primary-700 dark:text-primary-300 px-1.5 py-0.5 text-[10px] font-medium"
-                                                    >
-                                                        {getPurposeLabel(lnk.purpose_code, isArabic)}
-                                                    </span>
-                                                )}
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
                             </div>
                         </div>
                     );

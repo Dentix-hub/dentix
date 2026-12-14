@@ -111,6 +111,17 @@ export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', 
                         <span className="relative z-10 flex items-center gap-2">
                             {Icon && <Icon size={16} className="shrink-0" aria-hidden="true" />}
                             <span>{tab.label}</span>
+                            {tab.badge !== undefined && tab.badge !== null && (
+                                <span
+                                    className={`rounded px-1.5 py-0.5 text-xs font-bold tabular-nums ${
+                                        isActive
+                                            ? 'bg-white/20 text-white'
+                                            : 'border border-primary-200 bg-primary-50 text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200'
+                                    }`}
+                                >
+                                    {tab.badge}
+                                </span>
+                            )}
                         </span>
                     </button>
                 );
