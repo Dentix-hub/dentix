@@ -209,7 +209,7 @@ export default function SystemPage() {
     }
 
     const tabs = [
-        { id: 'commercial', label: isRtl ? 'الضوابط التجارية' : 'Commercial controls', icon: Shield },
+        { id: 'commercial', label: t('super_admin.system.tabs.commercial', isRtl ? 'الضوابط التجارية' : 'Commercial Controls'), icon: Shield },
         { id: 'settings', label: t('super_admin.system.tabs.settings'), icon: Settings },
         { id: 'features', label: t('super_admin.system.tabs.features'), icon: Zap },
         { id: 'profile', label: t('super_admin.system.tabs.profile'), icon: User },
@@ -220,29 +220,24 @@ export default function SystemPage() {
 
     return (
         <div className="space-y-6 animate-fade-in-up" dir={isRtl ? 'rtl' : 'ltr'}>
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white dark:bg-slate-900 p-6 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800">
-                <div className="flex items-center gap-4">
-                    <div className="bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl text-slate-600 dark:text-slate-400">
-                        <Settings size={32} />
-                    </div>
-                    <div>
-                        <h1 className="text-2xl font-extrabold text-slate-800 dark:text-white">
-                            {t('super_admin.system.title')}
-                        </h1>
-                        <p className="text-slate-500 dark:text-slate-400 font-medium mt-1">
-                            {t('super_admin.system.subtitle')}
-                        </p>
-                    </div>
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-4 border-b border-slate-200/80 dark:border-slate-800">
+                <div>
+                    <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                        {t('super_admin.system.title')}
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 font-medium mt-1">
+                        {t('super_admin.system.subtitle')}
+                    </p>
                 </div>
-                <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl flex-wrap">
+                <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl flex-wrap gap-1 border border-slate-200/60 dark:border-slate-700/60">
                     {tabs.map((tab) => (
                         <button
                             key={tab.id}
                             type="button"
                             onClick={() => setActiveTab(tab.id)}
-                            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === tab.id ? 'bg-white dark:bg-slate-700 shadow text-slate-800 dark:text-white' : 'text-slate-500'}`}
+                            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer ${activeTab === tab.id ? 'bg-white dark:bg-slate-700 shadow-xs text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
                         >
-                            <tab.icon size={16} />
+                            <tab.icon size={15} />
                             {tab.label}
                         </button>
                     ))}
@@ -254,46 +249,46 @@ export default function SystemPage() {
             {activeTab === 'features' && <FeatureManager tenants={tenants} />}
 
             {activeTab === 'profile' && (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                    <div className="bg-white dark:bg-slate-900 p-8 rounded-overlay shadow-sm border border-slate-100 dark:border-slate-800">
-                        <h3 className="text-xl font-black mb-6 text-slate-800 dark:text-white">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="bg-white dark:bg-slate-900 p-6 rounded-card border border-slate-200/80 dark:border-slate-800">
+                        <h3 className="text-lg font-bold mb-5 text-slate-900 dark:text-white">
                             {t('super_admin.profile.title')}
                         </h3>
-                        <form onSubmit={handleProfileSubmit} className="space-y-6">
+                        <form onSubmit={handleProfileSubmit} className="space-y-4">
                             <div>
-                                <label htmlFor="profile_username" className="block text-sm font-bold mb-2 text-slate-600 dark:text-slate-400">
+                                <label htmlFor="profile_username" className="block text-sm font-semibold mb-1.5 text-slate-600 dark:text-slate-300">
                                     {t('super_admin.profile.username_label')}
                                 </label>
                                 <input
                                     id="profile_username"
                                     type="text"
-                                    className="w-full p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-slate-800 dark:text-slate-200"
+                                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-slate-800 dark:text-slate-200"
                                     value={profileForm.username}
                                     onChange={(event) => setProfileForm({ ...profileForm, username: event.target.value })}
                                     placeholder={t('super_admin.profile.unchanged_placeholder')}
                                 />
                             </div>
                             <div>
-                                <label htmlFor="profile_email" className="block text-sm font-bold mb-2 text-slate-600 dark:text-slate-400">
+                                <label htmlFor="profile_email" className="block text-sm font-semibold mb-1.5 text-slate-600 dark:text-slate-300">
                                     {t('super_admin.profile.email_label')}
                                 </label>
                                 <input
                                     id="profile_email"
                                     type="email"
-                                    className="w-full p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-slate-800 dark:text-slate-200"
+                                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-slate-800 dark:text-slate-200"
                                     value={profileForm.email}
                                     onChange={(event) => setProfileForm({ ...profileForm, email: event.target.value })}
                                     placeholder={t('super_admin.profile.unchanged_placeholder')}
                                 />
                             </div>
                             <div>
-                                <label htmlFor="profile_current_password" className="block text-sm font-bold mb-2 text-slate-600 dark:text-slate-400">
+                                <label htmlFor="profile_current_password" className="block text-sm font-semibold mb-1.5 text-slate-600 dark:text-slate-300">
                                     {t('super_admin.profile.current_password_label')}
                                 </label>
                                 <input
                                     id="profile_current_password"
                                     type="password"
-                                    className="w-full p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-slate-800 dark:text-slate-200"
+                                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-slate-800 dark:text-slate-200"
                                     value={profileForm.currentPassword}
                                     onChange={(event) => setProfileForm({ ...profileForm, currentPassword: event.target.value })}
                                     placeholder={t('super_admin.profile.current_password_placeholder')}
@@ -302,13 +297,13 @@ export default function SystemPage() {
                                 />
                             </div>
                             <div>
-                                <label htmlFor="profile_password" className="block text-sm font-bold mb-2 text-slate-600 dark:text-slate-400">
+                                <label htmlFor="profile_password" className="block text-sm font-semibold mb-1.5 text-slate-600 dark:text-slate-300">
                                     {t('super_admin.profile.password_label')}
                                 </label>
                                 <input
                                     id="profile_password"
                                     type="password"
-                                    className="w-full p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-slate-800 dark:text-slate-200"
+                                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-slate-800 dark:text-slate-200"
                                     value={profileForm.password}
                                     onChange={(event) => setProfileForm({ ...profileForm, password: event.target.value })}
                                     placeholder="*******"
@@ -318,7 +313,7 @@ export default function SystemPage() {
                             <button
                                 type="submit"
                                 disabled={updatingProfile || (!profileForm.username.trim() && !profileForm.email.trim() && !profileForm.password.trim())}
-                                className="w-full py-4 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white rounded-2xl font-black shadow-xl shadow-indigo-500/20 transition-all cursor-pointer disabled:cursor-not-allowed"
+                                className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white rounded-xl font-bold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
                             >
                                 {updatingProfile ? t('common.saving', 'Saving...') : t('super_admin.profile.save_changes')}
                             </button>
@@ -330,12 +325,12 @@ export default function SystemPage() {
 
             {activeTab === 'backup' && (
                 <>
-                    <div className="bg-indigo-50/60 dark:bg-indigo-950/20 p-8 rounded-overlay border border-indigo-100 dark:border-indigo-900/30 flex flex-col md:flex-row items-center gap-6">
-                        <div className="w-16 h-16 bg-indigo-100 dark:bg-indigo-900/40 rounded-2xl flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
-                            <Shield size={32} />
+                    <div className="bg-indigo-50/70 dark:bg-indigo-950/20 p-6 rounded-card border border-indigo-200/70 dark:border-indigo-900/40 flex flex-col md:flex-row items-center gap-5">
+                        <div className="w-12 h-12 bg-indigo-100 dark:bg-indigo-900/40 rounded-xl flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+                            <Shield size={24} />
                         </div>
-                        <div className="space-y-2 text-start">
-                            <h3 className="text-xl font-bold text-slate-800 dark:text-white">
+                        <div className="space-y-1 text-start">
+                            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                                 {t('super_admin.backup.policy_title')}
                             </h3>
                             <p className="text-slate-600 dark:text-slate-300 text-sm leading-relaxed">
@@ -347,16 +342,16 @@ export default function SystemPage() {
                         </div>
                     </div>
 
-                    <div className="bg-white dark:bg-slate-900 p-8 rounded-overlay shadow-sm border border-slate-100 dark:border-slate-800 mt-6">
+                    <div className="bg-white dark:bg-slate-900 p-6 rounded-card border border-slate-200/80 dark:border-slate-800 mt-6">
                         <div className="flex items-center justify-between mb-6 gap-4">
                             <div className="flex items-center gap-4">
-                                <div className="w-12 h-12 bg-green-100 dark:bg-green-900/30 rounded-xl flex items-center justify-center text-green-600">
+                                <div className="w-11 h-11 bg-emerald-100 dark:bg-emerald-900/30 rounded-xl flex items-center justify-center text-emerald-600 dark:text-emerald-400">
                                     <svg className="w-6 h-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                                         <path d="M23.64 12.03l-3.535 6.13H13.06l3.525-6.13h7.056zM11.97 12.03l-3.53-6.13H1.385l3.53-6.13h7.054zm0 0L8.44 5.89h7.065l3.53 6.134h-7.066zm-5.65 0L2.79 5.89h7.066l3.53 6.134H6.32zM12 2.625l3.535 6.13H8.465L12 2.625z" />
                                     </svg>
                                 </div>
                                 <div className="text-start">
-                                    <h3 className="text-xl font-bold text-slate-800 dark:text-white">
+                                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                                         {t('super_admin.backup.drive_title')}
                                     </h3>
                                     <p className="text-slate-500 dark:text-slate-400 text-sm">
@@ -365,8 +360,8 @@ export default function SystemPage() {
                                 </div>
                             </div>
                             <span className={`px-3 py-1 text-xs font-bold rounded-full ${googleConnected
-                                ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}
+                                ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'}`}
                             >
                                 {googleConnected
                                     ? t('super_admin.backup.connected')
@@ -374,12 +369,12 @@ export default function SystemPage() {
                             </span>
                         </div>
 
-                        <div className="mb-6 p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div className="mb-6 p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200/80 dark:border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-4">
                             <div className="flex items-center gap-3">
-                                <Clock size={20} className="text-slate-400 shrink-0" />
+                                <Clock size={18} className="text-slate-400 shrink-0" />
                                 <div>
-                                    <p className="text-xs text-slate-400 font-bold">{t('super_admin.backup.last_run_label')}</p>
-                                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold">{t('super_admin.backup.last_run_label')}</p>
+                                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
                                         {lastBackupInfo.date
                                             ? new Date(lastBackupInfo.date).toLocaleString(i18n.language)
                                             : t('super_admin.backup.no_runs_yet')}
@@ -406,19 +401,19 @@ export default function SystemPage() {
                                     </span>
                                 )}
                                 {lastBackupInfo.message && (
-                                    <span className="text-xs text-slate-500 max-w-xs truncate" title={lastBackupInfo.message}>
+                                    <span className="text-xs text-slate-500 dark:text-slate-400 max-w-xs truncate" title={lastBackupInfo.message}>
                                         ({lastBackupInfo.message})
                                     </span>
                                 )}
                             </div>
                         </div>
 
-                        <div className="flex flex-wrap gap-4">
+                        <div className="flex flex-wrap gap-3">
                             {!googleConnected ? (
                                 <button
                                     type="button"
                                     onClick={handleConnectGoogle}
-                                    className="px-6 py-3 bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 hover:border-blue-500 hover:text-blue-600 text-slate-600 dark:text-slate-300 rounded-xl font-bold transition-all flex items-center gap-2"
+                                    className="px-5 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-400 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-sm transition-colors flex items-center gap-2 cursor-pointer"
                                 >
                                     {t('super_admin.backup.connect_btn')}
                                 </button>
@@ -428,7 +423,7 @@ export default function SystemPage() {
                                         type="button"
                                         onClick={() => setBackupConfirmOpen(true)}
                                         disabled={uploading}
-                                        className="px-6 py-3 bg-green-600 hover:bg-green-700 disabled:bg-slate-400 text-white rounded-xl font-bold shadow-lg shadow-green-500/30 transition-all flex items-center gap-2"
+                                        className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 dark:disabled:bg-slate-700 text-white rounded-xl font-bold text-sm transition-colors flex items-center gap-2 cursor-pointer"
                                     >
                                         {uploading ? t('super_admin.backup.starting') : t('super_admin.backup.trigger_cloud_btn')}
                                     </button>
@@ -436,7 +431,7 @@ export default function SystemPage() {
                                         type="button"
                                         onClick={() => setDisconnectConfirmOpen(true)}
                                         disabled={disconnecting || uploading}
-                                        className="px-6 py-3 bg-slate-100 hover:bg-rose-50 hover:text-rose-600 dark:bg-slate-800 dark:hover:bg-rose-950/30 dark:hover:text-rose-400 text-slate-600 dark:text-slate-300 rounded-xl font-bold transition-all"
+                                        className="px-5 py-2.5 bg-slate-100 hover:bg-rose-50 hover:text-rose-600 dark:bg-slate-800 dark:hover:bg-rose-950/30 dark:hover:text-rose-400 text-slate-600 dark:text-slate-300 rounded-xl font-bold text-sm transition-colors cursor-pointer"
                                     >
                                         {disconnecting ? t('super_admin.backup.disconnecting') : t('super_admin.backup.disconnect_btn')}
                                     </button>

@@ -5,3 +5,4 @@ output-dir: lib/core/l10n
 preferred-supported-locales:
   - ar
   - en
+format: true

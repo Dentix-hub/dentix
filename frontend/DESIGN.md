@@ -1,106 +1,124 @@
 ---
-name: DENTIX Visual Identity
-version: "1.0.0"
-description: "A calm, healthcare-focused design system utilizing glassmorphism and soft teal/cyan tones."
+name: DENTIX Clinical Workspace Design System
+version: "2.0.0"
+status: "CANONICAL"
+description: "Calm, high-trust, opaque clinical workspace design system aligned with DENTIX_UI_PRINCIPLES.md and UI_TOKEN_CONTRACT.md."
+references:
+  - "../DENTIX_UI_PRINCIPLES.md"
+  - "../docs/product/UI_TOKEN_CONTRACT.md"
+  - "./src/index.css"
+  - "./tailwind.config.js"
+  - "./scripts/check-design-system-guardrails.mjs"
 
 colors:
-  primary: "#0891B2" # Cyan 500
-  primary-light: "#E0F2FE"
-  primary-dark: "#0E7490"
-  
-  medical:
-    light: "#E0F2FE"
-    default: "#0891B2"
-    dark: "#155E75"
-    
-  health:
-    light: "#DCFCE7"
-    default: "#22C55E"
-    dark: "#166534"
-
-  neutral:
-    slate-50: "#F8FAFC"
-    slate-100: "#F1F5F9"
-    slate-200: "#E2E8F0"
-    slate-500: "#64748B"
-    slate-600: "#475569"
-    slate-900: "#0F172A"
-
-  semantic:
-    background: "{var(--background)}"
-    surface: "{var(--surface)}"
-    surface-hover: "{var(--surface-hover)}"
-    text-primary: "{var(--text-primary)}"
-    text-secondary: "{var(--text-secondary)}"
-    border: "{var(--border)}"
-    input: "{var(--input)}"
+  brand:
+    primary: "#0ea5e9" # Sky 500 (--primary)
+    primaryHover: "#0284c7" # Sky 600 (--primary-hover light) / #38bdf8 dark
+    secondary: "#14b8a6" # Teal 500
+    accent: "#f59e0b" # Amber 500
+  status:
+    success: "#10b981"
+    warning: "#f59e0b"
+    danger: "#ef4444"
+    info: "#3b82f6"
+  light:
+    background: "#f8fafc"
+    surface: "#ffffff"
+    surfaceElevated: "#ffffff"
+    surfaceSubtle: "#f8fafc"
+    surfaceHover: "rgba(241, 245, 249, 0.8)"
+    textPrimary: "#0f172a"
+    textSecondary: "#475569"
+    textMuted: "#64748b"
+    border: "#e2e8f0"
+    borderStrong: "#cbd5e1"
+    input: "#ffffff"
+    selected: "#e0f2fe"
+    focus: "#0ea5e9"
+    backdrop: "rgba(15, 23, 42, 0.50)"
+  dark:
+    background: "#0b1121"
+    surface: "#0f172a"
+    surfaceElevated: "#0f172a"
+    surfaceSubtle: "#111827"
+    surfaceHover: "rgba(30, 41, 59, 0.8)"
+    textPrimary: "#f8fafc"
+    textSecondary: "#94a3b8"
+    textMuted: "#94a3b8"
+    border: "#1e293b"
+    borderStrong: "#334155"
+    input: "#020617"
+    selected: "#0c4a6e"
+    focus: "#38bdf8"
+    backdrop: "rgba(2, 6, 23, 0.72)"
 
 typography:
-  fontFamily: "Cairo, sans-serif"
-  h1:
-    fontSize: "1.875rem" # 30px
-    fontWeight: "900"
-  body:
-    fontSize: "1rem"
-    fontWeight: "400"
-  label:
-    fontSize: "0.875rem"
-    fontWeight: "700"
+  fontFamily: "Inter, Cairo, sans-serif"
+  roles:
+    type-page: "1.75rem / 2.25rem / 700"
+    type-section: "1.25rem / 1.75rem / 700"
+    type-subsection: "1rem / 1.5rem / 600"
+    type-body: "0.9375rem / 1.5rem / 400"
+    type-label: "0.875rem / 1.25rem / 600"
+    type-caption: "0.75rem / 1rem / 500"
+    type-numeric: "1.5rem / 2rem / 700 + tabular-nums"
+    type-table: "0.875rem / 1.25rem / 500"
 
-rounded:
-  sm: "0.5rem"
-  md: "0.75rem"
-  lg: "1rem"
-  xl: "1.5rem" # Default for cards and major containers
+radius:
+  rounded-control: "0.625rem" # --radius-control (buttons, inputs, compact controls)
+  rounded-card: "0.875rem" # --radius-card (cards and section panels)
+  rounded-overlay: "1rem" # --radius-overlay (dialogs, drawers, popovers)
+  rounded-pill: "9999px" # --radius-pill (tags and status pills only)
 
-spacing:
-  xs: "4px"
-  sm: "8px"
-  md: "16px"
-  lg: "24px"
-  xl: "32px"
+shadows:
+  shadow-none: "none"
+  shadow-low: "var(--shadow-low)"
+  shadow-medium: "var(--shadow-medium)"
+  shadow-high: "var(--shadow-high)"
 
-components:
-  card:
-    backgroundColor: "{semantic.surface}"
-    rounded: "{rounded.xl}"
-    border: "1px solid {semantic.border}"
-  
-  button-primary:
-    backgroundColor: "{colors.primary}"
-    textColor: "#FFFFFF"
-    rounded: "{rounded.lg}"
-    padding: "10px 16px"
-  
-  input:
-    backgroundColor: "{semantic.input}"
-    rounded: "{rounded.md}"
-    border: "1px solid {semantic.border}"
+motion:
+  fast: "120ms" # --motion-fast (hover/focus/compact state)
+  standard: "180ms" # --motion-standard (menus/disclosures/popovers)
+  emphasized: "240ms" # --motion-emphasized (drawers/dialogs)
 
+zIndex:
+  z-base: 0
+  z-sticky: 10
+  z-header: 20
+  z-dropdown: 40
+  z-popover: 50
+  z-drawer: 60
+  z-modal: 70
+  z-toast: 80
+  z-system: 90
 ---
 
 ## Overview
-DENTIX is a premium healthcare management platform designed to provide a "Calm & Comfort" experience for both dentists and patients. The interface relies on clean whitespace, glassmorphism, and a high-trust color palette.
 
-## Colors
-The system is built on a foundation of Cyan and Slate.
+**Dentix Clinical Workspace (Design System V2)** is a calm, opaque, high-trust medical workspace for dental clinic operations, clinical workflows, finance, administration, and mobile companion apps.
 
-- **Primary (#0891B2):** Used for primary actions, branding, and active states.
-- **Surface:** Uses an 80% opacity glass effect (`rgba(255, 255, 255, 0.8)`) to allow background gradients to peek through, creating depth.
-- **Success (#22C55E):** Used for medical "Healthy" states and successful payment confirmations.
+Its governing rule is **content before decoration**: clinical, operational, and financial data must remain fast to scan in both Arabic (RTL) and English (LTR), across Light and Dark modes.
 
-## Typography
-**Cairo** is the mandatory font family, chosen for its excellent readability in both Arabic and English.
-- Use **Black (900)** for page titles to convey authority.
-- Use **Bold (700)** for labels and interactive text.
-- Use **Medium/Regular** for medical data and descriptions.
+## Core Design Principles & Anti-AI-Slop Rules
 
-## Components
-### Cards
-Every major container should use the `rounded-2xl` (1.5rem) radius. This softness reduces the "clinical/harsh" feel and makes the software feel more modern and accessible.
+1. **Opaque content surfaces by default:** Use semantic `bg-background`, `bg-surface`, `bg-surface-elevated`, `bg-surface-subtle`, and `border-border`. Do not style cards, tables, forms, or banners with decorative glassmorphism or translucency.
+2. **Restrained blur — overlay backdrops only:** `backdrop-blur-*` is restricted to modal/command-palette overlay backdrops owned by `frontend/src/shared/ui/`. Feature components and content panels must remain crisp and opaque.
+3. **No decorative gradients or glowing shadows:** Do not add `bg-gradient-to-*`, blur halos (`blur-[80px]` / `blur-3xl`), chart `<linearGradient>` fills, or colored glow shadows (`shadow-primary/25`, `shadow-red-500/20`). Rely on hairline `1px` borders (`border-border`) and canonical elevation (`shadow-none`, `shadow-low`, `shadow-medium`, `shadow-high`).
+4. **Semantic color discipline:** Primary (`#0ea5e9` Sky), Secondary (`#14b8a6` Teal), Success (`#10b981`), Warning (`#f59e0b`), Danger (`#ef4444`), and Info (`#3b82f6`) communicate status and primary actions — never arbitrary multi-color decoration on adjacent KPI cards or list icons.
+5. **Typography & quantitative alignment:**
+   - Use `Cairo` / `Inter` via configured semantic roles (`text-type-page` through `text-type-table`). Reserve bold (`700`) / semibold (`600`) for clear hierarchy rather than heavy `font-black` (`900`) on metadata.
+   - Always apply `text-type-numeric` (`font-variant-numeric: tabular-nums`) on currency amounts, KPI counters, timestamps, IP addresses, codes, and ledger/table numeric columns.
+   - Avoid `uppercase` / `tracking-widest` on Arabic labels or bilingual column headers.
+6. **Canonical radii & overlay z-index stack:**
+   - Replace arbitrary values (`rounded-[2.5rem]`, `z-[60]`, `shadow-[...]`) with canonical tokens (`rounded-control`, `rounded-card`, `rounded-overlay`, `rounded-pill`) and layer tokens (`z-sticky`, `z-header`, `z-dropdown`, `z-popover`, `z-drawer`, `z-modal`, `z-toast`).
+   - Use shared overlay primitives (`<Modal>`, `<DentixDialog>`, `<ConfirmDialog>`, `<CommandPalette>`, `<DateTimePicker>`, `toast`) rather than calling `createPortal` or writing `fixed inset-0` overlays inside feature directories.
+7. **Lucide / SVG icons instead of raw UI emojis:** Never place raw emoji glyphs inside alerts, buttons, tabs, empty states, or table headers; use `lucide-react` or purpose-built Dentix SVG marks.
+8. **Calm functional motion:** Stick to `--motion-fast` (`120ms`), `--motion-standard` (`180ms`), and `--motion-emphasized` (`240ms`), and honor `prefers-reduced-motion: reduce`. Avoid decorative `scale-*`, `animate-bounce`, or `animate-pulse` on static chrome/buttons.
+9. **RTL & Light/Dark parity:** Use logical properties (`ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`, `text-start`, `text-end`) and mirrored directional icons (`chevronLeft`/`chevronRight`) across Web and `dentix_mobile` (`EdgeInsetsDirectional`, `AlignmentDirectional`, `AppColors.*Dark`).
 
-### Modals
-Modals must use `backdrop-blur-md` on the overlay to maintain focus while keeping the context visible.
+## Automated Guardrails Enforcement
 
-### Tabs
-Tabs should be consistent across the app. The preferred style is the "Pill" container for secondary navigation and "Underline" for primary page sections.
+Run from `frontend/`:
+
+- `npm run design:guardrails` (`node scripts/check-design-system-guardrails.mjs`) — full repository report-only inventory covering canonical token rules and Anti-AI-Slop rules (`decorative-gradient`, `content-backdrop-blur`, `raw-ui-emoji`).
+- `node scripts/check-design-system-guardrails.mjs --diff-base=origin/staging` — CI diff gate that fails if newly added JS/JSX/TS/TSX lines introduce violations.

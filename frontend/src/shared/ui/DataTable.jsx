@@ -10,9 +10,9 @@ export default function DataTable({
     className = '',
 }) {
     return (
-        <div className={`overflow-hidden rounded-card border border-border bg-surface-elevated shadow-low ${className}`}>
+        <div className={`overflow-hidden rounded-card border border-border bg-surface ${className}`}>
             <div className="overflow-x-auto">
-                <table className="w-full text-start align-middle text-type-table">
+                <table className="w-full text-start align-middle text-type-table tabular-nums">
                     <thead className="bg-surface-subtle text-text-secondary">
                         <tr>
                             {(columns || []).map((col, idx) => (

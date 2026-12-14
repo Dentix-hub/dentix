@@ -25,7 +25,7 @@ export default memo(function PatientQuickFilters({ scope, onScopeChange, isDocto
                             type="button"
                             onClick={() => onScopeChange(id)}
                             aria-pressed={active}
-                            className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-bold transition focus:outline-none focus:ring-2 focus:ring-primary/30 ${active ? 'border-primary bg-primary text-white shadow-sm' : 'border-border bg-background text-text-secondary hover:border-primary/40 hover:text-primary'}`}
+                            className={`inline-flex min-h-9 shrink-0 items-center gap-2 rounded-control border px-3 py-1.5 text-sm font-medium transition-colors duration-fast focus:outline-none focus:ring-2 focus:ring-primary/30 ${active ? 'border-primary-700 bg-primary-700 text-white' : 'border-border bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
                         >
                             <Icon className="h-4 w-4" aria-hidden="true" />
                             {t(labelKey)}

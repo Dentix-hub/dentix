@@ -14,7 +14,7 @@ import {
     SkipForward,
     Play,
     Check,
-    Sparkles,
+    Ruler,
     FileText,
     Layers,
     Sliders,
@@ -441,16 +441,16 @@ export default function GenericVisitWorkspace({
                 {/* ---------------- Top Header Bar ---------------- */}
                 <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-border bg-surface-subtle px-3 py-3 sm:px-4">
                     <div className="flex min-w-0 flex-1 items-start gap-3">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-white shadow-xs">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-primary text-white">
                             <Activity className="h-5 w-5" aria-hidden="true" />
                         </div>
                         <div className="min-w-0 flex-1">
-                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <div className="flex min-w-0 flex-wrap items-center gap-2 tabular-nums">
                                 <h2 className="text-base font-bold text-text-primary">
                                     {t('care_session.session_label', 'Session')} <bdi dir="ltr">#{session.id}</bdi>
                                 </h2>
-                                <Badge variant="success" size="xs" className="font-bold gap-1">
-                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                <Badge variant="success" size="xs" className="font-semibold gap-1">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                                     <span>{t('care_session.status_in_progress', 'Active Visit')}</span>
                                 </Badge>
                                 {session.appointment_id && (
@@ -497,7 +497,7 @@ export default function GenericVisitWorkspace({
                                 data-testid="workspace-draft-saving"
                                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300"
                             >
-                                <span className="h-2 w-2 rounded-full bg-blue-600 animate-ping" />
+                                <span className="h-2 w-2 rounded-full bg-primary" />
                                 {t('care_session.autosave_saving', 'Saving draft...')}
                             </span>
                         )}
@@ -554,7 +554,7 @@ export default function GenericVisitWorkspace({
                             onClick={handleFinishVisit}
                             disabled={isSavingMeasurements}
                             data-testid="workspace-finish-visit-btn"
-                            className="gap-1.5 font-bold shadow-xs"
+                            className="gap-1.5 font-semibold"
                         >
                             <Flag className="h-4 w-4" />
                             <span>{t('care_session.finish_visit_btn', 'Finish Visit')}</span>
@@ -603,7 +603,7 @@ export default function GenericVisitWorkspace({
                                         key={sp.work_item_id}
                                         className={`group flex min-w-0 items-center justify-between gap-2 rounded-control border px-3 py-1.5 text-xs font-bold transition-all ${
                                             isSelected
-                                                ? 'border-primary bg-primary/10 text-primary shadow-xs'
+                                                ? 'border-primary bg-primary/10 text-primary'
                                                 : 'border-border bg-surface-elevated text-text-secondary hover:border-border-focus hover:text-text-primary'
                                         }`}
                                     >
@@ -654,7 +654,7 @@ export default function GenericVisitWorkspace({
                                 {isAddProcOpen && availableWorkItems.length > 0 && (
                                     <div
                                         data-testid="dropdown-available-procedures"
-                                        className="absolute start-0 mt-2 z-50 w-full min-w-0 rounded-2xl border border-border bg-surface-elevated p-2 shadow-xl animate-in fade-in"
+                                        className="absolute start-0 mt-2 z-50 w-full min-w-0 rounded-card border border-border bg-surface-elevated p-2 shadow-high"
                                     >
                                         <div className="text-xs font-bold text-text-secondary px-2 py-1 mb-1">
                                             {t('care_session.select_proc_to_add', 'Select Procedure')}:
@@ -716,7 +716,7 @@ export default function GenericVisitWorkspace({
                     </div>
 
                     {/* Procedure Headline Card */}
-                    <div className="rounded-2xl border border-border bg-surface-elevated p-4 shadow-xs">
+                    <div className="rounded-card border border-border bg-surface p-4">
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <div>
                                 <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -749,7 +749,7 @@ export default function GenericVisitWorkspace({
                         <section
                             data-testid="workspace-previous-context"
                             aria-label="Previous Visit Context"
-                            className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 dark:border-indigo-900/40 dark:bg-indigo-950/20"
+                            className="rounded-card border border-primary/20 bg-primary/5 p-4"
                         >
                             <div className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200 mb-2">
                                 <RotateCcw className="h-4 w-4" />
@@ -764,7 +764,7 @@ export default function GenericVisitWorkspace({
                     <section
                         data-testid="workspace-workflow-steps"
                         aria-label="Workflow Steps"
-                        className="rounded-2xl border border-border bg-surface-elevated p-4 shadow-xs"
+                        className="rounded-card border border-border bg-surface p-4"
                     >
                         <div className="mb-3 flex flex-wrap items-start justify-between gap-2 border-b border-border pb-3">
                             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -973,7 +973,7 @@ export default function GenericVisitWorkspace({
                         <section
                             data-testid="workspace-custom-fields"
                             aria-label="Custom Template Fields"
-                            className="rounded-2xl border border-border bg-surface-elevated p-4 shadow-xs"
+                            className="rounded-card border border-border bg-surface p-4"
                         >
                             <div className="flex items-center gap-2 border-b border-border pb-3 mb-3">
                                 <Sliders className="h-4 w-4 text-primary" />
@@ -1077,10 +1077,10 @@ export default function GenericVisitWorkspace({
                         <section
                             data-testid="workspace-rct-tools"
                             aria-label="Root Canal Anatomy Tools"
-                            className="rounded-2xl border border-primary/20 bg-primary/5 p-4 shadow-xs space-y-4"
+                            className="rounded-card border border-primary/20 bg-primary/5 p-4 space-y-4"
                         >
                             <div className="flex items-center gap-2 border-b border-primary/20 pb-3 mb-1">
-                                <Sparkles className="h-4 w-4 text-primary" />
+                                <Ruler className="h-4 w-4 text-primary" />
                                 <h4 className="text-sm font-bold text-text-primary">
                                     {t('care_session.rct_anatomy_title', 'Root Canal Anatomy & Working Length Measurements')}
                                 </h4>
@@ -1107,7 +1107,7 @@ export default function GenericVisitWorkspace({
                     <section
                         data-testid="workspace-notes-next-action"
                         aria-label="Notes and Next Action"
-                        className="rounded-2xl border border-border bg-surface-elevated p-4 shadow-xs space-y-4"
+                        className="rounded-card border border-border bg-surface p-4 space-y-4"
                     >
                         {!selectedWorkItemId && (
                             <p

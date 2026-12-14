@@ -459,7 +459,6 @@ export default function AIChat() {
         aiQuota && (aiQuota.read_only === true || aiQuota.writers_enabled === false)
     );
     const isAiSurfaceBlocked = isAiGloballyDisabled || isAiRolloutDisabled;
-    const [avatarError, setAvatarError] = useState(false);
 
     // Single shared panel state, owned by the Layout-mounted store.
     const isOpen = useAssistantPanelStore((state) => state.isOpen);
@@ -1366,7 +1365,7 @@ export default function AIChat() {
             case 'error': return 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800';
             case 'warning': return 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800';
             case 'success': return 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800';
-            default: return 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700';
+            default: return 'bg-surface border-border';
         }
     };
 
@@ -1457,26 +1456,19 @@ export default function AIChat() {
             {/* Floating Button */}
             <button
                 ref={floatingLauncherRef}
+                type="button"
                 data-testid="assistant-floating-launcher"
                 aria-label={t('ai_chat.toggle_assistant', { defaultValue: 'فتح أو إغلاق المساعد / Toggle assistant' })}
                 onClick={handleFloatingLauncher}
-                className={`fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-50 p-0 rounded-full shadow-2xl transition-all duration-300 end-6 ${isOpen
-                    ? 'bg-slate-700 hover:bg-slate-800 rotate-90 w-14 h-14 flex items-center justify-center'
-                    : 'bg-transparent animate-bounce-slow hover:scale-110'
+                className={`fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-50 flex h-12 w-12 items-center justify-center rounded-full shadow-medium transition-colors duration-fast end-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${isOpen
+                    ? 'bg-slate-700 hover:bg-slate-800 text-white'
+                    : 'bg-primary-700 hover:bg-primary-800 text-white'
                     }`}
             >
                 {isOpen ? (
-                    <X size={24} className="text-white" />
-                ) : avatarError ? (
-                    <Bot size={32} className="text-primary drop-shadow-lg" />
+                    <X size={20} aria-hidden="true" />
                 ) : (
-                    <img
-                        src={'/dental-ai-avatar.webp'}
-                        alt="AI Assistant"
-                        loading="lazy"
-                        onError={() => setAvatarError(true)}
-                        className="w-16 h-16 md:w-24 md:h-24 drop-shadow-2xl filter hover:brightness-110 transition-all transform hover:scale-105"
-                    />
+                    <Bot size={20} aria-hidden="true" />
                 )}
             </button>
             {/* Chat Window */}
@@ -1491,21 +1483,17 @@ export default function AIChat() {
                     data-history-ready={historyReady ? 'true' : 'false'}
                     data-dir={uiDir}
                     tabIndex={-1}
-                    className="fixed bottom-[max(6rem,env(safe-area-inset-bottom))] z-50 w-96 max-w-[calc(100vw-3rem)] h-[500px] max-h-[70vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden animate-in slide-in-from-bottom-4 duration-300 end-6"
+                    className="fixed bottom-[max(6rem,env(safe-area-inset-bottom))] z-50 w-96 max-w-[calc(100vw-3rem)] h-[500px] max-h-[70vh] bg-surface-elevated rounded-overlay shadow-high border border-border flex flex-col overflow-hidden end-6"
                 >
                     {/* Header */}
-                    <div className="bg-gradient-to-r from-cyan-600 to-indigo-600 p-4 flex items-center gap-3">
-                        <div className="bg-white/10 rounded-full border border-white/20 w-12 h-12 flex items-center justify-center overflow-hidden shrink-0">
-                            {avatarError ? (
-                                <Bot size={24} className="text-white" />
-                            ) : (
-                                <img src={'/dental-ai-avatar.webp'} alt="AI" loading="lazy" onError={() => setAvatarError(true)} className="w-full h-full object-cover" />
-                            )}
+                    <div className="bg-surface border-b border-border px-4 py-3 flex items-center gap-3">
+                        <div className="bg-primary/10 text-primary-700 dark:text-primary-300 rounded-control w-9 h-9 flex items-center justify-center shrink-0">
+                            <Bot size={18} aria-hidden="true" />
                         </div>
-                        <div className="flex-1">
-                            <h3 id="ai-assistant-title" className="text-white font-bold">{t('ai_chat.title')}</h3>
+                        <div className="flex-1 min-w-0">
+                            <h3 id="ai-assistant-title" className="text-sm font-semibold text-text-primary truncate">{t('ai_chat.title')}</h3>
                             {aiQuota && aiQuota.daily_limit > 0 && aiQuota.remaining_quota != null ? (
-                                <p className="text-cyan-200 text-xs">
+                                <p className="text-text-secondary text-xs tabular-nums">
                                     {t('ai_chat.quota_status', {
                                         remaining: aiQuota.remaining_quota ?? 0,
                                         total: aiQuota.daily_limit,
@@ -1513,12 +1501,12 @@ export default function AIChat() {
                                     })}
                                 </p>
                             ) : (
-                                <p className="text-cyan-200 text-xs">{aiQuota && aiQuota.remaining_quota == null ? t('ai_chat.quota_unavailable', { defaultValue: 'Quota unavailable / الحصة غير متاحة' }) : t('ai_chat.subtitle')}</p>
+                                <p className="text-text-secondary text-xs truncate">{aiQuota && aiQuota.remaining_quota == null ? t('ai_chat.quota_unavailable', { defaultValue: 'Quota unavailable / الحصة غير متاحة' }) : t('ai_chat.subtitle')}</p>
                             )}
                         </div>
                         {isListening && (
-                            <div className="flex items-center gap-1 bg-red-500 text-white px-2 py-1 rounded-full text-xs animate-pulse">
-                                <Mic size={12} />
+                            <div className="flex items-center gap-1 bg-red-600 text-white px-2 py-1 rounded-full text-xs">
+                                <Mic size={12} aria-hidden="true" />
                                 <span>{t('ai_chat.listening')}</span>
                             </div>
                         )}
@@ -1526,7 +1514,7 @@ export default function AIChat() {
                         <button
                             type="button"
                             onClick={() => setTtsEnabled(!ttsEnabled)}
-                            className={`p-2 rounded-lg transition-all ${ttsEnabled ? 'bg-green-500 text-white' : 'bg-white/20 text-white/70 hover:bg-white/30'}`}
+                            className={`p-2 rounded-control border transition-colors duration-fast ${ttsEnabled ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-border bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
                             aria-label={ttsEnabled ? t('ai_chat.toggle_sound_off') : t('ai_chat.toggle_sound_on')}
                             title={ttsEnabled ? t('ai_chat.toggle_sound_off') : t('ai_chat.toggle_sound_on')}
                         >
@@ -1537,24 +1525,24 @@ export default function AIChat() {
                             data-testid="assistant-panel-close"
                             aria-label={t('ai_chat.close_assistant')}
                             onClick={panelClose}
-                            className="p-2 rounded-lg transition-all bg-white/20 text-white/80 hover:bg-white/30"
+                            className="p-2 rounded-control border border-border bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast"
                         >
                             <X size={16} />
                         </button>
                     </div>
                     {/* Context is explicit and never inferred from model output. */}
-                    <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800/60">
+                    <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface-subtle px-3 py-2 text-xs">
                         <span
                             data-testid="assistant-context-label"
-                            className={`rounded-full px-2 py-1 font-bold ${context.kind === 'patient'
-                                ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200'
-                                : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'}`}
+                            className={`rounded-control px-2 py-1 font-medium tabular-nums ${context.kind === 'patient'
+                                ? 'bg-primary/10 text-primary-700 dark:text-primary-300'
+                                : 'bg-surface border border-border text-text-secondary'}`}
                         >
                             {context.kind === 'patient'
                                 ? `${t('ai_chat.context_patient')} #${context.patientId}`
                                 : t('ai_chat.context_general')}
                         </span>
-                        <label className="flex min-w-0 flex-1 items-center gap-1 text-slate-600 dark:text-slate-300">
+                        <label className="flex min-w-0 flex-1 items-center gap-1 text-text-secondary">
                             <span className="shrink-0">{t('ai_chat.patient_switch_label')}</span>
                             <select
                                 ref={patientSwitchRef}
@@ -1562,7 +1550,7 @@ export default function AIChat() {
                                 aria-label={t('ai_chat.patient_switch_label')}
                                 value={context.kind === 'patient' ? String(context.patientId) : ''}
                                 onChange={handleSwitchToPatient}
-                                className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                                className="min-w-0 flex-1 rounded-control border border-border bg-surface px-2 py-1 text-xs text-text-primary"
                             >
                                 <option value="">{t('ai_chat.no_patient')}</option>
                                 {patients.map((patient) => (
@@ -1574,7 +1562,7 @@ export default function AIChat() {
                             type="button"
                             data-testid="assistant-context-general"
                             onClick={handleSwitchToGeneral}
-                            className="rounded-md border border-slate-300 px-2 py-1 font-bold text-slate-600 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
+                            className="rounded-control border border-border bg-surface px-2 py-1 font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary transition-colors"
                         >
                             {t('ai_chat.context_general')}
                         </button>
@@ -1582,15 +1570,15 @@ export default function AIChat() {
                     {/* Bounded, scoped history picker. Opening any entry is
                         revalidated against the server detail endpoint. */}
                     {conversationList.length > 0 && (
-                        <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900/50">
-                            <label className="flex min-w-0 flex-1 items-center gap-1 text-slate-600 dark:text-slate-300">
+                        <div className="flex items-center gap-2 border-b border-border bg-surface px-3 py-2 text-xs">
+                            <label className="flex min-w-0 flex-1 items-center gap-1 text-text-secondary">
                                 <span className="shrink-0">{t('ai_chat.conversation_history')}</span>
                                 <select
                                     data-testid="assistant-conversation-picker"
                                     aria-label={t('ai_chat.conversation_history')}
                                     value={selectedConversationId || '__new__'}
                                     onChange={handleSelectConversation}
-                                    className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                                    className="min-w-0 flex-1 rounded-control border border-border bg-surface px-2 py-1 text-xs text-text-primary"
                                 >
                                     {conversationList.slice(0, 50).map((item) => (
                                         <option key={item.id} value={item.id}>
@@ -1616,7 +1604,7 @@ export default function AIChat() {
                                         ? 'rollout_disabled'
                                         : 'writers_paused'
                             }
-                            className="bg-amber-500/10 border-b border-amber-500/20 px-3 py-1.5 text-center text-xs text-amber-700 dark:text-amber-300 font-medium"
+                            className="bg-amber-50 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-800/60 px-3 py-1.5 text-center text-xs text-amber-800 dark:text-amber-300 font-medium"
                         >
                             {isAiGloballyDisabled
                                 ? t('ai_chat.rollout.globally_disabled')
@@ -1629,7 +1617,7 @@ export default function AIChat() {
                     )}
                     {/* Quota Exhausted Warning (inference disabled; local draft review/confirm/edit/cancel remain available below) */}
                     {isQuotaExhausted && (
-                        <div className="bg-amber-500/10 border-b border-amber-500/20 px-3 py-1.5 text-center text-xs text-amber-600 dark:text-amber-400 font-medium">
+                        <div className="bg-amber-50 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-800/60 px-3 py-1.5 text-center text-xs text-amber-800 dark:text-amber-300 font-medium">
                             {t('ai_chat.quota_exhausted', {
                                 timezone: aiQuota.timezone || 'Africa/Cairo',
                                 defaultValue: `تم استهلاك الحصة اليومية بالكامل. تتجدد الحصة تلقائياً عند منتصف الليل (${aiQuota.timezone || 'Africa/Cairo'})`
@@ -1637,67 +1625,67 @@ export default function AIChat() {
                         </div>
                     )}
                     {/* Quick Actions */}
-                    <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-700 flex gap-2 overflow-x-auto">
+                    <div className="px-3 py-2 border-b border-border bg-surface flex gap-1.5 overflow-x-auto">
                         <button
                             type="button"
                             disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.appointments'), t('ai_chat.quick_queries.appointments'))}
-                            className="flex items-center gap-1 px-3 py-1.5 bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 rounded-full text-xs whitespace-nowrap hover:bg-cyan-200 dark:hover:bg-cyan-900/50 transition-all disabled:opacity-50"
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
                         >
-                            <Calendar size={12} />
+                            <Calendar size={12} aria-hidden="true" />
                             <span>{t('ai_chat.quick_actions.appointments')}</span>
                         </button>
                         <button
                             type="button"
                             disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.debtors'), t('ai_chat.quick_queries.debtors'))}
-                            className="flex items-center gap-1 px-3 py-1.5 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 rounded-full text-xs whitespace-nowrap hover:bg-amber-200 dark:hover:bg-amber-900/50 transition-all disabled:opacity-50"
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
                         >
-                            <DollarSign size={12} />
+                            <DollarSign size={12} aria-hidden="true" />
                             <span>{t('ai_chat.quick_actions.debtors')}</span>
                         </button>
                         <button
                             type="button"
                             disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.staff'), t('ai_chat.quick_queries.staff'))}
-                            className="flex items-center gap-1 px-3 py-1.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded-full text-xs whitespace-nowrap hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-all disabled:opacity-50"
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
                         >
-                            <Users size={12} />
+                            <Users size={12} aria-hidden="true" />
                             <span>{t('ai_chat.quick_actions.staff')}</span>
                         </button>
                         <button
                             type="button"
                             disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.clinic'), t('ai_chat.quick_queries.clinic'))}
-                            className="flex items-center gap-1 px-3 py-1.5 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 rounded-full text-xs whitespace-nowrap hover:bg-emerald-200 dark:hover:bg-emerald-900/50 transition-all disabled:opacity-50"
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
                         >
-                            <Building2 size={12} />
+                            <Building2 size={12} aria-hidden="true" />
                             <span>{t('ai_chat.quick_actions.clinic')}</span>
                         </button>
                         {/* Medical Scribe Mode Toggle */}
                         <button
                             type="button"
                             onClick={() => setScribeMode(!scribeMode)}
-                            className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-xs whitespace-nowrap transition-all ${scribeMode
-                                ? 'bg-rose-500 text-white animate-pulse'
-                                : 'bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 hover:bg-rose-200 dark:hover:bg-rose-900/50'
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-control border text-xs font-medium whitespace-nowrap transition-colors duration-fast ${scribeMode
+                                ? 'border-red-700 bg-red-700 text-white'
+                                : 'border-border bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary'
                                 }`}
                             aria-label={t('ai_chat.scribe_mode.tooltip')}
                             aria-pressed={scribeMode ? 'true' : 'false'}
                             title={t('ai_chat.scribe_mode.tooltip')}
                         >
-                            <FileEdit size={12} />
+                            <FileEdit size={12} aria-hidden="true" />
                             <span>{scribeMode ? t('ai_chat.scribe_mode.button_active') : t('ai_chat.scribe_mode.button_inactive')}</span>
                         </button>
                     </div>
                     {/* Scribe Mode Banner */}
                     {scribeMode && (
-                        <div className="px-3 py-2 bg-gradient-to-r from-rose-500 to-pink-500 text-white text-xs flex items-center justify-between">
+                        <div className="px-3 py-2 bg-red-700 text-white text-xs flex items-center justify-between gap-2">
                             <span>{t('ai_chat.scribe_mode.banner')}</span>
                             <button
                                 type="button"
                                 onClick={() => setScribeMode(false)}
-                                className="px-2 py-0.5 bg-white/20 rounded hover:bg-white/30"
+                                className="px-2 py-0.5 bg-white/15 rounded-control hover:bg-white/25 shrink-0 font-medium"
                             >
                                 {t('ai_chat.scribe_mode.stop')}
                             </button>
@@ -1709,21 +1697,21 @@ export default function AIChat() {
                         aria-live="polite"
                         aria-label={t('ai_chat.messages_label', { defaultValue: 'Assistant messages' })}
                         data-testid="assistant-message-log"
-                        className="flex-1 overflow-y-auto p-4 space-y-4"
+                        className="flex-1 overflow-y-auto p-4 space-y-3 bg-background"
                     >
                         {visibleMessages.map((msg, idx) => (
                             <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                                 <div className={`max-w-[85%] ${msg.role === 'user'
-                                    ? 'bg-gradient-to-r from-cyan-600 to-indigo-600 text-white rounded-2xl rounded-br-sm'
-                                    : `${getMessageStyle(msg.type)} border rounded-2xl rounded-bl-sm`
-                                    } p-3 shadow-sm`}>
+                                    ? 'bg-primary-700 text-white rounded-card rounded-be-sm'
+                                    : `${getMessageStyle(msg.type)} border rounded-card rounded-bs-sm`
+                                    } p-3`}>
                                     {msg.role === 'assistant' && (
-                                        <div className="flex items-center gap-2 mb-2 text-cyan-600 dark:text-cyan-400">
-                                            <Bot size={16} />
-                                            <span className="text-xs font-bold">{t('ai_chat.chat.assistant_label')}</span>
+                                        <div className="flex items-center gap-1.5 mb-1.5 text-primary-700 dark:text-primary-300">
+                                            <Bot size={14} aria-hidden="true" />
+                                            <span className="text-xs font-semibold">{t('ai_chat.chat.assistant_label')}</span>
                                         </div>
                                     )}
-                                    <div className={`text-sm whitespace-pre-wrap ${msg.role === 'user' ? '' : 'text-slate-700 dark:text-slate-300'}`}>
+                                    <div className={`text-sm whitespace-pre-wrap leading-relaxed ${msg.role === 'user' ? '' : 'text-text-primary'}`}>
                                         {msg.content.split('**').map((part, i) =>
                                             i % 2 === 1 ? <strong key={i}>{part}</strong> : part
                                         )}
@@ -1733,7 +1721,7 @@ export default function AIChat() {
                                         <div
                                             data-testid="ai-read-provenance"
                                             dir="auto"
-                                            className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-600 text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5"
+                                            className="mt-2 pt-2 border-t border-border text-[11px] text-text-muted space-y-0.5 tabular-nums"
                                         >
                                             {msg.provenance.source && (
                                                 <div>{t('ai_chat.provenance.source')}: {msg.provenance.source}</div>
@@ -1766,16 +1754,16 @@ export default function AIChat() {
                                     )}
                                     {/* Smart Suggestions */}
                                     {msg.suggestions && msg.suggestions.length > 0 && (
-                                        <div className="mt-3 pt-2 border-t border-slate-200 dark:border-slate-600 flex flex-wrap gap-2">
+                                        <div className="mt-2.5 pt-2 border-t border-border flex flex-wrap gap-1.5">
                                             {msg.suggestions.map((suggestion, si) => (
                                                 <button
                                                     type="button"
                                                     key={si}
                                                     disabled={inputDisabled || scopeBlocked}
                                                     onClick={() => handleQuickAction(suggestion, suggestion)}
-                                                    className="text-xs px-2 py-1 bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 rounded-full hover:bg-cyan-200 dark:hover:bg-cyan-900/50 transition-all disabled:opacity-50"
+                                                    className="text-xs px-2.5 py-1 bg-surface-subtle border border-border text-text-secondary rounded-control hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
                                                 >
-                                                    💡 {suggestion}
+                                                    {suggestion}
                                                 </button>
                                             ))}
                                         </div>
@@ -1791,11 +1779,11 @@ export default function AIChat() {
                                 data-testid="action-draft-group"
                                 data-group-status={group.displayStatus}
                                 dir="auto"
-                                className="border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 rounded-xl p-3 text-xs space-y-2 text-start"
+                                className="border border-border bg-surface rounded-card p-3 text-xs space-y-2 text-start"
                             >
-                                <div className="flex items-center justify-between gap-2 font-bold text-slate-800 dark:text-slate-100">
+                                <div className="flex items-center justify-between gap-2 font-semibold text-text-primary">
                                     <span>{t('ai_chat.action_draft.group_title', { defaultValue: 'Grouped actions' })}</span>
-                                    <span data-testid="action-group-status" className="rounded-full bg-indigo-100 dark:bg-indigo-900/40 px-2 py-0.5 font-medium">
+                                    <span data-testid="action-group-status" className="rounded-control bg-surface-subtle border border-border px-2 py-0.5 font-medium text-text-secondary">
                                         {t(`ai_chat.action_draft.group_status.${group.displayStatus}`, { defaultValue: group.displayStatus })}
                                     </span>
                                 </div>
@@ -1826,17 +1814,17 @@ export default function AIChat() {
                                                 setIsEditingDraft(false);
                                                 setActiveDraft(target);
                                             }}
-                                            className={`w-full text-start rounded-lg border px-2 py-1.5 transition-colors ${
+                                            className={`w-full text-start rounded-control border px-2.5 py-1.5 transition-colors ${
                                                 isActive
-                                                    ? 'border-indigo-600 bg-indigo-600 text-white'
-                                                    : 'border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800 text-slate-800 dark:text-slate-100'
+                                                    ? 'border-primary-700 bg-primary-700 text-white'
+                                                    : 'border-border bg-surface-subtle text-text-primary hover:bg-surface-hover'
                                             }`}
                                         >
-                                            <span className="font-bold">{step.step_index + 1}. {step.tool_name}</span>
+                                            <span className="font-semibold tabular-nums">{step.step_index + 1}. {step.tool_name}</span>
                                             {' · '}
                                             <span>{t(`ai_chat.action_draft.states.${step.outcome}`, { defaultValue: step.outcome })}</span>
                                             {' · '}
-                                            <span>{t('ai_chat.action_draft.version', { defaultValue: 'v' })}{step.version}</span>
+                                            <span className="tabular-nums">{t('ai_chat.action_draft.version', { defaultValue: 'v' })}{step.version}</span>
                                             {step.dependency_status && step.dependency_status !== 'not_applicable' && (
                                                 <span data-testid="action-group-dependency" className="block text-[11px] opacity-90">
                                                     {step.dependency_message
@@ -1859,24 +1847,24 @@ export default function AIChat() {
                                 data-testid="action-draft-preview"
                                 data-outcome={effectiveDraftState}
                                 dir="auto"
-                                className="border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/30 rounded-xl p-3 text-xs space-y-2 text-start"
+                                className="border border-amber-300 dark:border-amber-700/70 bg-surface rounded-card p-3 text-xs space-y-2 text-start"
                             >
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="font-bold text-slate-800 dark:text-slate-100">
+                                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-border">
+                                    <span className="font-semibold text-text-primary">
                                         {t('ai_chat.action_draft.title', { defaultValue: 'معاينة الإجراء / Action preview' })}: {activeDraft.tool_name}
                                     </span>
                                     <span
                                         data-testid="action-draft-state"
                                         data-outcome={effectiveDraftState}
-                                        className={`px-2 py-0.5 rounded-full font-medium ${getOutcomeBadgeStyle(effectiveDraftState)}`}
+                                        className={`px-2 py-0.5 rounded-control font-medium tabular-nums ${getOutcomeBadgeStyle(effectiveDraftState)}`}
                                     >
                                         {t(`ai_chat.action_draft.states.${effectiveDraftState}`, { defaultValue: effectiveDraftState })}
                                         {' · '}
                                         {t('ai_chat.action_draft.version', { defaultValue: 'v' })}{activeDraft.version}
                                     </span>
                                 </div>
-                                <div data-testid="action-draft-effect" className="text-slate-700 dark:text-slate-300 font-medium">
-                                    <span className="font-medium">{t('ai_chat.action_draft.effect', { defaultValue: 'Effect' })}:</span>{' '}
+                                <div data-testid="action-draft-effect" className="text-text-secondary font-medium">
+                                    <span className="font-medium text-text-primary">{t('ai_chat.action_draft.effect', { defaultValue: 'Effect' })}:</span>{' '}
                                     <span>{describeActionEffect(activeDraft)}</span>
                                 </div>
                                 {activeDraft.dependency_status && activeDraft.dependency_status !== 'not_applicable' && (
@@ -1898,10 +1886,10 @@ export default function AIChat() {
                                                     setIsEditingDraft(false);
                                                     setActiveDraft(dItem);
                                                 }}
-                                                className={`px-2 py-0.5 rounded-md border text-[11px] font-medium transition-colors ${
+                                                className={`px-2 py-0.5 rounded-control border text-[11px] font-medium transition-colors ${
                                                     dItem.action_id === activeDraft.action_id
-                                                        ? 'bg-cyan-600 text-white border-cyan-600'
-                                                        : 'bg-white/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                                                        ? 'bg-primary-700 text-white border-primary-700'
+                                                        : 'bg-surface-subtle text-text-secondary border-border hover:bg-surface-hover'
                                                 }`}
                                             >
                                                 {idx + 1}. {dItem.tool_name}
@@ -1910,161 +1898,161 @@ export default function AIChat() {
                                     </div>
                                 )}
                                 {(activeDraft.patient_name || activeDraft.patient_id != null) && (
-                                    <div className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.patient', { defaultValue: 'Patient' })}:</span>{' '}
+                                    <div className="text-text-secondary">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.patient', { defaultValue: 'Patient' })}:</span>{' '}
                                         <span>{activeDraft.patient_name || `#${activeDraft.patient_id}`}</span>
                                     </div>
                                 )}
                                 {activeDraft.care_session_id != null && (
-                                    <div className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.target_session', { defaultValue: 'Care session' })}:</span>{' '}
+                                    <div className="text-text-secondary tabular-nums">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.target_session', { defaultValue: 'Care session' })}:</span>{' '}
                                         <span>#{activeDraft.care_session_id}</span>
                                     </div>
                                 )}
                                 {activeDraft.scheduled_at_local && (
-                                    <div data-testid="action-draft-schedule" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.scheduled_at', { defaultValue: 'الموعد / Schedule' })}:</span>{' '}
+                                    <div data-testid="action-draft-schedule" className="text-text-secondary tabular-nums">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.scheduled_at', { defaultValue: 'الموعد / Schedule' })}:</span>{' '}
                                         <span>{activeDraft.scheduled_at_local}</span>
                                         {activeDraft.clinic_timezone ? ` (${activeDraft.clinic_timezone})` : ''}
                                         {activeDraft.duration_minutes != null ? ` · ${activeDraft.duration_minutes}m` : ''}
                                     </div>
                                 )}
                                 {!activeDraft.scheduled_at_local && activeDraft.clinic_timezone && (
-                                    <div data-testid="action-draft-timezone" className="text-slate-600 dark:text-slate-400">
-                                        <span className="font-medium">{t('ai_chat.action_draft.timezone', { defaultValue: 'المنطقة الزمنية / Timezone' })}:</span>{' '}
+                                    <div data-testid="action-draft-timezone" className="text-text-muted">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.timezone', { defaultValue: 'المنطقة الزمنية / Timezone' })}:</span>{' '}
                                         <span>{activeDraft.clinic_timezone}</span>
                                     </div>
                                 )}
                                 {(activeDraft.doctor_name || activeDraft.doctor_id != null) && (
-                                    <div data-testid="action-draft-doctor" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.doctor', { defaultValue: 'الطبيب / Doctor' })}:</span>{' '}
+                                    <div data-testid="action-draft-doctor" className="text-text-secondary">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.doctor', { defaultValue: 'الطبيب / Doctor' })}:</span>{' '}
                                         <span>{activeDraft.doctor_name || `#${activeDraft.doctor_id}`}</span>
                                     </div>
                                 )}
                                 {(activeDraft.storage_location_label || activeDraft.storage_location) && (
-                                    <div data-testid="action-draft-storage-location" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.storage_location', { defaultValue: 'موقع الحفظ / Storage location' })}:</span>{' '}
+                                    <div data-testid="action-draft-storage-location" className="text-text-secondary">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.storage_location', { defaultValue: 'موقع الحفظ / Storage location' })}:</span>{' '}
                                         <span>{activeDraft.storage_location_label || activeDraft.storage_location}</span>
                                         {activeDraft.storage_location_label && activeDraft.storage_location ? ` (${activeDraft.storage_location})` : ''}
                                     </div>
                                 )}
                                 {(activeDraft.procedure_code || activeDraft.work_item_id != null) && (
-                                    <div data-testid="action-draft-procedure" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.procedure', { defaultValue: 'الإجراء / Procedure' })}:</span>{' '}
+                                    <div data-testid="action-draft-procedure" className="text-text-secondary tabular-nums">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.procedure', { defaultValue: 'الإجراء / Procedure' })}:</span>{' '}
                                         <span>{activeDraft.procedure_code ? `${activeDraft.procedure_code}${activeDraft.work_item_id != null ? ` (#${activeDraft.work_item_id})` : ''}` : `#${activeDraft.work_item_id}`}</span>
                                     </div>
                                 )}
                                 {activeDraft.tooth_key && (
-                                    <div data-testid="action-draft-tooth" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.tooth', { defaultValue: 'السن / Tooth' })}:</span>{' '}
+                                    <div data-testid="action-draft-tooth" className="text-text-secondary tabular-nums">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.tooth', { defaultValue: 'السن / Tooth' })}:</span>{' '}
                                         <span>{activeDraft.tooth_key}</span>
                                     </div>
                                 )}
                                 {activeDraft.addendum_reason && (
-                                    <div data-testid="action-draft-addendum-reason" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.addendum_reason', { defaultValue: 'سبب الملحق / Reason' })}:</span>{' '}
+                                    <div data-testid="action-draft-addendum-reason" className="text-text-secondary">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.addendum_reason', { defaultValue: 'سبب الملحق / Reason' })}:</span>{' '}
                                         <span>{activeDraft.addendum_reason}</span>
                                     </div>
                                 )}
                                 {activeDraft.reviewed_note_content && (
-                                    <div data-testid="action-draft-note-content" className="text-slate-800 dark:text-slate-200 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1 whitespace-pre-wrap">
+                                    <div data-testid="action-draft-note-content" className="text-text-primary bg-surface-subtle rounded-control px-2 py-1.5 whitespace-pre-wrap">
                                         <span className="font-medium">{t('ai_chat.action_draft.note_content', { defaultValue: 'النص المراجع / Reviewed note' })}:</span>{' '}
                                         <span>{activeDraft.reviewed_note_content}</span>
                                     </div>
                                 )}
                                 {(activeDraft.tool_name === 'create_payment' && (activeDraft.amount != null || activeDraft.currency)) && (
-                                    <div data-testid="action-draft-payment-amount" className="text-slate-800 dark:text-slate-200 font-medium">
+                                    <div data-testid="action-draft-payment-amount" className="text-text-primary font-semibold tabular-nums">
                                         <span>{t('ai_chat.action_draft.payment_amount', { defaultValue: 'المبلغ / Amount' })}:</span>{' '}
                                         <span>{activeDraft.amount ?? '—'} {activeDraft.currency || 'EGP'}</span>
                                     </div>
                                 )}
                                 {activeDraft.current_patient_due != null && (
-                                    <div data-testid="action-draft-payment-due" className="text-slate-700 dark:text-slate-300">
+                                    <div data-testid="action-draft-payment-due" className="text-text-secondary tabular-nums">
                                         <span>{t('ai_chat.action_draft.current_patient_due', { defaultValue: 'الرصيد المستحق الحالي / Current due' })}:</span>{' '}
                                         <span>{activeDraft.current_patient_due} {activeDraft.currency || 'EGP'}</span>
                                     </div>
                                 )}
                                 {activeDraft.payment_notes && (
-                                    <div data-testid="action-draft-payment-notes" className="text-slate-700 dark:text-slate-300 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1 whitespace-pre-wrap">
-                                        <span className="font-medium">{t('ai_chat.action_draft.payment_notes', { defaultValue: 'ملاحظات الدفعة / Payment notes' })}:</span>{' '}
+                                    <div data-testid="action-draft-payment-notes" className="text-text-secondary bg-surface-subtle rounded-control px-2 py-1.5 whitespace-pre-wrap">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.payment_notes', { defaultValue: 'ملاحظات الدفعة / Payment notes' })}:</span>{' '}
                                         <span>{activeDraft.payment_notes}</span>
                                     </div>
                                 )}
                                 {activeDraft.treatment_procedure && (
-                                    <div data-testid="action-draft-treatment-procedure" className="text-slate-800 dark:text-slate-200 font-medium">
+                                    <div data-testid="action-draft-treatment-procedure" className="text-text-primary font-medium">
                                         <span>{t('ai_chat.action_draft.treatment_procedure', { defaultValue: 'الإجراء العلاجي / Treatment' })}:</span>{' '}
                                         <span>{activeDraft.treatment_procedure}</span>
                                     </div>
                                 )}
                                 {activeDraft.treatment_status && (
-                                    <div data-testid="action-draft-treatment-status" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.treatment_status', { defaultValue: 'الحالة / Status' })}:</span>{' '}
+                                    <div data-testid="action-draft-treatment-status" className="text-text-secondary">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.treatment_status', { defaultValue: 'الحالة / Status' })}:</span>{' '}
                                         <span>{activeDraft.treatment_status}</span>
                                     </div>
                                 )}
                                 {activeDraft.treatment_cost != null && (
-                                    <div data-testid="action-draft-treatment-cost" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.treatment_cost', { defaultValue: 'التكلفة / Cost' })}:</span>{' '}
+                                    <div data-testid="action-draft-treatment-cost" className="text-text-secondary tabular-nums">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.treatment_cost', { defaultValue: 'التكلفة / Cost' })}:</span>{' '}
                                         <span>{activeDraft.treatment_cost} {activeDraft.currency || 'EGP'}</span>
                                     </div>
                                 )}
                                 {activeDraft.treatment_diagnosis && (
-                                    <div data-testid="action-draft-treatment-diagnosis" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.treatment_diagnosis', { defaultValue: 'التشخيص / Diagnosis' })}:</span>{' '}
+                                    <div data-testid="action-draft-treatment-diagnosis" className="text-text-secondary">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.treatment_diagnosis', { defaultValue: 'التشخيص / Diagnosis' })}:</span>{' '}
                                         <span>{activeDraft.treatment_diagnosis}</span>
                                     </div>
                                 )}
                                 {activeDraft.tooth_condition && (
-                                    <div data-testid="action-draft-tooth-condition" className="text-slate-800 dark:text-slate-200 font-medium">
+                                    <div data-testid="action-draft-tooth-condition" className="text-text-primary font-medium">
                                         <span>{t('ai_chat.action_draft.tooth_condition', { defaultValue: 'حالة السن / Tooth condition' })}:</span>{' '}
                                         <span>{activeDraft.tooth_condition}</span>
                                     </div>
                                 )}
                                 {activeDraft.clinical_notes && (
-                                    <div data-testid="action-draft-clinical-notes" className="text-slate-700 dark:text-slate-300 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1 whitespace-pre-wrap">
-                                        <span className="font-medium">{t('ai_chat.action_draft.clinical_notes', { defaultValue: 'الملاحظات / Notes' })}:</span>{' '}
+                                    <div data-testid="action-draft-clinical-notes" className="text-text-secondary bg-surface-subtle rounded-control px-2 py-1.5 whitespace-pre-wrap">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.clinical_notes', { defaultValue: 'الملاحظات / Notes' })}:</span>{' '}
                                         <span>{activeDraft.clinical_notes}</span>
                                     </div>
                                 )}
                                 {activeDraft.deferred_payment_amount && (
-                                    <div data-testid="action-draft-deferred-payment" className="text-amber-800 dark:text-amber-200 bg-amber-100/70 dark:bg-amber-900/30 rounded px-2 py-1">
+                                    <div data-testid="action-draft-deferred-payment" className="text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/30 rounded-control px-2 py-1.5 tabular-nums">
                                         <span className="font-medium">{t('ai_chat.action_draft.deferred_payment', { defaultValue: 'مراجعة دفع منفصلة مطلوبة / Separate payment review required' })}:</span>{' '}
                                         <span>{activeDraft.deferred_payment_amount} EGP</span>
                                     </div>
                                 )}
                                 {activeDraft.knowledge_text && (
-                                    <div data-testid="action-draft-knowledge-text" className="text-slate-700 dark:text-slate-300 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1 whitespace-pre-wrap">
-                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_text', { defaultValue: 'المعلومة / Knowledge' })}:</span>{' '}
+                                    <div data-testid="action-draft-knowledge-text" className="text-text-secondary bg-surface-subtle rounded-control px-2 py-1.5 whitespace-pre-wrap">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.knowledge_text', { defaultValue: 'المعلومة / Knowledge' })}:</span>{' '}
                                         <span>{activeDraft.knowledge_text}</span>
                                     </div>
                                 )}
                                 {activeDraft.knowledge_item_id && (
-                                    <div data-testid="action-draft-knowledge-item-id" className="text-slate-700 dark:text-slate-300 break-all">
-                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_item_id', { defaultValue: 'معرف العنصر / Item ID' })}:</span>{' '}
+                                    <div data-testid="action-draft-knowledge-item-id" className="text-text-secondary break-all">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.knowledge_item_id', { defaultValue: 'معرف العنصر / Item ID' })}:</span>{' '}
                                         <span>{activeDraft.knowledge_item_id}</span>
                                     </div>
                                 )}
                                 {activeDraft.knowledge_category && (
-                                    <div data-testid="action-draft-knowledge-category" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_category', { defaultValue: 'التصنيف / Category' })}:</span>{' '}
+                                    <div data-testid="action-draft-knowledge-category" className="text-text-secondary">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.knowledge_category', { defaultValue: 'التصنيف / Category' })}:</span>{' '}
                                         <span>{activeDraft.knowledge_category}</span>
                                     </div>
                                 )}
                                 {activeDraft.knowledge_source && (
-                                    <div data-testid="action-draft-knowledge-source" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_source', { defaultValue: 'المصدر / Source' })}:</span>{' '}
+                                    <div data-testid="action-draft-knowledge-source" className="text-text-secondary">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.knowledge_source', { defaultValue: 'المصدر / Source' })}:</span>{' '}
                                         <span>{activeDraft.knowledge_source}</span>
                                     </div>
                                 )}
                                 {activeDraft.knowledge_created_at && (
-                                    <div data-testid="action-draft-knowledge-created-at" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_created_at', { defaultValue: 'التاريخ / Date' })}:</span>{' '}
+                                    <div data-testid="action-draft-knowledge-created-at" className="text-text-secondary tabular-nums">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.knowledge_created_at', { defaultValue: 'التاريخ / Date' })}:</span>{' '}
                                         <span>{activeDraft.knowledge_created_at}</span>
                                     </div>
                                 )}
                                 {(activeDraft.knowledge_actor_name || activeDraft.knowledge_actor_id != null) && (
-                                    <div data-testid="action-draft-knowledge-actor" className="text-slate-700 dark:text-slate-300">
-                                        <span className="font-medium">{t('ai_chat.action_draft.knowledge_actor', { defaultValue: 'الكاتب / Author' })}:</span>{' '}
+                                    <div data-testid="action-draft-knowledge-actor" className="text-text-secondary">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.knowledge_actor', { defaultValue: 'الكاتب / Author' })}:</span>{' '}
                                         <span>{activeDraft.knowledge_actor_name || `#${activeDraft.knowledge_actor_id}`}</span>
                                     </div>
                                 )}
@@ -2078,14 +2066,14 @@ export default function AIChat() {
                                     </div>
                                 )}
                                 {activeDraft.expires_at && (
-                                    <div data-testid="action-draft-expires" className="text-slate-600 dark:text-slate-400">
-                                        <span className="font-medium">{t('ai_chat.action_draft.expires_at', { defaultValue: 'Expires at' })}:</span>{' '}
+                                    <div data-testid="action-draft-expires" className="text-text-muted tabular-nums">
+                                        <span className="font-medium text-text-secondary">{t('ai_chat.action_draft.expires_at', { defaultValue: 'Expires at' })}:</span>{' '}
                                         <span>{new Date(activeDraft.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                                     </div>
                                 )}
                                 {(activeDraft.execution_id || activeDraft.target_entity_id != null || activeDraft.outcome_code) && (
-                                    <div data-testid="action-draft-receipt" className="text-slate-700 dark:text-slate-300 bg-white/70 dark:bg-slate-800/70 rounded px-2 py-1">
-                                        <span className="font-medium">{t('ai_chat.action_draft.receipt', { defaultValue: 'Receipt' })}:</span>{' '}
+                                    <div data-testid="action-draft-receipt" className="text-text-secondary bg-surface-subtle rounded-control px-2 py-1.5 tabular-nums">
+                                        <span className="font-medium text-text-primary">{t('ai_chat.action_draft.receipt', { defaultValue: 'Receipt' })}:</span>{' '}
                                         <span>
                                             {activeDraft.target_entity_type && activeDraft.target_entity_id != null
                                                 ? `${activeDraft.target_entity_type} #${activeDraft.target_entity_id}`
@@ -2112,7 +2100,7 @@ export default function AIChat() {
                                 {Array.isArray(activeDraft.duplicate_candidates) && activeDraft.duplicate_candidates.length > 0 && (
                                     <div
                                         data-testid="action-draft-duplicate-candidates"
-                                        className="text-amber-800 dark:text-amber-200 bg-amber-100/70 dark:bg-amber-900/30 rounded px-2 py-1"
+                                        className="text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/30 rounded-control px-2 py-1.5"
                                     >
                                         <span className="font-medium">{t('ai_chat.action_draft.duplicate_candidates', { defaultValue: 'ملفات مشابهة / Candidate matches' })}:</span>{' '}
                                         <span>
@@ -2121,28 +2109,28 @@ export default function AIChat() {
                                     </div>
                                 )}
                                 {!isEditingDraft ? (
-                                    <div className="space-y-1 bg-white/70 dark:bg-slate-900/50 rounded-lg p-2 border border-slate-200 dark:border-slate-700">
+                                    <div className="space-y-1 bg-surface-subtle rounded-control p-2 border border-border">
                                         {paramEntries.length > 0 ? paramEntries.map(([k, v]) => (
                                             <div key={k} className="flex justify-between gap-2">
-                                                <span className="text-slate-500 dark:text-slate-400">{k}:</span>
-                                                <span className="font-medium text-slate-800 dark:text-slate-200 break-all">{String(v ?? '')}</span>
+                                                <span className="text-text-muted">{k}:</span>
+                                                <span className="font-medium text-text-primary break-all tabular-nums">{String(v ?? '')}</span>
                                             </div>
                                         )) : (
-                                            <span className="text-slate-500">{t('ai_chat.action_draft.no_parameters', { defaultValue: 'No fields to display' })}</span>
+                                            <span className="text-text-muted">{t('ai_chat.action_draft.no_parameters', { defaultValue: 'No fields to display' })}</span>
                                         )}
                                     </div>
                                 ) : (
-                                    <div className="space-y-2 bg-white/80 dark:bg-slate-900/60 rounded-lg p-2 border border-slate-200 dark:border-slate-700">
+                                    <div className="space-y-2 bg-surface-subtle rounded-control p-2 border border-border">
                                         {Object.entries(editedParams).map(([k, val]) => (
                                             <label key={k} className="block space-y-1">
-                                                <span className="text-slate-600 dark:text-slate-300 font-medium">{k}</span>
+                                                <span className="text-text-secondary font-medium">{k}</span>
                                                 <input
                                                     type="text"
                                                     dir="auto"
                                                     aria-label={k}
                                                     value={val}
                                                     onChange={(e) => setEditedParams(prev => ({ ...prev, [k]: e.target.value }))}
-                                                    className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
+                                                    className="w-full px-2 py-1.5 rounded-control border border-border bg-surface text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
                                                 />
                                             </label>
                                         ))}
@@ -2152,7 +2140,7 @@ export default function AIChat() {
                                                 disabled={isDraftBusy}
                                                 onClick={() => setIsEditingDraft(false)}
                                                 aria-label={t('ai_chat.action_draft.cancel_edit', { defaultValue: 'إغلاق التعديل / Close edit' })}
-                                                className="px-2 py-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-50"
+                                                className="px-2.5 py-1 rounded-control border border-border bg-surface text-text-secondary hover:bg-surface-hover disabled:opacity-50"
                                             >
                                                 {t('ai_chat.action_draft.cancel_edit', { defaultValue: 'Close edit' })}
                                             </button>
@@ -2161,21 +2149,21 @@ export default function AIChat() {
                                                 disabled={isDraftBusy}
                                                 onClick={handleSaveEditDraft}
                                                 aria-label={t('ai_chat.action_draft.save_edit', { defaultValue: 'حفظ التعديل / Save edit' })}
-                                                className="px-2 py-1 rounded bg-cyan-600 text-white disabled:opacity-50"
+                                                className="px-2.5 py-1 rounded-control bg-primary-700 hover:bg-primary-800 text-white disabled:opacity-50"
                                             >
                                                 {t('ai_chat.action_draft.save_edit', { defaultValue: 'Save edit' })}
                                             </button>
                                         </div>
                                     </div>
                                 )}
-                                <div data-testid="action-draft-controls" className="flex flex-wrap gap-2 pt-1">
+                                <div data-testid="action-draft-controls" className="flex flex-wrap gap-1.5 pt-1">
                                     <button
                                         type="button"
                                         data-testid="action-draft-review"
                                         disabled={isDraftBusy}
                                         onClick={handleReviewDraft}
                                         aria-label={t('ai_chat.action_draft.review', { defaultValue: 'مراجعة المسودة / Review action draft' })}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-300 disabled:opacity-50"
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control border border-border bg-surface-subtle text-text-primary hover:bg-surface-hover disabled:opacity-50"
                                     >
                                         <RefreshCw size={12} />
                                         <span>{t(effectiveDraftState === 'executing'
@@ -2189,7 +2177,7 @@ export default function AIChat() {
                                             disabled={isDraftBusy}
                                             onClick={handleStartEditDraft}
                                             aria-label={t('ai_chat.action_draft.edit', { defaultValue: 'تعديل المسودة / Edit action draft' })}
-                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 text-indigo-800 dark:text-indigo-200 hover:bg-indigo-200 disabled:opacity-50"
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control border border-border bg-surface-subtle text-text-primary hover:bg-surface-hover disabled:opacity-50"
                                         >
                                             <Pencil size={12} />
                                             <span>{t('ai_chat.action_draft.edit', { defaultValue: 'Edit' })}</span>
@@ -2202,7 +2190,7 @@ export default function AIChat() {
                                         aria-busy={isDraftBusy ? 'true' : 'false'}
                                         onClick={handleConfirmDraft}
                                         aria-label={t('ai_chat.action_draft.confirm', { defaultValue: 'تأكيد الإجراء المعلّق / Confirm pending action' })}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-50"
                                     >
                                         <CheckCircle2 size={12} />
                                         <span>{t('ai_chat.action_draft.confirm', { defaultValue: 'Confirm' })}</span>
@@ -2213,7 +2201,7 @@ export default function AIChat() {
                                         disabled={!canCancelDraft}
                                         onClick={handleCancelDraft}
                                         aria-label={t('ai_chat.action_draft.cancel', { defaultValue: 'إلغاء الإجراء المعلّق / Cancel pending action' })}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-200 hover:bg-rose-200 disabled:opacity-50"
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-control border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/50 disabled:opacity-50"
                                     >
                                         <Ban size={12} />
                                         <span>{t(effectiveDraftState === 'executing'
@@ -2225,16 +2213,16 @@ export default function AIChat() {
                         )}
                         {isLoading && (
                             <div className="flex justify-start">
-                                <div className="bg-slate-100 dark:bg-slate-800 rounded-2xl rounded-bl-sm p-4 flex items-center gap-2">
-                                    <Loader2 size={16} className="animate-spin text-cyan-600" />
-                                    <span className="text-sm text-slate-500">{t('ai_chat.processing')}</span>
+                                <div className="bg-surface border border-border rounded-card rounded-bs-sm px-3.5 py-3 flex items-center gap-2">
+                                    <Loader2 size={16} className="animate-spin text-primary" />
+                                    <span className="text-sm text-text-secondary">{t('ai_chat.processing')}</span>
                                 </div>
                             </div>
                         )}
                         <div ref={messagesEndRef} />
                     </div>
                     {/* Input with Voice */}
-                    <div className="p-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
+                    <div className="p-3 border-t border-border bg-surface">
                         <div className="flex gap-2">
                             {/* Voice Button */}
                             {speechSupported && (
@@ -2244,12 +2232,12 @@ export default function AIChat() {
                                     disabled={!historyReady || scopeBlocked || inputDisabled}
                                     aria-label={t('ai_chat.voice_toggle', { defaultValue: 'Toggle voice input' })}
                                     aria-pressed={isListening ? 'true' : 'false'}
-                                    className={`px-4 py-3 rounded-xl transition-all ${isListening
-                                        ? 'bg-red-500 text-white animate-pulse'
-                                        : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-600'
+                                    className={`px-3 py-2.5 rounded-control border transition-colors duration-fast ${isListening
+                                        ? 'border-red-600 bg-red-600 text-white'
+                                        : 'border-border bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary'
                                         } disabled:opacity-50`}
                                 >
-                                    {isListening ? <MicOff size={20} /> : <Mic size={20} />}
+                                    {isListening ? <MicOff size={18} /> : <Mic size={18} />}
                                 </button>
                             )}
                             <input
@@ -2259,7 +2247,7 @@ export default function AIChat() {
                                 onChange={(e) => setInput(e.target.value)}
                                 onKeyPress={handleKeyPress}
                                 placeholder={isListening ? t('ai_chat.chat.input_listening') : t('ai_chat.chat.input_placeholder')}
-                                className="flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-cyan-500 disabled:opacity-50"
+                                className="flex-1 bg-background border border-border rounded-control px-3 py-2.5 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary disabled:opacity-50"
                                 disabled={inputDisabled}
                                 dir="auto"
                             />
@@ -2268,13 +2256,13 @@ export default function AIChat() {
                                 onClick={handleSend}
                                 disabled={!input.trim() || inputDisabled || scopeBlocked}
                                 aria-label={t('ai_chat.send_message', { defaultValue: 'Send message' })}
-                                className="bg-gradient-to-r from-cyan-600 to-indigo-600 text-white px-4 py-3 rounded-xl hover:shadow-lg hover:scale-105 transition-all disabled:opacity-50 disabled:hover:scale-100 md:w-auto"
+                                className="bg-primary-700 hover:bg-primary-800 text-white px-3.5 py-2.5 rounded-control transition-colors duration-fast disabled:opacity-50 md:w-auto"
                             >
-                                <Send size={20} />
+                                <Send size={18} />
                             </button>
                         </div>
                         <div className="text-center mt-2">
-                            <p className="text-[10px] text-slate-500">
+                            <p className="text-[11px] text-text-muted">
                                 {t('ai_chat.chat.powered_by')} • {speechSupported ? t('ai_chat.chat.voice_enabled') : t('ai_chat.chat.voice_unsupported')}
                             </p>
                         </div>

@@ -36,24 +36,20 @@ export const HEALTH_STATUS_CLASS_MAP = {
         bgLight: 'bg-emerald-50 dark:bg-emerald-950/20',
         text: 'text-emerald-600 dark:text-emerald-400',
         dot: 'bg-emerald-500',
-        glow: 'bg-emerald-500/5 group-hover:bg-emerald-500/10',
     },
     warning: {
         bgLight: 'bg-amber-50 dark:bg-amber-950/20',
         text: 'text-amber-600 dark:text-amber-400',
         dot: 'bg-amber-500',
-        glow: 'bg-amber-500/5 group-hover:bg-amber-500/10',
     },
     critical: {
         bgLight: 'bg-rose-50 dark:bg-rose-950/20',
         text: 'text-rose-600 dark:text-rose-400',
         dot: 'bg-rose-500',
-        glow: 'bg-rose-500/5 group-hover:bg-rose-500/10',
     },
     unknown: {
         bgLight: 'bg-slate-50 dark:bg-slate-800',
         text: 'text-slate-600 dark:text-slate-400',
         dot: 'bg-slate-400',
-        glow: 'bg-slate-500/5 group-hover:bg-slate-500/10',
     },
 };

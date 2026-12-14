@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import PropTypes from 'prop-types';
 import { useTranslation } from 'react-i18next';
-import { Search, Star, X, Check, Clock, Sparkles, MousePointerClick, FlaskConical } from 'lucide-react';
+import { Search, Star, X, Check, Clock, SlidersHorizontal, MousePointerClick, FlaskConical } from 'lucide-react';
 import { useAuthStore } from '@/store/auth.store';
 import { formatNumber } from '@/utils/formatters';
 import {
@@ -286,17 +286,17 @@ export default function ChartQuickActionLauncher({
     return (
         <div
             data-testid="chart-quick-action-launcher"
-            className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+            className="space-y-3 rounded-card border border-border bg-surface p-3.5"
         >
             {/* Header & Search */}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-amber-500" aria-hidden="true" />
-                    <h4 className="text-sm font-bold text-slate-800 dark:text-white">
+                    <SlidersHorizontal className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <h4 className="text-sm font-semibold text-text-primary">
                         {t('patient_details.chart.quick_launcher_title', 'Quick Actions')}
                     </h4>
                     {selectedTeeth.length > 0 && (
-                        <span className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                        <span className="rounded-control bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary-700 tabular-nums dark:text-primary-300">
                             {t('patient_details.chart.active_tooth', 'Tooth')}: {selectedTeeth.join(', ')}
                         </span>
                     )}
@@ -620,7 +620,7 @@ function ActionCard({
                     onClick();
                 }
             }}
-            className="group flex min-h-11 items-center justify-between rounded-xl border border-slate-200 bg-slate-50/50 p-2.5 text-start transition-all hover:border-blue-400 hover:bg-blue-50/40 hover:shadow-sm dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-blue-700 dark:hover:bg-blue-950/20"
+            className="group flex min-h-11 items-center justify-between rounded-control border border-border bg-surface-subtle/50 p-2.5 text-start transition-colors duration-fast hover:border-primary/40 hover:bg-surface-hover"
         >
             <div className="flex min-w-0 flex-col">
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -637,41 +637,35 @@ function ActionCard({
                             className="inline-block h-3 w-3 shrink-0 rounded-full border"
                         />
                     )}
-                    <span className="truncate text-xs font-bold text-slate-800 dark:text-slate-100">
+                    <span className="truncate text-xs font-semibold text-text-primary">
                         {displayName}
                     </span>
-                    <span
-                        className={`rounded px-1.5 py-0.2 text-[10px] font-semibold ${
-                            isFinding
-                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
-                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300'
-                        }`}
-                    >
-                        {isFinding
-                            ? t('patient_details.chart.finding_badge', 'Finding')
-                            : t('patient_details.chart.procedure_badge', 'Procedure')}
-                    </span>
+                    {isFinding && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[10px] font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                            {t('patient_details.chart.finding_badge', 'Finding')}
+                        </span>
+                    )}
                     {item.kind === 'procedure' && item.requires_lab && (
                         <span
                             data-testid={`procedure-lab-indicator-${testIdKey}`}
                             title={t('procedures_settings.lab_badge', 'Dental Lab')}
-                            className="inline-flex items-center gap-0.5 rounded bg-teal-50 px-1.5 py-0.2 text-[10px] font-semibold text-teal-700 dark:bg-teal-900/30 dark:text-teal-300"
+                            className="inline-flex items-center gap-0.5 rounded bg-teal-50 px-1.5 py-0.2 text-[10px] font-medium text-teal-700 dark:bg-teal-950/40 dark:text-teal-300"
                         >
                             <FlaskConical className="h-3 w-3" aria-hidden="true" />
                         </span>
                     )}
                 </div>
-                <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-text-muted">
                     {item.code && <span>{item.code}</span>}
                     {formattedPrice && (
-                        <span className="font-mono">
+                        <span className="font-mono tabular-nums">
                             {item.code ? `· ${formattedPrice}` : formattedPrice}
                         </span>
                     )}
                     {item.kind === 'procedure' && !item.hasChartMapping && (
                         <span
                             data-testid={`billing-only-tag-${testIdKey}`}
-                            className="rounded px-1.5 py-0.2 text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+                            className="rounded px-1.5 py-0.2 text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
                         >
                             {t('patient_details.chart.billing_only_tag', 'Billing only — not shown on chart/plan')}
                         </span>

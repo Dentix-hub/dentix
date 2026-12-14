@@ -1,4 +1,4 @@
-import { Activity, CheckSquare, Edit3, Save, Square, X } from 'lucide-react';
+import { Activity, CheckSquare, Save, Square, X } from 'lucide-react';
 import PlanAIToolPolicy from './PlanAIToolPolicy';
 import { KNOWN_PLAN_FEATURES, formatBillingTerm } from './planFeatureUtils';
 
@@ -15,28 +15,23 @@ const PlanEditFormCard = ({
     isRtl,
     t,
 }) => (
-    <div className="space-y-5 animate-fade-in">
-        <div className="flex items-center gap-2 mb-4 text-indigo-600 font-bold pb-4 border-b border-indigo-100 dark:border-indigo-900/30">
-            <Edit3 size={20} />
-            {t('super_admin.plans.edit_plan') || 'تعديل الخطة'}
-        </div>
-
+    <div className="space-y-4 animate-fade-in">
         <div>
-            <label className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>
+            <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                 {t('super_admin.plans.plan_name_label') || 'اسم الخطة (عربي)'}
             </label>
             <input
                 type="text"
                 value={editedPlanData.display_name_ar ?? plan.display_name_ar ?? ''}
                 onChange={(e) => setEditedPlanData(prev => ({ ...prev, display_name_ar: e.target.value }))}
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all font-bold"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-colors font-bold"
                 placeholder={isRtl ? 'مثال: الباقة الذهبية' : 'Example: Gold Plan'}
             />
         </div>
 
         <div className="flex gap-4">
             <div className="flex-1">
-                <label className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                     {t('super_admin.plans.price_label') || 'السعر'} ({t('super_admin.finance.currency') || 'ج.م'})
                 </label>
                 <input
@@ -45,14 +40,14 @@ const PlanEditFormCard = ({
                     step="any"
                     value={editedPlanData.price ?? plan.price ?? 0}
                     onChange={(e) => setEditedPlanData(prev => ({ ...prev, price: e.target.value === '' ? '' : parseFloat(e.target.value) }))}
-                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none font-bold"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-800 dark:text-slate-200 tabular-nums focus:ring-2 focus:ring-indigo-500 outline-none font-bold"
                 />
             </div>
             <div className="flex-1">
-                <p className="text-sm font-bold">{formatBillingTerm({ ...plan, duration_days: editedPlanData.duration_days ?? plan.duration_days }, isRtl)}</p>
-                <p className="text-xs text-slate-500">{isRtl ? 'التجديد حسب وحدة الفترة المحفوظة للباقة.' : 'Renewal follows the stored plan term.'}</p>
-                <details className="mt-2 text-xs">
-                    <summary>{isRtl ? 'مدة العقد بالأيام' : 'Contract duration in days'}</summary>
+                <p className="text-sm font-bold text-slate-800 dark:text-white">{formatBillingTerm({ ...plan, duration_days: editedPlanData.duration_days ?? plan.duration_days }, isRtl)}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">{isRtl ? 'التجديد حسب وحدة الفترة المحفوظة للباقة.' : 'Renewal follows the stored plan term.'}</p>
+                <details className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+                    <summary className="cursor-pointer">{isRtl ? 'مدة العقد بالأيام' : 'Contract duration in days'}</summary>
                     <label htmlFor="legacy_edit_duration">{t('super_admin.plans.duration_label')}</label>
                     <input
                         id="legacy_edit_duration"
@@ -60,7 +55,7 @@ const PlanEditFormCard = ({
                         min="1"
                         value={editedPlanData.duration_days ?? plan.duration_days ?? 30}
                         onChange={(e) => setEditedPlanData(prev => ({ ...prev, duration_days: Number(e.target.value) }))}
-                        className="w-full rounded border p-2 dark:bg-slate-900"
+                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 p-2 bg-white dark:bg-slate-900 tabular-nums mt-1"
                     />
                 </details>
             </div>
@@ -68,7 +63,7 @@ const PlanEditFormCard = ({
 
         <div className="flex gap-4">
             <div className="flex-1">
-                <label className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                     {t('super_admin.plans.users_label') || 'الحد الأقصى للمستخدمين'}
                 </label>
                 <input
@@ -76,12 +71,12 @@ const PlanEditFormCard = ({
                     min="1"
                     value={editedPlanData.max_users !== undefined ? (editedPlanData.max_users ?? '') : (plan.max_users ?? '')}
                     onChange={(e) => setEditedPlanData(prev => ({ ...prev, max_users: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
-                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none font-bold placeholder-slate-300"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-800 dark:text-slate-200 tabular-nums focus:ring-2 focus:ring-indigo-500 outline-none font-bold placeholder-slate-400"
                     placeholder="∞"
                 />
             </div>
             <div className="flex-1">
-                <label className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                     {t('super_admin.plans.patients_label') || 'الحد الأقصى للمرضى'}
                 </label>
                 <input
@@ -91,7 +86,7 @@ const PlanEditFormCard = ({
                     title={t('super_admin.plans.patient_limit_unenforced')}
                     value={editedPlanData.max_patients !== undefined ? (editedPlanData.max_patients ?? '') : (plan.max_patients ?? '')}
                     onChange={(e) => setEditedPlanData(prev => ({ ...prev, max_patients: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
-                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none font-bold placeholder-slate-300"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-800 dark:text-slate-200 tabular-nums outline-none font-bold placeholder-slate-400"
                     placeholder="∞"
                 />
                 <p className="text-type-caption text-text-secondary">{t('super_admin.plans.patient_limit_unenforced')}</p>
@@ -99,8 +94,8 @@ const PlanEditFormCard = ({
         </div>
 
         {/* Synchronized Feature Checklist */}
-        <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-            <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+        <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
+            <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
                 {t('super_admin.plans.features_label') || 'مميزات الخطة المتاحة'}
             </label>
             <div className="grid grid-cols-1 gap-2">
@@ -200,14 +195,14 @@ const PlanEditFormCard = ({
             <button
                 type="button"
                 onClick={() => onSavePlanClicked(plan)}
-                className="flex-1 bg-emerald-500 hover:bg-emerald-600 text-white py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-all"
+                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
                 <Save size={18} /> {t('super_admin.plans.save_changes') || 'حفظ التعديلات'}
             </button>
             <button
                 type="button"
                 onClick={onCancel}
-                className="px-4 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 rounded-xl font-bold transition-all"
+                className="px-4 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 rounded-xl font-bold transition-colors cursor-pointer"
             >
                 <X size={18} />
             </button>

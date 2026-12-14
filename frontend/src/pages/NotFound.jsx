@@ -1,58 +1,44 @@
 import { Link } from 'react-router-dom';
 import { Home, ArrowRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Button } from '@/shared/ui';
 
 export default function NotFound() {
     const { t, i18n } = useTranslation();
     const isRtl = Boolean(i18n?.language?.startsWith('ar'));
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-950 p-6" dir={isRtl ? 'rtl' : 'ltr'}>
-            <div className="text-center space-y-8">
-                {/* 404 Number */}
-                <div className="relative">
-                    <h1 className="text-[12rem] font-black text-slate-200 dark:text-slate-800 leading-none select-none">
-                        404
-                    </h1>
-                    <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl px-8 py-4 border border-slate-100 dark:border-slate-700">
-                            <p className="text-2xl font-bold text-slate-800 dark:text-white">
-                                {t('static.not_found.title')}
-                            </p>
-                        </div>
-                    </div>
-                </div>
+        <div
+            className="min-h-screen flex items-center justify-center bg-background p-6"
+            dir={isRtl ? 'rtl' : 'ltr'}
+        >
+            <div className="w-full max-w-md rounded-card border border-border bg-surface p-8 text-center">
+                <p className="font-mono text-sm font-semibold text-primary tabular-nums">
+                    404
+                </p>
+                <h1 className="mt-2 text-type-page text-text-primary">
+                    {t('static.not_found.title')}
+                </h1>
+                <p className="mt-2 text-sm text-text-secondary">
+                    {t('static.not_found.message')}
+                </p>
 
-                {/* Message */}
-                <div className="space-y-4 max-w-md mx-auto">
-                    <p className="text-slate-500 dark:text-slate-400 text-lg">
-                        {t('static.not_found.message')}
-                    </p>
-                </div>
-
-                {/* Actions */}
-                <div className="flex items-center justify-center gap-4">
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                     <Link
                         to="/dashboard"
-                        className="flex items-center gap-2 px-8 py-4 bg-primary text-white font-bold rounded-2xl hover:bg-sky-600 transition-all shadow-lg shadow-primary/20 hover:scale-105"
+                        className="inline-flex min-h-10 items-center justify-center gap-2 rounded-control bg-primary-700 px-4 py-2 text-sm font-medium text-white transition-colors duration-fast hover:bg-primary-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                     >
-                        <Home size={20} />
+                        <Home size={16} aria-hidden="true" />
                         {t('static.not_found.home_button')}
                     </Link>
-                    <button
+                    <Button
+                        type="button"
+                        variant="secondary"
                         onClick={() => window.history.back()}
-                        className="flex items-center gap-2 px-8 py-4 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold rounded-2xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-all hover:scale-105"
                     >
-                        <ArrowRight size={20} className={isRtl ? '' : 'rotate-180'} />
+                        <ArrowRight size={16} className={isRtl ? '' : 'rotate-180'} aria-hidden="true" />
                         {t('static.not_found.back_button')}
-                    </button>
-                </div>
-
-                {/* Decorative Elements */}
-                <div className="flex items-center justify-center gap-2 text-slate-300 dark:text-slate-600">
-                    <span className="w-12 h-0.5 bg-current rounded-full"></span>
-                    <span className="text-sm font-medium">DENTIX</span>
-                    <span className="w-12 h-0.5 bg-current rounded-full"></span>
+                    </Button>
                 </div>
             </div>
         </div>

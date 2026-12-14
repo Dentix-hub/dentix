@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { motion } from '@/lib/motion';
 import { CreditCard, CheckCircle2, Clock, FlaskConical, FileText } from 'lucide-react';
 import { formatTreatmentNotesForDisplay } from '@/utils/formatClinicalNotes';
 
@@ -75,53 +74,49 @@ const PatientTimeline = ({ history = [], payments = [], labOrders = [], attachme
 
     if (events.length === 0) {
         return (
-            <div className="py-20 text-center">
-                 <div className="w-16 h-16 bg-slate-50 dark:bg-slate-800 rounded-full flex items-center justify-center mx-auto mb-4 shadow-inner">
-                     <Clock className="text-slate-300" size={32} />
+            <div className="py-12 text-center">
+                 <div className="w-12 h-12 bg-surface-subtle border border-border rounded-control flex items-center justify-center mx-auto mb-3">
+                     <Clock className="text-text-muted" size={24} aria-hidden="true" />
                  </div>
-                 <p className="text-slate-500 font-bold">{t('patients.history.no_data')}</p>
+                 <p className="text-text-secondary font-semibold">{t('patients.history.no_data')}</p>
             </div>
         );
     }
 
     return (
-        <div className="p-4 md:p-8 space-y-10 relative">
+        <div className="p-4 md:p-6 space-y-6 relative">
             {/* Vertical Line */}
-            <div className="absolute top-0 bottom-0 start-[35px] md:start-[51px] w-1 bg-gradient-to-b from-slate-100 via-slate-200 to-transparent dark:from-slate-800 dark:via-slate-800 dark:to-transparent" />
+            <div className="absolute top-0 bottom-0 start-[35px] md:start-[51px] w-px bg-border" />
 
-            {events.map((event, idx) => (
-                <motion.div
+            {events.map((event) => (
+                <div
                     key={`${event.type}-${event.id}`}
-                    initial={{ opacity: 0, x: -10 }}
-                    whileInView={{ opacity: 1, x: 0 }}
-                    viewport={{ once: true }}
-                    transition={{ delay: idx * 0.05 }}
-                    className="flex gap-6 md:gap-8 relative"
+                    className="flex gap-4 md:gap-6 relative"
                 >
                     {/* Icon Container */}
-                    <div className={`relative z-10 w-10 h-10 md:w-12 md:h-12 rounded-2xl ${event.bg} ${event.color} flex items-center justify-center border-4 border-white dark:border-slate-900 shadow-xl group hover:scale-110 transition-transform`}>
-                        <event.icon size={20} className="group-hover:rotate-12 transition-transform" />
+                    <div className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-secondary">
+                        <event.icon size={18} aria-hidden="true" />
                     </div>
 
                     {/* Content Card */}
-                    <div className="flex-1 bg-white/50 dark:bg-slate-800/50 backdrop-blur-sm p-5 md:p-6 rounded-[2rem] border border-slate-100 dark:border-white/5 shadow-sm hover:shadow-md transition-shadow">
-                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-3">
-                            <h4 className="font-bold text-slate-800 dark:text-slate-100 text-sm md:text-base tracking-tight leading-none">
+                    <div className="flex-1 rounded-card border border-border bg-surface p-4">
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-2">
+                            <h4 className="font-semibold text-text-primary text-sm md:text-base tracking-tight leading-snug">
                                 {event.title}
                             </h4>
                             {event.date && (
-                                <div className="px-3 py-1 bg-slate-100 dark:bg-slate-900 rounded-lg text-[10px] font-bold text-slate-500 uppercase tracking-widest whitespace-nowrap self-start">
+                                <div className="px-2.5 py-1 bg-surface-subtle rounded-md text-xs font-medium text-text-secondary tabular-nums whitespace-nowrap self-start">
                                     {event.date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}
                                 </div>
                             )}
                         </div>
                         {event.subtitle && (
-                            <p className="text-xs md:text-sm font-medium text-slate-500 dark:text-slate-400 leading-relaxed border-t border-slate-100 dark:border-white/5 pt-3 mt-3 italic">
+                            <p className="text-xs md:text-sm text-text-secondary tabular-nums leading-relaxed border-t border-border pt-2.5 mt-2.5">
                                 {event.subtitle}
                             </p>
                         )}
                     </div>
-                </motion.div>
+                </div>
             ))}
         </div>
     );

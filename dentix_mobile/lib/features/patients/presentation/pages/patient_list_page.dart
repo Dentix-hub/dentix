@@ -141,11 +141,12 @@ class _PatientListPageState extends ConsumerState<PatientListPage> {
   }
 
   Widget _buildPatientCard(PatientEntity patient) {
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: ListTile(
         leading: CircleAvatar(
-          backgroundColor: AppColors.primary,
+          backgroundColor: AppColors.primaryDark,
           child: Text(
             patient.fullName.isNotEmpty
                 ? patient.fullName[0].toUpperCase()
@@ -155,7 +156,7 @@ class _PatientListPageState extends ConsumerState<PatientListPage> {
         ),
         title: Text(patient.fullName),
         subtitle: Text(patient.phone ?? patient.email ?? ''),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: Icon(isRtl ? Icons.chevron_left : Icons.chevron_right),
         onTap: () {
           Navigator.push(
             context,

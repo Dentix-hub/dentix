@@ -18,23 +18,23 @@ class MorePage extends ConsumerWidget {
         children: [
           _buildMenuItem(
             context,
-            icon: Icons.attach_money,
+            icon: Icons.payments_outlined,
             title: l10n.financialOverview,
-            color: Colors.green,
+            color: AppColors.success,
             onTap: () => context.push('/financial'),
           ),
           _buildMenuItem(
             context,
             icon: Icons.medication,
             title: l10n.prescriptions,
-            color: Colors.orange,
+            color: AppColors.warning,
             onTap: () => context.push('/prescriptions'),
           ),
           _buildMenuItem(
             context,
             icon: Icons.biotech,
             title: l10n.labOrders,
-            color: Colors.blue,
+            color: AppColors.primary,
             onTap: () => context.push('/lab-orders'),
           ),
           const Divider(),
@@ -42,7 +42,7 @@ class MorePage extends ConsumerWidget {
             context,
             icon: Icons.settings,
             title: l10n.settings,
-            color: Colors.grey,
+            color: AppColors.textSecondary,
             onTap: () => context.push('/settings'),
           ),
           _buildMenuItem(
@@ -89,17 +89,14 @@ class MorePage extends ConsumerWidget {
     required Color color,
     required VoidCallback onTap,
   }) {
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
     return ListTile(
-      leading: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Icon(icon, color: color),
-      ),
+      leading: Icon(icon, color: color, size: 22),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
-      trailing: const Icon(Icons.chevron_right, size: 20),
+      trailing: Icon(
+        isRtl ? Icons.chevron_left : Icons.chevron_right,
+        size: 20,
+      ),
       onTap: onTap,
     );
   }

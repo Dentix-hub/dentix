@@ -4,8 +4,8 @@ import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
 import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
-import { X, FlaskConical } from 'lucide-react';
-import { ConfirmDialog, Modal, toast } from '@/shared/ui';
+import { FlaskConical } from 'lucide-react';
+import { Button, ConfirmDialog, Modal, toast } from '@/shared/ui';
 import LabOverviewTab from './lab-details/LabOverviewTab';
 import LabOrdersSubTab from './lab-details/LabOrdersSubTab';
 import LabPaymentsSubTab from './lab-details/LabPaymentsSubTab';
@@ -254,7 +254,7 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
             onUpdate?.();
         } catch (error) {
             const detail = error.response?.data?.detail;
-            toast.error(typeof detail === 'string' ? detail : 'فشل ربط الدفعة بالطلب');
+            toast.error(typeof detail === 'string' ? detail : t('labs.details.payments.messages.allocate_fail', 'فشل ربط الدفعة بالطلب'));
         } finally {
             setIsSubmittingAllocate(false);
         }
@@ -273,7 +273,22 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
             onUpdate?.();
         } catch (error) {
             const detail = error.response?.data?.detail;
-            toast.error(typeof detail === 'string' ? detail : 'فشل إلغاء الربط');
+            toast.error(typeof detail === 'string' ? detail : t('labs.details.payments.messages.deallocate_fail', 'فشل إلغاء الربط'));
+        }
+    };
+
+    const translatePaymentMethod = (method) => {
+        switch (method) {
+            case 'Cash':
+                return t('labs.details.payments.methods.cash', 'نقدي');
+            case 'Bank Transfer':
+                return t('labs.details.payments.methods.bank_transfer', 'تحويل بنكي');
+            case 'Cheque':
+                return t('labs.details.payments.methods.cheque', 'شيك');
+            case 'Vodafone Cash':
+                return t('labs.details.payments.methods.vodafone_cash', 'فودافون كاش');
+            default:
+                return method || t('labs.details.payments.methods.cash', 'نقدي');
         }
     };
 
@@ -281,27 +296,27 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
         const status = getOrderPaymentStatus(order);
         if (status === 'cancelled') {
             return (
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold inline-flex items-center bg-slate-100 text-slate-700">
+                <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                     {t('labs.details.orders.status_cancelled', 'ملغي')}
                 </span>
             );
         }
         if (status === 'paid') {
             return (
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold inline-flex items-center bg-emerald-100 text-emerald-700">
+                <span className="inline-flex items-center rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
                     {t('labs.details.orders.status_paid', 'مدفوع')}
                 </span>
             );
         }
         if (status === 'partial') {
             return (
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold inline-flex items-center bg-amber-100 text-amber-700">
+                <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                     {t('labs.details.orders.status_partial', 'جزئي')}
                 </span>
             );
         }
         return (
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold inline-flex items-center bg-rose-100 text-rose-700">
+            <span className="inline-flex items-center rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
                 {t('labs.details.orders.status_unpaid', 'غير مدفوع')}
             </span>
         );
@@ -311,27 +326,27 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
         const status = order.status;
         if (status === 'completed') {
             return (
-                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300">
                     {t('labs.details.overview.status_completed', 'مكتمل')}
                 </span>
             );
         }
         if (status === 'in_progress') {
             return (
-                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 dark:border-blue-800/70 dark:bg-blue-950/50 dark:text-blue-300">
                     {t('labs.details.orders.filter_in_progress', 'جاري التنفيذ')}
                 </span>
             );
         }
         if (status === 'cancelled') {
             return (
-                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                     {t('labs.details.orders.status_cancelled', 'ملغي')}
                 </span>
             );
         }
         return (
-            <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300">
                 {t('labs.details.overview.status_pending', 'معلق')}
             </span>
         );
@@ -344,104 +359,109 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
     if (!isOpen || !lab) return null;
 
     return (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="bg-surface-elevated text-text-primary border border-border dark:bg-slate-900 dark:text-slate-100 w-full max-w-4xl rounded-2xl shadow-2xl max-h-[90vh] overflow-hidden flex flex-col">
-                {/* Header */}
-                <div className="p-6 bg-slate-50 dark:bg-slate-800/80 border-b border-border flex justify-between items-center">
-                    <div className="flex items-center gap-4">
-                        <div className="p-3 bg-teal-100 dark:bg-teal-950/70 rounded-xl text-teal-600 dark:text-teal-400">
-                            <FlaskConical size={24} />
+        <>
+            <Modal
+                isOpen={Boolean(isOpen && lab)}
+                onClose={onClose}
+                title=""
+                size="4xl"
+                scrollable={false}
+                mobileVariant="dialog"
+                className="rounded-2xl dark:bg-slate-900"
+            >
+                <div className="flex min-h-0 flex-col">
+                    {/* Header */}
+                    <div className="flex items-center gap-3.5 border-b border-border pb-4">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-primary/10 text-primary">
+                            <FlaskConical size={22} aria-hidden="true" />
                         </div>
-                        <div>
-                            <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{lab.name}</h2>
-                            <div className="flex gap-3 text-sm text-slate-600 dark:text-slate-300">
-                                {lab.phone && <span>{lab.phone}</span>}
+                        <div className="min-w-0">
+                            <h2 className="truncate text-lg font-bold text-text-primary dark:text-slate-100 sm:text-xl">{lab.name}</h2>
+                            <div className="flex flex-wrap gap-3 text-sm text-text-secondary">
+                                {lab.phone && <span dir="ltr" className="tabular-nums">{lab.phone}</span>}
                                 {lab.contact_person && <span>• {lab.contact_person}</span>}
                             </div>
                         </div>
                     </div>
-                    <button type="button" onClick={onClose} className="p-2 text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700 rounded-full transition-colors" aria-label="Close">
-                        <X size={20} />
-                    </button>
+
+                    {/* Tabs */}
+                    <div className="mt-2 flex shrink-0 border-b border-border">
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('overview')}
+                            className={`border-b-2 px-4 py-2.5 text-sm font-bold transition-colors ${activeTab === 'overview' ? 'border-primary text-primary' : 'border-transparent text-text-secondary hover:text-text-primary'}`}
+                        >
+                            {t('labs.details.tabs.overview')}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('orders')}
+                            className={`border-b-2 px-4 py-2.5 text-sm font-bold tabular-nums transition-colors ${activeTab === 'orders' ? 'border-primary text-primary' : 'border-transparent text-text-secondary hover:text-text-primary'}`}
+                        >
+                            {t('labs.details.tabs.orders')} ({stats?.total_orders || 0})
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('payments')}
+                            className={`border-b-2 px-4 py-2.5 text-sm font-bold transition-colors ${activeTab === 'payments' ? 'border-primary text-primary' : 'border-transparent text-text-secondary hover:text-text-primary'}`}
+                        >
+                            {t('labs.details.tabs.payments')}
+                        </button>
+                    </div>
+
+                    {/* Content */}
+                    <div className="pt-4">
+                        {loading && !stats ? (
+                            <div className="flex justify-center py-12"><div className="h-8 w-8 animate-spin rounded-full border-b-2 border-primary" /></div>
+                        ) : (
+                            <>
+                                {activeTab === 'overview' && (
+                                    <LabOverviewTab
+                                        stats={stats}
+                                        onNavigatePayments={() => setActiveTab('payments')}
+                                        t={t}
+                                    />
+                                )}
+
+                                {activeTab === 'orders' && (
+                                    <LabOrdersSubTab
+                                        filteredOrders={filteredOrders}
+                                        orderStatus={orderStatus}
+                                        setOrderStatus={setOrderStatus}
+                                        paymentStatusFilter={paymentStatusFilter}
+                                        setPaymentStatusFilter={setPaymentStatusFilter}
+                                        getOrderRemaining={getOrderRemaining}
+                                        renderOrderStatusChip={renderOrderStatusChip}
+                                        renderPaymentStatusChip={renderPaymentStatusChip}
+                                        handleOpenSettleSheet={handleOpenSettleSheet}
+                                        handleOpenPartialPayment={handleOpenPartialPayment}
+                                        t={t}
+                                    />
+                                )}
+
+                                {activeTab === 'payments' && (
+                                    <LabPaymentsSubTab
+                                        showPaymentForm={showPaymentForm}
+                                        setShowPaymentForm={setShowPaymentForm}
+                                        handleAddPayment={handleAddPayment}
+                                        paymentData={paymentData}
+                                        setPaymentData={setPaymentData}
+                                        selectedOrderForPayment={selectedOrderForPayment}
+                                        setSelectedOrderForPayment={setSelectedOrderForPayment}
+                                        handleOrderSelectChange={handleOrderSelectChange}
+                                        orders={orders}
+                                        payments={payments}
+                                        getOrderRemaining={getOrderRemaining}
+                                        handleOpenAllocateModal={handleOpenAllocateModal}
+                                        handleDeallocate={handleDeallocate}
+                                        t={t}
+                                    />
+                                )}
+                            </>
+                        )}
+                    </div>
                 </div>
-
-                {/* Tabs */}
-                <div className="flex border-b border-border px-6 bg-white dark:bg-slate-900 shrink-0">
-                    <button
-                        type="button"
-                        onClick={() => setActiveTab('overview')}
-                        className={`px-4 py-3 text-sm font-bold border-b-2 transition-colors ${activeTab === 'overview' ? 'border-teal-600 text-teal-600 dark:text-teal-400' : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
-                    >
-                        {t('labs.details.tabs.overview')}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setActiveTab('orders')}
-                        className={`px-4 py-3 text-sm font-bold border-b-2 transition-colors ${activeTab === 'orders' ? 'border-teal-600 text-teal-600 dark:text-teal-400' : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
-                    >
-                        {t('labs.details.tabs.orders')} ({stats?.total_orders || 0})
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setActiveTab('payments')}
-                        className={`px-4 py-3 text-sm font-bold border-b-2 transition-colors ${activeTab === 'payments' ? 'border-teal-600 text-teal-600 dark:text-teal-400' : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
-                    >
-                        {t('labs.details.tabs.payments')}
-                    </button>
-                </div>
-
-                {/* Content */}
-                <div className="flex-1 overflow-y-auto p-6 bg-slate-50/50 dark:bg-slate-950/40">
-                    {loading && !stats ? (
-                        <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-600"></div></div>
-                    ) : (
-                        <>
-                            {activeTab === 'overview' && (
-                                <LabOverviewTab
-                                    stats={stats}
-                                    onNavigatePayments={() => setActiveTab('payments')}
-                                    t={t}
-                                />
-                            )}
-
-                            {activeTab === 'orders' && (
-                                <LabOrdersSubTab
-                                    filteredOrders={filteredOrders}
-                                    orderStatus={orderStatus}
-                                    setOrderStatus={setOrderStatus}
-                                    paymentStatusFilter={paymentStatusFilter}
-                                    setPaymentStatusFilter={setPaymentStatusFilter}
-                                    getOrderRemaining={getOrderRemaining}
-                                    renderOrderStatusChip={renderOrderStatusChip}
-                                    renderPaymentStatusChip={renderPaymentStatusChip}
-                                    handleOpenSettleSheet={handleOpenSettleSheet}
-                                    handleOpenPartialPayment={handleOpenPartialPayment}
-                                    t={t}
-                                />
-                            )}
-
-                            {activeTab === 'payments' && (
-                                <LabPaymentsSubTab
-                                    showPaymentForm={showPaymentForm}
-                                    setShowPaymentForm={setShowPaymentForm}
-                                    handleAddPayment={handleAddPayment}
-                                    paymentData={paymentData}
-                                    setPaymentData={setPaymentData}
-                                    selectedOrderForPayment={selectedOrderForPayment}
-                                    setSelectedOrderForPayment={setSelectedOrderForPayment}
-                                    handleOrderSelectChange={handleOrderSelectChange}
-                                    orders={orders}
-                                    payments={payments}
-                                    getOrderRemaining={getOrderRemaining}
-                                    handleOpenAllocateModal={handleOpenAllocateModal}
-                                    handleDeallocate={handleDeallocate}
-                                    t={t}
-                                />
-                            )}
-                        </>
-                    )}
-                </div>
-            </div>
+            </Modal>
 
             {/* Settle Remaining Confirm Sheet / Modal */}
             {settleSheetOrder && (
@@ -453,39 +473,39 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
                     mobileVariant="sheet"
                 >
                     <div className="space-y-4">
-                        <p className="text-xs text-slate-500 dark:text-slate-400 -mt-2">
+                        <p className="-mt-2 text-xs text-text-secondary">
                             {settleSheetOrder.work_type} — {settleSheetOrder.patient_name}
                         </p>
 
-                        <div className="bg-teal-50 dark:bg-teal-950/40 border border-teal-100 dark:border-teal-800 p-3.5 rounded-xl text-center">
-                            <div className="text-xs text-teal-700 dark:text-teal-300 font-medium mb-1">
+                        <div className="rounded-card border border-primary/20 bg-primary/5 p-3.5 text-center">
+                            <div className="mb-1 text-xs font-medium text-primary">
                                 {t('labs.details.orders.settle_sheet.amount_label', 'المبلغ المسدد')}
                             </div>
-                            <div className="text-2xl font-bold text-teal-800 dark:text-teal-200 font-mono">
+                            <div className="font-mono text-2xl font-bold tabular-nums text-text-primary">
                                 {getOrderRemaining(settleSheetOrder)}
                             </div>
                         </div>
 
                         <form onSubmit={handleConfirmSettle} className="space-y-3">
                             <div>
-                                <label htmlFor="settle-sheet-method" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                <label htmlFor="settle-sheet-method" className="mb-1 block text-xs font-bold text-text-secondary">
                                     {t('labs.details.orders.settle_sheet.method_label', 'طريقة الدفع')}
                                 </label>
                                 <select
                                     id="settle-sheet-method"
                                     value={settleSheetData.method}
                                     onChange={(e) => setSettleSheetData(prev => ({ ...prev, method: e.target.value }))}
-                                    className="w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-teal-500 outline-none"
+                                    className="w-full rounded-control border border-border bg-surface p-2.5 text-xs text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                                 >
-                                    <option>Cash</option>
-                                    <option>Bank Transfer</option>
-                                    <option>Cheque</option>
-                                    <option>Vodafone Cash</option>
+                                    <option value="Cash">{t('labs.details.payments.methods.cash', 'نقدي')}</option>
+                                    <option value="Bank Transfer">{t('labs.details.payments.methods.bank_transfer', 'تحويل بنكي')}</option>
+                                    <option value="Cheque">{t('labs.details.payments.methods.cheque', 'شيك')}</option>
+                                    <option value="Vodafone Cash">{t('labs.details.payments.methods.vodafone_cash', 'فودافون كاش')}</option>
                                 </select>
                             </div>
 
                             <div>
-                                <label htmlFor="settle-sheet-notes" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                <label htmlFor="settle-sheet-notes" className="mb-1 block text-xs font-bold text-text-secondary">
                                     {t('labs.details.orders.settle_sheet.notes_label', 'ملاحظات (اختياري)')}
                                 </label>
                                 <input
@@ -494,25 +514,29 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
                                     value={settleSheetData.notes}
                                     onChange={(e) => setSettleSheetData(prev => ({ ...prev, notes: e.target.value }))}
                                     placeholder={t('labs.details.payments.form.notes', 'ملاحظات')}
-                                    className="w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-teal-500 outline-none"
+                                    className="w-full rounded-control border border-border bg-surface p-2.5 text-xs text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                                 />
                             </div>
 
                             <div className="flex gap-2 pt-2">
-                                <button
+                                <Button
                                     type="submit"
-                                    disabled={isSubmittingSettle}
-                                    className="flex-1 py-2.5 px-4 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition-colors shadow-sm"
+                                    variant="primary"
+                                    size="sm"
+                                    isLoading={isSubmittingSettle}
+                                    className="flex-1 py-2.5"
                                 >
                                     {isSubmittingSettle ? '...' : t('labs.details.orders.settle_sheet.confirm', 'تأكيد السداد')}
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                     type="button"
+                                    variant="secondary"
+                                    size="sm"
                                     onClick={() => setSettleSheetOrder(null)}
-                                    className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-bold transition-colors"
+                                    className="py-2.5"
                                 >
                                     {t('labs.details.orders.settle_sheet.cancel', 'إلغاء')}
-                                </button>
+                                </Button>
                             </div>
                         </form>
                     </div>
@@ -529,29 +553,29 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
                     mobileVariant="sheet"
                 >
                     <div className="space-y-4">
-                        <div className="bg-slate-50 dark:bg-slate-800/80 p-3 rounded-xl text-xs space-y-1 border border-slate-100 dark:border-slate-700">
-                            <div className="text-slate-500 dark:text-slate-400">
+                        <div className="space-y-1 rounded-card border border-border bg-surface-subtle p-3 text-xs">
+                            <div className="text-text-secondary">
                                 {t('labs.details.payments.table.amount', 'المبلغ')}:{' '}
-                                <span className="font-bold text-emerald-600 dark:text-emerald-400 font-mono text-sm">{allocateModalPayment.amount}</span>
+                                <span className="font-mono text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{allocateModalPayment.amount}</span>
                             </div>
-                            <div className="text-slate-500 dark:text-slate-400">
+                            <div className="text-text-secondary">
                                 {t('labs.details.payments.table.method', 'الطريقة')}:{' '}
-                                <span className="font-medium text-slate-700 dark:text-slate-200">{allocateModalPayment.method || allocateModalPayment.payment_method || 'Cash'}</span>
+                                <span className="font-medium text-text-primary">{translatePaymentMethod(allocateModalPayment.method || allocateModalPayment.payment_method)}</span>
                             </div>
                             {allocateModalPayment.notes && (
-                                <div className="text-slate-500 dark:text-slate-400">
+                                <div className="text-text-secondary">
                                     {t('labs.details.payments.table.notes', 'ملاحظات')}:{' '}
-                                    <span className="text-slate-700 dark:text-slate-200">{allocateModalPayment.notes}</span>
+                                    <span className="text-text-primary">{allocateModalPayment.notes}</span>
                                 </div>
                             )}
                         </div>
 
                         <div>
-                            <label htmlFor="allocate-order-select" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                            <label htmlFor="allocate-order-select" className="mb-1 block text-xs font-bold text-text-secondary">
                                 {t('labs.details.payments.allocate_modal.select_order_label', 'اختر الطلب المراد ربط الدفعة به')}
                             </label>
                             {eligibleOrdersForAllocation.length === 0 ? (
-                                <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 p-3 rounded-lg border border-rose-200 dark:border-rose-800">
+                                <p className="rounded-control border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300">
                                     {t('labs.details.payments.allocate_modal.no_eligible_orders', 'لا توجد طلبات مؤهلة (متبقيها أكبر أو يساوي مبلغ الدفعة)')}
                                 </p>
                             ) : (
@@ -559,7 +583,7 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
                                     id="allocate-order-select"
                                     value={selectedAllocationOrderId}
                                     onChange={(e) => setSelectedAllocationOrderId(e.target.value)}
-                                    className="w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-teal-500 outline-none"
+                                    className="w-full rounded-control border border-border bg-surface p-2.5 text-xs text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                                 >
                                     <option value="">-- {t('labs.details.payments.allocate_modal.select_order_label', 'اختر الطلب')} --</option>
                                     {eligibleOrdersForAllocation.map(o => {
@@ -575,21 +599,26 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
                         </div>
 
                         <div className="flex gap-2 pt-2">
-                            <button
+                            <Button
                                 type="button"
+                                variant="primary"
+                                size="sm"
                                 onClick={handleConfirmAllocate}
                                 disabled={!selectedAllocationOrderId || isSubmittingAllocate}
-                                className="flex-1 py-2.5 px-4 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition-colors shadow-sm"
+                                isLoading={isSubmittingAllocate}
+                                className="flex-1 py-2.5"
                             >
                                 {isSubmittingAllocate ? '...' : t('labs.details.payments.allocate_modal.confirm', 'تأكيد الربط')}
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
+                                variant="secondary"
+                                size="sm"
                                 onClick={() => setAllocateModalPayment(null)}
-                                className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-bold transition-colors"
+                                className="py-2.5"
                             >
                                 {t('labs.details.payments.allocate_modal.cancel', 'إلغاء')}
-                            </button>
+                            </Button>
                         </div>
                     </div>
                 </Modal>
@@ -605,7 +634,7 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
                 cancelText={t('labs.details.payments.allocate_modal.cancel', 'إلغاء')}
                 variant="danger"
             />
-        </div>
+        </>
     );
 };
 

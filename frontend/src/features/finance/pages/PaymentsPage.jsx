@@ -22,7 +22,7 @@ import RecordPaymentModal from '../payments/components/RecordPaymentModal';
  */
 export default function PaymentsPage() {
     const { t, i18n } = useTranslation();
-    const isArabic = i18n.language?.startsWith('ar');
+    const isArabic = (i18n.resolvedLanguage || i18n.language || 'ar').startsWith('ar');
     const { canWriteFinance } = useFinancePermissions();
 
     const {
@@ -77,7 +77,7 @@ export default function PaymentsPage() {
             sortable: false,
             width: '100px',
             cell: (row) => (
-                <span className="font-mono font-bold text-text-primary">#{row.id}</span>
+                <span className="font-mono tabular-nums font-bold text-text-primary">#{row.id}</span>
             ),
         },
         {
@@ -93,7 +93,7 @@ export default function PaymentsPage() {
                     >
                         {row.patient_name || row.patient?.name || `${t('patients.patient', 'مريض')} #${row.patient_id}`}
                     </button>
-                    <span className="font-mono text-[11px] text-text-secondary">
+                    <span className="font-mono tabular-nums text-[11px] text-text-secondary">
                         {t('patients.file_number', 'الملف')}: {row.patient_file_number || row.patient_id}
                     </span>
                 </div>
@@ -104,7 +104,7 @@ export default function PaymentsPage() {
             header: t('finance.payments.amount', 'المبلغ المحصل'),
             align: 'end',
             sortable: false,
-            cell: (row) => <Money amount={row.amount} colored size="sm" />,
+            cell: (row) => <Money amount={row.amount} tone="positive" size="sm" />,
         },
         {
             id: 'date',
@@ -115,7 +115,7 @@ export default function PaymentsPage() {
                 try {
                     const date = new Date(row.date);
                     return (
-                        <span className="font-mono text-xs text-text-secondary">
+                        <span className="font-mono tabular-nums text-xs text-text-secondary">
                             {date.toLocaleDateString(isArabic ? 'ar-EG' : 'en-US', {
                                 year: 'numeric',
                                 month: 'short',
@@ -124,7 +124,7 @@ export default function PaymentsPage() {
                         </span>
                     );
                 } catch {
-                    return <span className="font-mono text-xs text-text-secondary">{String(row.date).split('T')[0]}</span>;
+                    return <span className="font-mono tabular-nums text-xs text-text-secondary">{String(row.date).split('T')[0]}</span>;
                 }
             },
         },
@@ -148,19 +148,21 @@ export default function PaymentsPage() {
                     <button
                         type="button"
                         onClick={() => openPayment(row)}
-                        className="rounded-lg p-1.5 text-text-secondary transition-colors hover:bg-primary/10 hover:text-primary"
+                        className="rounded-control p-1.5 text-text-secondary transition-colors hover:bg-primary/10 hover:text-primary"
                         title={t('common.view_details', 'عرض التفاصيل')}
+                        aria-label={t('common.view_details', 'عرض التفاصيل')}
                     >
-                        <Eye className="h-4 w-4" />
+                        <Eye className="h-4 w-4" aria-hidden="true" />
                     </button>
                     {canWriteFinance && (
                         <button
                             type="button"
                             onClick={() => openPayment(row)}
-                            className="rounded-lg p-1.5 text-text-secondary transition-colors hover:bg-rose-500/10 hover:text-rose-600"
+                            className="rounded-control p-1.5 text-text-secondary transition-colors hover:bg-rose-500/10 hover:text-rose-600"
                             title={t('common.delete', 'حذف')}
+                            aria-label={t('common.delete', 'حذف')}
                         >
-                            <Trash2 className="h-4 w-4" />
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </button>
                     )}
                 </div>
@@ -172,23 +174,18 @@ export default function PaymentsPage() {
         <div
             key={row.id}
             onClick={() => openPayment(row)}
-            className="cursor-pointer space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs transition-all hover:border-primary/30"
+            className="cursor-pointer space-y-2.5 rounded-card border border-border bg-card p-4 transition-colors hover:border-primary/30"
         >
             <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-bold text-text-secondary">#{row.id}</span>
-                    <span className="rounded bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                        {t('finance.payments.detail_badge', 'تحصيل نقدي')}
-                    </span>
-                </div>
-                <Money amount={row.amount} colored size="sm" />
+                <span className="font-mono tabular-nums text-xs font-bold text-text-secondary">#{row.id}</span>
+                <Money amount={row.amount} tone="positive" size="sm" />
             </div>
 
             <div className="space-y-1">
                 <p className="text-sm font-bold text-text-primary">
                     {row.patient_name || row.patient?.name || `${t('patients.patient', 'مريض')} #${row.patient_id}`}
                 </p>
-                <div className="flex items-center gap-3 font-mono text-xs text-text-secondary">
+                <div className="flex items-center gap-3 font-mono tabular-nums text-xs text-text-secondary">
                     <span>{t('patients.file_number', 'الملف')}: {row.patient_file_number || row.patient_id}</span>
                     <span>•</span>
                     <span>{row.date ? String(row.date).split('T')[0] : '—'}</span>
@@ -208,7 +205,7 @@ export default function PaymentsPage() {
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                 <div>
                     <h2 className="flex items-center gap-2 text-base font-bold text-text-primary sm:text-lg">
-                        <CreditCard className="h-5 w-5 text-emerald-500" />
+                        <CreditCard className="h-5 w-5 text-text-muted" aria-hidden="true" />
                         <span>{t('finance.payments.title', 'سجل التحصيلات النقدية')}</span>
                     </h2>
                     <p className="text-xs text-text-secondary">
@@ -220,9 +217,9 @@ export default function PaymentsPage() {
                     <button
                         type="button"
                         onClick={() => setIsRecordModalOpen(true)}
-                        className="inline-flex self-start items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-sm transition-all hover:bg-primary/90 sm:self-auto sm:text-sm"
+                        className="inline-flex self-start items-center gap-2 rounded-control bg-primary px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-primary/90 sm:self-auto sm:text-sm"
                     >
-                        <Plus className="h-4 w-4" />
+                        <Plus className="h-4 w-4" aria-hidden="true" />
                         <span>{t('finance.payments.record_btn', 'تسجيل دفعة جديدة')}</span>
                     </button>
                 )}
@@ -233,9 +230,7 @@ export default function PaymentsPage() {
                 onSearchChange={updateSearch}
                 searchPlaceholder={t('finance.payments.search_placeholder', 'البحث برقم السند أو الملف، اسم المريض، أو البيان...')}
                 filters={[]}
-                activeFilters={{}}
-                onFilterChange={() => {}}
-                onClearFilters={() => {
+                onReset={() => {
                     updateSearch('');
                     updateDateRange('', '');
                     clearIdentifierFilters();
@@ -243,32 +238,48 @@ export default function PaymentsPage() {
             />
 
             {hasIdentifierFilters && (
-                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/15 bg-primary/5 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 rounded-card border border-primary/15 bg-primary/5 px-3 py-2 text-xs">
                     <span className="font-bold text-text-secondary">
                         {t('finance.payments.active_identifier_filters', 'فلاتر الرابط النشطة')}:
                     </span>
-                    {patientId && <span className="rounded-lg bg-card px-2 py-1 font-mono">patient #{patientId}</span>}
-                    {fileNumber && <span className="rounded-lg bg-card px-2 py-1 font-mono">file #{fileNumber}</span>}
-                    {paymentId && <span className="rounded-lg bg-card px-2 py-1 font-mono">receipt #{paymentId}</span>}
-                    {doctorId && <span className="rounded-lg bg-card px-2 py-1 font-mono">doctor #{doctorId}</span>}
+                    {patientId && (
+                        <span className="rounded-control bg-card px-2 py-1 font-mono tabular-nums">
+                            {t('finance.payments.filter_patient_prefix', 'patient')} #{patientId}
+                        </span>
+                    )}
+                    {fileNumber && (
+                        <span className="rounded-control bg-card px-2 py-1 font-mono tabular-nums">
+                            {t('finance.payments.filter_file_prefix', 'file')} #{fileNumber}
+                        </span>
+                    )}
+                    {paymentId && (
+                        <span className="rounded-control bg-card px-2 py-1 font-mono tabular-nums">
+                            {t('finance.payments.filter_receipt_prefix', 'receipt')} #{paymentId}
+                        </span>
+                    )}
+                    {doctorId && (
+                        <span className="rounded-control bg-card px-2 py-1 font-mono tabular-nums">
+                            {t('finance.payments.filter_doctor_prefix', 'doctor')} #{doctorId}
+                        </span>
+                    )}
                     <button
                         type="button"
                         onClick={clearIdentifierFilters}
-                        className="ms-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 font-bold text-primary hover:bg-primary/10"
+                        className="ms-auto inline-flex items-center gap-1 rounded-control px-2 py-1 font-bold text-primary hover:bg-primary/10"
                     >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
                         {t('common.clear', 'مسح')}
                     </button>
                 </div>
             )}
 
-            <div className="flex items-center justify-between rounded-xl border border-border bg-card p-4 text-xs">
+            <div className="flex items-center justify-between rounded-card border border-border bg-card p-4 text-xs">
                 <span className="text-text-secondary">
-                    {t('finance.payments.visible_count', 'عدد السندات المعروضة')}: <strong className="font-mono text-text-primary">{items.length}</strong>
+                    {t('finance.payments.visible_count', 'عدد السندات المعروضة')}: <strong className="font-mono tabular-nums text-text-primary">{items.length}</strong>
                 </span>
                 <div className="flex items-center gap-2">
                     <span className="text-text-secondary">{t('finance.payments.visible_total', 'إجمالي المعروض')}:</span>
-                    <Money amount={totalVisibleAmount} size="sm" colored />
+                    <Money amount={totalVisibleAmount} size="sm" tone="positive" />
                 </div>
             </div>
 

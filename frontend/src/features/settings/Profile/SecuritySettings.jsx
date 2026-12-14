@@ -64,7 +64,7 @@ export default function SecuritySettings() {
 
     if (loading) {
         return (
-            <div className="p-8 text-center text-slate-500 dark:text-slate-400">
+            <div className="p-8 text-center text-text-secondary">
                 {t('settings.security.loading')}
             </div>
         );
@@ -73,14 +73,14 @@ export default function SecuritySettings() {
     if (loadError || !user) {
         return (
             <div
-                className="bg-white dark:bg-slate-900 p-8 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800 text-center space-y-4"
+                className="space-y-4 rounded-card border border-border bg-surface p-8 text-center"
                 dir={isRtl ? 'rtl' : 'ltr'}
             >
-                <p className="text-slate-600 dark:text-slate-300 font-medium">
+                <p className="font-medium text-text-secondary">
                     {t('settings.security.load_error')}
                 </p>
                 <Button type="button" onClick={fetchSecurityData} className="inline-flex items-center gap-2">
-                    <RefreshCw size={16} />
+                    <RefreshCw size={16} aria-hidden="true" />
                     {t('settings.security.retry')}
                 </Button>
             </div>
@@ -88,49 +88,49 @@ export default function SecuritySettings() {
     }
 
     return (
-        <div className="space-y-8 animate-fade-in-up" dir={isRtl ? 'rtl' : 'ltr'}>
+        <div className="space-y-6" dir={isRtl ? 'rtl' : 'ltr'}>
             <TwoFactorSetup isEnabled={Boolean(user?.is_2fa_enabled)} onToggle={handleToggle2FA} />
 
             {/* Active Sessions List */}
-            <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800 overflow-hidden">
-                <div className="p-6 border-b border-slate-100 dark:border-slate-800">
-                    <h3 className="text-xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
-                        <Monitor className="text-indigo-500" />
+            <div className="overflow-hidden rounded-card border border-border bg-surface">
+                <div className="border-b border-border p-5">
+                    <h3 className="flex items-center gap-2 text-lg font-bold text-text-primary">
+                        <Monitor className="text-primary" aria-hidden="true" />
                         {t('settings.security.active_sessions')}
                     </h3>
                 </div>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                <div className="divide-y divide-border">
                     {sessions.map((session) => (
                         <div
                             key={session.id}
-                            className="p-6 flex justify-between items-center gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                            className="flex items-center justify-between gap-4 p-5 transition-colors hover:bg-surface-hover/50"
                         >
-                            <div className="flex items-center gap-4 min-w-0">
-                                <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-xl text-slate-500 dark:text-slate-400 shrink-0">
+                            <div className="flex min-w-0 items-center gap-4">
+                                <div className="shrink-0 rounded-control bg-surface-subtle p-3 text-text-secondary">
                                     {session.device_info?.toLowerCase().includes('mobile') ? (
-                                        <PhoneIcon />
+                                        <PhoneIcon aria-hidden="true" />
                                     ) : (
-                                        <Monitor />
+                                        <Monitor aria-hidden="true" />
                                     )}
                                 </div>
                                 <div className="min-w-0">
-                                    <p className="font-bold text-slate-800 dark:text-white">
-                                        <span dir="ltr" className="inline-block">
+                                    <p className="font-bold tabular-nums text-text-primary">
+                                        <span dir="ltr" className="inline-block font-mono tabular-nums">
                                             {session.ip_address || t('settings.security.unknown_ip')}
                                         </span>{' '}
                                         · {t('settings.security.session_id', { id: session.id })}
                                     </p>
                                     {session.last_active_at && (
-                                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                                        <p className="mt-1 text-sm text-text-secondary">
                                             {t('settings.security.last_active')}{' '}
-                                            <span dir="ltr" className="inline-block">
+                                            <span dir="ltr" className="inline-block tabular-nums">
                                                 {new Date(session.last_active_at).toLocaleString(i18n.language || 'en')}
                                             </span>
                                         </p>
                                     )}
                                     {session.user_agent && (
                                         <p
-                                            className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-md"
+                                            className="mt-0.5 max-w-md truncate text-xs text-text-muted"
                                             dir="ltr"
                                         >
                                             {session.user_agent}
@@ -142,14 +142,14 @@ export default function SecuritySettings() {
                                 type="button"
                                 onClick={() => setRevokeTargetId(session.id)}
                                 disabled={revoking && revokeTargetId === session.id}
-                                className="text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 px-4 py-2 rounded-lg font-bold text-sm transition-colors shrink-0 disabled:opacity-50"
+                                className="shrink-0 rounded-control px-4 py-2 text-sm font-bold text-rose-600 transition-colors hover:bg-rose-50 disabled:opacity-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
                             >
                                 {t('settings.security.logout_device')}
                             </button>
                         </div>
                     ))}
                     {sessions.length === 0 && (
-                        <div className="p-8 text-center text-slate-500 dark:text-slate-400">
+                        <div className="p-8 text-center text-text-secondary">
                             {t('settings.security.no_sessions')}
                         </div>
                     )}

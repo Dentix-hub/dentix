@@ -23,7 +23,6 @@ import {
     Plus,
     User,
     CheckCircle,
-    XCircle,
     Trash2,
     LayoutGrid,
     List as ListIcon,
@@ -51,7 +50,6 @@ import {
     Button,
     Input,
     Modal,
-    Badge,
     SkeletonBox,
     EmptyState,
     toast,
@@ -391,11 +389,11 @@ export default function Appointments() {
     }, [refetchAppointments, t]);
 
     const columns = useMemo(() => [
-        { id: 'Scheduled', title: t('appointments.status.scheduled'), icon: Calendar, color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/20', border: 'border-blue-200 dark:border-blue-800' },
-        { id: 'Waiting', title: t('appointments.status.waiting'), icon: Clock, color: 'text-amber-600', bg: 'bg-amber-50 dark:bg-amber-900/20', border: 'border-amber-200 dark:border-amber-800' },
-        { id: 'In-Chair', title: t('appointments.status.in_chair'), icon: User, color: 'text-teal-600', bg: 'bg-teal-50 dark:bg-teal-900/20', border: 'border-teal-200 dark:border-teal-800' },
-        { id: 'Completed', title: t('appointments.status.completed'), icon: CheckCircle, color: 'text-emerald-600', bg: 'bg-emerald-50 dark:bg-emerald-900/20', border: 'border-emerald-200 dark:border-emerald-800' },
-        { id: 'Cancelled', title: t('appointments.status.cancelled_noshow'), icon: XCircle, color: 'text-slate-600', bg: 'bg-slate-50 dark:bg-slate-800', border: 'border-slate-200 dark:border-slate-700' },
+        { id: 'Scheduled', title: t('appointments.status.scheduled'), dot: 'bg-sky-500' },
+        { id: 'Waiting', title: t('appointments.status.waiting'), dot: 'bg-amber-500' },
+        { id: 'In-Chair', title: t('appointments.status.in_chair'), dot: 'bg-teal-500' },
+        { id: 'Completed', title: t('appointments.status.completed'), dot: 'bg-emerald-500' },
+        { id: 'Cancelled', title: t('appointments.status.cancelled_noshow'), dot: 'bg-slate-400' },
     ], [t]);
 
     const updateStatusMutation = useUpdateAppointmentStatus();
@@ -433,31 +431,6 @@ export default function Appointments() {
         ? appointments.filter(a => ['Cancelled', 'No Show'].includes(a.status))
         : appointments.filter(a => a.status === status);
 
-    const getStatusVariant = (status) => {
-        switch (status) {
-            case 'Scheduled': return 'info';
-            case 'Completed': return 'success';
-            case 'Cancelled':
-            case 'No Show': return 'danger';
-            case 'Waiting': return 'warning';
-            case 'In-Chair': return 'primary';
-            default: return 'default';
-        }
-    };
-
-    const getStatusLabel = (status) => {
-        const labels = {
-            Scheduled: t('appointments.status.scheduled'),
-            Completed: t('appointments.status.completed'),
-            Cancelled: t('appointments.status.cancelled'),
-            Waiting: t('appointments.status.waiting'),
-            'In-Chair': t('appointments.status.in_chair'),
-            Postponed: t('appointments.status.postponed'),
-            'No Show': t('appointments.status.no_show')
-        };
-        return labels[status] || status;
-    };
-
     const formatAppointmentDateTime = (value) => new Date(value).toLocaleString(
         i18n.language?.startsWith('ar') ? 'ar-EG' : 'en-US',
         { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }
@@ -466,50 +439,53 @@ export default function Appointments() {
     const stats = useMemo(() => {
         const today = getDateInTimeZone(tenantTimezone);
         const todayAppts = selectAppointmentsForBusinessDate(appointments, today);
+        const waitingCount = appointments.filter(a => a.status === 'Waiting').length;
+        const inChairCount = appointments.filter(a => a.status === 'In-Chair').length;
         return [
             { label: t('appointments.stats.today_total'), value: todayAppts.length, icon: Calendar, color: 'blue' },
-            { label: t('appointments.stats.waiting'), value: appointments.filter(a => a.status === 'Waiting').length, icon: Clock, color: 'amber' },
-            { label: t('appointments.stats.in_chair'), value: appointments.filter(a => a.status === 'In-Chair').length, icon: User, color: 'teal' },
+            { label: t('appointments.stats.waiting'), value: waitingCount, icon: Clock, color: waitingCount > 0 ? 'amber' : 'slate' },
+            { label: t('appointments.stats.in_chair'), value: inChairCount, icon: User, color: inChairCount > 0 ? 'teal' : 'slate' },
             { label: t('appointments.stats.completed_today'), value: todayAppts.filter(a => a.status === 'Completed').length, icon: CheckCircle, color: 'emerald' },
         ];
     }, [appointments, t, tenantTimezone]);
 
     return (
-        <div className="min-w-0 space-y-5 pb-8 animate-in fade-in slide-in-from-bottom-4 duration-700 sm:space-y-6 sm:pb-12 lg:space-y-8">
+        <div className="min-w-0 space-y-5 pb-8 sm:space-y-6 sm:pb-12">
             <PageHeader
                 title={t('appointments.title')}
-                subtitle={t('appointments.subtitle')}
                 breadcrumbs={[
                     { label: t('nav.home', 'Home'), icon: Home, path: '/' },
                     { label: t('appointments.title') }
                 ]}
                 actions={
                     <>
-                        <div className="flex min-h-11 w-full rounded-xl border border-border bg-surface p-1 sm:w-auto" role="group" aria-label={t('appointments.view.label', 'Appointment view')}>
+                        <div className="flex min-h-11 w-full rounded-control border border-border bg-surface p-1 sm:w-auto" role="group" aria-label={t('appointments.view.label', 'Appointment view')}>
                             <ViewButton active={viewMode === 'calendar'} onClick={() => handleViewModeChange('calendar')} title={t('appointments.view.calendar')} icon={Calendar} />
                             <ViewButton active={viewMode === 'list'} onClick={() => handleViewModeChange('list')} title={t('appointments.view.list')} icon={ListIcon} />
                             <ViewButton active={viewMode === 'board'} onClick={() => handleViewModeChange('board')} title={t('appointments.view.board')} icon={LayoutGrid} />
                             <ViewButton active={viewMode === 'follow-ups'} onClick={() => handleViewModeChange('follow-ups')} title={t('appointments.view.follow_ups', 'Follow-Ups')} icon={CalendarClock} />
                         </div>
                         <Button onClick={() => setIsModalOpen(true)} className="min-h-11 justify-center">
-                            <Plus size={20} className="me-2" aria-hidden="true" />
+                            <Plus size={18} className="me-1.5" aria-hidden="true" />
                             {t('appointments.new_booking')}
                         </Button>
                     </>
                 }
             />
 
-            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4 lg:gap-6">
-                {stats.map((stat) => (
-                    <StatCard
-                        key={stat.label}
-                        title={stat.label}
-                        value={stat.value}
-                        icon={stat.icon}
-                        color={stat.color}
-                    />
-                ))}
-            </div>
+            {viewMode !== 'follow-ups' && (
+                <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+                    {stats.map((stat) => (
+                        <StatCard
+                            key={stat.label}
+                            title={stat.label}
+                            value={stat.value}
+                            icon={stat.icon}
+                            color={stat.color}
+                        />
+                    ))}
+                </div>
+            )}
 
             {viewMode !== 'follow-ups' && (
                 <NextVisitQueue
@@ -525,10 +501,10 @@ export default function Appointments() {
             {viewMode === 'follow-ups' ? (
                 <FollowUpDashboard onSchedule={handleScheduleRequest} />
             ) : loading ? (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-6">
-                    <SkeletonBox className="h-72 w-full rounded-3xl md:h-96" />
-                    <SkeletonBox className="h-72 w-full rounded-3xl md:h-96" />
-                    <SkeletonBox className="h-72 w-full rounded-3xl md:h-96" />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-5">
+                    <SkeletonBox className="h-72 w-full rounded-card md:h-96" />
+                    <SkeletonBox className="h-72 w-full rounded-card md:h-96" />
+                    <SkeletonBox className="h-72 w-full rounded-card md:h-96" />
                 </div>
             ) : appointments.length === 0 ? (
                 <EmptyState
@@ -538,7 +514,7 @@ export default function Appointments() {
                     action={<Button onClick={() => setIsModalOpen(true)}>{t('appointments.add_appointment')}</Button>}
                 />
             ) : viewMode === 'calendar' ? (
-                <div className="min-w-0 overflow-hidden rounded-2xl border border-border bg-surface-elevated sm:rounded-3xl">
+                <div className="min-w-0 overflow-hidden rounded-card border border-border bg-surface p-3 sm:p-4">
                     <WeeklyCalendar
                         appointments={appointments}
                         onEventClick={handleOpenEdit}
@@ -552,8 +528,6 @@ export default function Appointments() {
                     patients={patients}
                     t={t}
                     formatAppointmentDateTime={formatAppointmentDateTime}
-                    getStatusLabel={getStatusLabel}
-                    getStatusVariant={getStatusVariant}
                     onStatusChange={handleStatus}
                     onDelete={(id) => setConfirmDelete({ open: true, id })}
                     onEdit={handleOpenEdit}
@@ -570,7 +544,7 @@ export default function Appointments() {
                         <p className="mb-2 text-xs font-medium text-text-secondary md:hidden">
                             {t('appointments.board.swipe_hint', 'Swipe horizontally to view stages. You can also change status from each card without dragging.')}
                         </p>
-                        <div className="flex min-h-[32rem] snap-x snap-mandatory items-start gap-3 overflow-x-auto overscroll-x-contain pb-5 sm:gap-4 lg:gap-6">
+                        <div className="flex min-h-[32rem] snap-x snap-mandatory items-start gap-3 overflow-x-auto overscroll-x-contain pb-5 sm:gap-4 lg:gap-5">
                             {columns.map(col => (
                                 <SortableContext
                                     key={col.id}
@@ -582,8 +556,6 @@ export default function Appointments() {
                                         appointments={getColumnAppointments(col.id)}
                                         patients={patients}
                                         t={t}
-                                        getStatusVariant={getStatusVariant}
-                                        getStatusLabel={getStatusLabel}
                                         formatAppointmentDateTime={formatAppointmentDateTime}
                                         onStatusChange={handleStatus}
                                         onDelete={(id) => setConfirmDelete({ open: true, id })}
@@ -601,8 +573,6 @@ export default function Appointments() {
                                 appt={appointments.find(a => a.id === activeId)}
                                 patient={patients.find(p => p.id === appointments.find(a => a.id === activeId)?.patient_id)}
                                 t={t}
-                                getStatusVariant={getStatusVariant}
-                                getStatusLabel={getStatusLabel}
                                 formatAppointmentDateTime={formatAppointmentDateTime}
                                 onStatusChange={handleStatus}
                                 onDelete={(id) => setConfirmDelete({ open: true, id })}
@@ -661,10 +631,10 @@ export default function Appointments() {
                             </div>
                         </>
                     ) : (
-                        <div className="min-w-0 space-y-4 animate-in fade-in slide-in-from-end-4 duration-300">
-                            <div className="rounded-2xl border border-primary/10 bg-primary/5 p-3 sm:p-4">
-                                <h4 className="mb-1 text-sm font-bold uppercase tracking-wider text-primary">{t('patients.quick_add_title', 'Quick Add New Patient')}</h4>
-                                <p className="text-xs font-bold text-slate-500">{t('patients.quick_add_desc', 'Enter the basic details to register this patient immediately.')}</p>
+                        <div className="min-w-0 space-y-4">
+                            <div className="rounded-card border border-primary/15 bg-primary/5 p-3 sm:p-4">
+                                <h4 className="mb-1 text-sm font-semibold text-primary">{t('patients.quick_add_title', 'Quick Add New Patient')}</h4>
+                                <p className="text-xs text-text-secondary">{t('patients.quick_add_desc', 'Enter the basic details to register this patient immediately.')}</p>
                             </div>
                             <Input
                                 label={t('patients.form.name', 'Patient Name')}
@@ -832,33 +802,50 @@ function ViewButton({ active, onClick, title, icon: Icon }) {
             title={title}
             aria-label={title}
             aria-pressed={active}
-            className={`inline-flex min-h-9 min-w-11 flex-1 items-center justify-center rounded-lg px-3 transition-colors sm:flex-none ${active ? 'bg-primary text-white shadow-low' : 'text-text-secondary hover:bg-surface-hover'}`}
+            className={`inline-flex min-h-9 min-w-11 flex-1 items-center justify-center rounded-lg px-3 transition-colors sm:flex-none ${active ? 'bg-primary text-white' : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
         >
             <Icon size={18} aria-hidden="true" />
         </button>
     );
 }
 
+const STATUS_DOT_CLASS = {
+    Scheduled: 'bg-sky-500',
+    Waiting: 'bg-amber-500',
+    'In-Chair': 'bg-teal-500',
+    Completed: 'bg-emerald-500',
+    Postponed: 'bg-orange-500',
+    'No Show': 'bg-rose-500',
+    Cancelled: 'bg-slate-400',
+};
+
 function StatusSelect({ appt, t, onStatusChange, className = '' }) {
+    const dotClass = STATUS_DOT_CLASS[appt.status] || 'bg-slate-400';
     return (
-        <select
-            className={`min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-bold text-text-primary outline-none focus:ring-2 focus:ring-primary/20 ${className}`}
-            value={appt.status}
-            onChange={(event) => onStatusChange(appt.id, event.target.value)}
-            onPointerDown={(event) => event.stopPropagation()}
-            aria-label={t('appointments.table.change_status')}
-        >
-            {STATUS_OPTIONS.map(status => (
-                <option key={status} value={status}>
-                    {status === 'Scheduled' ? t('appointments.status.scheduled') :
-                        status === 'Waiting' ? t('appointments.status.waiting') :
-                            status === 'In-Chair' ? t('appointments.status.in_chair') :
-                                status === 'Completed' ? t('appointments.status.completed') :
-                                    status === 'Postponed' ? t('appointments.status.postponed') :
-                                        status === 'No Show' ? t('appointments.status.no_show') : t('appointments.status.cancelled')}
-                </option>
-            ))}
-        </select>
+        <div className={`relative flex items-center ${className}`}>
+            <span
+                className={`pointer-events-none absolute start-3 h-2 w-2 rounded-full ${dotClass}`}
+                aria-hidden="true"
+            />
+            <select
+                className="min-h-10 w-full rounded-control border border-border bg-surface py-1.5 ps-7 pe-3 text-xs font-semibold text-text-primary outline-none transition-colors hover:border-border-strong focus:border-primary focus:ring-2 focus:ring-primary/20"
+                value={appt.status}
+                onChange={(event) => onStatusChange(appt.id, event.target.value)}
+                onPointerDown={(event) => event.stopPropagation()}
+                aria-label={t('appointments.table.change_status')}
+            >
+                {STATUS_OPTIONS.map(status => (
+                    <option key={status} value={status}>
+                        {status === 'Scheduled' ? t('appointments.status.scheduled') :
+                            status === 'Waiting' ? t('appointments.status.waiting') :
+                                status === 'In-Chair' ? t('appointments.status.in_chair') :
+                                    status === 'Completed' ? t('appointments.status.completed') :
+                                        status === 'Postponed' ? t('appointments.status.postponed') :
+                                            status === 'No Show' ? t('appointments.status.no_show') : t('appointments.status.cancelled')}
+                    </option>
+                ))}
+            </select>
+        </div>
     );
 }
 
@@ -867,8 +854,6 @@ function AppointmentList({
     patients,
     t,
     formatAppointmentDateTime,
-    getStatusLabel,
-    getStatusVariant,
     onStatusChange,
     onDelete,
     onEdit,
@@ -880,15 +865,15 @@ function AppointmentList({
                 {appointments.map(appt => {
                     const patient = patients.find(p => p.id === appt.patient_id);
                     return (
-                        <article key={appt.id} className="min-w-0 rounded-2xl border border-border bg-surface-elevated p-3 shadow-low sm:p-4">
+                        <article key={appt.id} className="min-w-0 rounded-card border border-border bg-surface p-3.5">
                             <div className="flex min-w-0 items-start gap-3">
-                                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 font-bold text-primary">
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-primary/10 text-sm font-semibold text-primary">
                                     {patient?.name?.charAt(0) || '?'}
                                 </div>
                                 <div className="min-w-0 flex-1">
-                                    <h3 className="truncate text-sm font-bold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</h3>
-                                    <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary">
-                                        <Clock size={14} className="shrink-0 text-primary" aria-hidden="true" />
+                                    <h3 className="truncate text-sm font-semibold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</h3>
+                                    <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary tabular-nums">
+                                        <Clock size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
                                         <span dir="ltr" className="min-w-0 truncate">{formatAppointmentDateTime(appt.date_time)}</span>
                                     </p>
                                 </div>
@@ -896,45 +881,40 @@ function AppointmentList({
                                     <button
                                         type="button"
                                         onClick={() => onPostpone(appt)}
-                                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-text-muted transition-colors hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-900/20"
+                                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-900/20"
                                         title={t('appointments.actions.postpone')}
                                         aria-label={t('appointments.actions.postpone')}
                                     >
-                                        <CalendarClock size={17} aria-hidden="true" />
+                                        <CalendarClock size={16} aria-hidden="true" />
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => onEdit(appt)}
-                                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-text-muted transition-colors hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/20"
+                                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/20"
                                         title={t('appointments.actions.edit')}
                                         aria-label={t('appointments.actions.edit')}
                                     >
-                                        <Edit2 size={17} aria-hidden="true" />
+                                        <Edit2 size={16} aria-hidden="true" />
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => onDelete(appt.id)}
-                                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-text-muted transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20"
+                                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20"
                                         aria-label={t('common.delete', 'Delete')}
                                     >
-                                        <Trash2 size={17} aria-hidden="true" />
+                                        <Trash2 size={16} aria-hidden="true" />
                                     </button>
                                 </div>
                             </div>
 
                             {appt.notes && (
-                                <p className="mt-3 flex min-w-0 items-start gap-2 rounded-xl bg-surface-subtle p-2.5 text-xs text-text-secondary">
-                                    <StickyNote size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                                <p className="mt-2.5 flex min-w-0 items-start gap-1.5 text-xs text-text-secondary">
+                                    <StickyNote size={13} className="mt-0.5 shrink-0 text-text-muted" aria-hidden="true" />
                                     <span className="min-w-0 break-words line-clamp-2">{appt.notes}</span>
                                 </p>
                             )}
 
-                            <div className="mt-3 flex items-center justify-between gap-2">
-                                <Badge variant={getStatusVariant(appt.status)} size="sm">
-                                    {getStatusLabel(appt.status)}
-                                </Badge>
-                            </div>
-                            <div className="mt-3">
+                            <div className="mt-3 border-t border-border pt-3">
                                 <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} />
                             </div>
                         </article>
@@ -942,17 +922,16 @@ function AppointmentList({
                 })}
             </div>
 
-            <div className="hidden overflow-hidden rounded-3xl border border-border bg-surface shadow-sm md:block">
+            <div className="hidden overflow-hidden rounded-card border border-border bg-surface md:block">
                 <div className="overflow-x-auto">
-                    <table className="w-full min-w-[760px] text-start">
-                        <thead className="border-b border-border bg-surface-hover text-xs font-bold uppercase tracking-wider text-text-secondary">
+                    <table className="w-full min-w-[700px] text-start">
+                        <thead className="border-b border-border bg-surface-subtle text-xs font-semibold text-text-secondary">
                             <tr>
-                                <th className="p-4 text-start">{t('appointments.table.patient')}</th>
-                                <th className="p-4 text-start">{t('appointments.table.datetime')}</th>
-                                <th className="p-4 text-start">{t('appointments.table.notes')}</th>
-                                <th className="p-4 text-start">{t('appointments.table.status')}</th>
-                                <th className="p-4 text-start">{t('appointments.table.change_status')}</th>
-                                <th className="p-4 text-center">{t('appointments.table.actions')}</th>
+                                <th className="px-4 py-3 text-start">{t('appointments.table.patient')}</th>
+                                <th className="px-4 py-3 text-start">{t('appointments.table.datetime')}</th>
+                                <th className="px-4 py-3 text-start">{t('appointments.table.notes')}</th>
+                                <th className="px-4 py-3 text-start">{t('appointments.table.status')}</th>
+                                <th className="px-4 py-3 text-center">{t('appointments.table.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-border">
@@ -960,33 +939,30 @@ function AppointmentList({
                                 const patient = patients.find(p => p.id === appt.patient_id);
                                 return (
                                     <tr key={appt.id} className="transition-colors hover:bg-surface-hover">
-                                        <td className="p-4">
+                                        <td className="px-4 py-3.5">
                                             <div className="flex min-w-0 items-center gap-3">
-                                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 font-bold text-primary">
+                                                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-primary/10 text-sm font-semibold text-primary">
                                                     {patient?.name?.charAt(0) || '?'}
                                                 </div>
-                                                <span className="max-w-48 truncate font-bold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</span>
+                                                <span className="max-w-48 truncate font-semibold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</span>
                                             </div>
                                         </td>
-                                        <td className="p-4">
-                                            <div className="flex items-center gap-2 text-sm font-medium text-text-secondary">
-                                                <Calendar size={14} className="shrink-0" aria-hidden="true" />
+                                        <td className="px-4 py-3.5">
+                                            <div className="flex items-center gap-1.5 text-sm text-text-secondary tabular-nums">
+                                                <Calendar size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
                                                 <span dir="ltr">{formatAppointmentDateTime(appt.date_time)}</span>
                                             </div>
                                         </td>
-                                        <td className="max-w-xs truncate p-4 text-sm text-text-secondary">{appt.notes || '-'}</td>
-                                        <td className="p-4">
-                                            <Badge variant={getStatusVariant(appt.status)} size="sm">{getStatusLabel(appt.status)}</Badge>
+                                        <td className="max-w-xs truncate px-4 py-3.5 text-sm text-text-secondary">{appt.notes || '-'}</td>
+                                        <td className="px-4 py-3.5">
+                                            <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} className="min-w-40 max-w-48" />
                                         </td>
-                                        <td className="p-4">
-                                            <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} className="min-w-36" />
-                                        </td>
-                                        <td className="p-4">
+                                        <td className="px-4 py-3.5">
                                             <div className="flex justify-center gap-1">
                                                 <button
                                                     type="button"
                                                     onClick={() => onPostpone(appt)}
-                                                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-900/20"
+                                                    className="inline-flex h-9 w-9 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-900/20"
                                                     title={t('appointments.actions.postpone')}
                                                     aria-label={t('appointments.actions.postpone')}
                                                 >
@@ -995,7 +971,7 @@ function AppointmentList({
                                                 <button
                                                     type="button"
                                                     onClick={() => onEdit(appt)}
-                                                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/20"
+                                                    className="inline-flex h-9 w-9 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/20"
                                                     title={t('appointments.actions.edit')}
                                                     aria-label={t('appointments.actions.edit')}
                                                 >
@@ -1004,7 +980,7 @@ function AppointmentList({
                                                 <button
                                                     type="button"
                                                     onClick={() => onDelete(appt.id)}
-                                                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20"
+                                                    className="inline-flex h-9 w-9 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20"
                                                     aria-label={t('common.delete', 'Delete')}
                                                 >
                                                     <Trash2 size={16} aria-hidden="true" />
@@ -1027,8 +1003,6 @@ const KanbanColumn = ({
     appointments,
     patients,
     t,
-    getStatusVariant,
-    getStatusLabel,
     formatAppointmentDateTime,
     onStatusChange,
     onDelete,
@@ -1040,27 +1014,23 @@ const KanbanColumn = ({
     return (
         <section
             ref={setNodeRef}
-            className="w-[min(18rem,calc(100vw-1.5rem))] min-w-[min(18rem,calc(100vw-1.5rem))] snap-start rounded-2xl border border-slate-200 bg-white/60 p-3 shadow-sm backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/60 sm:w-72 sm:min-w-72 sm:rounded-3xl sm:p-4 lg:p-5"
+            className="w-[min(18rem,calc(100vw-1.5rem))] min-w-[min(18rem,calc(100vw-1.5rem))] snap-start rounded-card border border-border bg-surface-subtle/60 p-3 sm:w-72 sm:min-w-72 sm:p-3.5"
         >
-            <div className={`mb-3 flex min-h-12 items-center justify-between gap-2 rounded-xl border p-3 shadow-sm sm:mb-4 sm:rounded-2xl ${col.border} ${col.bg}`}>
+            <div className="mb-3 flex items-center justify-between gap-2 border-b border-border pb-2.5">
                 <div className="flex min-w-0 items-center gap-2">
-                    <div className={`shrink-0 rounded-xl bg-white/50 p-2 dark:bg-black/20 ${col.color}`}>
-                        <col.icon size={19} aria-hidden="true" />
-                    </div>
-                    <span className={`min-w-0 break-words text-xs font-bold tracking-tight sm:text-sm ${col.color}`}>{col.title}</span>
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${col.dot}`} aria-hidden="true" />
+                    <span className="min-w-0 truncate text-sm font-semibold text-text-primary">{col.title}</span>
                 </div>
-                <span className={`shrink-0 rounded-lg bg-white/60 px-2.5 py-1 text-xs font-bold dark:bg-black/30 ${col.color}`}>{appointments.length}</span>
+                <span className="shrink-0 text-xs font-semibold text-text-secondary tabular-nums">{appointments.length}</span>
             </div>
 
-            <div className="flex min-h-[12rem] flex-col gap-3 sm:gap-4">
+            <div className="flex min-h-[12rem] flex-col gap-2.5">
                 {appointments.map(appt => (
                     <AppointmentCard
                         key={appt.id}
                         appt={appt}
                         patient={patients.find(p => p.id === appt.patient_id)}
                         t={t}
-                        getStatusVariant={getStatusVariant}
-                        getStatusLabel={getStatusLabel}
                         formatAppointmentDateTime={formatAppointmentDateTime}
                         onStatusChange={onStatusChange}
                         onDelete={onDelete}
@@ -1069,9 +1039,8 @@ const KanbanColumn = ({
                     />
                 ))}
                 {appointments.length === 0 && (
-                    <div className="flex min-h-36 flex-1 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 p-5 text-slate-400 dark:border-slate-800/50 dark:text-slate-600">
-                        <Plus size={24} className="mb-2 opacity-30" aria-hidden="true" />
-                        <span className="text-center text-xs font-bold opacity-60">{t('appointments.no_appointments')}</span>
+                    <div className="flex min-h-32 flex-1 flex-col items-center justify-center rounded-card border border-dashed border-border p-4 text-text-muted">
+                        <span className="text-center text-xs font-medium">{t('appointments.no_appointments')}</span>
                     </div>
                 )}
             </div>
@@ -1083,8 +1052,6 @@ const AppointmentCard = ({
     appt,
     patient,
     t,
-    getStatusVariant,
-    getStatusLabel,
     formatAppointmentDateTime,
     onStatusChange,
     onDelete,
@@ -1113,28 +1080,28 @@ const AppointmentCard = ({
         <article
             ref={setNodeRef}
             style={style}
-            className={`relative min-w-0 rounded-2xl border border-slate-100 bg-white p-3 shadow-sm transition-shadow dark:border-white/5 dark:bg-slate-800 sm:p-4 ${isDragging ? 'opacity-0' : 'opacity-100'} ${isOverlay ? 'scale-[1.02] shadow-2xl ring-2 ring-primary' : 'hover:shadow-md'}`}
+            className={`relative min-w-0 rounded-card border border-border bg-surface p-3.5 transition-colors ${isDragging ? 'opacity-0' : 'opacity-100'} ${isOverlay ? 'shadow-lg ring-2 ring-primary' : 'hover:border-border-strong'}`}
         >
-            <div className="mb-3 flex min-w-0 items-start gap-2">
+            <div className="mb-2.5 flex min-w-0 items-start gap-2">
                 {!isOverlay && (
                     <button
                         type="button"
                         {...attributes}
                         {...listeners}
-                        className="inline-flex h-11 w-9 shrink-0 cursor-grab touch-none items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing dark:hover:bg-slate-700"
+                        className="inline-flex h-9 w-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-control text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary active:cursor-grabbing"
                         aria-label={t('appointments.drag_handle', 'Drag appointment')}
                     >
-                        <GripVertical size={18} aria-hidden="true" />
+                        <GripVertical size={16} aria-hidden="true" />
                     </button>
                 )}
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-sm font-bold text-primary shadow-inner">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-primary/10 text-sm font-semibold text-primary">
                     {patient?.name?.charAt(0) || '?'}
                 </div>
-                <div className="min-w-0 flex-1 pt-0.5">
-                    <h4 className="truncate text-sm font-bold tracking-tight text-slate-800 dark:text-slate-100" dir="auto">
+                <div className="min-w-0 flex-1">
+                    <h4 className="truncate text-sm font-semibold text-text-primary" dir="auto">
                         {patient?.name || t('common.unknown', 'Unknown')}
                     </h4>
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">#{appt.id}</p>
+                    <p className="text-xs text-text-muted tabular-nums">#{appt.id}</p>
                 </div>
                 {!isOverlay && (
                     <div className="flex items-center gap-0.5">
@@ -1142,52 +1109,48 @@ const AppointmentCard = ({
                             type="button"
                             onPointerDown={(event) => event.stopPropagation()}
                             onClick={() => onPostpone(appt)}
-                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-900/20"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-900/20"
                             title={t('appointments.actions.postpone')}
                             aria-label={t('appointments.actions.postpone')}
                         >
-                            <CalendarClock size={15} aria-hidden="true" />
+                            <CalendarClock size={14} aria-hidden="true" />
                         </button>
                         <button
                             type="button"
                             onPointerDown={(event) => event.stopPropagation()}
                             onClick={() => onEdit(appt)}
-                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/20"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-primary/10 hover:text-primary dark:hover:bg-primary/20"
                             title={t('appointments.actions.edit')}
                             aria-label={t('appointments.actions.edit')}
                         >
-                            <Edit2 size={15} aria-hidden="true" />
+                            <Edit2 size={14} aria-hidden="true" />
                         </button>
                         <button
                             type="button"
                             onPointerDown={(event) => event.stopPropagation()}
                             onClick={() => onDelete(appt.id)}
-                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20"
                             aria-label={t('common.delete', 'Delete')}
                         >
-                            <Trash2 size={15} aria-hidden="true" />
+                            <Trash2 size={14} aria-hidden="true" />
                         </button>
                     </div>
                 )}
             </div>
 
-            <div className="mb-3 flex min-w-0 items-center gap-2 rounded-xl border border-slate-100 bg-slate-50 p-2.5 text-xs font-bold text-slate-600 shadow-inner dark:border-white/5 dark:bg-slate-900/50 dark:text-slate-300">
-                <Clock size={14} className="shrink-0 text-primary" aria-hidden="true" />
+            <div className="mb-2.5 flex min-w-0 items-center gap-1.5 text-xs font-medium text-text-secondary tabular-nums">
+                <Clock size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
                 <span dir="ltr" className="min-w-0 truncate">{formatAppointmentDateTime(appt.date_time)}</span>
             </div>
 
             {appt.notes && (
-                <p className="mb-3 line-clamp-2 break-words rounded-xl border border-slate-100/50 bg-slate-50/50 p-2.5 text-xs italic text-slate-500 dark:border-white/5 dark:bg-slate-900/30 dark:text-slate-400">
+                <p className="mb-3 line-clamp-2 break-words text-xs text-text-secondary">
                     {appt.notes}
                 </p>
             )}
 
-            <Badge variant={getStatusVariant(appt.status)} size="xs" className="w-full justify-center rounded-xl py-2 text-[10px] font-bold uppercase tracking-wider">
-                {getStatusLabel(appt.status)}
-            </Badge>
-
             {!isOverlay && (
-                <div className="mt-3">
+                <div className="border-t border-border pt-2.5">
                     <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} />
                 </div>
             )}

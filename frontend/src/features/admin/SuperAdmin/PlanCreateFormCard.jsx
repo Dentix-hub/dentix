@@ -15,16 +15,16 @@ const PlanCreateFormCard = ({
     isRtl,
     t,
 }) => (
-    <div className="relative group bg-white dark:bg-slate-900 rounded-2xl p-8 border border-emerald-500 ring-4 ring-emerald-500/10 shadow-2xl animate-fade-in-up">
+    <div className="bg-white dark:bg-slate-900 rounded-card p-6 border-2 border-emerald-500 animate-fade-in-up">
         <div className="space-y-4">
-            <div className="flex items-center gap-2 mb-4 text-emerald-600 font-bold pb-4 border-b border-emerald-100 dark:border-emerald-900/30">
-                <PlusCircle size={20} />
+            <div className="flex items-center gap-2 mb-4 text-emerald-600 dark:text-emerald-400 font-bold pb-3 border-b border-emerald-100 dark:border-emerald-900/30">
+                <PlusCircle size={18} />
                 {t('super_admin.plans.add_plan') || 'إضافة خطة جديدة'}
             </div>
 
             <div className="grid grid-cols-2 gap-4">
                 <div>
-                    <label htmlFor="new_plan_code" className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>
+                    <label htmlFor="new_plan_code" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                         {t('super_admin.plans.plan_id_label') || 'المعرف البرمجي'}
                     </label>
                     <input
@@ -32,12 +32,12 @@ const PlanCreateFormCard = ({
                         type="text"
                         value={newPlanData.name}
                         onChange={(e) => setNewPlanData(prev => ({ ...prev, name: e.target.value }))}
-                        className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-sm"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-sm"
                         placeholder="gold_plan"
                     />
                 </div>
                 <div>
-                    <label htmlFor="new_plan_name_ar" className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>
+                    <label htmlFor="new_plan_name_ar" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                         {t('super_admin.plans.plan_name_label') || 'اسم الخطة (عربي)'}
                     </label>
                     <input
@@ -45,7 +45,7 @@ const PlanCreateFormCard = ({
                         type="text"
                         value={newPlanData.display_name_ar}
                         onChange={(e) => setNewPlanData(prev => ({ ...prev, display_name_ar: e.target.value }))}
-                        className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-sm"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-sm"
                         placeholder={isRtl ? 'الباقة الذهبية' : 'Gold Plan'}
                     />
                 </div>
@@ -53,7 +53,7 @@ const PlanCreateFormCard = ({
 
             <div className="flex gap-4">
                 <div className="flex-1">
-                    <label htmlFor="new_plan_price" className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>
+                    <label htmlFor="new_plan_price" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                         {t('super_admin.plans.price_label') || 'السعر'} ({t('super_admin.finance.currency') || 'ج.م'})
                     </label>
                     <input
@@ -63,14 +63,14 @@ const PlanCreateFormCard = ({
                         step="any"
                         value={newPlanData.price}
                         onChange={(e) => setNewPlanData(prev => ({ ...prev, price: e.target.value === '' ? '' : parseFloat(e.target.value) }))}
-                        className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 tabular-nums focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-sm"
                     />
                 </div>
                 <div className="flex-1">
-                    <p className="text-sm font-bold">{isRtl ? 'شهر تقويمي' : 'Calendar month'}</p>
-                    <p className="text-xs text-slate-500">{isRtl ? 'بدون مدة ثابتة بالأيام.' : 'No fixed day-count billing.'}</p>
-                    <details className="mt-2 text-xs">
-                        <summary>{isRtl ? 'مدة العقد بالأيام' : 'Contract duration in days'}</summary>
+                    <p className="text-sm font-bold text-slate-800 dark:text-white">{isRtl ? 'شهر تقويمي' : 'Calendar month'}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">{isRtl ? 'بدون مدة ثابتة بالأيام.' : 'No fixed day-count billing.'}</p>
+                    <details className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+                        <summary className="cursor-pointer">{isRtl ? 'مدة العقد بالأيام' : 'Contract duration in days'}</summary>
                         <label htmlFor="new_plan_duration">{t('super_admin.plans.duration_label')}</label>
                         <input
                             id="new_plan_duration"
@@ -78,7 +78,7 @@ const PlanCreateFormCard = ({
                             min="1"
                             value={newPlanData.duration_days}
                             onChange={(e) => setNewPlanData(prev => ({ ...prev, duration_days: Number(e.target.value) }))}
-                            className="w-full rounded border p-2 dark:bg-slate-900"
+                            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 p-2 bg-white dark:bg-slate-900 tabular-nums mt-1"
                         />
                     </details>
                 </div>
@@ -86,7 +86,7 @@ const PlanCreateFormCard = ({
 
             <div className="flex gap-4">
                 <div className="flex-1">
-                    <label htmlFor="new_plan_users" className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>
+                    <label htmlFor="new_plan_users" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                         {t('super_admin.plans.users_label') || 'المستخدمين'}
                     </label>
                     <input
@@ -95,12 +95,12 @@ const PlanCreateFormCard = ({
                         min="1"
                         value={newPlanData.max_users || ''}
                         onChange={(e) => setNewPlanData(prev => ({ ...prev, max_users: e.target.value ? parseInt(e.target.value, 10) : null }))}
-                        className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold placeholder-slate-300"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 tabular-nums focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-sm placeholder-slate-400"
                         placeholder="∞"
                     />
                 </div>
                 <div className="flex-1">
-                    <label htmlFor="new_plan_patients" className={`block text-xs font-bold text-slate-500 mb-1.5 ${isRtl ? 'me-1' : 'ms-1'}`}>
+                    <label htmlFor="new_plan_patients" className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                         {t('super_admin.plans.patients_label') || 'المرضى'}
                     </label>
                     <input
@@ -111,7 +111,7 @@ const PlanCreateFormCard = ({
                         min="1"
                         value={newPlanData.max_patients || ''}
                         onChange={(e) => setNewPlanData(prev => ({ ...prev, max_patients: e.target.value ? parseInt(e.target.value, 10) : null }))}
-                        className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold placeholder-slate-300"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 tabular-nums outline-none font-bold text-sm placeholder-slate-400"
                         placeholder="∞"
                     />
                     <p className="text-type-caption text-text-secondary">{t('super_admin.plans.patient_limit_unenforced')}</p>
@@ -119,8 +119,8 @@ const PlanCreateFormCard = ({
             </div>
 
             {/* Feature Checklist for Creation */}
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
                     {t('super_admin.plans.features_label') || 'مميزات الخطة المتاحة'}
                 </label>
                 <div className="grid grid-cols-1 gap-2">
@@ -216,7 +216,7 @@ const PlanCreateFormCard = ({
                     type="button"
                     disabled={isSubmitting}
                     onClick={handleCreatePlan}
-                    className="flex-1 bg-emerald-500 hover:bg-emerald-600 disabled:bg-slate-400 text-white py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-all"
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white py-2.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                     <PlusCircle size={18} /> {isSubmitting ? (t('common.saving') || 'جاري الإنشاء...') : (t('super_admin.plans.create_button') || 'إنشاء الخطة')}
                 </button>
@@ -224,7 +224,7 @@ const PlanCreateFormCard = ({
                     type="button"
                     disabled={isSubmitting}
                     onClick={onCancel}
-                    className="px-4 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 rounded-xl font-bold transition-all"
+                    className="px-4 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 rounded-xl font-bold transition-colors cursor-pointer"
                 >
                     <X size={18} />
                 </button>

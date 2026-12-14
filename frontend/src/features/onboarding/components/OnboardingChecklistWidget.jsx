@@ -7,7 +7,7 @@ import {
     ChevronDown,
     ChevronUp,
     X,
-    Sparkles,
+    ListChecks,
     ArrowLeft,
     ArrowRight,
     Palette,
@@ -18,7 +18,7 @@ import { useOnboarding } from '../hooks/useOnboarding';
 const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
-    const isRtl = i18n.language?.startsWith('ar');
+    const isRtl = i18n?.language?.startsWith('ar');
     const ArrowIcon = isRtl ? ArrowLeft : ArrowRight;
 
     const { status, isLoading, dismiss, restore } = useOnboarding();
@@ -33,20 +33,20 @@ const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
 
     if (dismissed) {
         return (
-            <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl text-xs text-text-muted mb-6">
+            <div className="mb-6 flex items-center justify-between gap-3 rounded-card border border-border bg-surface px-4 py-3 text-xs text-text-secondary">
                 <div className="flex items-center gap-2 font-medium">
-                    <Sparkles className="text-primary w-4 h-4" />
+                    <ListChecks className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                     <span>{t('onboarding.dismissed_notice', 'قائمة البداية السريعة مخفية')}</span>
-                    <span className="font-bold text-text-primary">
-                        ({progress.completed}/{progress.total} - {progress.percentage}%)
+                    <span className="font-semibold text-text-primary tabular-nums">
+                        ({progress.completed}/{progress.total} · {progress.percentage}%)
                     </span>
                 </div>
                 <button
                     type="button"
                     onClick={() => restore()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 text-text-primary font-bold rounded-xl border border-slate-200 dark:border-slate-600 shadow-xs transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-control border border-border bg-surface-subtle px-3 py-1.5 font-medium text-text-primary transition-colors duration-fast hover:bg-surface-hover"
                 >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{t('onboarding.restore', 'إظهار الدليل')}</span>
                 </button>
             </div>
@@ -56,27 +56,27 @@ const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
     return (
         <section
             aria-label={t('onboarding.widget_title', 'دليل البداية السريعة')}
-            className="mb-6 rounded-3xl bg-surface border border-slate-200/90 dark:border-slate-800 shadow-sm overflow-hidden"
+            className="mb-6 overflow-hidden rounded-card border border-border bg-surface"
             dir={isRtl ? 'rtl' : 'ltr'}
         >
             {/* Header */}
-            <div className="p-4 sm:p-5 bg-gradient-to-r from-primary/10 via-primary/5 to-transparent border-b border-slate-100 dark:border-slate-800/80">
-                <div className="flex items-start sm:items-center justify-between gap-3">
-                    <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                            <span className="inline-flex items-center justify-center w-7 h-7 rounded-xl bg-primary text-white shadow-xs">
-                                <Sparkles className="w-4 h-4" />
+            <div className="border-b border-border p-4 sm:p-5">
+                <div className="flex items-start justify-between gap-3 sm:items-center">
+                    <div className="min-w-0 flex-1">
+                        <div className="mb-1 flex items-center gap-2">
+                            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-primary/10 text-primary">
+                                <ListChecks className="h-4 w-4" aria-hidden="true" />
                             </span>
-                            <h3 className="text-base sm:text-lg font-bold text-text-primary truncate">
+                            <h3 className="truncate text-base font-semibold text-text-primary">
                                 {isCompleted
-                                    ? t('onboarding.all_completed_title', 'أحسنت! اكتملت جميع خطوات الإعداد')
-                                    : t('onboarding.widget_title', 'دليل البداية السريعة')}
+                                    ? t('onboarding.all_completed_title', 'اكتملت خطوات إعداد العيادة')
+                                    : t('onboarding.widget_title', 'إعداد العيادة')}
                             </h3>
                         </div>
-                        <p className="text-xs sm:text-sm text-text-muted">
+                        <p className="text-xs text-text-secondary sm:text-sm">
                             {isCompleted
-                                ? t('onboarding.all_completed_desc', 'عيادتك جاهزة بالكامل للعمل اليومي المتقدم')
-                                : t('onboarding.widget_subtitle', 'أكمل هذه الخطوات السريعة لتجهيز عيادتك والبدء بكفاءة')}
+                                ? t('onboarding.all_completed_desc', 'عيادتك جاهزة للعمل اليومي')
+                                : t('onboarding.widget_subtitle', 'أكمل هذه الخطوات لتجهيز عيادتك')}
                         </p>
                     </div>
 
@@ -84,37 +84,37 @@ const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
                         <button
                             type="button"
                             onClick={() => setCollapsed(!collapsed)}
-                            className="p-2 text-text-muted hover:text-text-primary hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
+                            className="rounded-control p-2 text-text-muted transition-colors duration-fast hover:bg-surface-hover hover:text-text-primary"
                             aria-label={collapsed ? t('onboarding.expand', 'توسيع') : t('onboarding.collapse', 'طي')}
                         >
-                            {collapsed ? <ChevronDown className="w-5 h-5" /> : <ChevronUp className="w-5 h-5" />}
+                            {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
                         </button>
                         <button
                             type="button"
                             onClick={() => dismiss(true)}
-                            className="p-2 text-text-muted hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
+                            className="rounded-control p-2 text-text-muted transition-colors duration-fast hover:bg-surface-hover hover:text-rose-600"
                             aria-label={t('onboarding.dismiss', 'إخفاء القائمة')}
                             title={t('onboarding.dismiss', 'إخفاء القائمة')}
                         >
-                            <X className="w-5 h-5" />
+                            <X className="h-4 w-4" />
                         </button>
                     </div>
                 </div>
 
                 {/* Progress bar */}
-                <div className="mt-3 sm:mt-4">
-                    <div className="flex items-center justify-between text-xs font-semibold text-text-muted mb-1.5">
+                <div className="mt-3.5">
+                    <div className="mb-1.5 flex items-center justify-between text-xs text-text-secondary">
                         <span>
                             {t('onboarding.progress_label', 'مستوى الإنجاز')}:{' '}
-                            <strong className="text-text-primary font-bold">
+                            <strong className="font-semibold text-text-primary tabular-nums">
                                 {progress.completed} {t('onboarding.of', 'من')} {progress.total} {t('onboarding.steps', 'خطوات')}
                             </strong>
                         </span>
-                        <span className="font-bold text-primary">{progress.percentage}%</span>
+                        <span className="font-semibold text-primary tabular-nums">{progress.percentage}%</span>
                     </div>
-                    <div className="w-full h-2 bg-slate-200 dark:bg-slate-700/80 rounded-full overflow-hidden">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
                         <div
-                            className="h-full bg-primary transition-all duration-500 rounded-full"
+                            className="h-full rounded-full bg-primary transition-[width] duration-emphasized"
                             style={{ width: `${progress.percentage}%` }}
                         />
                     </div>
@@ -123,15 +123,15 @@ const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
 
             {/* Steps Body */}
             {!collapsed && (
-                <div className="p-4 sm:p-5 space-y-6">
+                <div className="divide-y divide-border">
                     {sections.map((section) => (
-                        <div key={section.id} className="space-y-3">
-                            <h4 className="text-xs font-bold uppercase tracking-wider text-text-muted px-1 flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full bg-primary" />
+                        <div key={section.id} className="p-4 sm:p-5">
+                            <h4 className="mb-3 flex items-center gap-2 text-xs font-semibold text-text-secondary">
+                                <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
                                 {section.title}
                             </h4>
 
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div className="divide-y divide-border rounded-card border border-border bg-surface-subtle/40">
                                 {section.steps.map((step) => {
                                     const isDone = step.done;
                                     const isHighlighted = step.highlight && !isDone;
@@ -139,67 +139,76 @@ const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
                                     return (
                                         <div
                                             key={step.id}
-                                            className={`relative p-3.5 sm:p-4 rounded-2xl border transition-all ${
-                                                isHighlighted
-                                                    ? 'bg-amber-500/5 dark:bg-amber-500/10 border-amber-300 dark:border-amber-600/60 shadow-xs'
-                                                    : isDone
-                                                    ? 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200/60 dark:border-slate-800'
-                                                    : 'bg-white dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 hover:border-primary/50 shadow-xs'
+                                            className={`px-3.5 py-3 transition-colors ${
+                                                isHighlighted ? 'bg-amber-50/60 dark:bg-amber-950/20' : ''
                                             }`}
                                         >
                                             <div className="flex items-start gap-3">
                                                 <div className="mt-0.5 shrink-0">
                                                     {isDone ? (
-                                                        <CheckCircle2 className="w-5 h-5 text-emerald-500 dark:text-emerald-400" />
+                                                        <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                                                     ) : (
-                                                        <Circle className="w-5 h-5 text-slate-300 dark:text-slate-600" />
+                                                        <Circle className="h-4 w-4 text-text-muted" aria-hidden="true" />
                                                     )}
                                                 </div>
 
-                                                <div className="flex-1 min-w-0">
-                                                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                                                        <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-text-muted">
-                                                            {step.key}
-                                                        </span>
-                                                        <span
-                                                            className={`text-sm font-bold truncate ${
-                                                                isDone
-                                                                    ? 'text-text-muted line-through'
-                                                                    : 'text-text-primary'
-                                                            }`}
-                                                        >
-                                                            {step.title}
-                                                        </span>
-                                                        {isHighlighted && (
-                                                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                                                                <Palette className="w-3 h-3" />
-                                                                {t('onboarding.highlight_badge', 'مهم للمخطط')}
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                                            <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] font-medium text-text-muted border border-border tabular-nums">
+                                                                {step.key}
                                                             </span>
+                                                            <span
+                                                                className={`text-sm font-medium ${
+                                                                    isDone
+                                                                        ? 'text-text-muted line-through'
+                                                                        : 'text-text-primary'
+                                                                }`}
+                                                            >
+                                                                {step.title}
+                                                            </span>
+                                                            {isHighlighted && (
+                                                                <span className="inline-flex items-center gap-1 rounded-control bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                                                                    <Palette className="h-3 w-3" aria-hidden="true" />
+                                                                    {t('onboarding.highlight_badge', 'مهم للمخطط')}
+                                                                </span>
+                                                            )}
+                                                        </div>
+
+                                                        {!isDone && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => navigate(step.link)}
+                                                                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline"
+                                                            >
+                                                                <span>{t('onboarding.go_to_step', 'الانتقال للخطوة')}</span>
+                                                                <ArrowIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                                                            </button>
                                                         )}
                                                     </div>
 
-                                                    <p className="text-xs text-text-muted mb-2 leading-relaxed">
+                                                    <p className="mt-1 text-xs leading-relaxed text-text-secondary">
                                                         {step.description}
                                                     </p>
 
-                                                    {/* Sub-steps for D5 */}
+                                                    {/* Sub-steps */}
                                                     {step.sub_steps && step.sub_steps.length > 0 && (
-                                                        <div className="my-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800 space-y-1.5">
+                                                        <div className="mt-2 space-y-1 border-s-2 border-border ps-3">
                                                             {step.sub_steps.map((sub, idx) => (
                                                                 <div
                                                                     key={sub.key}
                                                                     className="flex items-center gap-2 text-xs"
                                                                 >
                                                                     {sub.done ? (
-                                                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                                                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                                                                     ) : (
-                                                                        <Circle className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0" />
+                                                                        <Circle className="h-3.5 w-3.5 shrink-0 text-text-muted" aria-hidden="true" />
                                                                     )}
                                                                     <span
                                                                         className={
                                                                             sub.done
-                                                                                ? 'text-text-muted line-through'
-                                                                                : 'text-text-primary font-medium'
+                                                                                ? 'tabular-nums text-text-muted line-through'
+                                                                                : 'tabular-nums text-text-primary'
                                                                         }
                                                                     >
                                                                         {idx + 1}. {sub.title}
@@ -207,18 +216,6 @@ const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
                                                                 </div>
                                                             ))}
                                                         </div>
-                                                    )}
-
-                                                    {/* Action link */}
-                                                    {!isDone && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => navigate(step.link)}
-                                                            className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:text-primary-hover hover:underline pt-1"
-                                                        >
-                                                            <span>{t('onboarding.go_to_step', 'الانتقال للخطوة')}</span>
-                                                            <ArrowIcon className="w-3.5 h-3.5" />
-                                                        </button>
                                                     )}
                                                 </div>
                                             </div>

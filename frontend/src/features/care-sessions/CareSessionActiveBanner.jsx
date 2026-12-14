@@ -34,14 +34,14 @@ export default function CareSessionActiveBanner({
                     <Activity className="h-5 w-5" aria-hidden="true" />
                 </span>
                 <div className="min-w-0 flex-1 space-y-2">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
                         <h3 className="break-words text-sm font-bold text-text-primary">
                             {t('care_session.active_banner_title', 'Active Care Session')}{' '}
                             <bdi dir="ltr">#{session.id}</bdi>
                         </h3>
                         {autosaveIndicator}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-text-secondary">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-text-secondary tabular-nums">
                         {start && !Number.isNaN(start.getTime()) && (
                             <span className="inline-flex items-center gap-1">
                                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />

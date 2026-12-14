@@ -52,116 +52,116 @@ const SupportInbox = ({ messages = [], setMessages, handleDeleteMessage, fetchDa
     const highPriorityCount = safeMessages.filter(m => m.priority === 'high').length;
 
     return (
-        <div className={`space-y-8 animate-fade-in ${isRtl ? 'text-right' : 'text-left'}`} dir={isRtl ? 'rtl' : 'ltr'}>
+        <div className="space-y-6 animate-fade-in text-start" dir={isRtl ? 'rtl' : 'ltr'}>
             {/* Messages Stats */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm flex items-center justify-between">
-                    <div className={isRtl ? 'text-right' : 'text-left'}>
-                        <p className="text-slate-500 dark:text-slate-400 font-bold text-sm mb-1">{t('super_admin.support.total_messages') || 'إجمالي الرسائل'}</p>
-                        <p className="text-3xl font-bold text-slate-800 dark:text-white">{safeMessages.length}</p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-card border border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+                    <div className="text-start">
+                        <p className="text-slate-500 dark:text-slate-400 font-semibold text-xs mb-1">{t('super_admin.support.total_messages') || 'إجمالي الرسائل'}</p>
+                        <p className="text-2xl font-black text-slate-900 dark:text-white tabular-nums">{safeMessages.length}</p>
                     </div>
-                    <div className="p-4 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 rounded-2xl">
-                        <MessageSquare size={24} />
-                    </div>
-                </div>
-                <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm flex items-center justify-between">
-                    <div className={isRtl ? 'text-right' : 'text-left'}>
-                        <p className="text-slate-500 dark:text-slate-400 font-bold text-sm mb-1">{t('super_admin.support.unread_messages') || 'رسائل غير مقروءة'}</p>
-                        <p className="text-3xl font-bold text-rose-600 dark:text-rose-400">{unreadCount}</p>
-                    </div>
-                    <div className="p-4 bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 rounded-2xl">
-                        <AlertCircle size={24} />
+                    <div className="p-3 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 rounded-xl">
+                        <MessageSquare size={22} />
                     </div>
                 </div>
-                <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm flex items-center justify-between">
-                    <div className={isRtl ? 'text-right' : 'text-left'}>
-                        <p className="text-slate-500 dark:text-slate-400 font-bold text-sm mb-1">{t('super_admin.support.high_priority') || 'أولوية عاجلة'}</p>
-                        <p className="text-3xl font-bold text-amber-600 dark:text-amber-400">{highPriorityCount}</p>
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-card border border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+                    <div className="text-start">
+                        <p className="text-slate-500 dark:text-slate-400 font-semibold text-xs mb-1">{t('super_admin.support.unread_messages') || 'رسائل غير مقروءة'}</p>
+                        <p className="text-2xl font-black text-rose-600 dark:text-rose-400 tabular-nums">{unreadCount}</p>
                     </div>
-                    <div className="p-4 bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 rounded-2xl">
-                        <ShieldCheck size={24} />
+                    <div className="p-3 bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 rounded-xl">
+                        <AlertCircle size={22} />
+                    </div>
+                </div>
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-card border border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+                    <div className="text-start">
+                        <p className="text-slate-500 dark:text-slate-400 font-semibold text-xs mb-1">{t('super_admin.support.high_priority') || 'أولوية عاجلة'}</p>
+                        <p className="text-2xl font-black text-amber-600 dark:text-amber-400 tabular-nums">{highPriorityCount}</p>
+                    </div>
+                    <div className="p-3 bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 rounded-xl">
+                        <ShieldCheck size={22} />
                     </div>
                 </div>
             </div>
 
-            <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800 overflow-hidden">
-                <div className="p-6 border-b border-slate-50 dark:border-slate-800 flex justify-between items-center">
-                    <h3 className="font-bold text-slate-800 dark:text-white flex items-center gap-2">
-                        <MessageSquare className="text-indigo-500" size={20} />
+            <div className="bg-white dark:bg-slate-900 rounded-card border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
+                    <h3 className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <MessageSquare className="text-indigo-500" size={18} />
                         {t('super_admin.support.title') || 'صندوق رسائل الدعم الفني'}
                     </h3>
-                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-full">
+                    <span className="text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-full tabular-nums">
                         {safeMessages.length} {t('super_admin.support.total_messages') || 'رسائل'}
                     </span>
                 </div>
                 <div className="overflow-x-auto">
-                    <table className={`w-full ${isRtl ? 'text-right' : 'text-left'}`}>
-                        <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-sm font-bold uppercase">
+                    <table className="w-full text-start">
+                        <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 text-xs font-bold border-b border-slate-100 dark:border-slate-800">
                             <tr>
-                                <th className="p-6">{t('super_admin.support.date_col') || 'التاريخ'}</th>
-                                <th className="p-6">{t('super_admin.support.sender_col') || 'المرسل'}</th>
-                                <th className="p-6">{t('super_admin.support.clinic_col') || 'العيادة'}</th>
-                                <th className="p-6">{t('super_admin.support.subject_col') || 'الموضوع'}</th>
-                                <th className="p-6">{t('super_admin.support.priority_col') || 'الأولوية'}</th>
-                                <th className="p-6">{t('super_admin.support.status_col') || 'الحالة'}</th>
-                                <th className="p-6 text-center">{t('super_admin.support.actions_col') || 'الإجراءات'}</th>
+                                <th className="px-4 py-3.5">{t('super_admin.support.date_col') || 'التاريخ'}</th>
+                                <th className="px-4 py-3.5">{t('super_admin.support.sender_col') || 'المرسل'}</th>
+                                <th className="px-4 py-3.5">{t('super_admin.support.clinic_col') || 'العيادة'}</th>
+                                <th className="px-4 py-3.5">{t('super_admin.support.subject_col') || 'الموضوع'}</th>
+                                <th className="px-4 py-3.5">{t('super_admin.support.priority_col') || 'الأولوية'}</th>
+                                <th className="px-4 py-3.5">{t('super_admin.support.status_col') || 'الحالة'}</th>
+                                <th className="px-4 py-3.5 text-center">{t('super_admin.support.actions_col') || 'الإجراءات'}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                             {safeMessages.length > 0 ? safeMessages.map(msg => (
-                                <tr key={msg.id} className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors ${msg.status === 'unread' ? 'bg-indigo-50/30 dark:bg-indigo-900/10 font-bold' : ''}`}>
-                                    <td className="p-6 text-sm text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                <tr key={msg.id} className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors ${msg.status === 'unread' ? 'bg-indigo-50/30 dark:bg-indigo-900/10 font-bold' : ''}`}>
+                                    <td className="px-4 py-3.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
                                         {msg.created_at ? new Date(msg.created_at).toLocaleString(i18n.language?.startsWith('ar') ? 'ar-EG' : 'en-US') : '-'}
                                     </td>
-                                    <td className="p-6 font-bold text-slate-800 dark:text-slate-200">{msg.username || '-'}</td>
-                                    <td className="p-6 font-medium text-indigo-600 dark:text-indigo-400">{msg.clinic_name || '-'}</td>
-                                    <td className="p-6">
+                                    <td className="px-4 py-3.5 font-bold text-sm text-slate-900 dark:text-slate-200">{msg.username || '-'}</td>
+                                    <td className="px-4 py-3.5 font-medium text-sm text-indigo-600 dark:text-indigo-400">{msg.clinic_name || '-'}</td>
+                                    <td className="px-4 py-3.5">
                                         <div className="flex flex-col">
-                                            <span className="font-bold text-slate-800 dark:text-white">{msg.subject}</span>
-                                            <span className="text-sm text-slate-500 dark:text-slate-400 truncate max-w-xs">{msg.message}</span>
+                                            <span className="font-bold text-sm text-slate-800 dark:text-white">{msg.subject}</span>
+                                            <span className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-xs">{msg.message}</span>
                                         </div>
                                     </td>
-                                    <td className="p-6 whitespace-nowrap">
-                                        <span className={`px-3 py-1 rounded-full text-xs font-bold ${msg.priority === 'high' ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300' :
-                                            msg.priority === 'normal' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300' :
+                                    <td className="px-4 py-3.5 whitespace-nowrap">
+                                        <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${msg.priority === 'high' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' :
+                                            msg.priority === 'normal' ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300' :
                                                 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                                             }`}>
                                             {t(`super_admin.support.${msg.priority}`) || msg.priority}
                                         </span>
                                     </td>
-                                    <td className="p-6 whitespace-nowrap">
-                                        <span className={`px-3 py-1 rounded-lg text-xs font-bold ${msg.status === 'unread' ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}`}>
+                                    <td className="px-4 py-3.5 whitespace-nowrap">
+                                        <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${msg.status === 'unread' ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'}`}>
                                             {t(`super_admin.support.${msg.status}`) || msg.status}
                                         </span>
                                     </td>
-                                    <td className="p-6 text-center whitespace-nowrap">
-                                        <div className="flex items-center justify-center gap-2">
+                                    <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                                        <div className="flex items-center justify-center gap-1.5">
                                             <button
                                                 type="button"
                                                 onClick={() => handleViewMessage(msg)}
-                                                className="inline-flex items-center gap-1 px-3 py-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-xl transition-all font-bold text-xs"
+                                                className="inline-flex items-center gap-1 px-2.5 py-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-lg transition-colors font-bold text-xs cursor-pointer"
                                                 title={t('super_admin.support.view_details') || 'عرض التفاصيل'}
                                                 aria-label={t('super_admin.support.view_details') || 'عرض التفاصيل'}
                                             >
-                                                <Eye size={16} />
+                                                <Eye size={15} />
                                                 {t('super_admin.support.view_details') || 'عرض'}
                                             </button>
                                             <button
                                                 type="button"
                                                 onClick={() => setMessageToDelete(msg)}
-                                                className="p-2 hover:bg-rose-50 dark:hover:bg-rose-900/30 text-rose-500 rounded-xl transition-all"
+                                                className="p-1.5 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-500 rounded-lg transition-colors cursor-pointer"
                                                 title={t('super_admin.support.delete_msg') || 'حذف'}
                                                 aria-label={t('super_admin.support.delete_msg') || 'حذف'}
                                             >
-                                                <Trash2 size={18} />
+                                                <Trash2 size={16} />
                                             </button>
                                         </div>
                                     </td>
                                 </tr>
                             )) : (
                                 <tr>
-                                    <td colSpan="7" className="p-20 text-center text-slate-500 dark:text-slate-400 font-bold">
-                                        {t('super_admin.support.no_messages') || 'لا توجد رسائل دعم فني'} 📬
+                                    <td colSpan="7" className="p-14 text-center text-slate-500 dark:text-slate-400 font-semibold text-sm">
+                                        {t('super_admin.support.no_messages') || 'لا توجد رسائل دعم فني'}
                                     </td>
                                 </tr>
                             )}
@@ -178,37 +178,37 @@ const SupportInbox = ({ messages = [], setMessages, handleDeleteMessage, fetchDa
                 maxWidth="max-w-lg"
             >
                 {viewingMessage && (
-                    <div className="space-y-6" dir={isRtl ? 'rtl' : 'ltr'}>
-                        <div className="grid grid-cols-2 gap-4 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-100 dark:border-slate-800 text-sm">
+                    <div className="space-y-5" dir={isRtl ? 'rtl' : 'ltr'}>
+                        <div className="grid grid-cols-2 gap-3 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 text-xs">
                             <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-                                <User size={16} className="text-indigo-500" />
+                                <User size={15} className="text-indigo-500 shrink-0" />
                                 <span className="font-bold">{t('super_admin.support.sender_col') || 'المرسل'}:</span>
                                 <span>{viewingMessage.username || '-'}</span>
                             </div>
                             <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-                                <Building2 size={16} className="text-indigo-500" />
+                                <Building2 size={15} className="text-indigo-500 shrink-0" />
                                 <span className="font-bold">{t('super_admin.support.clinic_col') || 'العيادة'}:</span>
                                 <span>{viewingMessage.clinic_name || '-'}</span>
                             </div>
-                            <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-                                <Calendar size={16} className="text-indigo-500" />
+                            <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300 tabular-nums">
+                                <Calendar size={15} className="text-indigo-500 shrink-0" />
                                 <span className="font-bold">{t('super_admin.support.date_col') || 'التاريخ'}:</span>
                                 <span>{viewingMessage.created_at ? new Date(viewingMessage.created_at).toLocaleString(i18n.language?.startsWith('ar') ? 'ar-EG' : 'en-US') : '-'}</span>
                             </div>
                             <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-                                <Tag size={16} className="text-indigo-500" />
+                                <Tag size={15} className="text-indigo-500 shrink-0" />
                                 <span className="font-bold">{t('super_admin.support.priority_col') || 'الأولوية'}:</span>
-                                <span className={`px-2 py-0.5 rounded text-xs font-bold ${viewingMessage.priority === 'high' ? 'bg-rose-100 text-rose-700' : 'bg-blue-100 text-blue-700'}`}>
+                                <span className={`px-2 py-0.5 rounded text-xs font-bold ${viewingMessage.priority === 'high' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'}`}>
                                     {t(`super_admin.support.${viewingMessage.priority}`) || viewingMessage.priority}
                                 </span>
                             </div>
                         </div>
 
-                        <div className="space-y-2">
-                            <label className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-bold text-slate-500 dark:text-slate-400">
                                 {t('super_admin.support.message_body') || 'نص الرسالة'}
                             </label>
-                            <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl text-slate-800 dark:text-slate-200 whitespace-pre-wrap font-medium text-sm leading-relaxed border border-slate-100 dark:border-slate-700">
+                            <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-xl text-slate-800 dark:text-slate-200 whitespace-pre-wrap font-medium text-sm leading-relaxed border border-slate-200/80 dark:border-slate-700">
                                 {viewingMessage.message}
                             </div>
                         </div>
@@ -217,7 +217,7 @@ const SupportInbox = ({ messages = [], setMessages, handleDeleteMessage, fetchDa
                             <button
                                 type="button"
                                 onClick={() => setViewingMessage(null)}
-                                className="px-6 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl font-bold transition-all text-sm"
+                                className="px-5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl font-bold transition-colors text-sm cursor-pointer"
                             >
                                 {t('common.close') || 'إغلاق'}
                             </button>

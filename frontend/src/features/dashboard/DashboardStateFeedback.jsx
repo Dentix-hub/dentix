@@ -12,7 +12,7 @@ export function DashboardSourceError({
         <div
             role="alert"
             data-testid={testId}
-            className={`flex w-full flex-col items-center justify-center rounded-2xl border border-rose-200/80 bg-rose-50/70 text-center dark:border-rose-900/50 dark:bg-rose-950/20 ${
+            className={`flex w-full flex-col items-center justify-center rounded-card border border-rose-200/80 bg-rose-50/70 text-center dark:border-rose-900/50 dark:bg-rose-950/20 ${
                 compact ? 'gap-2.5 p-4' : 'gap-3 p-5 sm:p-6'
             }`}
         >
@@ -64,7 +64,7 @@ export function DashboardStaleWarning({
             role="status"
             aria-live="polite"
             data-testid={testId}
-            className="flex flex-col gap-3 rounded-2xl border border-amber-300/80 bg-amber-50/90 px-4 py-3 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between"
+            className="flex flex-col gap-3 rounded-card border border-amber-300/80 bg-amber-50/90 px-4 py-3 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between"
         >
             <div className="flex min-w-0 items-start gap-2.5 sm:items-center">
                 <AlertTriangle
@@ -105,7 +105,7 @@ export function DashboardUnavailableNotice({
         <div
             role="status"
             data-testid={testId}
-            className={`flex w-full flex-col items-center justify-center rounded-2xl border border-amber-200/80 bg-amber-50/60 text-center dark:border-amber-900/50 dark:bg-amber-950/20 ${
+            className={`flex w-full flex-col items-center justify-center rounded-card border border-amber-200/80 bg-amber-50/60 text-center dark:border-amber-900/50 dark:bg-amber-950/20 ${
                 compact ? 'gap-2 p-4' : 'gap-3 p-5 sm:p-6'
             }`}
         >

@@ -1069,11 +1069,13 @@
           "base_price": "السعر الأساسي",
           "list_price": "سعر القائمة",
           "saved": "محفوظ ✅"
-        }
+        },
+        "update_fail": "فشل تحديث السعر"
       },
       "deactivated_success": "تم تعطيل قائمة الأسعار بنجاح",
       "deactivate_title": "تعطيل قائمة الأسعار",
-      "deactivate_btn": "تعطيل"
+      "deactivate_btn": "تعطيل",
+      "save_fail": "حدث خطأ أثناء حفظ قائمة الأسعار"
     },
     "push": {
       "title": "إشعارات الويب (Push Notifications)",
@@ -1135,6 +1137,17 @@
       "view_reports": "التقارير والإحصائيات",
       "manage_users": "إدارة المستخدمين",
       "manage_settings": "الإعدادات العامة"
+    },
+    "table": {
+      "user": "المستخدم",
+      "role": "الدور",
+      "scope": "النطاق / الصلاحيات",
+      "actions": "الإجراءات",
+      "custom_perms_count": "{{count}} صلاحية"
+    },
+    "messages": {
+      "save_error": "فشل حفظ بيانات المستخدم",
+      "delete_error": "فشل حذف المستخدم"
     }
   },
   "language": {
@@ -1480,7 +1493,7 @@
       "warehouses": "المخازن"
     },
     "alerts": {
-      "title": "تنبيهات الصلاحية (Expiring Soon)",
+      "title": "تنبيهات الصلاحية",
       "days_left": "يوم",
       "more_alerts": "تنبيهات إضافية"
     },
@@ -1507,7 +1520,7 @@
     "filters": {
       "all": "الكل",
       "low": "منخفض",
-      "critical": "ننفذ",
+      "critical": "نفد",
       "label": "تصفية المخزون"
     },
     "table": {
@@ -1529,7 +1542,7 @@
     "types": {
       "divisible": "قابل للتجزئة",
       "indivisible": "غير قابل للتجزئة",
-      "reusable": "متعدد الاستخدام (Reusable)",
+      "reusable": "متعدد الاستخدام",
       "package": "عبوة",
       "unit": "وحدة"
     },
@@ -1557,8 +1570,9 @@
       "name": "اسم المخزن",
       "name_placeholder": "مثال: المخزن الرئيسي",
       "type": "النوع",
-      "type_main": "مخزن رئيسي (Main Warehouse)",
-      "type_clinic": "عيادة / فرعي (Clinic)"
+      "type_main": "مخزن رئيسي",
+      "type_clinic": "عيادة / فرعي",
+      "delete_tooltip": "حذف المخزن"
     },
     "medical_conditions": {
       "none": "لا يوجد",
@@ -1778,9 +1792,9 @@
       },
       "orders": {
         "filter_all": "كل الحالات",
-        "filter_pending": "معلق (Pending)",
-        "filter_in_progress": "جاري التنفيذ (In Progress)",
-        "filter_completed": "مكتمل (Completed)",
+        "filter_pending": "معلق",
+        "filter_in_progress": "جاري التنفيذ",
+        "filter_completed": "مكتمل",
         "filter_payment_all": "كل حالات السداد",
         "filter_payment_unpaid": "غير مدفوع",
         "filter_payment_partial": "جزئي",
@@ -1850,15 +1864,23 @@
         "messages": {
           "add_fail": "فشل إضافة الدفعة",
           "invalid_amount": "يرجى إدخال مبلغ صحيح أكبر من الصفر",
-          "overpay": "المبلغ المدفوع يتجاوز المتبقي للطلب"
+          "overpay": "المبلغ المدفوع يتجاوز المتبقي للطلب",
+          "allocate_fail": "فشل ربط الدفعة بالطلب",
+          "deallocate_fail": "فشل إلغاء الربط"
+        },
+        "methods": {
+          "cash": "نقدي",
+          "bank_transfer": "تحويل بنكي",
+          "cheque": "شيك",
+          "vodafone_cash": "فودافون كاش"
         }
       }
     }
   },
   "ai_chat": {
     "title": "المساعد الذكي",
-    "subtitle": "Smart Dent AI - 🎤 صوت + كتابة",
-    "welcome_message": "مرحباً! 👋 أنا مساعدك الذكي. يمكنني مساعدتك في:\n• البحث عن ملفات المرضى\n• الاستعلام عن الحسابات\n• عرض المواعيد\n• 🎙️ **وضع التوثيق الطبي** - تكلم أثناء العلاج واسجل التفاصيل تلقائياً\n\n🎤 يمكنك الكتابة أو التحدث بالضغط على زر المايك",
+    "subtitle": "مساعد Dentix الذكي — نص وصوت",
+    "welcome_message": "مرحباً! أنا مساعدك الذكي. يمكنني مساعدتك في:\n• البحث عن ملفات المرضى\n• الاستعلام عن الحسابات\n• عرض المواعيد\n• **وضع التوثيق الطبي** — تكلم أثناء العلاج وسأسجل التفاصيل تلقائياً\n\nيمكنك الكتابة أو التحدث بالضغط على زر الميكروفون.",
     "listening": "استمع...",
     "processing": "جاري المعالجة...",
     "toggle_sound_on": "تفعيل الصوت",
@@ -1876,10 +1898,10 @@
       "clinic": "معلومات العيادة"
     },
     "scribe_mode": {
-      "button_active": "🎙️ تسجيل...",
+      "button_active": "جاري التسجيل...",
       "button_inactive": "التوثيق",
       "tooltip": "وضع التوثيق الطبي - تكلم أثناء العلاج",
-      "banner": "🎙️ **وضع التوثيق الطبي** - تكلم بصوت عالي: \"المريض عنده تسوس...\"",
+      "banner": "وضع التوثيق الطبي — تكلم بوضوح: \"المريض يعاني من تسوس...\"",
       "stop": "إيقاف"
     },
     "chat": {
@@ -2569,8 +2591,8 @@
     "cloud_title": "النسخ السحابي (Google Drive)",
     "status_label": "حالة الاتصال",
     "checking": "جاري التحقق...",
-    "connected": "متصل ✅",
-    "disconnected": "غير متصل ❌",
+    "connected": "متصل",
+    "disconnected": "غير متصل",
     "connect_btn": "ربط مع Google Drive",
     "google_not_configured": "إعدادات ربط Google غير مكتملة",
     "archive_not_configured": "إعدادات النسخ غير مكتملة",
@@ -2597,7 +2619,7 @@
     "restore_warning": "تحذير: استعادة النسخة الاحتياطية ستمسح جميع البيانات الحالية وتستبدلها بالنسخة الجديدة. هل أنت متأكد؟",
     "restore_success": "تمت استعادة البيانات بنجاح! سيتم إعادة تحميل الصفحة...",
     "danger_zone": {
-      "title": "منطقة الخطر ⛔",
+      "title": "منطقة الخطر",
       "purge_patients": "حذف المرضى المحذوفين نهائياً (تنظيف قاعدة البيانات)",
       "purge_desc": "هذا الإجراء سيقوم بمسح جميع المرضى الذين تم حذفهم سابقاً بشكل نهائي لتوفير المساحة. لا يمكن التراجع عن هذا الإجراء.",
       "purge_confirm": "هل أنت متأكد تماماً؟ سيتم حذف جميع المرضى المحذوفين مؤقتاً ولن يمكن استعادتهم أبداً.",
@@ -2811,7 +2833,8 @@
         "payments": "المدفوعات",
         "subscriptions": "الاشتراكات",
         "plans": "الخطط",
-        "reports": "التقارير"
+        "reports": "التقارير",
+        "commercial": "التهيئة والضوابط"
       },
       "monthly_forecast_title": "الإيرادات الشهرية المتوقعة",
       "currency": "ج.م",
@@ -2827,7 +2850,10 @@
       "loading": "جاري تحميل التقارير...",
       "error_fetch": "فشل جلب البيانات المالية",
       "export_success": "تم تصدير التقرير ({{type}}) بنجاح",
-      "high_risk": "مستوى خطر مرتفع"
+      "high_risk": "مستوى خطر مرتفع",
+      "revenue_col": "الإيرادات",
+      "last_active_col": "آخر نشاط",
+      "days_overdue": "أيام التأخير"
     },
     "health": {
       "title": "حالة النظام",
@@ -2911,7 +2937,7 @@
       "save_btn": "حفظ الميزة",
       "rollout_invalid": "نسبة الإطلاق يجب أن تكون بين 0 و 100",
       "global_update_fail": "فشل تحديث حالة الميزة العامة",
-      "rollout_label": "نسبة الإطلاق التدريجي",
+      "rollout_label": "نسبة الطرح: {{percentage}}%",
       "enable": "تفعيل",
       "disable": "تعطيل",
       "close_create": "إلغاء الإضافة",
@@ -2977,12 +3003,12 @@
       "error_deleting": "فشل حذف الرسالة"
     },
     "tenants": {
-            "search_placeholder": "ابحث باسم العيادة أو النطاق أو الهاتف...",
-            "search_btn": "بحث",
-            "search_fail": "فشل البحث عن العيادات",
-            "no_search_results": "لم يتم العثور على عيادات تطابق البحث",
-            "extension_reason_required": "يلزم توثيق سبب تمديد الدعم المجاني.",
-            "extension_help": "هذا تمديد دعم مجاني بسبب موثق. سجّل التحصيل المدفوع من صفحة المالية.",
+      "search_placeholder": "ابحث باسم العيادة أو النطاق أو الهاتف...",
+      "search_btn": "بحث",
+      "search_fail": "فشل البحث عن العيادات",
+      "no_search_results": "لم يتم العثور على عيادات تطابق البحث",
+      "extension_reason_required": "يلزم توثيق سبب تمديد الدعم المجاني.",
+      "extension_help": "هذا تمديد دعم مجاني بسبب موثق. سجّل التحصيل المدفوع من صفحة المالية.",
       "title": "العيادة",
       "plan": "خطة الاشتراك",
       "status": "حالة الاشتراك",
@@ -3042,7 +3068,9 @@
       "new_pw": "كلمة المرور الجديدة",
       "pw_placeholder": "أدخل كلمة المرور الجديدة (6 أحرف على الأقل)",
       "pw_hint": "سيتم إلغاء قفل الحساب وتفعيله تلقائياً",
-      "reset_pw_action": "إعادة تعيين كلمة المرور"
+      "reset_pw_action": "إعادة تعيين كلمة المرور",
+      "status_disabled_tag": "[معطل]",
+      "status_locked_tag": "[مقفل]"
     },
     "users": {
       "title": "إدارة المستخدمين",
@@ -3075,12 +3103,12 @@
       "subtitle": "البحث والتحكم في جميع مستخدمي النظام"
     },
     "payments": {
-            "preview_failed": "تعذر تحميل معاينة الدفعة. لم يتم الحفظ.",
-            "preview_title": "معاينة الدفعة وفترة الاشتراك",
-            "preview_before": "نهاية الاشتراك الحالية (UTC)",
-            "preview_after": "نهاية الاشتراك بعد الدفعة (UTC)",
-            "preview_paid_start": "بداية الباقة المدفوعة (UTC)",
-            "preview_replay": "هذه الدفعة مسجلة بالفعل. التأكيد يستعيد الإيصال دون إضافة مدة أخرى.",
+      "preview_failed": "تعذر تحميل معاينة الدفعة. لم يتم الحفظ.",
+      "preview_title": "معاينة الدفعة وفترة الاشتراك",
+      "preview_before": "نهاية الاشتراك الحالية (UTC)",
+      "preview_after": "نهاية الاشتراك بعد الدفعة (UTC)",
+      "preview_paid_start": "بداية الباقة المدفوعة (UTC)",
+      "preview_replay": "هذه الدفعة مسجلة بالفعل. التأكيد يستعيد الإيصال دون إضافة مدة أخرى.",
       "title": "سجل المدفوعات",
       "record_button": "تسجيل دفعة",
       "date_col": "التاريخ",
@@ -3134,7 +3162,7 @@
       "view_all": "عرض جميع السجلات"
     },
     "plans": {
-            "patient_limit_unenforced": "بيانات قديمة للعرض فقط؛ حد المرضى غير مطبّق ولا يُباع ضمن الباقات.",
+      "patient_limit_unenforced": "بيانات قديمة للعرض فقط؛ حد المرضى غير مطبّق ولا يُباع ضمن الباقات.",
       "title": "إدارة الخطط",
       "edit_plan": "تعديل الخطة",
       "add_plan": "إضافة خطة جديدة",
@@ -3207,7 +3235,10 @@
       "no_active_sessions": "لا توجد جلسات نشطة حالياً",
       "terminate_confirm_title": "تأكيد إنهاء الجلسة",
       "terminate_confirm_msg": "هل أنت متأكد من إنهاء هذه الجلسة؟ سيتم تسجيل خروج المستخدم فوراً.",
-      "terminate_confirm_btn": "إنهاء الجلسة"
+      "terminate_confirm_btn": "إنهاء الجلسة",
+      "ip_location": "عنوان IP والموقع",
+      "unknown_device": "جهاز غير معروف",
+      "unknown_user_agent": "متصفح غير معروف"
     },
     "settings": {
       "save_success": "تم حفظ الإعدادات بنجاح",
@@ -3227,7 +3258,8 @@
       "support_working_hours": "ساعات العمل",
       "maintenance_confirm_title": "تأكيد تغيير وضع الصيانة",
       "maintenance_disable_confirm": "هل أنت متأكد من رغبتك في إلغاء وضع الصيانة وإعادة إتاحة النظام للجميع؟",
-      "maintenance_enable_confirm": "هل أنت متأكد من تفعيل وضع الصيانة؟ سيتم حظر المستخدمين غير المشرفين."
+      "maintenance_enable_confirm": "هل أنت متأكد من تفعيل وضع الصيانة؟ سيتم حظر المستخدمين غير المشرفين.",
+      "save_support_info": "حفظ معلومات الدعم"
     },
     "tenant_detail": {
       "unavailable": "غير متوفر",
@@ -3237,7 +3269,7 @@
       "load_failed": "فشل تحميل بيانات العيادة",
       "retry_hint": "يرجى إعادة المحاولة لاحقاً",
       "unnamed": "بدون اسم",
-      "clinic_number": "رقم العيادة:",
+      "clinic_number": "عيادة #{{id}}",
       "auto_admin": "مدير تلقائي",
       "reason_placeholder": "سبب الدخول (5 أحرف على الأقل)",
       "readonly_scope": "نطاق الجلسة: قراءة فقط (Read-Only)",
@@ -3305,7 +3337,28 @@
       "action_suspend_title": "إيقاف الاشتراك تجارياً",
       "action_security_title": "تعطيل العيادة أمنياً (طوارئ)",
       "action_reactivate_title": "إعادة تفعيل العيادة",
-      "local_export_title": "تصدير للنسخة المحلية (Offline .dmig)"
+      "local_export_title": "تصدير للنسخة المحلية (Offline .dmig)",
+      "local_export_desc": "نقل المرضى والحسابات والأشعة والموظفين إلى جهاز العيادة بدون إنترنت",
+      "local_export_btn": "تصدير بيانات العيادة للأوفلاين",
+      "local_export_modal_title": "إنشاء حزمة نقل العيادة للأوفلاين",
+      "local_export_modal_desc": "يتم إنشاء ملف نقل مشفر (.dmig) يحتوي على جميع بيانات العيادة والمرضى والمستخدمين والملفات لتتمكن من استعادة نفس العيادة محلياً دون أي اختلاط بباقي العيادات.",
+      "local_export_pw_label": "كلمة مرور المدير العام (للتأكيد الأمني)",
+      "local_export_pw_placeholder": "أدخل كلمة مرور المدير العام",
+      "local_export_include_attachments": "تضمين مرفقات المرضى (الصور والأشعات)",
+      "local_export_fail": "فشل تصدير ملف نقل العيادة",
+      "local_export_generating": "جاري التصدير والتحميل...",
+      "local_export_submit": "إنشاء وتنزيل ملف النقل (.dmig)",
+      "local_export_success_msg": "تم إنشاء حزمة النقل بنجاح ({{filename}}). احفظ مفتاح فك التشفير (Transfer Key) الآن لأنه لن يظهر مرة أخرى.",
+      "local_export_transfer_key_label": "مفتاح فك التشفير",
+      "local_export_transfer_key_warning": "احتفظ بهذا المفتاح سرياً؛ سيطلبه البرنامج على الجهاز المحلي لفك تشفير الحزمة.",
+      "local_export_copy_key": "نسخ المفتاح",
+      "local_export_copied_key": "تم النسخ",
+      "local_export_count_patients": "المرضى",
+      "local_export_count_treatments": "العلاجات",
+      "local_export_count_payments": "المدفوعات",
+      "local_export_count_users": "المستخدمون",
+      "local_export_count_attachments": "المرفقات",
+      "ai_quota_disabled": "الذكاء الاصطناعي غير مفعّل لهذه العيادة"
     },
     "two_factor": {
       "invalid_setup_payload": "بيانات إعداد المصادقة الثنائية غير صحيحة",
@@ -3378,15 +3431,15 @@
     "backup": {
       "oauth_success": "تم ربط Google Drive بنجاح",
       "oauth_failed": "فشل ربط Google Drive",
-      "oauth_error": "حدث خطأ أثناء المصادقة عبر Google OAuth",
+      "oauth_error": "حدث خطأ أثناء الربط: {{status}} — {{error}}",
       "drive_not_configured": "لم يتم إعداد مسار النسخ السحابي بعد",
       "connect_failed": "فشل الاتصال بخدمة التخزين السحابي",
       "started_msg": "تم بدء عملية النسخ الاحتياطي في الخلفية",
       "trigger_failed": "فشل بدء عملية النسخ الاحتياطي",
       "disconnect_success": "تم فصل خدمة Google Drive بنجاح",
       "disconnect_fail": "فشل فصل Google Drive",
-      "policy_title": "سياسة النسخ الاحتياطي المركزي",
-      "policy_desc": "تحديد دورية النسخ وتخزين النسخ المشفرة على السحابة",
+      "policy_title": "سياسة النسخ الاحتياطي للنظام وقاعدة البيانات",
+      "policy_desc": "تم تعطيل تحميل واستعادة قواعد البيانات الخام عبر HTTP لضمان أمان البيانات وعزل المستأجرين. تُدار النسخ الاحتياطية الشاملة واستعادة النظام حصرياً عبر أوامر CLI الآمنة المعزولة على الخادم.",
       "drive_title": "النسخ السحابي عبر Google Drive",
       "drive_subtitle": "ربط حساب Google Drive لتخزين النسخ الدورية تلقائياً",
       "connected": "متصل",
@@ -3437,7 +3490,8 @@
         "profile": "الملف الشخصي",
         "backup": "النسخ السحابي",
         "security": "الأمان والحماية",
-        "sessions": "الجلسات المفتوحة"
+        "sessions": "الجلسات المفتوحة",
+        "commercial": "الضوابط التجارية"
       },
       "title": "إدارة وإعدادات النظام",
       "subtitle": "التحكم المركزي في خيارات المنصة والصيانة والنسخ الاحتياطي والأمان"
@@ -3577,7 +3631,11 @@
       "choose_patient": "اختر المريض من القائمة...",
       "notes_label": "ملاحظات وسند التحصيل (اختياري)",
       "notes_placeholder": "مثال: دفعة تحت حساب تقويم الأسنان / جلسة حشو...",
-      "save_payment": "تسجيل السند"
+      "save_payment": "تسجيل السند",
+      "filter_patient_prefix": "مريض",
+      "filter_file_prefix": "ملف",
+      "filter_receipt_prefix": "سند",
+      "filter_doctor_prefix": "طبيب"
     },
     "expenses": {
       "title": "المصروفات والتشغيل",
@@ -3613,10 +3671,19 @@
       "records_count": "سجل",
       "total_expenses": "إجمالي المصروفات المباشرة",
       "direct_total": "المصروفات التشغيلية المباشرة",
-      "lab_hint": "مدفوعات المعامل تتسجل من صفحة المعامل، مش من المصروفات.",
+      "lab_hint": "تُسجّل مدفوعات المعامل من صفحة المعامل وليس من المصروفات.",
       "go_to_labs": "صفحة المعامل",
       "lab_payments_note": "مدفوعات المعامل تظهر في سجل المعاملات",
-      "view_activity": "عرض سجل المعاملات"
+      "view_activity": "عرض سجل المعاملات",
+      "categories": {
+        "supplies": "مستلزمات طبية",
+        "utilities": "فواتير وخدمات",
+        "rent": "إيجار",
+        "maintenance": "صيانة",
+        "laboratory": "معامل",
+        "salaries": "رواتب وأجور",
+        "other": "أخرى"
+      }
     },
     "compensation": {
       "doctors": "مستحقات الأطباء",
@@ -3645,7 +3712,9 @@
       "search_placeholder": "البحث باسم الطبيب...",
       "no_doctors": "لا يوجد أطباء مسجلون في هذه الفترة",
       "doctor_details": "تفاصيل حساب الطبيب",
-      "doctor_details_sub": "كشف حساب الحالات العلاجية ومطالبات المعامل"
+      "doctor_details_sub": "كشف حساب الحالات العلاجية ومطالبات المعامل",
+      "treatments_tab": "الحالات العلاجية المنفذة",
+      "lab_orders_tab": "مطالبات المعامل"
     },
     "doctors": {
       "title": "مستحقات ونسب الأطباء",
@@ -3701,7 +3770,15 @@
       "hired_on": "تعيين:",
       "prorated_formula": "الحسبة:",
       "prorated_explanation": "محتسب بالتناسب منذ تاريخ التعيين",
-      "days_worked_hint": "الراتب المستحق يُحسب تلقائياً حسب تاريخ التعيين؛ هذا الحقل لتوثيق أيام العمل في إيصال الصرف."
+      "days_worked_hint": "الراتب المستحق يُحسب تلقائياً حسب تاريخ التعيين؛ هذا الحقل لتوثيق أيام العمل في إيصال الصرف.",
+      "roles": {
+        "receptionist": "استقبال",
+        "nurse": "تمريض",
+        "assistant": "مساعد طبيب",
+        "accountant": "محاسب",
+        "doctor": "طبيب",
+        "admin": "مدير"
+      }
     },
     "activity": {
       "title": "سجل الحركات المالية",
@@ -3823,7 +3900,11 @@
       "metric_doctor_dues": "مستحقات الأطباء",
       "metric_staff_dues": "رواتب الموظفين",
       "metric_total_deductions": "إجمالي الاستقطاعات",
-      "metric_net_operational_result": "صافي النتيجة التشغيلية"
+      "metric_net_operational_result": "صافي النتيجة التشغيلية",
+      "col_metric": "المؤشر",
+      "col_current_period": "الفترة الحالية",
+      "col_previous_period": "الفترة السابقة",
+      "col_change": "التغير %"
     },
     "permissions": {
       "access_denied": "غير مصرح بالوصول إلى هذا القسم",
@@ -4088,6 +4169,9 @@
     "open_unified_visits": "فتح مساحة الزيارة وسجل الزيارات",
     "past_visit_badge": "زيارة سابقة",
     "step_completed": "مكتملة",
+    "step_partial": "جزئية",
+    "step_skipped": "تم تخطيها",
+    "step_pending": "قيد الانتظار",
     "maf_taper": "تيبر الماستر فايل (Taper)",
     "invalid_taper": "أدخل تيبر رقميًا أكبر من صفر.",
     "legacy_history_readonly": "سجلات جلسات سابقة (للقراءة فقط)",
@@ -4281,7 +4365,9 @@
     "deactivated_success": "تم تعطيل شركة التأمين بنجاح",
     "deactivate_title": "تعطيل شركة التأمين",
     "deactivate_confirm": "هل أنت متأكد من تعطيل شركة التأمين هذه؟",
-    "deactivate_btn": "تعطيل"
+    "deactivate_btn": "تعطيل",
+    "save_fail": "حدث خطأ أثناء حفظ شركة التأمين. يرجى مراجعة البيانات.",
+    "deactivate_fail": "فشل تعطيل شركة التأمين"
   },
   "notifications": {
     "mark_read": "تحديد كمقروء",
@@ -4401,7 +4487,13 @@
     "doctor": "الطبيب المسؤول",
     "status": "الحالة",
     "actions": "الإجراءات",
-    "schedule": "جدولة موعد"
+    "schedule": "جدولة موعد",
+    "status_requested": "مطلوب",
+    "status_scheduled": "مجدول",
+    "status_postponed": "مؤجل",
+    "status_stopped": "متوقف",
+    "status_completed": "مكتمل",
+    "status_cancelled": "ملغي"
   },
   "templates": {
     "page_title": "قوالب العلاج والحقول المخصصة",

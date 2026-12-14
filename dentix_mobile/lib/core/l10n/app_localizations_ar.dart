@@ -198,210 +198,255 @@ class AppLocalizationsAr extends AppLocalizations {
   String get security => 'الأمان';
 
   @override
-  String get financialOverview => 'Financial Overview';
+  String get financialOverview => 'النظرة المالية العامة';
 
   @override
-  String get recordPayment => 'Record Payment';
+  String get recordPayment => 'تسجيل دفعة';
 
   @override
-  String get revenue => 'Revenue';
+  String get revenue => 'الإيرادات';
 
   @override
-  String get expense => 'Expense';
+  String get expense => 'المصروفات';
 
   @override
-  String get netIncome => 'Net Income';
+  String get netIncome => 'صافي الدخل';
 
   @override
   String transactionNumber(int number) {
-    return 'Transaction #$number';
+    return 'معاملة رقم $number';
   }
 
   @override
-  String get amount => 'Amount';
+  String get amount => 'المبلغ';
 
   @override
-  String get date => 'Date';
+  String get date => 'التاريخ';
 
   @override
-  String get patientId => 'Patient ID';
+  String get patientId => 'رقم المريض';
 
   @override
-  String get description => 'Description';
+  String get description => 'الوصف';
 
   @override
-  String get requiredField => 'This field is required';
+  String get requiredField => 'هذا الحقل مطلوب';
 
   @override
-  String get invalidAmount => 'Please enter a valid amount';
+  String get invalidAmount => 'يرجى إدخال مبلغ صحيح';
 
   @override
-  String get invalidNumber => 'Please enter a valid number';
+  String get invalidNumber => 'يرجى إدخال رقم صحيح';
 
   @override
-  String get paymentRecorded => 'Payment recorded successfully';
+  String get paymentRecorded => 'تم تسجيل الدفعة بنجاح';
 
   @override
-  String get prescriptions => 'Prescriptions';
+  String get prescriptions => 'الوصفات الطبية';
 
   @override
-  String get createPrescription => 'Create Prescription';
+  String get createPrescription => 'إنشاء وصفة طبية';
 
   @override
-  String get noPrescriptions => 'No prescriptions yet';
+  String get noPrescriptions => 'لا توجد وصفات طبية بعد';
 
   @override
-  String get medications => 'Medications';
+  String get medications => 'الأدوية';
 
   @override
-  String get addMedication => 'Add Medication';
+  String get addMedication => 'إضافة دواء';
 
   @override
-  String get medication => 'Medication';
+  String get medication => 'دواء';
 
   @override
-  String get medicationId => 'Medication ID';
+  String get medicationId => 'رقم الدواء';
 
   @override
-  String get dosage => 'Dosage';
+  String get dosage => 'الجرعة';
 
   @override
-  String get frequency => 'Frequency';
+  String get frequency => 'التكرار';
 
   @override
-  String get duration => 'Duration';
+  String get duration => 'المدة';
 
   @override
-  String get noMedicationsAdded => 'No medications added yet';
+  String get noMedicationsAdded => 'لم تتم إضافة أدوية بعد';
 
   @override
-  String get addAtLeastOneMedication => 'Please add at least one medication';
+  String get addAtLeastOneMedication => 'يرجى إضافة دواء واحد على الأقل';
 
   @override
-  String get prescriptionCreated => 'Prescription created successfully';
+  String get prescriptionCreated => 'تم إنشاء الوصفة الطبية بنجاح';
 
   @override
-  String get labOrders => 'Lab Orders';
+  String get labOrders => 'طلبات المعمل';
 
   @override
-  String get createLabOrder => 'Create Lab Order';
+  String get createLabOrder => 'إنشاء طلب معمل';
 
   @override
-  String get noLabOrders => 'No lab orders yet';
+  String get noLabOrders => 'لا توجد طلبات معمل بعد';
 
   @override
-  String get dueDate => 'Due Date';
+  String get dueDate => 'تاريخ الاستحقاق';
 
   @override
-  String get overdue => 'Overdue';
+  String get overdue => 'متأخر';
 
   @override
-  String get all => 'All';
+  String get all => 'الكل';
 
   @override
-  String get statusPending => 'Pending';
+  String get statusPending => 'قيد الانتظار';
 
   @override
-  String get statusInProgress => 'In Progress';
+  String get statusInProgress => 'قيد التنفيذ';
 
   @override
-  String get statusCompleted => 'Completed';
+  String get statusCompleted => 'مكتمل';
 
   @override
-  String get statusCancelled => 'Cancelled';
+  String get statusCancelled => 'ملغى';
 
   @override
-  String get featureComingSoon => 'Coming soon';
+  String get featureComingSoon => 'قريباً';
 
   @override
   String patientNumber(int number) {
-    return 'Patient #$number';
+    return 'مريض رقم $number';
   }
 
   @override
-  String get labName => 'Lab Name';
+  String get labName => 'اسم المعمل';
 
   @override
-  String get workItems => 'Work Items';
+  String get workItems => 'بنود العمل';
 
   @override
-  String get addWorkItem => 'Add Work Item';
+  String get addWorkItem => 'إضافة بند عمل';
 
   @override
-  String get workItem => 'Work Item';
+  String get workItem => 'بند العمل';
 
   @override
-  String get workType => 'Work Type';
+  String get workType => 'نوع العمل';
 
   @override
-  String get quantity => 'Quantity';
+  String get quantity => 'الكمية';
 
   @override
-  String get material => 'Material';
+  String get material => 'المادة';
 
   @override
-  String get shade => 'Shade';
+  String get shade => 'درجة اللون';
 
   @override
-  String get noWorkItemsAdded => 'No work items added yet';
+  String get noWorkItemsAdded => 'لم تتم إضافة بنود عمل بعد';
 
   @override
-  String get addAtLeastOneWorkItem => 'Please add at least one work item';
+  String get addAtLeastOneWorkItem => 'يرجى إضافة بند عمل واحد على الأقل';
 
   @override
-  String get labOrderCreated => 'Lab order created successfully';
+  String get labOrderCreated => 'تم إنشاء طلب المعمل بنجاح';
 
   @override
-  String get currentPassword => 'Current Password';
+  String get currentPassword => 'كلمة المرور الحالية';
 
   @override
-  String get newPassword => 'New Password';
+  String get newPassword => 'كلمة المرور الجديدة';
 
   @override
-  String get confirmPassword => 'Confirm Password';
+  String get confirmPassword => 'تأكيد كلمة المرور';
 
   @override
-  String get passwordTooShort => 'Password must be at least 6 characters';
+  String get passwordTooShort => 'كلمة المرور يجب أن تكون 6 أحرف على الأقل';
 
   @override
-  String get passwordsDoNotMatch => 'Passwords do not match';
+  String get passwordsDoNotMatch => 'كلمتا المرور غير متطابقتين';
 
   @override
-  String get passwordChanged => 'Password changed successfully';
+  String get passwordChanged => 'تم تغيير كلمة المرور بنجاح';
 
   @override
-  String get passwordChangeFailed => 'Failed to change password';
+  String get passwordChangeFailed => 'فشل تغيير كلمة المرور';
 
   @override
-  String get fullName => 'Full Name';
+  String get fullName => 'الاسم الكامل';
 
   @override
-  String get phone => 'Phone Number';
+  String get phone => 'رقم الهاتف';
 
   @override
-  String get dateOfBirth => 'Date of Birth';
+  String get dateOfBirth => 'تاريخ الميلاد';
 
   @override
-  String get gender => 'Gender';
+  String get gender => 'الجنس';
 
   @override
-  String get address => 'Address';
+  String get address => 'العنوان';
 
   @override
-  String get notes => 'Notes';
+  String get notes => 'ملاحظات';
 
   @override
-  String get save => 'Save';
+  String get save => 'حفظ';
 
   @override
-  String get male => 'Male';
+  String get male => 'ذكر';
 
   @override
-  String get female => 'Female';
+  String get female => 'أنثى';
 
   @override
   String get appointmentCreated => 'تم إنشاء الموعد بنجاح';
 
   @override
   String get noInfoAvailable => 'لا توجد معلومات متاحة';
+
+  @override
+  String get currency => 'ج.م';
+
+  @override
+  String get financial => 'المالية';
+
+  @override
+  String get pendingAppointments => 'المواعيد المعلقة';
+
+  @override
+  String get userFallback => 'مستخدم';
+
+  @override
+  String get patientAdded => 'تمت إضافة المريض بنجاح';
+
+  @override
+  String get startTime => 'وقت البدء';
+
+  @override
+  String get endTime => 'وقت الانتهاء';
+
+  @override
+  String get procedure => 'الإجراء';
+
+  @override
+  String get enterPatientId => 'أدخل رقم المريض مباشرة';
+
+  @override
+  String get unknown => 'غير معروف';
+
+  @override
+  String get general => 'عام';
+
+  @override
+  String get confirmCancelAppointment => 'هل أنت متأكد من إلغاء هذا الموعد؟';
+
+  @override
+  String get yes => 'نعم';
+
+  @override
+  String get completeAppointmentQuestion => 'إتمام الموعد؟';
+
+  @override
+  String get markAppointmentCompleted => 'هل تريد تحديد هذا الموعد كمكتمل؟';
 }

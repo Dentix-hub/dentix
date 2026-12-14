@@ -1,9 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
-import { Database, List, User, Settings as SettingsIcon, CreditCard, CheckCircle, AlertTriangle, Printer, Home, Info } from 'lucide-react';
+import { Database, List, User, Settings as SettingsIcon, CreditCard, Printer, Home, Info } from 'lucide-react';
 import { getMe, getBackupStatus } from '../api';
-import { TabGroup, PageHeader } from '@/shared/ui';
+import { TabGroup, PageHeader, toast } from '@/shared/ui';
 // Import newly created components
 import GeneralSettings from '@/features/settings/SettingsTabs/GeneralSettings';
 import SubscriptionSettings from '@/features/settings/SettingsTabs/SubscriptionSettings';
@@ -17,21 +17,33 @@ import PwaPushSection from '@/features/settings/SettingsTabs/PwaPushSection';
 export default function Settings() {
     const { t } = useTranslation();
     const [activeTab, setActiveTab] = useState('general');
-    const [message, setMessage] = useState(null);
     const [currentUser, setCurrentUser] = useState(null);
     // Backup State
     const [backupStatus, setBackupStatus] = useState({ connected: false, loading: true });
+
+    const handleMessage = useCallback((msg) => {
+        if (!msg?.text) return;
+        if (msg.type === 'success') {
+            toast.success(msg.text);
+        } else if (msg.type === 'info') {
+            if (typeof toast.info === 'function') toast.info(msg.text);
+            else toast(msg.text);
+        } else {
+            toast.error(msg.text);
+        }
+    }, []);
+
     useEffect(() => {
         const query = new URLSearchParams(window.location.search);
         const status = query.get('backup_status') || query.get('status');
         const detail = query.get('detail');
         const tabParam = query.get('tab');
         if (status === 'success') {
-            setMessage({ type: 'success', text: t('backup.oauth_success') });
+            toast.success(t('backup.oauth_success'));
             window.history.replaceState({}, document.title, window.location.pathname);
             setActiveTab('backup');
         } else if (status === 'error') {
-            setMessage({ type: 'error', text: detail || t('backup.oauth_error') });
+            toast.error(detail || t('backup.oauth_error'));
             window.history.replaceState({}, document.title, window.location.pathname);
             setActiveTab('backup');
         } else if (tabParam) {
@@ -85,7 +97,7 @@ export default function Settings() {
         { id: 'pwa', label: t('settings.tabs.pwa'), icon: Info },
     ], [t]);
     return (
-        <div className="p-6 max-w-7xl mx-auto space-y-6 animate-in fade-in active">
+        <div className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
             <PageHeader
                 title={t('settings.title')}
                 subtitle={t('nav.settings', 'Manage your application preferences')}
@@ -95,8 +107,8 @@ export default function Settings() {
                     { label: t('settings.title') }
                 ]}
             />
-            <div className="flex flex-col md:flex-row gap-6">
-                <div className="w-full md:w-64 flex-shrink-0 space-y-4">
+            <div className="flex flex-col gap-6 md:flex-row">
+                <div className="w-full shrink-0 space-y-4 md:w-64">
                     <TabGroup
                         variant="vertical"
                         tabs={tabs}
@@ -104,30 +116,15 @@ export default function Settings() {
                         onChange={setActiveTab}
                     />
                 </div>
-            {/* Main Content Area */}
-            <div className="flex-1">
-                <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-100 dark:border-white/5 min-h-[600px] relative overflow-hidden">
-                    {/* Header Banner */}
-                    <div className="h-32 bg-gradient-to-r from-primary to-cyan-600 relative overflow-hidden">
-                        <div className="absolute inset-0 opacity-10" style={{backgroundImage: 'linear-gradient(45deg, currentColor 25%, transparent 25%), linear-gradient(-45deg, currentColor 25%, transparent 25%), linear-gradient(45deg, transparent 75%, currentColor 75%), linear-gradient(-45deg, transparent 75%, currentColor 75%)', backgroundSize: '20px 20px', backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px'}}></div>
-                        <div className="absolute -bottom-6 end-8">
-                            <div className="p-4 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-4 border-white dark:border-slate-800">
-                                {activeTab === 'general' && <User size={32} className="text-primary" />}
-                                {activeTab === 'subscription' && <CreditCard size={32} className="text-primary" />}
-                                {activeTab === 'services' && <List size={32} className="text-primary" />}
-                                {activeTab === 'backup' && <Database size={32} className="text-primary" />}
-                                {activeTab === 'rx' && <Printer size={32} className="text-primary" />}
-                                {activeTab === 'pwa' && <Info size={32} className="text-primary" />}
-                            </div>
-                        </div>
-                    </div>
-                    <div className="p-8 pt-12">
+                {/* Main Content Area */}
+                <div className="min-w-0 flex-1">
+                    <div className="min-h-[600px] rounded-card border border-border bg-surface p-5 sm:p-6">
                         {/* Tab Title */}
-                        <div className="mb-8">
-                            <h2 className="text-2xl font-bold text-slate-800 dark:text-white">
-                                {tabs.find(t => t.id === activeTab)?.label}
+                        <div className="mb-6 border-b border-border pb-4">
+                            <h2 className="text-xl font-bold text-text-primary sm:text-2xl">
+                                {tabs.find(tab => tab.id === activeTab)?.label}
                             </h2>
-                            <p className="text-slate-500 dark:text-slate-400">
+                            <p className="mt-1 text-sm text-text-secondary">
                                 {activeTab === 'general' && t('settings.headers.general')}
                                 {activeTab === 'subscription' && t('settings.headers.subscription')}
                                 {activeTab === 'services' && t('settings.headers.services')}
@@ -141,7 +138,7 @@ export default function Settings() {
                             <GeneralSettings
                                 currentUser={currentUser}
                                 loadUserInfo={loadUserInfo}
-                                setMessage={setMessage}
+                                setMessage={handleMessage}
                             />
                         )}
                         {activeTab === 'subscription' && (
@@ -151,12 +148,12 @@ export default function Settings() {
                         )}
                         {activeTab === 'services' && (
                             <ServicesSettings
-                                setMessage={setMessage}
+                                setMessage={handleMessage}
                             />
                         )}
                         {activeTab === 'rx' && (
                             <RxSettings
-                                setMessage={setMessage}
+                                setMessage={handleMessage}
                             />
                         )}
                         {activeTab === 'backup' && (
@@ -164,29 +161,20 @@ export default function Settings() {
                                 backupStatus={backupStatus}
                                 refreshBackupStatus={checkBackupConnection}
                                 currentUser={currentUser}
-                                setMessage={setMessage}
+                                setMessage={handleMessage}
                                 loadUserInfo={loadUserInfo}
                             />
                         )}
                         {activeTab === 'pwa' && (
-                            <>
+                            <div className="space-y-4">
                                 <PwaInstallSection />
                                 <PwaPushSection />
                                 <PwaDiagnostics />
-                            </>
+                            </div>
                         )}
                     </div>
                 </div>
             </div>
-            {/* End of flex container */}
-            </div>
-            {/* Toast Message */}
-            {message && (
-                <div className={`fixed bottom-[max(2rem,env(safe-area-inset-bottom))] start-8 p-4 rounded-2xl flex items-center gap-3 shadow-2xl animate-in slide-in-from-bottom-10 z-toast ${message.type === 'success' ? 'bg-emerald-500 text-white' : 'bg-red-500 text-white'}`}>
-                    {message.type === 'success' ? <CheckCircle size={24} /> : <AlertTriangle size={24} />}
-                    <span className="font-bold text-lg">{message.text}</span>
-                </div>
-            )}
         </div>
     );
 }

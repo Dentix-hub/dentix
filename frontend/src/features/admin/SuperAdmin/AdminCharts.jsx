@@ -30,7 +30,7 @@ function formatMonthLabel(monthKey, isRtl) {
 
 const AdminCharts = memo(function AdminCharts({ stats }) {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language?.startsWith('ar');
+    const isRtl = i18n?.language?.startsWith('ar');
 
     // Process Revenue Data with formatted labels
     const revenueData = Object.entries(stats?.monthly_revenue || {})
@@ -60,20 +60,14 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
     const COLORS = ['#6366f1', '#14b8a6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
     return (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6" dir={isRtl ? 'rtl' : 'ltr'}>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2" dir={isRtl ? 'rtl' : 'ltr'}>
             {/* Revenue Trend */}
-            <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm">
-                <h3 className="text-lg font-bold mb-6 text-slate-800 dark:text-white">{t('super_admin.charts.revenue_title') || 'إيرادات الاشتراكات (آخر 12 شهر)'}</h3>
+            <div className="rounded-card border border-border bg-surface p-5 sm:p-6">
+                <h3 className="mb-5 text-lg font-bold text-text-primary">{t('super_admin.charts.revenue_title') || 'إيرادات الاشتراكات (آخر 12 شهر)'}</h3>
                 <div className="h-[300px] w-full">
                     <LazyChart>
                         <ResponsiveContainer width="100%" height="100%">
                             <AreaChart data={revenueData} layout="horizontal">
-                                <defs>
-                                    <linearGradient id="colorRev" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="5%" stopColor="#6366f1" stopOpacity={0.15}/>
-                                        <stop offset="95%" stopColor="#6366f1" stopOpacity={0}/>
-                                    </linearGradient>
-                                </defs>
                                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#94a3b820" />
                                 <XAxis 
                                     dataKey="label" 
@@ -92,11 +86,10 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
                                 />
                                 <Tooltip 
                                     contentStyle={{ 
-                                        borderRadius: '16px', 
-                                        border: '1px solid rgba(148, 163, 184, 0.1)', 
-                                        boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1)',
-                                        backgroundColor: '#1e293b',
-                                        color: '#fff',
+                                        borderRadius: '12px', 
+                                        border: '1px solid rgba(148, 163, 184, 0.2)', 
+                                        backgroundColor: '#0f172a',
+                                        color: '#f8fafc',
                                         textAlign: isRtl ? 'right' : 'left'
                                     }}
                                     formatter={(value) => [`${Number(value).toLocaleString(isRtl ? 'ar-EG' : 'en-US')} ${t('super_admin.finance.currency') || 'ج.م'}`, t('super_admin.finance.title') || 'الإيرادات'] }
@@ -104,10 +97,10 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
                                 <Area 
                                     type="monotone" 
                                     dataKey="value" 
-                                    stroke="#6366f1" 
-                                    strokeWidth={3}
-                                    fillOpacity={1} 
-                                    fill="url(#colorRev)" 
+                                    stroke="#0ea5e9" 
+                                    strokeWidth={2.5}
+                                    fillOpacity={0.12} 
+                                    fill="#0ea5e9" 
                                 />
                             </AreaChart>
                         </ResponsiveContainer>
@@ -116,8 +109,8 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
             </div>
 
             {/* Clinic Growth */}
-            <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm">
-                <h3 className="text-lg font-bold mb-6 text-slate-800 dark:text-white">{t('super_admin.charts.growth_title') || 'نمو العيادات (آخر 12 شهر)'}</h3>
+            <div className="rounded-card border border-border bg-surface p-5 sm:p-6">
+                <h3 className="mb-5 text-lg font-bold text-text-primary">{t('super_admin.charts.growth_title') || 'نمو العيادات (آخر 12 شهر)'}</h3>
                 <div className="h-[300px] w-full">
                     <LazyChart>
                         <ResponsiveContainer width="100%" height="100%">
@@ -140,11 +133,10 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
                                 <Tooltip 
                                     cursor={{ fill: 'rgba(20, 184, 166, 0.05)' }}
                                     contentStyle={{ 
-                                        borderRadius: '16px', 
-                                        border: '1px solid rgba(148, 163, 184, 0.1)', 
-                                        boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1)',
-                                        backgroundColor: '#1e293b',
-                                        color: '#fff',
+                                        borderRadius: '12px', 
+                                        border: '1px solid rgba(148, 163, 184, 0.2)', 
+                                        backgroundColor: '#0f172a',
+                                        color: '#f8fafc',
                                         textAlign: isRtl ? 'right' : 'left'
                                     }}
                                     formatter={(value) => [`${value} ${t('super_admin.tenants.title') || 'عيادة'}`, t('super_admin.charts.growth_title') || 'النمو'] }
@@ -162,9 +154,9 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
             </div>
 
             {/* Plan Distribution */}
-            <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm lg:col-span-2">
-                <h3 className="text-lg font-bold mb-6 text-slate-800 dark:text-white">{t('super_admin.charts.distribution_title') || 'توزيع الخطط'}</h3>
-                <div className={`w-full min-h-[300px] flex flex-col md:flex-row items-center justify-around gap-8 ${isRtl ? 'md:flex-row-reverse' : ''}`}>
+            <div className="rounded-card border border-border bg-surface p-5 sm:p-6 lg:col-span-2">
+                <h3 className="mb-5 text-lg font-bold text-text-primary">{t('super_admin.charts.distribution_title') || 'توزيع الخطط'}</h3>
+                <div className="flex min-h-[300px] w-full flex-col items-center justify-around gap-8 md:flex-row">
                     <div className="h-[280px] w-full max-w-md">
                         <LazyChart>
                             <ResponsiveContainer width="100%" height="100%">
@@ -184,11 +176,10 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
                                     </Pie>
                                     <Tooltip 
                                         contentStyle={{ 
-                                            borderRadius: '16px', 
-                                            border: '1px solid rgba(148, 163, 184, 0.1)', 
-                                            boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1)',
-                                            backgroundColor: '#1e293b',
-                                            color: '#fff',
+                                            borderRadius: '12px', 
+                                            border: '1px solid rgba(148, 163, 184, 0.2)', 
+                                            backgroundColor: '#0f172a',
+                                            color: '#f8fafc',
                                             textAlign: isRtl ? 'right' : 'left'
                                         }}
                                         formatter={(value) => [`${value} ${t('super_admin.tenants.title') || 'عيادة'}`, t('super_admin.tenants.plan') || 'الخطة'] }
@@ -199,17 +190,17 @@ const AdminCharts = memo(function AdminCharts({ stats }) {
                     </div>
                     
                     {/* Custom Non-Duplicated Legend Cards */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-md">
+                    <div className="grid w-full max-w-md grid-cols-1 gap-3 sm:grid-cols-2">
                         {planData.length > 0 ? planData.map((plan, idx) => (
-                            <div key={idx} className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                            <div key={idx} className="flex items-center justify-between gap-3 rounded-control border border-border bg-surface-subtle/50 p-4">
                                 <div className="flex items-center gap-2.5">
-                                    <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: COLORS[idx % COLORS.length] }} />
-                                    <span className="text-xs font-bold text-slate-600 dark:text-slate-300 truncate max-w-[120px]">{plan.name}</span>
+                                    <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: COLORS[idx % COLORS.length] }} />
+                                    <span className="max-w-[120px] truncate text-xs font-bold text-text-secondary">{plan.name}</span>
                                 </div>
-                                <span className="text-base font-black text-slate-800 dark:text-white">{plan.value}</span>
+                                <span className="text-base font-bold tabular-nums text-text-primary">{plan.value}</span>
                             </div>
                         )) : (
-                            <div className="col-span-full text-center text-slate-400 py-6 text-sm italic">
+                            <div className="col-span-full py-6 text-center text-sm italic text-text-muted">
                                 {t('common.no_results') || 'لا توجد بيانات متاحة'}
                             </div>
                         )}

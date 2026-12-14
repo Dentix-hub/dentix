@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import logger from '@/utils/logger';
-import { Edit3, Users, Activity, PlusCircle, Trash2, Sparkles } from 'lucide-react';
+import { Edit3, Users, Activity, PlusCircle, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api, createSubscriptionPlan, deleteSubscriptionPlan } from '@/api';
-import { toast, ConfirmDialog } from '@/shared/ui';
+import { toast, ConfirmDialog, Modal } from '@/shared/ui';
 import { KNOWN_PLAN_FEATURES, parseFeatures, serializeFeatures, formatBillingTerm } from './planFeatureUtils';
 import PlanEditFormCard from './PlanEditFormCard';
 import PlanCreateFormCard from './PlanCreateFormCard';
@@ -226,134 +226,120 @@ const PlansManager = ({ plans, editingPlan, setEditingPlan, editedPlanData, setE
         }
     };
 
+    const planList = Array.isArray(plans) ? plans : [];
+    const editingPlanObj = planList.find(p => p.id === editingPlan) || null;
+    const editingFeatures = editingPlanObj
+        ? parseFeatures(editedPlanData.features !== undefined ? editedPlanData.features : editingPlanObj.features)
+        : { keys: [], custom: '' };
+
+    const toggleEditFeature = (key) => {
+        if (!editingPlanObj) return;
+        const keys = editingFeatures.keys.includes(key)
+            ? editingFeatures.keys.filter(k => k !== key)
+            : [...editingFeatures.keys, key];
+        const serialized = serializeFeatures(keys, editingFeatures.custom, editedPlanData.features ?? editingPlanObj.features);
+        setEditedPlanData(prev => ({ ...prev, features: serialized }));
+    };
+
+    const handleEditCustomChange = (text) => {
+        if (!editingPlanObj) return;
+        const serialized = serializeFeatures(editingFeatures.keys, text, editedPlanData.features ?? editingPlanObj.features);
+        setEditedPlanData(prev => ({ ...prev, features: serialized }));
+    };
+
     return (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-8" dir={isRtl ? 'rtl' : 'ltr'}>
-            {(Array.isArray(plans) ? plans : []).map(plan => {
-                const isEditing = editingPlan === plan.id;
-                const currentFeatures = isEditing 
-                    ? parseFeatures(editedPlanData.features !== undefined ? editedPlanData.features : plan.features)
-                    : parseFeatures(plan.features);
-
-                const toggleEditFeature = (key) => {
-                    const keys = currentFeatures.keys.includes(key)
-                        ? currentFeatures.keys.filter(k => k !== key)
-                        : [...currentFeatures.keys, key];
-                    const serialized = serializeFeatures(keys, currentFeatures.custom, editedPlanData.features ?? plan.features);
-                    setEditedPlanData(prev => ({ ...prev, features: serialized }));
-                };
-
-                const handleEditCustomChange = (text) => {
-                    const serialized = serializeFeatures(currentFeatures.keys, text, editedPlanData.features ?? plan.features);
-                    setEditedPlanData(prev => ({ ...prev, features: serialized }));
-                };
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6" dir={isRtl ? 'rtl' : 'ltr'}>
+            {planList.map(plan => {
+                const currentFeatures = parseFeatures(plan.features);
 
                 return (
-                    <div key={plan.id} className={`relative group bg-white dark:bg-slate-900 rounded-2xl p-8 border hover:border-indigo-500/50 transition-all duration-300 ${isEditing ? 'border-indigo-500 ring-4 ring-indigo-500/10 z-10 scale-105 shadow-2xl' : 'border-slate-100 dark:border-slate-800 shadow-lg'}`}>
-                        {isEditing ? (
-                            <PlanEditFormCard
-                                plan={plan}
-                                editedPlanData={editedPlanData}
-                                setEditedPlanData={setEditedPlanData}
-                                currentFeatures={currentFeatures}
-                                toggleEditFeature={toggleEditFeature}
-                                handleEditCustomChange={handleEditCustomChange}
-                                onSavePlanClicked={onSavePlanClicked}
-                                onCancel={() => { setEditingPlan(null); setEditedPlanData({}); }}
-                                isRtl={isRtl}
-                                t={t}
-                            />
-                        ) : (
-                            <>
-                                <div className={`absolute top-0 ${isRtl ? 'end-0' : 'start-0'} w-full h-[140px] bg-gradient-to-br from-indigo-500 to-teal-600 rounded-t-[2.5rem] opacity-10 group-hover:opacity-15 transition-opacity`} />
-                                <div className="relative pt-4">
-                                    <div className="flex justify-between items-start mb-6">
-                                        <div>
-                                            <div className="flex items-center gap-2">
-                                                <h3 className="text-2xl font-bold text-slate-800 dark:text-white mb-2">
-                                                    {isRtl ? plan.display_name_ar : (plan.display_name_en || plan.name)}
-                                                </h3>
-                                                {plan.is_default && (
-                                                    <span className="bg-indigo-500 text-white text-[10px] px-2 py-0.5 rounded-full font-bold mb-2">{t('super_admin.plans.default_badge') || 'افتراضية'}</span>
-                                                )}
-                                            </div>
-                                            <div className="flex items-baseline gap-1">
-                                                <span className="text-4xl font-bold text-indigo-600 dark:text-indigo-400">{plan.price}</span>
-                                                <span className="text-sm font-bold text-slate-500">{t('super_admin.finance.currency') || 'ج.م'} / {formatBillingTerm(plan, isRtl)}</span>
-                                            </div>
-                                        </div>
-                                        <div className="flex gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => setEditingPlan(plan.id)}
-                                                className="p-3 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-indigo-600 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700 transition-all hover:scale-110"
-                                                title={t('super_admin.plans.edit_plan') || 'تعديل'}
-                                                aria-label={t('super_admin.plans.edit_plan') || 'تعديل'}
-                                            >
-                                                <Edit3 size={20} />
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => setPlanToDelete(plan)}
-                                                className="p-3 bg-white dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-900/20 text-red-500 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700 transition-all hover:scale-110"
-                                                title={t('super_admin.plans.delete_plan') || 'حذف'}
-                                                aria-label={t('super_admin.plans.delete_plan') || 'حذف'}
-                                            >
-                                                <Trash2 size={20} />
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <div className="space-y-4">
-                                        <div className="flex items-center gap-3 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-2xl">
-                                            <div className="p-2 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 rounded-xl">
-                                                <Users size={18} />
-                                            </div>
-                                            <div>
-                                                <p className="text-xs text-slate-500 font-bold">{t('super_admin.plans.users_label') || 'المستخدمين'}</p>
-                                                <p className="font-bold text-slate-700 dark:text-slate-200">{plan.max_users ? `${plan.max_users} ${t('super_admin.users.title') || 'مستخدم'}` : (t('super_admin.plans.unlimited') || 'غير محدود')}</p>
-                                            </div>
-                                        </div>
-
-                                        {/* AI Badge */}
-                                        {plan.is_ai_enabled && (
-                                            <div className="flex items-center gap-3 p-3 bg-indigo-50 dark:bg-indigo-900/10 rounded-2xl border border-indigo-100 dark:border-indigo-900/30">
-                                                <div className="p-2 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 rounded-xl">
-                                                    <Activity size={18} />
-                                                </div>
-                                                <div>
-                                                    <p className="text-xs text-indigo-500 font-bold flex items-center gap-1">
-                                                        {t('super_admin.plans.ai_settings') || 'الذكاء الاصطناعي'} <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></span>
-                                                    </p>
-                                                    <p className="font-bold text-indigo-700 dark:text-indigo-300">
-                                                        {`${Math.max(0, Number(plan.ai_daily_limit) || 0)} ${t('super_admin.plans.requests_unit') || 'طلب / يوم'}`}
-                                                    </p>
-                                                </div>
-                                            </div>
+                    <div key={plan.id} className="bg-white dark:bg-slate-900 rounded-card p-6 border border-slate-200/80 dark:border-slate-800 hover:border-indigo-400/60 transition-colors flex flex-col justify-between">
+                        <div>
+                            <div className="flex justify-between items-start mb-5 gap-3">
+                                <div>
+                                    <div className="flex items-center gap-2 flex-wrap mb-1.5">
+                                        <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                                            {isRtl ? plan.display_name_ar : (plan.display_name_en || plan.name)}
+                                        </h3>
+                                        {plan.is_default && (
+                                            <span className="bg-indigo-600 text-white text-xs px-2.5 py-0.5 rounded-full font-bold">{t('super_admin.plans.default_badge') || 'افتراضية'}</span>
                                         )}
-
-                                        {/* Features List */}
-                                        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                                            <div className="flex flex-wrap gap-1.5">
-                                                {currentFeatures.keys.map(key => {
-                                                    const feat = KNOWN_PLAN_FEATURES.find(f => f.key === key);
-                                                    return (
-                                                        <span key={key} className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 text-xs font-bold rounded-lg border border-indigo-100 dark:border-indigo-900/50">
-                                                            <Sparkles size={12} className="text-indigo-500" />
-                                                            {feat ? (isRtl ? feat.label_ar : feat.label_en) : key}
-                                                        </span>
-                                                    );
-                                                })}
-                                            </div>
-                                            {currentFeatures.custom && (
-                                                <p className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/30 p-2.5 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
-                                                    {currentFeatures.custom}
-                                                </p>
-                                            )}
-                                        </div>
+                                    </div>
+                                    <div className="flex items-baseline gap-1.5 tabular-nums">
+                                        <span className="text-3xl font-black text-indigo-600 dark:text-indigo-400">{plan.price}</span>
+                                        <span className="text-xs font-bold text-slate-500 dark:text-slate-400">{t('super_admin.finance.currency') || 'ج.م'} / {formatBillingTerm(plan, isRtl)}</span>
                                     </div>
                                 </div>
-                            </>
-                        )}
+                                <div className="flex gap-1.5 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditingPlan(plan.id)}
+                                        className="p-2.5 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-xl border border-slate-200/80 dark:border-slate-700 transition-colors cursor-pointer"
+                                        title={t('super_admin.plans.edit_plan') || 'تعديل'}
+                                        aria-label={t('super_admin.plans.edit_plan') || 'تعديل'}
+                                    >
+                                        <Edit3 size={16} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setPlanToDelete(plan)}
+                                        className="p-2.5 bg-slate-50 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-500 dark:text-rose-400 rounded-xl border border-slate-200/80 dark:border-slate-700 transition-colors cursor-pointer"
+                                        title={t('super_admin.plans.delete_plan') || 'حذف'}
+                                        aria-label={t('super_admin.plans.delete_plan') || 'حذف'}
+                                    >
+                                        <Trash2 size={16} />
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="space-y-3">
+                                <div className="flex items-center gap-3 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-800">
+                                    <div className="p-2 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 rounded-lg">
+                                        <Users size={16} />
+                                    </div>
+                                    <div>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold">{t('super_admin.plans.users_label') || 'المستخدمين'}</p>
+                                        <p className="font-bold text-sm text-slate-800 dark:text-slate-200 tabular-nums">{plan.max_users ? `${plan.max_users} ${t('super_admin.users.title') || 'مستخدم'}` : (t('super_admin.plans.unlimited') || 'غير محدود')}</p>
+                                    </div>
+                                </div>
+
+                                {/* AI Badge */}
+                                {plan.is_ai_enabled && (
+                                    <div className="flex items-center gap-3 p-3 bg-indigo-50/70 dark:bg-indigo-950/20 rounded-xl border border-indigo-100 dark:border-indigo-900/30">
+                                        <div className="p-2 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 rounded-lg">
+                                            <Activity size={16} />
+                                        </div>
+                                        <div>
+                                            <p className="text-xs text-indigo-600 dark:text-indigo-400 font-semibold flex items-center gap-1.5">
+                                                {t('super_admin.plans.ai_settings') || 'الذكاء الاصطناعي'}
+                                            </p>
+                                            <p className="font-bold text-sm text-indigo-800 dark:text-indigo-300 tabular-nums">
+                                                {`${Math.max(0, Number(plan.ai_daily_limit) || 0)} ${t('super_admin.plans.requests_unit') || 'طلب / يوم'}`}
+                                            </p>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Features List */}
+                                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {currentFeatures.keys.map(key => {
+                                            const feat = KNOWN_PLAN_FEATURES.find(f => f.key === key);
+                                            return (
+                                                <span key={key} className="inline-flex items-center px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-semibold rounded-lg border border-indigo-100 dark:border-indigo-900/50">
+                                                    {feat ? (isRtl ? feat.label_ar : feat.label_en) : key}
+                                                </span>
+                                            );
+                                        })}
+                                    </div>
+                                    {currentFeatures.custom && (
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/30 p-2.5 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
+                                            {currentFeatures.custom}
+                                        </p>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 );
             })}
@@ -377,14 +363,37 @@ const PlansManager = ({ plans, editingPlan, setEditingPlan, editedPlanData, setE
                 <button 
                     type="button"
                     onClick={() => setIsCreating(true)} 
-                    className="group border-3 border-dashed border-slate-200 dark:border-slate-700 rounded-2xl p-8 flex flex-col items-center justify-center gap-4 hover:border-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/10 transition-all min-h-[400px]"
+                    className="group border border-dashed border-slate-300 dark:border-slate-700 rounded-card p-6 flex flex-col items-center justify-center gap-3 hover:border-indigo-400 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/20 transition-colors min-h-[260px] cursor-pointer"
                 >
-                    <div className="p-4 bg-slate-100 dark:bg-slate-800 rounded-full text-slate-500 group-hover:bg-indigo-600 group-hover:text-white transition-all duration-300">
-                        <PlusCircle size={32} />
+                    <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-full text-slate-500 dark:text-slate-400 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
+                        <PlusCircle size={24} />
                     </div>
-                    <p className="font-bold text-slate-500 group-hover:text-indigo-600 transition-colors">{t('super_admin.plans.add_plan') || 'إضافة خطة جديدة'}</p>
+                    <p className="font-bold text-sm text-slate-600 dark:text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">{t('super_admin.plans.add_plan') || 'إضافة خطة جديدة'}</p>
                 </button>
             )}
+
+            {/* Modal for Editing Plan */}
+            <Modal
+                isOpen={Boolean(editingPlanObj)}
+                onClose={() => { setEditingPlan(null); setEditedPlanData({}); }}
+                title={editingPlanObj ? (isRtl ? (editingPlanObj.display_name_ar || editingPlanObj.name) : (editingPlanObj.display_name_en || editingPlanObj.name)) : ''}
+                maxWidth="max-w-2xl"
+            >
+                {editingPlanObj && (
+                    <PlanEditFormCard
+                        plan={editingPlanObj}
+                        editedPlanData={editedPlanData}
+                        setEditedPlanData={setEditedPlanData}
+                        currentFeatures={editingFeatures}
+                        toggleEditFeature={toggleEditFeature}
+                        handleEditCustomChange={handleEditCustomChange}
+                        onSavePlanClicked={onSavePlanClicked}
+                        onCancel={() => { setEditingPlan(null); setEditedPlanData({}); }}
+                        isRtl={isRtl}
+                        t={t}
+                    />
+                )}
+            </Modal>
 
             {/* Confirm Dialog for Deleting Plan */}
             <ConfirmDialog

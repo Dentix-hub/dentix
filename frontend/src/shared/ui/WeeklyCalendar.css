@@ -1,12 +1,6 @@
-/* FullCalendar Modern Polish for DENTIX */
+/* FullCalendar Clinical Polish for DENTIX */
 .weekly-calendar-container {
-    background: var(--surface);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border-radius: 1.5rem;
-    padding: 1.5rem;
-    border: 1px solid var(--border);
-    box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.05);
+    background: transparent;
 }
 
 .fc {
@@ -26,16 +20,16 @@
 }
 
 .fc .fc-toolbar-title {
-    font-size: 1.25rem;
-    font-weight: 900;
+    font-size: 1.125rem;
+    font-weight: 700;
     color: var(--text-primary);
 }
 
 .fc .fc-button {
-    border-radius: 0.75rem;
-    font-weight: 700;
+    border-radius: 0.5rem;
+    font-weight: 600;
     text-transform: capitalize;
-    transition: all 0.2s ease;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
     background: var(--surface);
     color: var(--text-primary);
     border: 1px solid var(--border);
@@ -59,10 +53,11 @@
 }
 
 .fc-v-event {
-    border-radius: 0.75rem !important;
-    padding: 4px 6px !important;
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-    border: none !important;
+    border-radius: 0.5rem !important;
+    padding: 3px 6px !important;
+    box-shadow: none !important;
+    border: 1px solid transparent !important;
+    border-inline-start-width: 3px !important;
 }
 
 .fc-event-main {
@@ -70,36 +65,115 @@
 }
 
 .fc-event-title {
-    font-weight: 800 !important;
-    font-size: 0.85rem;
+    font-weight: 700 !important;
+    font-size: 0.8125rem;
 }
 
 .fc-event-time {
     font-weight: 600;
     font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
     opacity: 0.9;
 }
 
-/* Status Colors */
+/* Status Colors — flat clinical surface tints with crisp start border */
 .appt-status-scheduled {
-    background: linear-gradient(135deg, #3b82f6, #2563eb) !important;
+    background-color: #eff6ff !important;
+    border-color: #bfdbfe !important;
+    border-inline-start-color: #2563eb !important;
+    color: #1e3a8a !important;
+}
+.appt-status-scheduled .fc-event-main {
+    color: #1e3a8a !important;
 }
 
 .appt-status-waiting {
-    background: linear-gradient(135deg, #f59e0b, #d97706) !important;
+    background-color: #fffbeb !important;
+    border-color: #fde68a !important;
+    border-inline-start-color: #d97706 !important;
+    color: #78350f !important;
+}
+.appt-status-waiting .fc-event-main {
+    color: #78350f !important;
 }
 
 .appt-status-in-chair {
-    background: linear-gradient(135deg, #0d9488, #0f766e) !important;
+    background-color: #f0fdfa !important;
+    border-color: #99f6e4 !important;
+    border-inline-start-color: #0d9488 !important;
+    color: #134e4a !important;
+}
+.appt-status-in-chair .fc-event-main {
+    color: #134e4a !important;
 }
 
 .appt-status-completed {
-    background: linear-gradient(135deg, #10b981, #059669) !important;
+    background-color: #ecfdf5 !important;
+    border-color: #a7f3d0 !important;
+    border-inline-start-color: #059669 !important;
+    color: #064e3b !important;
+}
+.appt-status-completed .fc-event-main {
+    color: #064e3b !important;
 }
 
-.appt-status-cancelled, 
+.appt-status-cancelled,
 .appt-status-cancelled-noshow {
-    background: linear-gradient(135deg, #64748b, #475569) !important;
+    background-color: #f8fafc !important;
+    border-color: #cbd5e1 !important;
+    border-inline-start-color: #64748b !important;
+    color: #334155 !important;
+}
+.appt-status-cancelled .fc-event-main,
+.appt-status-cancelled-noshow .fc-event-main {
+    color: #334155 !important;
+}
+
+.dark .appt-status-scheduled {
+    background-color: rgba(37, 99, 235, 0.2) !important;
+    border-color: rgba(59, 130, 246, 0.35) !important;
+    border-inline-start-color: #60a5fa !important;
+}
+.dark .appt-status-scheduled .fc-event-main {
+    color: #dbeafe !important;
+}
+
+.dark .appt-status-waiting {
+    background-color: rgba(217, 119, 6, 0.2) !important;
+    border-color: rgba(245, 158, 11, 0.35) !important;
+    border-inline-start-color: #fbbf24 !important;
+}
+.dark .appt-status-waiting .fc-event-main {
+    color: #fef3c7 !important;
+}
+
+.dark .appt-status-in-chair {
+    background-color: rgba(13, 148, 136, 0.2) !important;
+    border-color: rgba(20, 184, 166, 0.35) !important;
+    border-inline-start-color: #2dd4bf !important;
+}
+.dark .appt-status-in-chair .fc-event-main {
+    color: #ccfbf1 !important;
+}
+
+.dark .appt-status-completed {
+    background-color: rgba(5, 150, 105, 0.2) !important;
+    border-color: rgba(16, 185, 129, 0.35) !important;
+    border-inline-start-color: #34d399 !important;
+}
+.dark .appt-status-completed .fc-event-main {
+    color: #d1fae5 !important;
+}
+
+.dark .appt-status-cancelled,
+.dark .appt-status-cancelled-noshow {
+    background-color: rgba(100, 116, 139, 0.2) !important;
+    border-color: rgba(148, 163, 184, 0.3) !important;
+    border-inline-start-color: #94a3b8 !important;
+}
+.dark .appt-status-cancelled .fc-event-main,
+.dark .appt-status-cancelled-noshow .fc-event-main {
+    color: #e2e8f0 !important;
 }
 
 .fc-timegrid-slot {
@@ -108,20 +182,21 @@
 
 .fc-timegrid-axis-cushion,
 .fc-timegrid-slot-label-cushion {
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-secondary);
     font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
 }
 
 .fc-col-header-cell-cushion {
     padding: 10px 0 !important;
-    font-weight: 900 !important;
+    font-weight: 700 !important;
     color: var(--text-primary);
     text-decoration: none !important;
 }
 
 .fc-theme-standard .fc-scrollgrid {
-    border-radius: 1rem;
+    border-radius: 0.75rem;
     overflow: hidden;
     border: 1px solid var(--border);
 }

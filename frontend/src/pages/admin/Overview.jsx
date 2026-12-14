@@ -5,7 +5,7 @@ import DashboardStats from '@/features/admin/SuperAdmin/DashboardStats';
 import SystemHealth from '@/features/admin/SuperAdmin/SystemHealth';
 import ActivityFeed from '@/features/admin/SuperAdmin/ActivityFeed';
 import AdminCharts from '@/features/admin/SuperAdmin/AdminCharts';
-import { ShieldCheck, Activity, AlertCircle, RefreshCw } from 'lucide-react';
+import { ShieldCheck, AlertCircle, RefreshCw } from 'lucide-react';
 import { SkeletonStatCard } from '@/shared/ui/Skeleton';
 import { useTranslation } from 'react-i18next';
 
@@ -37,64 +37,53 @@ export default function Overview() {
     if (loading) {
         return (
             <div className="space-y-6 animate-pulse">
-                <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800 flex items-center gap-4">
+                <div className="flex items-center gap-4 border-b border-border pb-4">
                     <SkeletonStatCard />
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
                     <SkeletonStatCard />
                     <SkeletonStatCard />
                     <SkeletonStatCard />
                     <SkeletonStatCard />
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="bg-white dark:bg-slate-900 p-8 rounded-3xl h-80" />
-                    <div className="bg-white dark:bg-slate-900 p-8 rounded-3xl h-80" />
+                <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+                    <div className="h-80 rounded-card border border-border bg-surface p-6" />
+                    <div className="h-80 rounded-card border border-border bg-surface p-6" />
                 </div>
             </div>
         );
     }
 
     return (
-        <div className="space-y-8 animate-in fade-in duration-500 pb-12">
-            {/* Header section */}
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                <div className="flex items-center gap-4 bg-white dark:bg-slate-900 p-6 pe-8 ps-8 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800">
-                    <div className="bg-gradient-to-br from-indigo-500 to-teal-600 p-3.5 rounded-2xl shadow-lg shadow-indigo-500/20 text-white shrink-0">
-                        <ShieldCheck size={28} />
-                    </div>
-                    <div>
-                        <h1 className="text-2xl font-extrabold text-slate-800 dark:text-white">
-                            {t('super_admin.overview.title', 'مركز القيادة')}
-                        </h1>
-                        <p className="text-slate-500 dark:text-slate-400 font-medium mt-0.5 text-sm">
-                            {t('super_admin.overview.subtitle', 'إدارة وتحليلات النظام المركزية')}
-                        </p>
-                    </div>
-                </div>
-
-                <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-700">
-                    <Activity size={18} className="text-indigo-500" />
-                    <span className="font-bold text-sm">
-                        {t('super_admin.overview.platform_admin', 'لوحة الإدارة المركزية')}
-                    </span>
+        <div className="space-y-6 pb-12">
+            {/* Clean Flat Header */}
+            <div className="flex items-start gap-3 border-b border-border pb-4">
+                <ShieldCheck size={24} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+                <div className="min-w-0">
+                    <h1 className="text-2xl font-bold text-text-primary">
+                        {t('super_admin.overview.title', 'مركز القيادة')}
+                    </h1>
+                    <p className="mt-1 text-sm font-medium text-text-secondary">
+                        {t('super_admin.overview.subtitle', 'إدارة وتحليلات النظام المركزية')}
+                    </p>
                 </div>
             </div>
 
             {/* Error Banner when stats request fails */}
             {error && (
-                <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 p-4 rounded-2xl flex items-center justify-between">
-                    <div className="flex items-center gap-3 text-red-700 dark:text-red-300">
-                        <AlertCircle size={20} />
-                        <span className="font-medium text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-rose-200 bg-rose-50/70 p-4 dark:border-rose-900/50 dark:bg-rose-950/20">
+                    <div className="flex items-center gap-3 text-rose-700 dark:text-rose-300">
+                        <AlertCircle size={20} aria-hidden="true" />
+                        <span className="text-sm font-medium">
                             {t('super_admin.overview.stats_error', 'تعذر تحميل إحصائيات مركز القيادة')}
                         </span>
                     </div>
                     <button
                         type="button"
                         onClick={fetchStats}
-                        className="flex items-center gap-1.5 px-4 py-1.5 bg-red-600 hover:bg-red-700 text-white text-sm font-bold rounded-xl transition cursor-pointer"
+                        className="flex cursor-pointer items-center gap-1.5 rounded-control bg-rose-600 px-4 py-1.5 text-sm font-bold text-white transition-colors hover:bg-rose-700"
                     >
-                        <RefreshCw size={14} />
+                        <RefreshCw size={14} aria-hidden="true" />
                         {t('common.retry', 'إعادة المحاولة')}
                     </button>
                 </div>

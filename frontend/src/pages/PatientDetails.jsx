@@ -40,7 +40,7 @@ import {
 import { useCareSessionDraft } from '@/features/care-sessions';
 import { useTreatmentOperations } from '@/features/patients/hooks/useTreatmentOperations';
 import { usePatientClinicalWorkItems } from '@/features/patients/hooks/usePatientClinicalWorkItems';
-import { Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Loader2, CheckCircle2, AlertTriangle, Activity, FileText, WalletCards, FolderOpen, FlaskConical } from 'lucide-react';
 
 import { getTodayStr } from '../utils/toothUtils';
 import { formatApiError } from '@/utils/formatApiError';
@@ -905,20 +905,21 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                 </div>
             )}
 
-            <section className="min-h-[32rem] min-w-0 rounded-2xl border border-border bg-surface p-2 shadow-sm sm:p-4 lg:min-h-[600px] lg:p-6">
+            <section className="min-h-[32rem] min-w-0 lg:min-h-[600px]">
                 <TabGroup
+                    variant="underline"
                     activeTab={activeTab}
                     onChange={handleTabChange}
                     tabs={[
-                        { id: 'chart', label: t('patients.tabs.chart'), icon: '🦷' },
-                        { id: 'history', label: t('patients.tabs.history'), icon: '📝' },
-                        { id: 'billing', label: t('patients.tabs.billing'), icon: '💰' },
-                        { id: 'files', label: t('patients.tabs.files'), icon: '📁' },
-                        { id: 'labs', label: t('patients.tabs.labs'), icon: '🔬' },
+                        { id: 'chart', label: t('patients.tabs.chart'), icon: Activity },
+                        { id: 'history', label: t('patients.tabs.history'), icon: FileText },
+                        { id: 'billing', label: t('patients.tabs.billing'), icon: WalletCards },
+                        { id: 'files', label: t('patients.tabs.files'), icon: FolderOpen },
+                        { id: 'labs', label: t('patients.tabs.labs'), icon: FlaskConical },
                     ]}
                 />
 
-                <div className="mt-4 min-w-0 sm:mt-6 lg:mt-8">
+                <div className="mt-4 min-w-0 sm:mt-5">
                     <Suspense fallback={<TabSkeleton />}>
                         {activeTab === 'chart' && (
                             <PatientChartTabPanel

@@ -194,7 +194,7 @@ abstract class AppLocalizations {
   /// **'An error occurred'**
   String get error;
 
-  /// Retry button label
+  /// Retry button
   ///
   /// In en, this message translates to:
   /// **'Retry'**
@@ -308,7 +308,7 @@ abstract class AppLocalizations {
   /// **'Dark Mode'**
   String get darkMode;
 
-  /// Language setting label
+  /// Language setting
   ///
   /// In en, this message translates to:
   /// **'Language'**
@@ -320,7 +320,7 @@ abstract class AppLocalizations {
   /// **'Account'**
   String get account;
 
-  /// Change password option
+  /// Change password setting
   ///
   /// In en, this message translates to:
   /// **'Change Password'**
@@ -883,6 +883,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No information available'**
   String get noInfoAvailable;
+
+  /// Display currency label
+  ///
+  /// In en, this message translates to:
+  /// **'EGP'**
+  String get currency;
+
+  /// Financial shortcut label
+  ///
+  /// In en, this message translates to:
+  /// **'Financial'**
+  String get financial;
+
+  /// Pending appointments stat label
+  ///
+  /// In en, this message translates to:
+  /// **'Pending Appts'**
+  String get pendingAppointments;
+
+  /// Fallback user display name
+  ///
+  /// In en, this message translates to:
+  /// **'User'**
+  String get userFallback;
+
+  /// Patient added confirmation message
+  ///
+  /// In en, this message translates to:
+  /// **'Patient added successfully'**
+  String get patientAdded;
+
+  /// Appointment start time field label
+  ///
+  /// In en, this message translates to:
+  /// **'Start Time'**
+  String get startTime;
+
+  /// Appointment end time field label
+  ///
+  /// In en, this message translates to:
+  /// **'End Time'**
+  String get endTime;
+
+  /// Dental procedure field label
+  ///
+  /// In en, this message translates to:
+  /// **'Procedure'**
+  String get procedure;
+
+  /// Helper hint for patient ID input
+  ///
+  /// In en, this message translates to:
+  /// **'Enter Patient ID directly'**
+  String get enterPatientId;
+
+  /// Unknown patient fallback label
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown'**
+  String get unknown;
+
+  /// General procedure fallback label
+  ///
+  /// In en, this message translates to:
+  /// **'General'**
+  String get general;
+
+  /// Cancel appointment confirmation prompt
+  ///
+  /// In en, this message translates to:
+  /// **'Are you sure you want to cancel this appointment?'**
+  String get confirmCancelAppointment;
+
+  /// Affirmative action button
+  ///
+  /// In en, this message translates to:
+  /// **'Yes'**
+  String get yes;
+
+  /// Complete appointment dialog title
+  ///
+  /// In en, this message translates to:
+  /// **'Complete Appointment?'**
+  String get completeAppointmentQuestion;
+
+  /// Complete appointment dialog confirmation message
+  ///
+  /// In en, this message translates to:
+  /// **'Mark this appointment as completed?'**
+  String get markAppointmentCompleted;
 }
 
 class _AppLocalizationsDelegate

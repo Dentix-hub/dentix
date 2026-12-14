@@ -118,21 +118,21 @@ export default function SystemHealth() {
     };
 
     return (
-        <div className="space-y-6 animate-fade-in-up" dir={isRtl ? 'rtl' : 'ltr'}>
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                <h3 className="text-xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
-                    <Activity className="text-blue-500" />
+        <div className="space-y-6" dir={isRtl ? 'rtl' : 'ltr'}>
+            <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
+                <h3 className="flex items-center gap-2 text-xl font-bold text-text-primary">
+                    <Activity className="text-primary" aria-hidden="true" />
                     {t('super_admin.health.background_jobs') || 'المهام الخلفية وصحة النظام'}
                 </h3>
-                <div className="flex gap-3 w-full md:w-auto">
+                <div className="flex w-full gap-3 md:w-auto">
                     {/* Secondary Action: Business Check */}
                     <button
                         type="button"
                         onClick={runBusinessCheck}
                         disabled={runningBusinessCheck || runningHealthCheck}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-sm disabled:opacity-50 transition-all active:scale-95 cursor-pointer shadow-sm"
+                        className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-control border border-border bg-surface-subtle px-4 py-2.5 text-sm font-bold text-text-primary transition-colors hover:bg-surface-hover disabled:opacity-50 md:flex-none"
                     >
-                        <RefreshCw size={15} className={runningBusinessCheck ? 'animate-spin' : ''} />
+                        <RefreshCw size={15} className={runningBusinessCheck ? 'animate-spin' : ''} aria-hidden="true" />
                         {runningBusinessCheck ? (t('super_admin.health.checking') || 'جاري الفحص...') : (t('super_admin.health.run_business_check') || 'فحص الأعمال')}
                     </button>
                     {/* Primary Action: Run System Health Check */}
@@ -140,29 +140,25 @@ export default function SystemHealth() {
                         type="button"
                         onClick={runHealthCheck}
                         disabled={runningHealthCheck || runningBusinessCheck}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-lg shadow-emerald-600/20 font-bold text-sm disabled:opacity-50 transition-all active:scale-95 cursor-pointer"
+                        className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-control bg-primary-700 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-primary-800 disabled:opacity-50 md:flex-none"
                     >
-                        <Activity size={16} className={runningHealthCheck ? 'animate-pulse' : ''} />
+                        <Activity size={16} aria-hidden="true" />
                         {runningHealthCheck ? (t('super_admin.health.checking') || 'جاري الفحص...') : (t('super_admin.health.run_system_check') || 'فحص شامل للنظام')}
                     </button>
                 </div>
             </div>
 
             {/* Health Score Overview */}
-            <div className="bg-white dark:bg-slate-900 p-8 rounded-3xl shadow-xl border border-slate-100 dark:border-slate-800 flex flex-col md:flex-row items-center gap-8 relative overflow-hidden">
-                <div className="absolute top-0 end-0 p-4 opacity-5 pointer-events-none">
-                    <Activity size={200} />
-                </div>
-                
+            <div className="flex flex-col items-center gap-6 rounded-card border border-border bg-surface p-6 md:flex-row">
                 <div className="relative flex-shrink-0">
-                    <svg className="w-32 h-32 transform -rotate-90">
+                    <svg className="h-32 w-32 -rotate-90 transform" aria-hidden="true">
                         <circle
                             cx="64"
                             cy="64"
                             r="58"
                             stroke="currentColor"
                             strokeWidth="12"
-                            className="text-slate-100 dark:text-slate-800"
+                            className="text-surface-subtle"
                             fill="transparent"
                         />
                         <circle
@@ -179,41 +175,41 @@ export default function SystemHealth() {
                         />
                     </svg>
                     <div className="absolute inset-0 flex flex-col items-center justify-center">
-                        <span className="text-3xl font-black text-slate-800 dark:text-white tabular-nums">
+                        <span className="text-3xl font-bold tabular-nums text-text-primary">
                             {healthLoading ? '...' : (healthError ? '—' : `${healthScore}%`)}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-bold uppercase">
+                        <span className="text-[11px] font-bold text-text-muted">
                             {t('super_admin.health.health_score') || 'الصحة'}
                         </span>
                     </div>
                 </div>
 
-                <div className="flex-1 space-y-4 text-start">
+                <div className="flex-1 space-y-3 text-start">
                     <div>
                         <div className="flex items-center gap-2">
-                            <h4 className="text-lg font-bold text-slate-800 dark:text-white">
+                            <h4 className="text-lg font-bold text-text-primary">
                                 {t('super_admin.health.overall_status') || 'الحالة العامة للنظام'}
                             </h4>
-                            <span className={`px-3 py-1 rounded-full text-xs font-bold ${classes.bgLight} ${classes.text}`}>
+                            <span className={`rounded-full px-3 py-0.5 text-xs font-bold ${classes.bgLight} ${classes.text}`}>
                                 {healthError ? (t('super_admin.health.unknown') || 'غير محدد') : (statusKey === 'healthy' ? (t('super_admin.health.stable') || 'مستقر') : (statusKey === 'warning' ? (t('super_admin.health.warning') || 'تحذير') : (t('super_admin.health.critical') || 'حرج')))}
                             </span>
                         </div>
-                        <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">
+                        <p className="mt-1 text-sm text-text-secondary">
                             {t('super_admin.health.overview_desc') || 'تحليل دائم لأداء المهام وقاعدة البيانات والأمان'}
                         </p>
                     </div>
 
                     {/* Alerts Summary list */}
-                    <div className="space-y-2">
+                    <div className="space-y-1.5">
                         {(!health?.alerts || health.alerts.length === 0) ? (
-                            <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 text-sm font-medium">
-                                <CheckCircle size={16} />
+                            <div className="flex items-center gap-2 text-sm font-medium text-emerald-600 dark:text-emerald-400">
+                                <CheckCircle size={16} aria-hidden="true" />
                                 <span>{t('super_admin.health.no_active_alerts') || 'لا توجد تنبيهات حرجة نشطة'}</span>
                             </div>
                         ) : (
                             health.alerts.slice(0, 3).map((alert, idx) => (
-                                <div key={idx} className="flex items-center gap-2 text-rose-600 dark:text-rose-400 text-sm font-medium">
-                                    <AlertTriangle size={16} />
+                                <div key={idx} className="flex items-center gap-2 text-sm font-medium text-rose-600 dark:text-rose-400">
+                                    <AlertTriangle size={16} aria-hidden="true" />
                                     <span>{typeof alert === 'string' ? alert : (alert?.message || alert?.title || 'System Alert')}</span>
                                 </div>
                             ))
@@ -222,63 +218,63 @@ export default function SystemHealth() {
                 </div>
 
                 {/* Micro Stats */}
-                <div className="flex md:flex-col justify-between w-full md:w-auto gap-4 border-t md:border-t-0 md:border-s border-slate-100 dark:border-slate-800 pt-4 md:pt-0 md:ps-8">
+                <div className="flex w-full justify-between gap-4 border-t border-border pt-4 md:w-auto md:flex-col md:border-s md:border-t-0 md:ps-6 md:pt-0">
                     <div>
-                        <span className="text-xs text-slate-400 font-bold block">{t('super_admin.health.job_success_rate') || 'نسبة نجاح المهام'}</span>
-                        <span className="text-xl font-black text-slate-800 dark:text-white">{stats.successRate}</span>
+                        <span className="block text-xs font-bold text-text-secondary">{t('super_admin.health.job_success_rate') || 'نسبة نجاح المهام'}</span>
+                        <span className="text-xl font-bold tabular-nums text-text-primary">{stats.successRate}</span>
                     </div>
                     <div>
-                        <span className="text-xs text-slate-400 font-bold block">{t('super_admin.health.avg_latency') || 'متوسط زمن التنفيذ'}</span>
-                        <span className="text-xl font-black text-slate-800 dark:text-white">{stats.avgLatency}</span>
+                        <span className="block text-xs font-bold text-text-secondary">{t('super_admin.health.avg_latency') || 'متوسط زمن التنفيذ'}</span>
+                        <span className="text-xl font-bold tabular-nums text-text-primary">{stats.avgLatency}</span>
                     </div>
                 </div>
             </div>
 
             {/* Jobs Telemetry Table */}
-            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 overflow-hidden shadow-sm">
-                <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                    <div className="flex items-center gap-3">
-                        <Server size={20} className="text-slate-400" />
-                        <h4 className="font-bold text-slate-800 dark:text-white">{t('super_admin.health.recent_jobs') || 'سجل المهام الأخيرة'}</h4>
+            <div className="overflow-hidden rounded-card border border-border bg-surface">
+                <div className="flex items-center justify-between border-b border-border px-5 py-4">
+                    <div className="flex items-center gap-2.5">
+                        <Server size={18} className="text-text-muted" aria-hidden="true" />
+                        <h4 className="font-bold text-text-primary">{t('super_admin.health.recent_jobs') || 'سجل المهام الأخيرة'}</h4>
                     </div>
                     <button
                         type="button"
                         onClick={fetchJobs}
                         disabled={jobsLoading}
-                        className="text-xs font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1 cursor-pointer"
+                        className="flex cursor-pointer items-center gap-1 text-xs font-bold text-primary hover:underline disabled:opacity-50"
                     >
-                        <Clock size={12} />
+                        <Clock size={12} aria-hidden="true" />
                         {jobsLoading ? (t('common.loading') || 'جاري التحديث...') : (t('common.refresh') || 'تحديث')}
                     </button>
                 </div>
 
-                <div className="overflow-x-auto min-w-full">
+                <div className="min-w-full overflow-x-auto">
                     <table className="w-full text-start">
                         <thead>
-                            <tr className="bg-slate-50 dark:bg-slate-800/50 text-slate-400 text-xs uppercase tracking-wider text-start">
-                                <th className="p-4 font-black text-start">{t('super_admin.health.job_name') || 'اسم المهمة'}</th>
-                                <th className="p-4 font-black text-start">{t('super_admin.health.job_status') || 'الحالة'}</th>
-                                <th className="p-4 font-black text-start">{t('super_admin.health.job_duration') || 'المدة'}</th>
-                                <th className="p-4 font-black text-start">{t('super_admin.health.job_triggered_by') || 'المُشغّل'}</th>
-                                <th className="p-4 font-black text-start">{t('super_admin.health.job_started_at') || 'وقت البدء'}</th>
+                            <tr className="border-b border-border bg-surface-subtle text-start text-xs text-text-secondary">
+                                <th className="px-4 py-3 text-start font-bold">{t('super_admin.health.job_name') || 'اسم المهمة'}</th>
+                                <th className="px-4 py-3 text-start font-bold">{t('super_admin.health.job_status') || 'الحالة'}</th>
+                                <th className="px-4 py-3 text-start font-bold">{t('super_admin.health.job_duration') || 'المدة'}</th>
+                                <th className="px-4 py-3 text-start font-bold">{t('super_admin.health.job_triggered_by') || 'المُشغّل'}</th>
+                                <th className="px-4 py-3 text-start font-bold">{t('super_admin.health.job_started_at') || 'وقت البدء'}</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        <tbody className="divide-y divide-border">
                             {jobsLoading && jobs.length === 0 ? (
                                 <tr>
-                                    <td colSpan={5} className="p-8 text-center text-slate-400 font-bold">
+                                    <td colSpan={5} className="p-8 text-center font-bold text-text-secondary">
                                         {t('super_admin.health.loading_jobs') || 'جاري تحميل المهام...'}
                                     </td>
                                 </tr>
                             ) : jobsError ? (
                                 <tr>
-                                    <td colSpan={5} className="p-8 text-center text-rose-500 font-bold">
+                                    <td colSpan={5} className="p-8 text-center font-bold text-rose-600 dark:text-rose-400">
                                         <div className="flex flex-col items-center justify-center gap-2">
                                             <span>{jobsError}</span>
                                             <button
                                                 type="button"
                                                 onClick={fetchJobs}
-                                                className="px-4 py-1.5 bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 rounded-lg text-xs font-bold transition-all"
+                                                className="rounded-control bg-rose-100 px-4 py-1.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-200 dark:bg-rose-950/40 dark:text-rose-300"
                                             >
                                                 {t('common.retry') || 'إعادة المحاولة'}
                                             </button>
@@ -287,7 +283,7 @@ export default function SystemHealth() {
                                 </tr>
                             ) : jobs.length === 0 ? (
                                 <tr>
-                                    <td colSpan={5} className="p-8 text-center text-slate-400 font-bold">
+                                    <td colSpan={5} className="p-8 text-center font-bold text-text-secondary">
                                         {t('super_admin.health.no_jobs') || 'لا توجد مهام مسجلة'}
                                     </td>
                                 </tr>
@@ -299,22 +295,22 @@ export default function SystemHealth() {
                                         ? `${Number(job.duration_seconds).toFixed(2)}s`
                                         : '—';
                                     return (
-                                        <tr key={job.id || idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 text-sm">
-                                            <td className="p-4 font-mono font-bold text-slate-800 dark:text-slate-200 text-start">
+                                        <tr key={job.id || idx} className="text-sm hover:bg-surface-hover/50">
+                                            <td className="px-4 py-3 text-start font-mono font-bold text-text-primary">
                                                 {job.job_name || t('super_admin.health.unnamed_job') || 'مهمة بدون اسم'}
                                             </td>
-                                            <td className="p-4 text-start">
-                                                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${badge.className}`}>
-                                                    <BadgeIcon size={12} />
+                                            <td className="px-4 py-3 text-start">
+                                                <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${badge.className}`}>
+                                                    <BadgeIcon size={12} aria-hidden="true" />
                                                     {badge.label}
                                                 </span>
                                             </td>
-                                            <td className="p-4 text-slate-500 font-mono text-start">{durationSec}</td>
-                                            <td className="p-4 text-slate-600 dark:text-slate-400 text-xs text-start font-medium">
+                                            <td className="px-4 py-3 text-start font-mono tabular-nums text-text-secondary">{durationSec}</td>
+                                            <td className="px-4 py-3 text-start text-xs font-medium text-text-secondary">
                                                 {job.triggered_by || 'system'}
                                             </td>
-                                            <td className="p-4 text-slate-400 text-xs text-start">
-                                                {job.started_at ? new Date(job.started_at).toLocaleString(i18n.language) : '—'}
+                                            <td className="px-4 py-3 text-start text-xs tabular-nums text-text-muted">
+                                                {job.started_at ? new Date(job.started_at).toLocaleString(i18n?.language) : '—'}
                                             </td>
                                         </tr>
                                     );

@@ -48,7 +48,7 @@ export default function PatientSelect({ patients = [], value, onChange, onQuickA
                         </div>
                     </div>
                     <Transition as={Fragment} leave="transition ease-in duration-100" leaveFrom="opacity-100" leaveTo="opacity-0" afterLeave={() => setQuery('')}>
-                        <ComboboxOptions className="absolute mt-1 max-h-64 w-full overflow-auto rounded-xl bg-white dark:bg-slate-900 py-2 text-base shadow-2xl ring-1 ring-black/5 focus:outline-none sm:text-sm z-[100] border border-border/50">
+                        <ComboboxOptions className="absolute mt-1 max-h-64 w-full overflow-auto rounded-xl bg-white dark:bg-slate-900 py-2 text-base shadow-medium ring-1 ring-black/5 focus:outline-none sm:text-sm z-dropdown border border-border/50">
                             {options.length === 0 && debouncedQuery !== '' ? (
                                 <div className="py-6 px-4 text-slate-500 italic text-center text-xs font-bold">{t('common.no_results', 'No results found')}</div>
                             ) : options.map((patient) => (

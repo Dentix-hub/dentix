@@ -131,7 +131,7 @@ class ScaffoldWithNavBar extends StatelessWidget {
             icon: const Icon(Icons.menu),
             selectedIcon: const Icon(Icons.menu_open),
             label: AppLocalizations.of(context)!.more,
-          ), // TODO: Ensure 'more' key exists in localization or use literal
+          ),
         ],
       ),
     );

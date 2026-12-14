@@ -135,20 +135,20 @@ export default function SuperAdminCommandPalette({ isOpen, onClose }) {
 
     return (
         <div className="fixed inset-x-0 inset-y-0 z-50 flex items-start justify-center pt-[15vh] px-4" dir={isRtl ? 'rtl' : 'ltr'}>
-            <div className="fixed inset-x-0 inset-y-0 bg-slate-900/60 backdrop-blur-sm animate-fade-in" onClick={onClose} />
+            <div className="fixed inset-x-0 inset-y-0 bg-slate-900/50 animate-fade-in" onClick={onClose} />
             
-            <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-scale-in">
-                <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex items-center gap-4">
-                    <Search className="text-slate-400 shrink-0" size={24} />
+            <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-overlay shadow-high border border-slate-200 dark:border-slate-800 overflow-hidden animate-scale-in">
+                <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3">
+                    <Search className="text-slate-400 shrink-0" size={20} />
                     <input
                         autoFocus
                         placeholder={t('super_admin.palette.search_placeholder', 'ابحث عن عيادة، مستخدم، أو صفحة إدارية...')}
-                        className="w-full bg-transparent border-none outline-none text-xl font-bold text-slate-800 dark:text-white placeholder-slate-400 text-start"
+                        className="w-full bg-transparent border-none outline-none text-base font-bold text-slate-800 dark:text-white placeholder-slate-400 text-start"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                     />
-                    <div className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 rounded-xl text-slate-500 text-xs font-bold shrink-0">
-                        <Command size={14} />
+                    <div className="flex items-center gap-1 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-slate-500 dark:text-slate-400 text-xs font-bold shrink-0">
+                        <Command size={13} />
                         <span>K</span>
                     </div>
                 </div>
@@ -156,8 +156,8 @@ export default function SuperAdminCommandPalette({ isOpen, onClose }) {
                 <div className="max-h-[60vh] overflow-y-auto p-2">
                     {loading && (
                         <div className="p-8 text-center text-slate-400">
-                            <div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-                            {t('common.searching', 'جاري البحث...')}
+                            <div className="w-7 h-7 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
+                            <span className="text-sm font-medium">{t('common.searching', 'جاري البحث...')}</span>
                         </div>
                     )}
 
@@ -168,54 +168,54 @@ export default function SuperAdminCommandPalette({ isOpen, onClose }) {
                                     key={`${item.type}-${item.id}`}
                                     type="button"
                                     onClick={() => handleSelect(item)}
-                                    className={`w-full p-4 flex items-center justify-between rounded-2xl transition-all cursor-pointer ${
+                                    className={`w-full p-3 flex items-center justify-between rounded-xl transition-colors cursor-pointer ${
                                         selectedIndex === index 
                                         ? 'bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 ring-1 ring-indigo-500/20' 
                                         : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
                                     }`}
                                 >
-                                    <div className="flex items-center gap-4 text-start">
-                                        <div className={`p-3 rounded-xl ${
+                                    <div className="flex items-center gap-3 text-start">
+                                        <div className={`p-2.5 rounded-lg ${
                                             selectedIndex === index ? 'bg-indigo-100 dark:bg-indigo-800/50' : 'bg-slate-100 dark:bg-slate-800'
                                         }`}>
                                             {renderIcon(item.icon)}
                                         </div>
                                         <div className="text-start">
-                                            <div className="font-bold text-lg">{item.title}</div>
-                                            <div className="text-sm opacity-60 font-medium">{item.subtitle}</div>
+                                            <div className="font-bold text-sm">{item.title}</div>
+                                            <div className="text-xs opacity-75 font-medium">{item.subtitle}</div>
                                         </div>
                                     </div>
-                                    {selectedIndex === index && <ArrowRight size={20} className="animate-pulse shrink-0" />}
+                                    {selectedIndex === index && <ArrowRight size={18} className="shrink-0" />}
                                 </button>
                             ))}
                         </div>
                     )}
 
                     {!loading && query.trim().length >= 2 && results.length === 0 && (
-                        <div className="p-12 text-center text-slate-400 italic">
+                        <div className="p-10 text-center text-slate-500 dark:text-slate-400 text-sm">
                             {t('super_admin.palette.no_results', 'لم يتم العثور على نتائج')} &quot;{query}&quot;
                         </div>
                     )}
 
                     {!loading && query.trim().length < 2 && (
-                        <div className="p-8">
-                            <div className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-4 text-start">
+                        <div className="p-5">
+                            <div className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-3 text-start">
                                 {t('super_admin.palette.quick_suggestions', 'اقتراحات سريعة')}
                             </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                 {[
-                                    { title: t('sidebar.clinics', 'إدارة العيادات'), url: '/admin/tenants', icon: <Building2 size={18} /> },
-                                    { title: t('sidebar.error_log', 'سجل الأخطاء'), url: '/admin/system/logs', icon: <Terminal size={18} /> },
-                                    { title: t('sidebar.finance', 'التقارير المالية'), url: '/admin/finance', icon: <CreditCard size={18} /> },
-                                    { title: t('sidebar.ai', 'تحليلات AI'), url: '/ai/stats', icon: <Cpu size={18} /> },
-                                    { title: t('sidebar.users', 'إدارة المستخدمين'), url: '/admin/users', icon: <Users size={18} /> },
-                                    { title: t('sidebar.settings', 'إعدادات النظام'), url: '/admin/settings', icon: <SettingsIcon size={18} /> },
+                                    { title: t('sidebar.clinics', 'إدارة العيادات'), url: '/admin/tenants', icon: <Building2 size={17} /> },
+                                    { title: t('sidebar.error_log', 'سجل الأخطاء'), url: '/admin/system/logs', icon: <Terminal size={17} /> },
+                                    { title: t('sidebar.finance', 'التقارير المالية'), url: '/admin/finance', icon: <CreditCard size={17} /> },
+                                    { title: t('sidebar.ai', 'تحليلات AI'), url: '/ai/stats', icon: <Cpu size={17} /> },
+                                    { title: t('sidebar.users', 'إدارة المستخدمين'), url: '/admin/users', icon: <Users size={17} /> },
+                                    { title: t('sidebar.settings', 'إعدادات النظام'), url: '/admin/settings', icon: <SettingsIcon size={17} /> },
                                 ].map(rec => (
                                     <button 
                                         key={rec.url}
                                         type="button"
                                         onClick={() => handleSelect(rec)}
-                                        className="flex items-center gap-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-100 dark:border-slate-800 transition-all text-slate-600 dark:text-slate-400 font-bold cursor-pointer text-start"
+                                        className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-800 transition-colors text-slate-700 dark:text-slate-300 font-semibold cursor-pointer text-start"
                                     >
                                         {rec.icon}
                                         <span className="text-sm">{rec.title}</span>
@@ -226,7 +226,7 @@ export default function SuperAdminCommandPalette({ isOpen, onClose }) {
                     )}
                 </div>
 
-                <div className="p-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                <div className="px-4 py-3 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center text-xs font-semibold text-slate-500 dark:text-slate-400">
                     <div className="flex gap-4">
                         <span className="flex items-center gap-1">
                             <span className="px-1.5 py-0.5 bg-white dark:bg-slate-800 rounded border border-slate-200 dark:border-slate-700">↵</span> {t('super_admin.palette.to_select', 'للتنفيذ')}

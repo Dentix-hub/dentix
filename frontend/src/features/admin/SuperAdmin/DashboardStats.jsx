@@ -4,18 +4,18 @@ import { useTranslation } from 'react-i18next';
 
 const DashboardStats = ({ stats }) => {
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language?.startsWith('ar');
+    const isRtl = i18n?.language?.startsWith('ar');
 
     if (!stats) return null;
 
     return (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 animate-fade-in" dir={isRtl ? 'rtl' : 'ltr'}>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4" dir={isRtl ? 'rtl' : 'ltr'}>
             <StatCard 
                 icon={Building2} 
                 title={t('super_admin.stats.total_tenants')} 
                 value={stats.total_tenants} 
                 subtext={t('super_admin.stats.total_tenants_desc')} 
-                color="teal" 
+                color="neutral" 
             />
             <StatCard 
                 icon={TrendingUp} 

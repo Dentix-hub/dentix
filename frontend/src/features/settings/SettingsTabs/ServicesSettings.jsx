@@ -17,28 +17,29 @@ export default function ServicesSettings({ setMessage }) {
     return (
         <div className="space-y-6">
             {/* Sub-Tab Navigation */}
-            <div className="flex flex-wrap items-center gap-2 bg-slate-50 dark:bg-slate-800/50 p-1.5 rounded-xl border border-slate-100 dark:border-white/5 w-fit">
+            <div className="flex w-fit flex-wrap items-center gap-1.5 rounded-control border border-border bg-surface-subtle p-1">
                 {subTabs.map(tab => {
                     const Icon = tab.icon;
                     const isActive = activeSubTab === tab.id;
                     return (
                         <button
                             key={tab.id}
+                            type="button"
                             data-testid={`settings-subtab-${tab.id}`}
                             onClick={() => setActiveSubTab(tab.id)}
-                            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all duration-200 ${isActive
-                                ? 'bg-white dark:bg-slate-800 text-indigo-600 shadow-sm border border-slate-200 dark:border-slate-700'
-                                : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-700/50'
+                            className={`flex items-center gap-2 rounded-control px-3.5 py-2 text-sm font-bold transition-colors ${isActive
+                                ? 'border border-border bg-surface text-primary'
+                                : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
                                 }`}
                         >
-                            <Icon size={16} />
+                            <Icon size={16} aria-hidden="true" />
                             {tab.label}
                         </button>
                     );
                 })}
             </div>
             {/* Content Area */}
-            <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div>
                 {activeSubTab === 'procedures' && (
                     <ProceduresSettings setMessage={setMessage} />
                 )}

@@ -36,7 +36,7 @@ export default function ClinicalWorkspaceStatusBanner({ adaptedChart, t }) {
             <div className="space-y-2" data-testid="clinical-workspace-status">
                 <div
                     data-testid="clinical-workspace-warnings"
-                    className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300 font-medium"
+                    className="rounded-control border border-amber-200 bg-amber-50/70 p-2.5 text-xs font-medium tabular-nums text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"
                 >
                     {t(
                         'clinical.legacy_review_needed',
@@ -53,7 +53,7 @@ export default function ClinicalWorkspaceStatusBanner({ adaptedChart, t }) {
         <div className="space-y-2" data-testid="clinical-workspace-status">
             <div
                 data-testid="clinical-workspace-coverage"
-                className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400"
+                className="flex flex-wrap items-center gap-2 text-xs text-text-secondary"
             >
                 <span className="font-semibold">{t('clinical.coverage', 'التغطية السريرية')}:</span>
                 {Object.entries(adaptedChart.coverage || {}).map(([domain, status]) => {
@@ -95,7 +95,7 @@ export default function ClinicalWorkspaceStatusBanner({ adaptedChart, t }) {
             {hasRealWarnings && (
                 <div
                     data-testid="clinical-workspace-warnings"
-                    className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"
+                    className="rounded-control border border-amber-200 bg-amber-50/70 p-2.5 text-xs text-amber-800 tabular-nums dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"
                 >
                     <div className="font-medium">
                         {t(
