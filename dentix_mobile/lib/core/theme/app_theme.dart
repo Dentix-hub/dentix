@@ -29,7 +29,7 @@ class AppTheme {
         primary: AppColors.primaryDark,
         primaryContainer: AppColors.primaryLight,
         onPrimary: Colors.white,
-        secondary: AppColors.secondary,
+        secondary: AppColors.secondaryDark,
         secondaryContainer: AppColors.secondaryLight,
         onSecondary: Colors.white,
         surface: AppColors.surfaceLight,

@@ -22,6 +22,10 @@
     min-height: 100dvh;
   }
 
+  html[lang="ar"] body {
+    line-height: 1.62;
+  }
+
   /* Global Accessibility Focus */
   :focus-visible {
     @apply outline-none ring-2 ring-focus ring-offset-2 ring-offset-background;
@@ -59,7 +63,7 @@
    * Semantic `surface` is deliberately opaque so cards, dialogs, drawers and
    * feature-local overlays never leak page content through their content layer.
    */
-  --background: #f8fafc;
+  --background: #f1f5f9;
   --surface: #ffffff;
   --surface-elevated: #ffffff;
   --surface-subtle: #f8fafc;
@@ -78,6 +82,8 @@
 
   --primary: #0ea5e9;
   --primary-hover: #0284c7;
+  --primary-solid: #0369a1;
+  --primary-text: #0369a1;
   --focus-ring: rgba(14, 165, 233, 0.3);
 
   --radius-control: 0.625rem;
@@ -86,7 +92,7 @@
   --radius-pill: 9999px;
   --radius-button: var(--radius-control);
 
-  --shadow-low: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shadow-low: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03);
   --shadow-medium: 0 8px 24px rgba(15, 23, 42, 0.10);
   --shadow-high: 0 18px 48px rgba(15, 23, 42, 0.16);
 
@@ -115,6 +121,8 @@
 
   --primary: #0ea5e9;
   --primary-hover: #38bdf8;
+  --primary-solid: #0369a1;
+  --primary-text: #38bdf8;
   --focus-ring: rgba(56, 189, 248, 0.3);
 
   --shadow-low: 0 1px 2px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.16);
@@ -129,6 +137,7 @@
 .safe-top { padding-top: env(safe-area-inset-top); }
 .safe-inline { padding-inline: max(env(safe-area-inset-left), env(safe-area-inset-right)); }
 .touch-target { min-width: 44px; min-height: 44px; }
+.touch-target-lg { min-width: 48px; min-height: 48px; }
 
 @keyframes slide-up {
   from { transform: translateY(100%); }

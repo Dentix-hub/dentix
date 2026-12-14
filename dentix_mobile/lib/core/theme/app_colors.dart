@@ -6,12 +6,12 @@ class AppColors {
   // Primary Brand Colors (Clinical Sky — synced with DENTIX V2)
   static const Color primary = Color(0xFF0EA5E9);
   static const Color primaryLight = Color(0xFF38BDF8);
-  static const Color primaryDark = Color(0xFF0284C7);
+  static const Color primaryDark = Color(0xFF0369A1);
 
   // Secondary Colors (Clinical Teal)
   static const Color secondary = Color(0xFF14B8A6);
   static const Color secondaryLight = Color(0xFF2DD4BF);
-  static const Color secondaryDark = Color(0xFF0D9488);
+  static const Color secondaryDark = Color(0xFF0F766E);
 
   // Accent Colors
   static const Color accent = Color(0xFFF59E0B);
@@ -25,7 +25,7 @@ class AppColors {
   static const Color info = Color(0xFF0EA5E9);
 
   // Neutral Colors - Light Theme
-  static const Color backgroundLight = Color(0xFFF8FAFC);
+  static const Color backgroundLight = Color(0xFFF1F5F9);
   static const Color surfaceLight = Color(0xFFFFFFFF);
   static const Color surface = Color(0xFFFFFFFF);
   static const Color onSurfaceLight = Color(0xFF0F172A);
