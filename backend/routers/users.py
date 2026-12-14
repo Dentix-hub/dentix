@@ -3,10 +3,10 @@ Users Router
 Handles user management within a tenant.
 """
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
-from typing import Annotated, List, Optional
+from typing import Annotated, List
 
 from .. import models, schemas, crud, auth
 from backend.database import get_async_db
@@ -157,57 +157,19 @@ async def list_doctors(
 
 @router.post("/register", response_model=StandardResponse[schemas.User])
 async def register_user(
-    payload: Optional[schemas.UserRegisterRequest] = Body(default=None),
-    username: Optional[str] = Query(
-        default=None,
-        deprecated=True,
-        description="Deprecated fallback: pass username in JSON body instead.",
-    ),
-    password: Optional[str] = Query(
-        default=None,
-        deprecated=True,
-        description="Deprecated fallback: pass password in JSON body instead.",
-    ),
-    full_name: Optional[str] = Query(default=None, deprecated=True),
-    role: Optional[str] = Query(default=None, deprecated=True),
-    permissions: Optional[str] = Query(default=None, deprecated=True),
-    patient_visibility_mode: Optional[str] = Query(default=None, deprecated=True),
+    payload: schemas.UserRegisterRequest,
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
 ):
     """Register a new user in the current tenant."""
     tenant_id = _require_tenant_user_admin(current_user)
 
-    raw_username = (
-        payload.username
-        if (payload is not None and payload.username is not None)
-        else (username if isinstance(username, str) else None)
-    )
-    raw_password = (
-        payload.password
-        if (payload is not None and payload.password is not None)
-        else (password if isinstance(password, str) else None)
-    )
-    effective_full_name = (
-        payload.full_name
-        if (payload is not None and payload.full_name is not None)
-        else (full_name if isinstance(full_name, str) else None)
-    )
-    effective_role = (
-        payload.role
-        if (payload is not None and payload.role is not None)
-        else (role if isinstance(role, str) else None)
-    ) or "doctor"
-    effective_permissions = (
-        payload.permissions
-        if (payload is not None and payload.permissions is not None)
-        else (permissions if isinstance(permissions, str) else None)
-    )
-    effective_visibility_mode = (
-        payload.patient_visibility_mode
-        if (payload is not None and payload.patient_visibility_mode is not None)
-        else (patient_visibility_mode if isinstance(patient_visibility_mode, str) else None)
-    ) or "all_assigned"
+    raw_username = payload.username
+    raw_password = payload.password
+    effective_full_name = payload.full_name
+    effective_role = payload.role or "doctor"
+    effective_permissions = payload.permissions
+    effective_visibility_mode = payload.patient_visibility_mode or "all_assigned"
 
     _validate_tenant_role(effective_role)
     clean_display_username = crud.validate_and_trim_username(raw_username)
@@ -215,7 +177,7 @@ async def register_user(
     if await crud.get_user(db, clean_display_username):
         raise HTTPException(status_code=400, detail="Username already registered")
 
-    new_email = payload.email if payload is not None else None
+    new_email = payload.email
     if await crud.get_user_by_email(db, new_email):
         raise HTTPException(status_code=400, detail="Email already registered")
 

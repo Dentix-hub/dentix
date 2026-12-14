@@ -35,7 +35,8 @@ def test_default_config_modes(monkeypatch):
 
     assert get_subscription_enforcement_mode() == "off"
     assert is_subscription_worker_enabled() is False
-    assert get_rate_limit_mode() == "off"
+    # Fail-closed default: rate limiting defaults to "enforce" unless explicitly disabled.
+    assert get_rate_limit_mode() == "enforce"
     assert get_metrics_exposure_mode() == "off"
     assert is_alert_dispatch_enabled() is False
     assert is_error_aggregation_enabled() is False
