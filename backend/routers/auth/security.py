@@ -1,9 +1,10 @@
 from typing import Optional
 import secrets
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend import auth, models, schemas
 from .dependencies import get_async_db, get_current_user
+from backend.core.limiter import limiter
 from backend.services.auth_service import AuthService
 import pyotp
 import qrcode
@@ -17,8 +18,11 @@ router = APIRouter()
 # NOTE: no "/auth" segment here — main.py already mounts this router under
 # f"{API_V1_STR}/auth". Duplicating it produced /api/v1/auth/auth/2fa/*.
 @router.post("/2fa/setup")
+@limiter.limit("5/minute")
 async def setup_2fa(
-    current_user: models.User = Depends(get_current_user), db: AsyncSession = Depends(get_async_db)
+    request: Request,
+    current_user: models.User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
 ):
     """Generate a secret for 2FA setup."""
     if current_user.is_2fa_enabled:
@@ -48,7 +52,9 @@ async def setup_2fa(
 
 
 @router.post("/2fa/verify")
+@limiter.limit("5/minute")
 async def verify_2fa_setup(
+    request: Request,
     payload: schemas.TwoFactorVerifyRequest,
     current_user: models.User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
@@ -79,7 +85,9 @@ async def verify_2fa_setup(
 
 
 @router.delete("/2fa/disable")
+@limiter.limit("5/minute")
 async def disable_2fa(
+    request: Request,
     payload: Optional[schemas.TwoFactorDisableRequest] = Body(default=None),
     current_user: models.User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),

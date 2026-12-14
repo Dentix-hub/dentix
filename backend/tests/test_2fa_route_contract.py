@@ -59,3 +59,45 @@ def test_2fa_verify_rejects_missing_body_fields(client, admin_headers):
         headers=admin_headers,
     )
     assert res.status_code == 422
+
+
+def test_2fa_setup_verify_disable_are_rate_limited(client, admin_headers, monkeypatch):
+    """Verify /2fa/setup, /2fa/verify, and /2fa/disable enforce 5/minute rate limits."""
+    from backend.core.limiter import limiter
+
+    monkeypatch.setattr(limiter, "enabled", True)
+    limiter.reset()
+    try:
+        for i in range(6):
+            res = client.post("/api/v1/auth/2fa/setup", headers=admin_headers)
+            if i < 5:
+                assert res.status_code == 200
+            else:
+                assert res.status_code == 429
+
+        limiter.reset()
+        for i in range(6):
+            res = client.post(
+                "/api/v1/auth/2fa/verify",
+                json={"code": "123456", "secret": "DUMMYSECRET"},
+                headers=admin_headers,
+            )
+            if i < 5:
+                assert res.status_code == 400
+            else:
+                assert res.status_code == 429
+
+        limiter.reset()
+        for i in range(6):
+            res = client.request(
+                "DELETE",
+                "/api/v1/auth/2fa/disable",
+                json={"code": "000000"},
+                headers=admin_headers,
+            )
+            if i < 5:
+                assert res.status_code == 403
+            else:
+                assert res.status_code == 429
+    finally:
+        limiter.reset()
