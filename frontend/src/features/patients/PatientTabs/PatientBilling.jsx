@@ -156,13 +156,14 @@ const PatientBilling = ({
     };
 
     return (
-        <div className="space-y-5">
+        <div className="min-w-0 max-w-full space-y-5">
             {/* Sub Tabs and Actions */}
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 border-b border-border pb-4">
+            <div className="flex min-w-0 flex-col justify-between gap-3 border-b border-border pb-4 md:flex-row md:items-center">
                 <TabGroup
                     variant="pill"
                     activeTab={billingTab}
                     onChange={setBillingTab}
+                    className="w-full md:w-auto"
                     tabs={[
                         {
                             id: 'invoices',
@@ -180,11 +181,11 @@ const PatientBilling = ({
                         },
                     ]}
                 />
-                <div className="flex flex-wrap items-center gap-2">
-                    <Button type="button" variant="primary" size="sm" onClick={onAddPayment}>
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <Button type="button" variant="primary" size="sm" onClick={onAddPayment} className="min-h-10">
                         {t('patientDetails.billing.add_payment')}
                     </Button>
-                    <Button type="button" variant="secondary" size="sm" onClick={onPrintInvoice} className="gap-1.5">
+                    <Button type="button" variant="secondary" size="sm" onClick={onPrintInvoice} className="min-h-10 gap-1.5">
                         <Printer size={14} aria-hidden="true" /> {t('patientDetails.billing.print_invoice')}
                     </Button>
                     {canAdjustPatientAccount && (
@@ -195,7 +196,7 @@ const PatientBilling = ({
                                     variant="secondary"
                                     size="sm"
                                     data-testid="btn-account-adjustments-menu"
-                                    className="gap-1.5"
+                                    className="min-h-10 gap-1.5"
                                 >
                                     <MoreVertical size={14} aria-hidden="true" />
                                     <span>{t('patientDetails.billing.adjustments.menu_label', 'Adjustments')}</span>

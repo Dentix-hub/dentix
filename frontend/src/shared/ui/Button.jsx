@@ -1,7 +1,7 @@
-import { isValidElement } from 'react';
+import { forwardRef, isValidElement } from 'react';
 import { Loader2 } from 'lucide-react';
 
-const Button = ({
+const Button = forwardRef(({
     children,
     variant = 'primary',
     size = 'md',
@@ -12,7 +12,7 @@ const Button = ({
     onClick,
     type = 'button',
     ...props
-}) => {
+}, ref) => {
     const baseStyles = 'inline-flex items-center justify-center rounded-control font-bold transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-50 disabled:cursor-not-allowed';
 
     const variants = {
@@ -32,6 +32,7 @@ const Button = ({
 
     return (
         <button
+            ref={ref}
             type={type}
             className={`${baseStyles} ${variants[variant] || variants.primary} ${sizes[size] || sizes.md} ${className}`}
             onClick={onClick}
@@ -51,6 +52,8 @@ const Button = ({
             {children}
         </button>
     );
-};
+});
+
+Button.displayName = 'Button';
 
 export default Button;
