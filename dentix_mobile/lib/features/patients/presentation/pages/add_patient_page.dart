@@ -35,6 +35,7 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final genderLabels = {'Male': l10n.male, 'Female': l10n.female};
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.addPatient)),
@@ -49,9 +50,8 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
               TextFormField(
                 controller: _nameController,
                 decoration: InputDecoration(
-                  labelText: 'Full Name', // TODO: Localize
+                  labelText: l10n.fullName,
                   prefixIcon: const Icon(Icons.person),
-                  border: const OutlineInputBorder(),
                 ),
                 validator: (value) {
                   if (value == null || value.isEmpty) {
@@ -67,10 +67,9 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
                 controller: _phoneController,
                 keyboardType: TextInputType.phone,
                 decoration: InputDecoration(
-                  labelText: l10n.contactInfo, // Using closest generic key
+                  labelText: l10n.phone,
                   prefixIcon: const Icon(Icons.phone),
-                  border: const OutlineInputBorder(),
-                  helperText: 'e.g. 01012345678',
+                  helperText: '01012345678',
                 ),
                 validator: (value) {
                   if (value == null || value.isEmpty) {
@@ -88,7 +87,6 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
                 decoration: InputDecoration(
                   labelText: l10n.email,
                   prefixIcon: const Icon(Icons.email),
-                  border: const OutlineInputBorder(),
                 ),
                 validator: (value) {
                   if (value != null && value.isNotEmpty) {
@@ -106,15 +104,14 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
                   Expanded(
                     child: DropdownButtonFormField<String>(
                       initialValue: _gender,
-                      decoration: const InputDecoration(
-                        labelText: 'Gender', // TODO: Localize
-                        prefixIcon: Icon(Icons.people),
-                        border: OutlineInputBorder(),
+                      decoration: InputDecoration(
+                        labelText: l10n.gender,
+                        prefixIcon: const Icon(Icons.people),
                       ),
                       items: ['Male', 'Female'].map((String value) {
                         return DropdownMenuItem<String>(
                           value: value,
-                          child: Text(value),
+                          child: Text(genderLabels[value]!),
                         );
                       }).toList(),
                       onChanged: (newValue) {
@@ -128,9 +125,8 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
                       onTap: () => _selectDate(context),
                       child: InputDecorator(
                         decoration: InputDecoration(
-                          labelText: 'Birth Date', // TODO: Localize
+                          labelText: l10n.dateOfBirth,
                           prefixIcon: const Icon(Icons.cake),
-                          border: const OutlineInputBorder(),
                         ),
                         child: Text(
                           _dob == null
@@ -148,10 +144,9 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
               TextFormField(
                 controller: _addressController,
                 maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Address', // TODO: Localize
-                  prefixIcon: Icon(Icons.home),
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: l10n.address,
+                  prefixIcon: const Icon(Icons.home),
                 ),
               ),
               const SizedBox(height: 32),
@@ -211,12 +206,11 @@ class _AddPatientPageState extends ConsumerState<AddPatientPage> {
     setState(() => _isLoading = false);
 
     if (success && mounted) {
+      final l10n = AppLocalizations.of(context)!;
       Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Patient added successfully'),
-        ), // TODO: Localize
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10n.patientAdded)));
     }
   }
 }

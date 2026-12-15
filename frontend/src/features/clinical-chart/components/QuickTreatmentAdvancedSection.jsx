@@ -172,7 +172,7 @@ export const QuickTreatmentSessionsSection = ({
                             >
                                 <div className="mb-1 flex items-center justify-between">
                                     <div className="flex items-center gap-2">
-                                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-50 font-mono text-[10px] font-bold text-blue-600 dark:bg-blue-950 dark:text-blue-300">
+                                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-50 font-mono text-xs font-bold text-blue-600 dark:bg-blue-950 dark:text-blue-300">
                                             #{sessions.length - index}
                                         </span>
                                         <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
@@ -187,7 +187,7 @@ export const QuickTreatmentSessionsSection = ({
                                     {session.notes}
                                 </p>
                                 {session.next_session_date && (
-                                    <div className="mt-2 flex items-center gap-1.5 border-t border-slate-50 pt-2 text-[10px] font-bold text-blue-600 dark:border-slate-800 dark:text-blue-400">
+                                    <div className="mt-2 flex items-center gap-1.5 border-t border-slate-50 pt-2 text-xs font-bold text-blue-600 dark:border-slate-800 dark:text-blue-400">
                                         <Calendar size={12} />
                                         <span>{t('quick_treatment_sheet.next_visit_prefix', 'الموعد القادم:')} {format(new Date(session.next_session_date), 'PPP', { locale: ar })}</span>
                                     </div>

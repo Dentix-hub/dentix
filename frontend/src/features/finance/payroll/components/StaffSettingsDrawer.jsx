@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-    Settings,
     DollarSign,
     Calendar,
     Loader2,
@@ -10,6 +9,7 @@ import {
 } from 'lucide-react';
 import DentixDrawer from '@/shared/ui/DentixDrawer';
 import { useFinancePermissions } from '../../useFinancePermissions';
+import { getPayrollRoleLabel } from '../../utils/financeLabels';
 
 /**
  * Drawer for managing employee base compensation rules and hire date (§16 MASTER_SPEC, `FIN-PRL-005`).
@@ -104,19 +104,21 @@ export default function StaffSettingsDrawer({
             closeOnOutside={!isSaving}
         >
             {employee && (
-                <div className="space-y-5">
-                    <div className="flex items-center gap-3 rounded-xl bg-primary/5 p-3">
-                        <div className="rounded-xl bg-primary/10 p-2.5 text-primary">
-                            <Settings className="h-5 w-5" aria-hidden="true" />
-                        </div>
-                        <p className="min-w-0 break-words text-xs font-semibold text-text-secondary" dir="auto">
-                            {employee.username} ({employee.role})
+                <div className="space-y-4">
+                    <div className="border-b border-border pb-3">
+                        <p className="min-w-0 break-words text-sm font-semibold text-text-primary" dir="auto">
+                            {employee.username}
+                            {employee.role ? (
+                                <span className="ms-1.5 text-xs font-normal text-text-secondary">
+                                    · {getPayrollRoleLabel(employee.role, t)}
+                                </span>
+                            ) : null}
                         </p>
                     </div>
 
                     <form id="staff-settings-form" onSubmit={handleSubmit} className="space-y-4">
                         {formError && (
-                            <div className="rounded-xl border border-destructive/20 bg-destructive/10 p-3 text-xs font-semibold text-destructive" role="alert">
+                            <div className="rounded-control border border-destructive/20 bg-destructive/10 p-3 text-xs font-semibold text-destructive" role="alert">
                                 {formError}
                             </div>
                         )}
@@ -137,7 +139,7 @@ export default function StaffSettingsDrawer({
                                 value={salary}
                                 onChange={(e) => setSalary(e.target.value)}
                                 placeholder="0.00"
-                                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm font-mono text-text-primary transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                className="w-full rounded-control border border-border bg-background px-3 py-2 text-sm font-mono tabular-nums text-text-primary transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20"
                             />
                         </div>
 
@@ -152,7 +154,7 @@ export default function StaffSettingsDrawer({
                                 dir="ltr"
                                 value={hireDate}
                                 onChange={(e) => setHireDate(e.target.value)}
-                                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-text-primary transition-all focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                className="w-full rounded-control border border-border bg-background px-3 py-2 font-mono tabular-nums text-xs text-text-primary transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20"
                             />
                             <p className="text-[11px] text-text-secondary">
                                 {t('finance.payroll.hire_date_hint', 'يستخدم لاحتساب نسبة الأيام الفعلية للموظف في شهر التعيين')}
@@ -165,7 +167,7 @@ export default function StaffSettingsDrawer({
                             type="button"
                             onClick={onClose}
                             disabled={isSaving}
-                            className="flex-1 rounded-xl border border-border bg-card px-4 py-2.5 text-xs font-bold text-text-secondary transition-colors hover:bg-muted/60 hover:text-text-primary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            className="flex-1 rounded-control border border-border bg-card px-4 py-2.5 text-xs font-bold text-text-secondary transition-colors hover:bg-muted/60 hover:text-text-primary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         >
                             {t('common.cancel', 'إلغاء')}
                         </button>
@@ -173,7 +175,7 @@ export default function StaffSettingsDrawer({
                             type="submit"
                             form="staff-settings-form"
                             disabled={isSaving}
-                            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-all hover:bg-primary/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                            className="flex flex-1 items-center justify-center gap-2 rounded-control bg-primary px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-primary/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                         >
                             {isSaving ? (
                                 <>

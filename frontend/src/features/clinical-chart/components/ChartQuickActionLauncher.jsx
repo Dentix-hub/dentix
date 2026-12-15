@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import PropTypes from 'prop-types';
 import { useTranslation } from 'react-i18next';
-import { Search, Star, X, Check, Clock, Sparkles, MousePointerClick, FlaskConical } from 'lucide-react';
+import { Search, Star, X, Check, Clock, SlidersHorizontal, MousePointerClick, FlaskConical } from 'lucide-react';
 import { useAuthStore } from '@/store/auth.store';
 import { formatNumber } from '@/utils/formatters';
 import {
@@ -286,17 +286,17 @@ export default function ChartQuickActionLauncher({
     return (
         <div
             data-testid="chart-quick-action-launcher"
-            className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+            className="space-y-3 rounded-card border border-border bg-surface p-3.5"
         >
             {/* Header & Search */}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-amber-500" aria-hidden="true" />
-                    <h4 className="text-sm font-bold text-slate-800 dark:text-white">
+                    <SlidersHorizontal className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <h4 className="text-sm font-semibold text-text-primary">
                         {t('patient_details.chart.quick_launcher_title', 'Quick Actions')}
                     </h4>
                     {selectedTeeth.length > 0 && (
-                        <span className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                        <span className="rounded-control bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary-700 tabular-nums dark:text-primary-300">
                             {t('patient_details.chart.active_tooth', 'Tooth')}: {selectedTeeth.join(', ')}
                         </span>
                     )}
@@ -304,7 +304,7 @@ export default function ChartQuickActionLauncher({
 
                 <div className="relative flex-1 sm:max-w-xs">
                     <Search
-                        className={`absolute top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 ${
+                        className={`absolute top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted ${
                             isRtl ? 'right-3' : 'left-3'
                         }`}
                         aria-hidden="true"
@@ -324,7 +324,7 @@ export default function ChartQuickActionLauncher({
                             type="button"
                             onClick={() => setSearchQuery('')}
                             aria-label={t('common.clear', 'Clear')}
-                            className={`absolute top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 ${
+                            className={`absolute top-1/2 -translate-y-1/2 text-text-muted hover:text-slate-600 ${
                                 isRtl ? 'left-2.5' : 'right-2.5'
                             }`}
                         >
@@ -345,7 +345,7 @@ export default function ChartQuickActionLauncher({
                             <span className="text-xs font-bold text-blue-900 dark:text-blue-200">
                                 {t('patient_details.chart.select_surfaces', 'Select Surfaces')}: {isRtl ? surfacePrompt.item.nameAr : surfacePrompt.item.name}
                             </span>
-                            <p className="text-[11px] text-blue-700 dark:text-blue-300">
+                            <p className="text-xs text-blue-700 dark:text-blue-300">
                                 {t('patient_details.chart.smart_default_hint', 'Smart default surface pre-selected based on anatomy')}
                             </p>
                         </div>
@@ -454,7 +454,7 @@ export default function ChartQuickActionLauncher({
                     {recentActions.length > 0 && (
                         <div data-testid="chart-quick-action-recents" className="space-y-2">
                             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300">
-                                <Clock className="h-3.5 w-3.5 text-slate-400" />
+                                <Clock className="h-3.5 w-3.5 text-text-muted" />
                                 <span>{t('patient_details.chart.recents', 'Recents')}</span>
                             </div>
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -480,7 +480,7 @@ export default function ChartQuickActionLauncher({
                         <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
                             <span>{t('patient_details.chart.all_procedures', 'All Procedures')}</span>
                             {procedureItems.length > 0 && (
-                                <span className="text-slate-400 font-normal">
+                                <span className="text-text-muted font-normal">
                                     ({procedureItems.length})
                                 </span>
                             )}
@@ -501,7 +501,7 @@ export default function ChartQuickActionLauncher({
                                 className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400"
                             >
                                 <p>{t('patient_details.chart.no_clinic_procedures', 'No clinic procedures configured.')}</p>
-                                <p className="mt-1 text-[11px] text-slate-400">
+                                <p className="mt-1 text-xs text-text-muted">
                                     {t('patient_details.chart.configure_in_settings', 'Go to Settings → Procedures to add clinic procedures.')}
                                 </p>
                             </div>
@@ -514,7 +514,7 @@ export default function ChartQuickActionLauncher({
                                     return (
                                         <div key={category} className="space-y-2">
                                             <div className="flex items-center gap-2">
-                                                <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                                <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                                                     {catLabel}
                                                 </span>
                                                 <div className="h-px flex-1 bg-slate-100 dark:bg-slate-800" />
@@ -620,7 +620,7 @@ function ActionCard({
                     onClick();
                 }
             }}
-            className="group flex min-h-11 items-center justify-between rounded-xl border border-slate-200 bg-slate-50/50 p-2.5 text-start transition-all hover:border-blue-400 hover:bg-blue-50/40 hover:shadow-sm dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-blue-700 dark:hover:bg-blue-950/20"
+            className="group flex min-h-11 items-center justify-between rounded-control border border-border bg-surface-subtle/50 p-2.5 text-start transition-colors duration-fast hover:border-primary/40 hover:bg-surface-hover"
         >
             <div className="flex min-w-0 flex-col">
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -637,41 +637,35 @@ function ActionCard({
                             className="inline-block h-3 w-3 shrink-0 rounded-full border"
                         />
                     )}
-                    <span className="truncate text-xs font-bold text-slate-800 dark:text-slate-100">
+                    <span className="truncate text-xs font-semibold text-text-primary">
                         {displayName}
                     </span>
-                    <span
-                        className={`rounded px-1.5 py-0.2 text-[10px] font-semibold ${
-                            isFinding
-                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
-                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300'
-                        }`}
-                    >
-                        {isFinding
-                            ? t('patient_details.chart.finding_badge', 'Finding')
-                            : t('patient_details.chart.procedure_badge', 'Procedure')}
-                    </span>
+                    {isFinding && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.2 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                            {t('patient_details.chart.finding_badge', 'Finding')}
+                        </span>
+                    )}
                     {item.kind === 'procedure' && item.requires_lab && (
                         <span
                             data-testid={`procedure-lab-indicator-${testIdKey}`}
                             title={t('procedures_settings.lab_badge', 'Dental Lab')}
-                            className="inline-flex items-center gap-0.5 rounded bg-teal-50 px-1.5 py-0.2 text-[10px] font-semibold text-teal-700 dark:bg-teal-900/30 dark:text-teal-300"
+                            className="inline-flex items-center gap-0.5 rounded bg-teal-50 px-1.5 py-0.2 text-xs font-medium text-teal-700 dark:bg-teal-950/40 dark:text-teal-300"
                         >
                             <FlaskConical className="h-3 w-3" aria-hidden="true" />
                         </span>
                     )}
                 </div>
-                <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="flex items-center gap-1.5 flex-wrap text-xs text-text-muted">
                     {item.code && <span>{item.code}</span>}
                     {formattedPrice && (
-                        <span className="font-mono">
+                        <span className="font-mono tabular-nums">
                             {item.code ? `· ${formattedPrice}` : formattedPrice}
                         </span>
                     )}
                     {item.kind === 'procedure' && !item.hasChartMapping && (
                         <span
                             data-testid={`billing-only-tag-${testIdKey}`}
-                            className="rounded px-1.5 py-0.2 text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+                            className="rounded px-1.5 py-0.2 text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
                         >
                             {t('patient_details.chart.billing_only_tag', 'Billing only — not shown on chart/plan')}
                         </span>
@@ -691,7 +685,7 @@ function ActionCard({
                     data-testid={`sticky-toggle-${testIdKey}`}
                     aria-label={t('patient_details.chart.activate_sticky', 'Activate sticky mode')}
                     title={t('patient_details.chart.activate_sticky', 'Activate sticky mode')}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-blue-100 hover:text-blue-600 dark:hover:bg-blue-900/40 dark:hover:text-blue-300"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-blue-100 hover:text-blue-600 dark:hover:bg-blue-900/40 dark:hover:text-blue-300"
                 >
                     <MousePointerClick className="h-4 w-4" />
                 </button>
@@ -709,11 +703,11 @@ function ActionCard({
                             ? t('patient_details.chart.unstar_favorite', 'Remove from favorites')
                             : t('patient_details.chart.star_favorite', 'Add to favorites')
                     }
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:text-amber-500"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:text-amber-500"
                 >
                     <Star
                         className={`h-4 w-4 ${
-                            isFavorite ? 'fill-amber-400 text-amber-500' : 'text-slate-400'
+                            isFavorite ? 'fill-amber-400 text-amber-500' : 'text-text-muted'
                         }`}
                     />
                 </button>

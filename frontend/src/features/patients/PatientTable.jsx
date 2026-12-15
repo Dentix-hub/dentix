@@ -1,8 +1,8 @@
-import { memo } from 'react';
+import { memo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Archive, CalendarPlus, ExternalLink, Phone, RefreshCw, SearchX, UserRound, Users, MessageCircle } from 'lucide-react';
-import { Button, SkeletonBox } from '@/shared/ui';
+import { Archive, CalendarPlus, ExternalLink, MoreVertical, Phone, RefreshCw, SearchX, UserRound, Users, MessageCircle } from 'lucide-react';
+import { Button, DentixMenu, DentixMenuItem, DentixMenuSeparator, SkeletonBox } from '@/shared/ui';
 import { useAuth } from '@/auth/useAuth';
 import MedicalAlertBadge from './components/MedicalAlertBadge';
 
@@ -21,21 +21,21 @@ function whatsappHref(phone) {
 function PatientIdentity({ patient }) {
     return (
         <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-sm font-extrabold text-primary">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-primary-200/70 bg-primary-50 text-sm font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200">
                 {patient.name?.trim()?.charAt(0)?.toUpperCase() || '?'}
             </div>
             <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
                     <Link
                         to={`/patients/${patient.id}`}
-                        className="block break-words font-bold leading-snug text-text-primary hover:text-primary focus:outline-none focus:underline md:truncate"
+                        className="block break-words font-semibold leading-snug text-text-primary hover:text-primary-700 dark:hover:text-primary-400 focus:outline-none focus:underline md:truncate"
                         dir="auto"
                     >
                         {patient.name}
                     </Link>
                     <MedicalAlertBadge alert={patient.medical_alert} />
                 </div>
-                <span className="text-xs text-text-muted" dir="ltr">#{patient.file_number || patient.id}</span>
+                <span className="text-xs text-text-muted tabular-nums md:hidden" dir="ltr">#{patient.file_number || patient.id}</span>
             </div>
         </div>
     );
@@ -43,32 +43,71 @@ function PatientIdentity({ patient }) {
 
 function RowActions({ patient, canArchive, onArchive, align = 'end' }) {
     const { t } = useTranslation();
+    const moreBtnRef = useRef(null);
     const waHref = whatsappHref(patient.phone);
+    const hasSecondaryActions = Boolean(patient.phone || waHref || canArchive);
     return (
-        <div className={`flex flex-wrap items-center gap-1 ${align === 'start' ? 'justify-start' : 'justify-end'}`}>
-            {patient.phone && (
-                <a href={`tel:${patient.phone}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/30" aria-label={t('patients.call_patient')}>
-                    <Phone className="h-4 w-4" />
-                </a>
-            )}
-            {waHref && (
-                <a href={waHref} target="_blank" rel="noreferrer" className="flex h-9 w-9 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/30" aria-label={t('patients.whatsapp_patient')}>
-                    <MessageCircle className="h-4 w-4" />
-                </a>
-            )}
-            <Link to={`/appointments?patient_id=${patient.id}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/30" aria-label={t('patients.new_appointment')}>
-                <CalendarPlus className="h-4 w-4" />
+        <div className={`flex flex-wrap items-center gap-2 ${align === 'start' ? 'justify-start' : 'justify-end'}`}>
+            <Link
+                to={`/appointments?patient_id=${patient.id}`}
+                className="flex h-11 w-11 md:h-10 md:w-10 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-primary-700 dark:hover:text-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-700/30"
+                aria-label={t('patients.new_appointment')}
+                title={t('patients.new_appointment')}
+            >
+                <CalendarPlus className="h-4 w-4" aria-hidden="true" />
             </Link>
-            <Link to={`/patients/${patient.id}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/30" aria-label={t('patients.open_patient')}>
-                <ExternalLink className="h-4 w-4" />
+            <Link
+                to={`/patients/${patient.id}`}
+                className="flex h-11 w-11 md:h-10 md:w-10 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-primary-700 dark:hover:text-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-700/30"
+                aria-label={t('patients.open_patient')}
+                title={t('patients.open_patient')}
+            >
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
             </Link>
-            {canArchive && (
-                <button type="button" onClick={(event) => {
-                    event.currentTarget.focus();
-                    onArchive(patient.id, patient.name);
-                }} className="flex h-9 w-9 items-center justify-center rounded-lg text-text-muted hover:bg-amber-50 hover:text-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-400/40 dark:hover:bg-amber-950/30" aria-label={t('patients.archive_patient')}>
-                    <Archive className="h-4 w-4" />
-                </button>
+            {hasSecondaryActions && (
+                <DentixMenu
+                    trigger={
+                        <button
+                            ref={moreBtnRef}
+                            type="button"
+                            className="flex h-11 w-11 md:h-10 md:w-10 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-primary-700/30"
+                            aria-label={t('common.more_actions', 'More actions')}
+                            title={t('common.more_actions', 'More actions')}
+                        >
+                            <MoreVertical className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                    }
+                >
+                    {patient.phone && (
+                        <DentixMenuItem asChild>
+                            <a href={`tel:${patient.phone}`} className="w-full">
+                                <Phone className="h-4 w-4 text-text-muted" aria-hidden="true" />
+                                <span>{t('patients.call_patient')}</span>
+                            </a>
+                        </DentixMenuItem>
+                    )}
+                    {waHref && (
+                        <DentixMenuItem asChild>
+                            <a href={waHref} target="_blank" rel="noopener noreferrer" className="w-full">
+                                <MessageCircle className="h-4 w-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                                <span>{t('patients.whatsapp_patient')}</span>
+                            </a>
+                        </DentixMenuItem>
+                    )}
+                    {(patient.phone || waHref) && canArchive && <DentixMenuSeparator />}
+                    {canArchive && (
+                        <DentixMenuItem
+                            onSelect={() => {
+                                moreBtnRef.current?.focus();
+                                onArchive?.(patient.id, patient.name);
+                            }}
+                            className="text-amber-800 dark:text-amber-300 data-[highlighted]:bg-amber-50 dark:data-[highlighted]:bg-amber-950/30"
+                        >
+                            <Archive className="h-4 w-4" aria-hidden="true" />
+                            <span>{t('patients.archive_patient')}</span>
+                        </DentixMenuItem>
+                    )}
+                </DentixMenu>
             )}
         </div>
     );
@@ -106,8 +145,8 @@ export default memo(function PatientTable({ patients, isLoading, isError, search
         const searching = Boolean(searchQuery);
         return (
             <div className="flex min-h-72 flex-col items-center justify-center gap-3 p-8 text-center">
-                <div className="rounded-2xl bg-primary/10 p-4 text-primary">
-                    {searching ? <SearchX className="h-8 w-8" /> : <Users className="h-8 w-8" />}
+                <div className="rounded-card bg-surface-subtle p-3.5 text-text-muted">
+                    {searching ? <SearchX className="h-7 w-7" /> : <Users className="h-7 w-7" />}
                 </div>
                 <h3 className="text-lg font-bold text-text-primary">
                     {searching ? t('patients.no_search_results') : t('patients.empty_state.title')}
@@ -124,7 +163,7 @@ export default memo(function PatientTable({ patients, isLoading, isError, search
         <>
             <div className="hidden overflow-x-auto md:block">
                 <table className="w-full border-collapse text-start">
-                    <thead className="bg-surface-hover/60 text-xs uppercase tracking-wide text-text-muted">
+                    <thead className="bg-surface-subtle text-xs font-medium text-text-muted">
                         <tr>
                             <th scope="col" className="px-5 py-3 text-start">{t('patients.patient')}</th>
                             <th scope="col" className="px-5 py-3 text-start">{t('patients.file_number')}</th>
@@ -136,11 +175,11 @@ export default memo(function PatientTable({ patients, isLoading, isError, search
                     </thead>
                     <tbody className="divide-y divide-border">
                         {patients.map((patient) => (
-                            <tr key={patient.id} className="transition-colors hover:bg-surface-hover/40">
+                            <tr key={patient.id} className="transition-colors hover:bg-surface-hover/50">
                                 <td className="px-5 py-3"><PatientIdentity patient={patient} /></td>
-                                <td className="px-5 py-3 text-sm font-semibold text-text-secondary"><span dir="ltr">#{patient.file_number || patient.id}</span></td>
-                                <td className="px-5 py-3 text-sm text-text-secondary">{patient.age ? t('patientDetails.info_card.age_years', { age: patient.age }) : '—'}</td>
-                                <td className="px-5 py-3 text-sm text-text-secondary"><span dir="ltr">{patient.phone || '—'}</span></td>
+                                <td className="px-5 py-3 text-sm font-medium text-text-secondary tabular-nums"><span dir="ltr">#{patient.file_number || patient.id}</span></td>
+                                <td className="px-5 py-3 text-sm text-text-secondary tabular-nums">{patient.age ? t('patientDetails.info_card.age_years', { age: patient.age }) : '—'}</td>
+                                <td className="px-5 py-3 text-sm text-text-secondary tabular-nums"><span dir="ltr">{patient.phone || '—'}</span></td>
                                 <td className="px-5 py-3 text-sm text-text-secondary">{patient.assigned_doctor_name || '—'}</td>
                                 <td className="px-5 py-3"><RowActions patient={patient} canArchive={canArchive} onArchive={onArchive} /></td>
                             </tr>
@@ -156,12 +195,12 @@ export default memo(function PatientTable({ patients, isLoading, isError, search
                         className={`p-4 transition-colors ${patient.medical_alert?.has_alert ? (patient.medical_alert?.kinds?.includes('pregnancy') && patient.medical_alert?.kinds?.length === 1 ? 'border-s-4 border-s-rose-400 bg-rose-50/10' : 'border-s-4 border-s-amber-400 bg-amber-50/10') : ''}`}
                     >
                         <PatientIdentity patient={patient} />
-                        <div className="mt-3 ms-[3.25rem] flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
+                        <div className="mt-3 ms-[3rem] flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted tabular-nums">
                             {patient.age ? <span>{t('patientDetails.info_card.age_years', { age: patient.age })}</span> : null}
                             {patient.phone ? <span dir="ltr">{patient.phone}</span> : null}
                             {patient.assigned_doctor_name ? <span className="inline-flex items-center gap-1"><UserRound className="h-3 w-3" />{patient.assigned_doctor_name}</span> : null}
                         </div>
-                        <div className="mt-2 ms-[3.25rem] border-t border-border/60 pt-2">
+                        <div className="mt-2 ms-[3rem] border-t border-border/60 pt-2">
                             <RowActions patient={patient} canArchive={canArchive} onArchive={onArchive} align="start" />
                         </div>
                     </article>

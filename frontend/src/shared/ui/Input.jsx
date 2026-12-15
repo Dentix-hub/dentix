@@ -1,4 +1,5 @@
 import { isValidElement, useId } from 'react';
+import { AlertCircle } from 'lucide-react';
 
 const Input = ({
     label,
@@ -49,7 +50,7 @@ const Input = ({
                         placeholder:text-text-muted disabled:bg-disabled disabled:cursor-not-allowed
                         ${Icon ? 'pe-10 ps-3' : 'px-3'}
                         ${error
-                            ? 'border-danger focus:border-danger focus:ring-1 focus:ring-danger'
+                            ? 'border-2 border-danger focus:border-danger focus:ring-1 focus:ring-danger'
                             : 'border-border hover:border-border-strong focus:border-focus focus:ring-1 focus:ring-focus'
                         }
                         py-2.5
@@ -59,7 +60,12 @@ const Input = ({
             </div>
 
             {help && !error && <p id={helpId} className="text-type-caption text-text-muted">{help}</p>}
-            {error && <p id={errorId} role="alert" className="text-type-caption text-danger">{error}</p>}
+            {error && (
+                <p id={errorId} role="alert" className="flex items-center gap-1.5 text-type-caption text-danger">
+                    <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
+                    <span>{error}</span>
+                </p>
+            )}
         </div>
     );
 };

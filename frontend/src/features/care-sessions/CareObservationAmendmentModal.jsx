@@ -187,8 +187,8 @@ export default function CareObservationAmendmentModal({
                 {/* Original Observation Card */}
                 <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2 dark:border-slate-700 dark:bg-slate-800/60">
                     <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                        <span className="font-semibold uppercase tracking-wider text-[10px]">Original Observation</span>
-                        <Badge variant="outline" className="font-mono text-[10px]">
+                        <span className="font-semibold uppercase tracking-wider text-xs">Original Observation</span>
+                        <Badge variant="outline" className="font-mono text-xs">
                             ID #{observation.id}
                         </Badge>
                     </div>
@@ -309,7 +309,7 @@ export default function CareObservationAmendmentModal({
                             className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary dark:border-slate-600 dark:bg-slate-800 dark:text-white"
                             required
                         />
-                        <span className="text-[10px] text-slate-400 block text-end">
+                        <span className="text-xs text-text-muted block text-end">
                             {reason.length}/500
                         </span>
                     </div>

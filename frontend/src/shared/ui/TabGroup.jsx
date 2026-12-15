@@ -1,17 +1,8 @@
-import { Activity, CalendarDays, FileText, FlaskConical, FolderOpen, WalletCards } from 'lucide-react';
+import { useId } from 'react';
 import { motion } from '@/lib/motion';
 
-const LEGACY_ICON_MAP = {
-    '🦷': Activity,
-    '📅': CalendarDays,
-    '📝': FileText,
-    '💰': WalletCards,
-    '📁': FolderOpen,
-    '🔬': FlaskConical,
-};
-
 function resolveIcon(icon) {
-    if (typeof icon === 'string') return LEGACY_ICON_MAP[icon] || null;
+    if (typeof icon === 'string') return null;
     return icon || null;
 }
 
@@ -21,11 +12,13 @@ function selectTab(event, id, onChange) {
 }
 
 export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', className = '' }) {
+    const groupId = useId();
+
     if (variant === 'underline') {
         return (
             <div
                 role="tablist"
-                className={`scrollbar-none relative flex min-w-0 flex-nowrap overflow-x-auto overscroll-x-contain border-b border-slate-200 dark:border-slate-700/50 ${className}`}
+                className={`scrollbar-none relative flex w-full max-w-full min-w-0 flex-nowrap overflow-x-auto overscroll-x-contain border-b border-border ${className}`}
             >
                 {tabs.map((tab) => {
                     const isActive = activeTab === tab.id;
@@ -36,14 +29,15 @@ export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', 
                             type="button"
                             role="tab"
                             aria-selected={isActive}
+                            data-testid={tab.testId}
                             onClick={(event) => selectTab(event, tab.id, onChange)}
-                            className={`relative -mb-[2px] inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-3 py-2.5 text-sm font-bold transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 focus:ring-inset sm:px-5 sm:py-3 lg:px-6 ${isActive ? 'text-primary' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300'}`}
+                            className={`relative -mb-px inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset sm:px-5 sm:py-3 lg:px-6 ${isActive ? 'text-primary-700 dark:text-primary-400' : 'text-text-secondary hover:text-text-primary'}`}
                         >
                             {Icon && <Icon size={18} className="shrink-0" aria-hidden="true" />}
                             <span>{tab.label}</span>
                             {isActive && (
                                 <motion.div
-                                    layoutId="tab-underline"
+                                    layoutId={`${groupId}-underline`}
                                     className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-primary"
                                     transition={{ type: 'spring', stiffness: 500, damping: 35 }}
                                 />
@@ -67,18 +61,19 @@ export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', 
                             type="button"
                             role="tab"
                             aria-selected={isActive}
+                            data-testid={tab.testId}
                             onClick={(event) => selectTab(event, tab.id, onChange)}
-                            className={`relative flex min-h-11 w-full items-center gap-3 rounded-xl px-4 py-3 font-bold transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-primary/30 ${isActive ? 'text-white' : 'text-slate-600 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-700/50'}`}
+                            className={`relative flex min-h-11 w-full items-center gap-3 rounded-control px-4 py-2.5 text-sm font-semibold transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${isActive ? 'text-white' : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
                         >
                             {isActive && (
                                 <motion.div
-                                    layoutId="tab-vertical-pill"
-                                    className="absolute inset-0 rounded-xl bg-primary shadow-lg shadow-primary/30"
+                                    layoutId={`${groupId}-vertical`}
+                                    className="absolute inset-0 rounded-control bg-primary-700"
                                     transition={{ type: 'spring', stiffness: 500, damping: 35 }}
                                 />
                             )}
                             <span className="relative z-10 flex min-w-0 items-center gap-3">
-                                {Icon && <Icon size={20} aria-hidden="true" className={`shrink-0 ${isActive ? 'text-white' : 'text-slate-500 dark:text-slate-500'}`} />}
+                                {Icon && <Icon size={18} aria-hidden="true" className={`shrink-0 ${isActive ? 'text-white' : 'text-text-muted'}`} />}
                                 <span className="min-w-0 break-words text-start">{tab.label}</span>
                             </span>
                         </button>
@@ -91,7 +86,7 @@ export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', 
     return (
         <div
             role="tablist"
-            className={`scrollbar-none flex min-w-0 flex-nowrap gap-2 overflow-x-auto overscroll-x-contain rounded-2xl border border-slate-100 bg-surface p-1.5 dark:border-slate-700/50 sm:p-2 ${className}`}
+            className={`scrollbar-none flex max-w-full min-w-0 flex-nowrap gap-1.5 overflow-x-auto overscroll-x-contain rounded-control border border-border bg-surface-subtle p-1 ${className}`}
         >
             {tabs.map((tab) => {
                 const isActive = activeTab === tab.id;
@@ -102,19 +97,31 @@ export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', 
                         type="button"
                         role="tab"
                         aria-selected={isActive}
+                        data-testid={tab.testId}
                         onClick={(event) => selectTab(event, tab.id, onChange)}
-                        className={`relative inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-bold transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 sm:px-4 ${isActive ? 'text-white' : 'text-slate-600 hover:bg-slate-200/50 dark:text-slate-400 dark:hover:bg-slate-700/50'}`}
+                        className={`relative inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:px-4 ${isActive ? 'text-white' : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
                     >
                         {isActive && (
                             <motion.div
-                                layoutId="tab-pill"
-                                className="absolute inset-0 rounded-xl bg-primary shadow"
+                                layoutId={`${groupId}-pill`}
+                                className="absolute inset-0 rounded-md bg-primary-700"
                                 transition={{ type: 'spring', stiffness: 500, damping: 35 }}
                             />
                         )}
                         <span className="relative z-10 flex items-center gap-2">
                             {Icon && <Icon size={16} className="shrink-0" aria-hidden="true" />}
                             <span>{tab.label}</span>
+                            {tab.badge !== undefined && tab.badge !== null && (
+                                <span
+                                    className={`rounded px-1.5 py-0.5 text-xs font-bold tabular-nums ${
+                                        isActive
+                                            ? 'bg-white/20 text-white'
+                                            : 'border border-primary-200 bg-primary-50 text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200'
+                                    }`}
+                                >
+                                    {tab.badge}
+                                </span>
+                            )}
                         </span>
                     </button>
                 );

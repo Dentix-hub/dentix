@@ -9,8 +9,8 @@ import {
     getPriceList,
     addPriceListItem
 } from '../../api';
-import { DollarSign, Plus, Edit2, Trash2, List, ShieldCheck, X } from 'lucide-react';
-import { toast, ConfirmDialog } from '@/shared/ui';
+import { DollarSign, Plus, Edit2, Trash2, List, ShieldCheck } from 'lucide-react';
+import { Button, Modal, toast, ConfirmDialog } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 import { useProcedures } from '@/shared/context/ProceduresContext';
 const PriceListEditor = ({ priceListId, onClose }) => {
@@ -54,82 +54,83 @@ const PriceListEditor = ({ priceListId, onClose }) => {
             });
         } catch (error) {
             logger.error("Error updating price:", error);
-            toast.error("Failed to update price");
+            toast.error(t('settings.price_lists.editor.update_fail', 'فشل تحديث السعر'));
         }
     };
-    if (loading) return <div className="p-8 text-center">Loading Editor...</div>;
     const filteredProcedures = procedures.filter(p =>
         p.name.toLowerCase().includes(searchTerm.toLowerCase())
     );
     return (
-        <div className="fixed inset-0 bg-white z-50 flex flex-col">
-            <div className="p-6 border-b flex justify-between items-center bg-gray-50">
-                <div>
-                    <h2 className="text-xl font-bold flex items-center gap-2">
-                        <Edit2 className="w-6 h-6 text-blue-600" />
-                        {t('settings.price_lists.editor.title')} {listDetails?.name}
-                    </h2>
-                    <p className="text-sm text-gray-500">
-                        {listDetails?.type === 'insurance' && t('settings.price_lists.editor.coverage_info', { coverage: listDetails.coverage_percent, copay: listDetails.copay_percent })}
-                    </p>
+        <Modal
+            isOpen
+            onClose={onClose}
+            title={`${t('settings.price_lists.editor.title')} ${listDetails?.name || ''}`}
+            size="4xl"
+            scrollable={false}
+        >
+            {loading ? (
+                <div className="p-8 text-center text-text-secondary">{t('common.loading')}</div>
+            ) : (
+                <div className="flex min-h-0 flex-col space-y-4">
+                    {listDetails?.type === 'insurance' && (
+                        <p className="-mt-1 text-sm tabular-nums text-text-secondary">
+                            {t('settings.price_lists.editor.coverage_info', { coverage: listDetails.coverage_percent, copay: listDetails.copay_percent })}
+                        </p>
+                    )}
+                    <div>
+                        <input
+                            type="search"
+                            placeholder={t('settings.price_lists.editor.search_placeholder')}
+                            className="w-full rounded-control border border-border bg-surface px-4 py-2.5 text-text-primary placeholder:text-text-muted outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            value={searchTerm}
+                            onChange={e => setSearchTerm(e.target.value)}
+                        />
+                    </div>
+                    <div className="min-h-0 flex-1 overflow-y-auto rounded-card border border-border">
+                        <table className="w-full text-start">
+                            <thead className="sticky top-0 border-b border-border bg-surface-subtle text-text-secondary">
+                                <tr>
+                                    <th className="p-3.5 text-sm font-bold">{t('settings.price_lists.editor.table.service_name')}</th>
+                                    <th className="w-32 p-3.5 text-sm font-bold">{t('settings.price_lists.editor.table.base_price')}</th>
+                                    <th className="w-40 p-3.5 text-sm font-bold">{t('settings.price_lists.editor.table.list_price')}</th>
+                                    <th className="w-32 p-3.5"></th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border">
+                                {filteredProcedures.map(proc => {
+                                    const item = listDetails?.items?.find(i => i.procedure_id === proc.id);
+                                    const price = item ? item.price : '';
+                                    return (
+                                        <tr key={proc.id} className="hover:bg-surface-hover/50">
+                                            <td className="p-3.5 font-medium text-text-primary">{proc.name}</td>
+                                            <td className="p-3.5 tabular-nums text-text-secondary">{proc.price}</td>
+                                            <td className="p-3.5">
+                                                <input
+                                                    type="number"
+                                                    dir="ltr"
+                                                    className="w-full rounded-control border border-border bg-surface px-3 py-1.5 text-start tabular-nums text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                                    placeholder={proc.price}
+                                                    defaultValue={price}
+                                                    onBlur={(e) => {
+                                                        const val = e.target.value;
+                                                        if (val && parseFloat(val) !== price) {
+                                                            handlePriceUpdate(proc.id, val);
+                                                        }
+                                                    }}
+                                                />
+                                            </td>
+                                            <td className="p-3.5 text-sm text-text-secondary">
+                                                {item && <span className="font-medium text-emerald-600 dark:text-emerald-400">{t('settings.price_lists.editor.table.saved')}</span>}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
-                <button onClick={onClose} className="p-2 hover:bg-gray-200 rounded-full">
-                    <X className="w-6 h-6" />
-                </button>
-            </div>
-            <div className="flex-1 overflow-hidden flex flex-col p-6 max-w-5xl mx-auto w-full">
-                <div className="mb-4">
-                    <input
-                        type="search"
-                        placeholder={t('settings.price_lists.editor.search_placeholder')}
-                        className="w-full border p-3 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                        value={searchTerm}
-                        onChange={e => setSearchTerm(e.target.value)}
-                    />
-                </div>
-                <div className="flex-1 overflow-y-auto border rounded-xl shadow-sm">
-                    <table className="w-full text-right">
-                        <thead className="bg-gray-50 text-gray-700 sticky top-0">
-                            <tr>
-                                <th className="p-4">{t('settings.price_lists.editor.table.service_name')}</th>
-                                <th className="p-4 w-32">{t('settings.price_lists.editor.table.base_price')}</th>
-                                <th className="p-4 w-40">{t('settings.price_lists.editor.table.list_price')}</th>
-                                <th className="p-4 w-32"></th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y">
-                            {filteredProcedures.map(proc => {
-                                const item = listDetails?.items?.find(i => i.procedure_id === proc.id);
-                                const price = item ? item.price : '';
-                                return (
-                                    <tr key={proc.id} className="hover:bg-gray-50">
-                                        <td className="p-4 font-medium">{proc.name}</td>
-                                        <td className="p-4 text-gray-500">{proc.price}</td>
-                                        <td className="p-4">
-                                            <input
-                                                type="number"
-                                                className="w-full border rounded px-3 py-1 text-left focus:ring-2 focus:ring-blue-500 outline-none"
-                                                placeholder={proc.price} // Default placeholder
-                                                defaultValue={price}
-                                                onBlur={(e) => {
-                                                    const val = e.target.value;
-                                                    if (val && parseFloat(val) !== price) {
-                                                        handlePriceUpdate(proc.id, val);
-                                                    }
-                                                }}
-                                            />
-                                        </td>
-                                        <td className="p-4 text-sm text-gray-400">
-                                            {item && <span className="text-green-600">{t('settings.price_lists.editor.table.saved')}</span>}
-                                        </td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
+            )}
+        </Modal>
     );
 };
 export default function PriceLists() {
@@ -235,7 +236,7 @@ export default function PriceLists() {
             fetchData();
         } catch (error) {
             logger.error(error);
-            toast.error("Error saving price list");
+            toast.error(t('settings.price_lists.save_fail', 'حدث خطأ أثناء حفظ قائمة الأسعار'));
         }
     };
     const [confirmDeactivate, setConfirmDeactivate] = useState({ isOpen: false, list: null });
@@ -253,57 +254,64 @@ export default function PriceLists() {
             fetchData();
         } catch (error) {
             logger.error(error);
-            toast.error(error.response?.data?.detail || "فشل تعطيل قائمة الأسعار");
+            toast.error(error.response?.data?.detail || t('settings.price_lists.deactivate_fail', 'فشل تعطيل قائمة الأسعار'));
         } finally {
             setConfirmDeactivate({ isOpen: false, list: null });
         }
     };
-    if (loading) return <div>Loading...</div>;
+    if (loading) return <div className="p-6 text-center text-text-secondary">{t('common.loading')}</div>;
     return (
-        <div className="p-6 relative">
+        <div className="relative space-y-6">
             {editingItemsListId && (
                 <PriceListEditor
                     priceListId={editingItemsListId}
                     onClose={() => setEditingItemsListId(null)}
                 />
             )}
-            <div className="flex justify-between items-center mb-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h1 className="text-2xl font-bold flex items-center gap-2">
-                        <List className="w-8 h-8 text-green-600" />
+                    <h2 className="flex items-center gap-2 text-xl font-bold text-text-primary">
+                        <List className="h-6 w-6 text-primary" aria-hidden="true" />
                         {t('settings.price_lists.title')}
-                    </h1>
-                    <p className="text-gray-500 mt-1">{t('settings.price_lists.subtitle')}</p>
+                    </h2>
+                    <p className="mt-1 text-sm text-text-secondary">{t('settings.price_lists.subtitle')}</p>
                 </div>
-                <button
+                <Button
+                    type="button"
+                    variant="primary"
+                    icon={Plus}
                     onClick={() => handleOpenModal()}
-                    className="bg-green-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-green-700"
                 >
-                    <Plus className="w-5 h-5" />
                     {t('settings.price_lists.add_btn')}
-                </button>
+                </Button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {priceLists.map((list) => (
-                    <div key={list.id} className={`p-6 rounded-xl shadow-sm border transition-shadow ${list.is_default ? 'border-green-300 bg-green-50/50' : 'border-gray-100 bg-white hover:shadow-md'}`}>
-                        <div className="flex justify-between items-start mb-4">
-                            <div className={`p-3 rounded-lg ${list.type === 'insurance' ? 'bg-teal-50 text-teal-600' : 'bg-green-50 text-green-600'}`}>
-                                {list.type === 'insurance' ? <ShieldCheck className="w-8 h-8" /> : <DollarSign className="w-8 h-8" />}
+                    <div key={list.id} className={`rounded-card border p-5 transition-colors ${list.is_default ? 'border-primary/35 bg-primary/5' : 'border-border bg-surface-subtle/40 hover:border-border-strong'}`}>
+                        <div className="mb-4 flex items-start justify-between gap-2">
+                            <div className="rounded-control bg-primary/10 p-2.5 text-primary">
+                                {list.type === 'insurance' ? <ShieldCheck className="h-6 w-6" aria-hidden="true" /> : <DollarSign className="h-6 w-6" aria-hidden="true" />}
                             </div>
-                            <div className="flex gap-2">
-                                <button
+                            <div className="flex items-center gap-1.5">
+                                <Button
+                                    type="button"
+                                    variant="secondary"
+                                    size="sm"
                                     onClick={() => setEditingItemsListId(list.id)}
-                                    className="px-3 py-1 bg-blue-50 text-blue-600 text-xs rounded-full hover:bg-blue-100 font-medium"
                                 >
                                     {t('settings.price_lists.edit_prices')}
-                                </button>
+                                </Button>
                                 <button
+                                    type="button"
                                     onClick={() => handleOpenModal(list)}
-                                    className="p-1 text-gray-400 hover:text-blue-600"
+                                    className="rounded-control p-2 text-text-secondary transition-colors hover:bg-surface-hover hover:text-primary"
+                                    title={t('settings.price_lists.edit_modal_title')}
+                                    aria-label={t('settings.price_lists.edit_modal_title')}
                                 >
-                                    <Edit2 className="w-5 h-5" />
+                                    <Edit2 className="h-4 w-4" aria-hidden="true" />
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => {
                                         if (list.is_default) {
                                             toast.error(t('settings.price_lists.cannot_deactivate_default'));
@@ -311,22 +319,23 @@ export default function PriceLists() {
                                         }
                                         handleDeactivateList(list);
                                     }}
-                                    className={`p-1 ${list.is_default ? 'text-gray-200 cursor-not-allowed' : 'text-gray-400 hover:text-red-500'}`}
+                                    className={`rounded-control p-2 transition-colors ${list.is_default ? 'cursor-not-allowed text-text-muted/40' : 'text-text-secondary hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 dark:hover:text-rose-400'}`}
                                     title={list.is_default ? t('settings.price_lists.cannot_deactivate_default') : t('settings.price_lists.deactivate_confirm')}
+                                    aria-label={list.is_default ? t('settings.price_lists.cannot_deactivate_default') : t('settings.price_lists.deactivate_btn', 'تعطيل')}
                                 >
-                                    <Trash2 className="w-5 h-5" />
+                                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                                 </button>
                             </div>
                         </div>
-                        <h3 className="text-lg font-bold mb-1 flex items-center gap-2">
-                            {list.name}
-                            {list.is_default && <span className="text-[10px] bg-green-100 text-green-700 px-2 py-0.5 rounded-full">{t('settings.price_lists.default_badge')}</span>}
+                        <h3 className="mb-1 flex flex-wrap items-center gap-2 text-lg font-bold text-text-primary">
+                            <span>{list.name}</span>
+                            {list.is_default && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">{t('settings.price_lists.default_badge')}</span>}
                         </h3>
-                        <p className="text-sm text-gray-500">
+                        <p className="text-sm text-text-secondary">
                             {list.type === 'insurance' ? t('settings.price_lists.insurance_list') : t('settings.price_lists.cash_list')}
                         </p>
                         {!list.is_active && (
-                            <div className="mt-4 text-center bg-red-50 text-red-600 py-1 text-xs rounded">
+                            <div className="mt-4 rounded-control bg-rose-50 py-1 text-center text-xs font-medium text-rose-600 dark:bg-rose-950/30 dark:text-rose-400">
                                 {t('settings.price_lists.inactive')}
                             </div>
                         )}
@@ -334,105 +343,110 @@ export default function PriceLists() {
                 ))}
             </div>
             {/* Modal for Metadata */}
-            {isModalOpen && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-40 p-4">
-                    <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden">
-                        <div className="p-6 border-b border-gray-100">
-                            <h2 className="text-xl font-bold">
-                                {editingList ? t('settings.price_lists.edit_modal_title') : t('settings.price_lists.add_modal_title')}
-                            </h2>
-                        </div>
-                        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">{t('settings.price_lists.list_name')}</label>
-                                <input
-                                    type="text"
-                                    required
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-green-500"
-                                    value={formData.name}
-                                    onChange={e => setFormData({ ...formData, name: e.target.value })}
-                                    placeholder={t('settings.price_lists.list_name_placeholder')}
-                                />
-                            </div>
-                            <div className="flex gap-4">
-                                <div className="flex-1">
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">{t('settings.price_lists.type')}</label>
-                                    <select
-                                        className="w-full border border-gray-300 rounded-lg px-3 py-2"
-                                        value={formData.type}
-                                        onChange={e => setFormData({ ...formData, type: e.target.value })}
-                                    >
-                                        <option value="cash">{t('settings.price_lists.type_cash')}</option>
-                                        <option value="insurance">{t('settings.price_lists.type_insurance')}</option>
-                                    </select>
-                                </div>
-                                {formData.type === 'insurance' && (
-                                    <div className="flex-1">
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">{t('settings.price_lists.insurance_provider')}</label>
-                                        <select
-                                            className="w-full border border-gray-300 rounded-lg px-3 py-2"
-                                            value={formData.insurance_provider_id}
-                                            onChange={e => setFormData({ ...formData, insurance_provider_id: e.target.value })}
-                                            required={formData.type === 'insurance'}
-                                        >
-                                            <option value="">{t('settings.price_lists.select_provider')}</option>
-                                            {insuranceProviders.map(p => (
-                                                <option key={p.id} value={p.id}>{p.name}</option>
-                                            ))}
-                                        </select>
-                                    </div>
-                                )}
-                            </div>
-                            {formData.type === 'insurance' && (
-                                <div className="grid grid-cols-2 gap-4 bg-teal-50 p-4 rounded-lg">
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-600 mb-1">{t('settings.price_lists.coverage_percent')}</label>
-                                        <input
-                                            type="number"
-                                            className="w-full border border-gray-300 rounded px-2 py-1"
-                                            value={formData.coverage_percent}
-                                            onChange={e => setFormData({ ...formData, coverage_percent: parseFloat(e.target.value) })}
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-bold text-gray-600 mb-1">{t('settings.price_lists.copay_percent')}</label>
-                                        <input
-                                            type="number"
-                                            className="w-full border border-gray-300 rounded px-2 py-1"
-                                            value={formData.copay_percent}
-                                            onChange={e => setFormData({ ...formData, copay_percent: parseFloat(e.target.value) })}
-                                        />
-                                    </div>
-                                </div>
-                            )}
-                            <label className="flex items-center gap-2 cursor-pointer mt-2">
-                                <input
-                                    type="checkbox"
-                                    checked={formData.is_default}
-                                    onChange={e => setFormData({ ...formData, is_default: e.target.checked })}
-                                    className="w-4 h-4 text-green-600 rounded"
-                                />
-                                <span className="text-sm font-medium">{t('settings.price_lists.set_default')}</span>
-                            </label>
-                            <div className="flex gap-3 mt-8">
-                                <button
-                                    type="button"
-                                    onClick={() => setIsModalOpen(false)}
-                                    className="flex-1 px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50"
-                                >
-                                    {t('settings.price_lists.cancel')}
-                                </button>
-                                <button
-                                    type="submit"
-                                    className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
-                                >
-                                    {t('settings.price_lists.save')}
-                                </button>
-                            </div>
-                        </form>
+            <Modal
+                isOpen={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
+                title={editingList ? t('settings.price_lists.edit_modal_title') : t('settings.price_lists.add_modal_title')}
+                size="lg"
+            >
+                <form onSubmit={handleSubmit} className="space-y-4">
+                    <div>
+                        <label htmlFor="price-list-name" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('settings.price_lists.list_name')}</label>
+                        <input
+                            id="price-list-name"
+                            type="text"
+                            required
+                            className="w-full rounded-control border border-border bg-surface px-3 py-2 text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            value={formData.name}
+                            onChange={e => setFormData({ ...formData, name: e.target.value })}
+                            placeholder={t('settings.price_lists.list_name_placeholder')}
+                        />
                     </div>
-                </div>
-            )}
+                    <div className="flex flex-col gap-4 sm:flex-row">
+                        <div className="flex-1">
+                            <label htmlFor="price-list-type" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('settings.price_lists.type')}</label>
+                            <select
+                                id="price-list-type"
+                                className="w-full rounded-control border border-border bg-surface px-3 py-2 text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                value={formData.type}
+                                onChange={e => setFormData({ ...formData, type: e.target.value })}
+                            >
+                                <option value="cash">{t('settings.price_lists.type_cash')}</option>
+                                <option value="insurance">{t('settings.price_lists.type_insurance')}</option>
+                            </select>
+                        </div>
+                        {formData.type === 'insurance' && (
+                            <div className="flex-1">
+                                <label htmlFor="price-list-provider" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('settings.price_lists.insurance_provider')}</label>
+                                <select
+                                    id="price-list-provider"
+                                    className="w-full rounded-control border border-border bg-surface px-3 py-2 text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                    value={formData.insurance_provider_id}
+                                    onChange={e => setFormData({ ...formData, insurance_provider_id: e.target.value })}
+                                    required={formData.type === 'insurance'}
+                                >
+                                    <option value="">{t('settings.price_lists.select_provider')}</option>
+                                    {insuranceProviders.map(p => (
+                                        <option key={p.id} value={p.id}>{p.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+                    </div>
+                    {formData.type === 'insurance' && (
+                        <div className="grid grid-cols-2 gap-4 rounded-card border border-primary/20 bg-primary/5 p-4">
+                            <div>
+                                <label htmlFor="price-list-coverage" className="mb-1 block text-xs font-bold text-text-secondary">{t('settings.price_lists.coverage_percent')}</label>
+                                <input
+                                    id="price-list-coverage"
+                                    type="number"
+                                    dir="ltr"
+                                    className="w-full rounded-control border border-border bg-surface px-2.5 py-1.5 text-start tabular-nums text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                    value={formData.coverage_percent}
+                                    onChange={e => setFormData({ ...formData, coverage_percent: parseFloat(e.target.value) })}
+                                />
+                            </div>
+                            <div>
+                                <label htmlFor="price-list-copay" className="mb-1 block text-xs font-bold text-text-secondary">{t('settings.price_lists.copay_percent')}</label>
+                                <input
+                                    id="price-list-copay"
+                                    type="number"
+                                    dir="ltr"
+                                    className="w-full rounded-control border border-border bg-surface px-2.5 py-1.5 text-start tabular-nums text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                    value={formData.copay_percent}
+                                    onChange={e => setFormData({ ...formData, copay_percent: parseFloat(e.target.value) })}
+                                />
+                            </div>
+                        </div>
+                    )}
+                    <label className="mt-2 flex cursor-pointer items-center gap-2 text-text-primary">
+                        <input
+                            type="checkbox"
+                            checked={formData.is_default}
+                            onChange={e => setFormData({ ...formData, is_default: e.target.checked })}
+                            className="h-4 w-4 rounded border-border text-primary focus:ring-primary/20"
+                        />
+                        <span className="text-sm font-medium">{t('settings.price_lists.set_default')}</span>
+                    </label>
+                    <div className="flex gap-3 pt-4">
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => setIsModalOpen(false)}
+                            className="flex-1"
+                        >
+                            {t('settings.price_lists.cancel')}
+                        </Button>
+                        <Button
+                            type="submit"
+                            variant="primary"
+                            className="flex-1"
+                        >
+                            {t('settings.price_lists.save')}
+                        </Button>
+                    </div>
+                </form>
+            </Modal>
 
             <ConfirmDialog
                 isOpen={confirmDeactivate.isOpen}

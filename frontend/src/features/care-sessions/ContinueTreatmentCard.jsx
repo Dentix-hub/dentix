@@ -76,7 +76,7 @@ export default function ContinueTreatmentCard({
         <section
             data-testid="continue-treatment-card"
             aria-label={t('care_sessions.continue_treatment', 'Continue Treatment')}
-            className="rounded-xl border border-amber-300 bg-amber-50/80 p-3.5 shadow-sm transition-all dark:border-amber-700/60 dark:bg-amber-950/30"
+            className="rounded-card border border-amber-300 bg-amber-50/70 p-3.5 dark:border-amber-700/60 dark:bg-amber-950/30"
         >
             {/* Multi-Procedure Selector Tabs (Defect 3 fix) */}
             {items.length > 1 && (
@@ -85,7 +85,7 @@ export default function ContinueTreatmentCard({
                     className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 pb-2.5 dark:border-amber-800/50"
                 >
                     <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
+                        <span className="flex items-center gap-1 text-xs font-semibold text-amber-900 tabular-nums dark:text-amber-200">
                             <Layers className="h-3.5 w-3.5" />
                             {t('care_sessions.resumable_procedures', 'Resumable Procedures ({{count}}):', { count: items.length })}
                         </span>
@@ -97,15 +97,15 @@ export default function ContinueTreatmentCard({
                                     type="button"
                                     onClick={() => setSelectedIdx(idx)}
                                     data-testid={`select-procedure-${idx}`}
-                                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold transition-all ${
+                                    className={`inline-flex items-center gap-1 rounded-control px-2.5 py-1 text-xs font-semibold tabular-nums transition-colors ${
                                         isSel
-                                            ? 'bg-amber-600 text-white shadow-xs dark:bg-amber-500'
-                                            : 'bg-white/80 text-amber-900 hover:bg-white dark:bg-slate-800 dark:text-amber-200'
+                                            ? 'bg-amber-700 text-white dark:bg-amber-600'
+                                            : 'bg-surface text-amber-900 hover:bg-surface-hover dark:text-amber-200'
                                     }`}
                                 >
                                     {item.tooth_key && <span>{t('care_sessions.tooth', 'Tooth')} <bdi>{item.tooth_key}</bdi>:</span>}
                                     <span>{item.procedure_code === 'ENDO_RCT' ? 'RCT' : item.procedure_code}</span>
-                                    <span className="rounded bg-black/10 px-1 py-0.2 text-[10px] font-semibold dark:bg-white/10">
+                                    <span className="rounded bg-black/10 px-1 text-xs font-semibold dark:bg-white/10">
                                         {item.completed_steps_count || 0}/{item.total_steps || 0}
                                     </span>
                                 </button>
@@ -117,7 +117,7 @@ export default function ContinueTreatmentCard({
                         data-testid="resume-all-procedures-btn"
                         onClick={() => handleResume(true)}
                         disabled={isResuming}
-                        className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-3 py-1 text-xs font-bold text-white shadow-xs transition-colors hover:bg-amber-800 disabled:opacity-50 dark:bg-amber-600 dark:hover:bg-amber-500"
+                        className="inline-flex items-center gap-1 rounded-control bg-amber-700 px-3 py-1 text-xs font-semibold text-white tabular-nums transition-colors hover:bg-amber-800 disabled:opacity-50 dark:bg-amber-600 dark:hover:bg-amber-500"
                     >
                         <Play className="h-3.5 w-3.5" />
                         <span>{t('care_sessions.resume_all', 'Resume All ({{count}})', { count: items.length })}</span>
@@ -127,32 +127,32 @@ export default function ContinueTreatmentCard({
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex min-w-0 items-start gap-2.5">
-                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500 text-white shadow-sm dark:bg-amber-600">
+                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-amber-600 text-white">
                         {isPaused ? <Clock className="h-4 w-4" /> : <Activity className="h-4 w-4" />}
                     </div>
                     <div>
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2 tabular-nums">
                             {toothKey && (
                                 <span
                                     data-testid="continue-card-tooth-badge"
-                                    className="inline-flex items-center rounded-md bg-amber-200/80 px-2 py-0.5 text-xs font-bold text-amber-900 dark:bg-amber-900/60 dark:text-amber-200"
+                                    className="inline-flex items-center rounded-control bg-amber-200/80 px-2 py-0.5 text-xs font-semibold text-amber-900 dark:bg-amber-900/60 dark:text-amber-200"
                                 >
                                     {t('care_sessions.tooth', 'Tooth')} {toothKey}
                                 </span>
                             )}
-                            <h4 className="break-words text-sm font-bold text-slate-900 dark:text-white">
+                            <h4 className="break-words text-sm font-semibold text-text-primary">
                                 {procedureCode === 'ENDO_RCT'
                                     ? t('care_sessions.rct_title', 'Root Canal Treatment (RCT)')
                                     : procedureCode}
                             </h4>
-                            <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                            <span className="inline-flex items-center rounded-control bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
                                 {isPaused
                                     ? t('care_sessions.status_paused', 'Paused Session')
                                     : t('care_sessions.status_in_progress', 'In Progress')}
                             </span>
                         </div>
 
-                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                        <p className="mt-1 text-xs text-text-secondary tabular-nums">
                             {completedCount > 0 ? (
                                 <span>
                                     {t('care_sessions.steps_progress', '{{completed}} of {{total}} steps completed ({{percent}}%)', {
@@ -189,7 +189,7 @@ export default function ContinueTreatmentCard({
                         data-testid="resume-treatment-btn"
                         onClick={() => handleResume(false)}
                         disabled={isResuming}
-                        className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-amber-700 disabled:opacity-50 dark:bg-amber-600 dark:hover:bg-amber-500"
+                        className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-control bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-amber-800 disabled:opacity-50 dark:bg-amber-600 dark:hover:bg-amber-500"
                     >
                         {isResuming ? (
                             <Clock className="h-4 w-4 animate-spin" />
@@ -215,7 +215,7 @@ export default function ContinueTreatmentCard({
 
             {/* Expandable details with previous notes and full canal list */}
             {isExpanded && (
-                <div className="mt-3 space-y-2 rounded-lg bg-white/70 p-3 text-xs dark:bg-slate-900/60">
+                <div className="mt-3 space-y-2 rounded-control border border-border bg-surface p-3 text-xs tabular-nums">
                     {lastSessionAt && (
                         <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
                             <Clock className="h-3.5 w-3.5" />

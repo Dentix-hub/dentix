@@ -66,37 +66,37 @@ export default function NextVisitQueue({
         <section
             data-testid="reception-next-visit-queue"
             aria-label={isAr ? 'طابور طلبات المتابعة السريرية' : 'Next-Visit Requests Queue'}
-            className={`overflow-hidden rounded-2xl border border-border bg-surface-elevated transition-shadow sm:rounded-3xl ${className}`}
+            className={`overflow-hidden rounded-card border border-border bg-surface ${className}`}
         >
             <div
                 className={`flex flex-wrap items-center justify-between gap-2 ${
-                    isCollapsed ? 'px-4 py-2.5' : 'border-b border-border p-4 sm:p-5 gap-3'
+                    isCollapsed ? 'px-4 py-2.5' : 'border-b border-border px-4 py-3.5 sm:px-5 gap-3'
                 }`}
             >
                 <div className="flex items-center gap-2.5">
                     <div
-                        className={`flex shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ${
-                            isCollapsed ? 'h-8 w-8' : 'h-10 w-10'
+                        className={`flex shrink-0 items-center justify-center rounded-control bg-primary/10 text-primary ${
+                            isCollapsed ? 'h-8 w-8' : 'h-9 w-9'
                         }`}
                     >
-                        <Inbox size={isCollapsed ? 16 : 20} aria-hidden="true" />
+                        <Inbox size={isCollapsed ? 16 : 18} aria-hidden="true" />
                     </div>
                     <div>
                         <div className="flex items-center gap-2">
-                            <h3 className={`${isCollapsed ? 'text-sm' : 'text-base'} font-bold text-text-primary`}>
+                            <h3 className={`${isCollapsed ? 'text-sm' : 'text-base'} font-semibold text-text-primary`}>
                                 {isAr ? 'طلبات المتابعة السريرية' : 'Next-Visit Requests'}
                             </h3>
                             {pendingCount > 0 ? (
                                 <Badge
                                     variant="warning"
                                     size="xs"
-                                    className="font-bold"
+                                    className="font-semibold tabular-nums"
                                     data-testid="nvr-pending-badge"
                                 >
                                     {pendingCount} {isAr ? 'بالانتظار' : 'pending'}
                                 </Badge>
                             ) : isCollapsed ? (
-                                <span className="text-xs font-medium text-text-secondary">
+                                <span className="text-xs font-medium text-text-secondary tabular-nums">
                                     (0)
                                 </span>
                             ) : null}
@@ -113,13 +113,13 @@ export default function NextVisitQueue({
 
                 <div className="flex items-center gap-2">
                     {!isCollapsed && (
-                        <div className="inline-flex rounded-xl border border-border bg-surface p-1 text-xs">
+                        <div className="inline-flex rounded-control border border-border bg-surface-subtle p-1 text-xs">
                             <button
                                 type="button"
                                 onClick={() => setStatusFilter('requested')}
-                                className={`rounded-lg px-2.5 py-1 font-bold transition-colors ${
+                                className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
                                     statusFilter === 'requested'
-                                        ? 'bg-primary text-white shadow-low'
+                                        ? 'bg-primary text-white'
                                         : 'text-text-secondary hover:text-text-primary'
                                 }`}
                                 data-testid="nvr-filter-requested"
@@ -129,9 +129,9 @@ export default function NextVisitQueue({
                             <button
                                 type="button"
                                 onClick={() => setStatusFilter('all')}
-                                className={`rounded-lg px-2.5 py-1 font-bold transition-colors ${
+                                className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
                                     statusFilter === 'all'
-                                        ? 'bg-primary text-white shadow-low'
+                                        ? 'bg-primary text-white'
                                         : 'text-text-secondary hover:text-text-primary'
                                 }`}
                                 data-testid="nvr-filter-all"
@@ -145,7 +145,7 @@ export default function NextVisitQueue({
                         type="button"
                         onClick={() => setIsCollapsed(!isCollapsed)}
                         data-testid="nvr-collapse-toggle"
-                        className="inline-flex h-9 items-center justify-center gap-1 rounded-xl px-2.5 text-xs font-bold text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                        className="inline-flex h-9 items-center justify-center gap-1 rounded-control px-2.5 text-xs font-semibold text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                         aria-label={isCollapsed ? (isAr ? 'توسيع القائمة' : 'Expand queue') : (isAr ? 'طي القائمة' : 'Collapse queue')}
                         aria-expanded={!isCollapsed}
                     >
@@ -161,8 +161,8 @@ export default function NextVisitQueue({
                 <div className="p-4 sm:p-5">
                     {isLoading ? (
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                            <div className="h-28 animate-pulse rounded-2xl bg-surface" />
-                            <div className="h-28 animate-pulse rounded-2xl bg-surface" />
+                            <div className="h-28 rounded-card bg-surface-subtle" />
+                            <div className="h-28 rounded-card bg-surface-subtle" />
                         </div>
                     ) : filteredRequests.length === 0 ? (
                         <EmptyState
@@ -228,20 +228,20 @@ function NextVisitCard({ request, isAr, formatDateTime, onSchedule, onDismiss, c
     return (
         <article
             data-testid={`next-visit-request-card-${request.id}`}
-            className="flex flex-col justify-between rounded-2xl border border-border bg-surface p-4 shadow-sm transition hover:shadow-md"
+            className="flex flex-col justify-between rounded-card border border-border bg-surface-subtle/40 p-3.5 transition-colors hover:border-border-strong"
         >
             <div className="space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-bold text-primary">
-                            <User size={16} aria-hidden="true" />
+                    <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-primary/10 text-xs font-semibold text-primary">
+                            <User size={15} aria-hidden="true" />
                         </div>
                         <div className="min-w-0">
-                            <h4 className="truncate text-sm font-bold text-text-primary" dir="auto">
+                            <h4 className="truncate text-sm font-semibold text-text-primary" dir="auto">
                                 {request.patient_name || (isAr ? 'مريض غير محدد' : 'Patient')}
                             </h4>
                             {request.patient_phone && (
-                                <p className="flex items-center gap-1 text-[11px] text-text-secondary" dir="ltr">
+                                <p className="flex items-center gap-1 text-xs text-text-secondary tabular-nums" dir="ltr">
                                     <Phone size={11} className="shrink-0" aria-hidden="true" />
                                     <span>{request.patient_phone}</span>
                                 </p>
@@ -251,32 +251,32 @@ function NextVisitCard({ request, isAr, formatDateTime, onSchedule, onDismiss, c
                     {getStatusBadge()}
                 </div>
 
-                <div className="rounded-xl border border-border bg-surface-elevated p-2.5">
-                    <p className="text-xs font-bold text-text-primary line-clamp-2" dir="auto">
+                <div>
+                    <p className="text-xs font-semibold text-text-primary line-clamp-2" dir="auto">
                         {request.reason}
                     </p>
                     {request.notes && (
-                        <p className="mt-1 text-[11px] text-text-secondary italic line-clamp-2" dir="auto">
+                        <p className="mt-1 text-xs text-text-secondary line-clamp-2" dir="auto">
                             {request.notes}
                         </p>
                     )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-surface-hover px-2 py-0.5 font-bold">
-                        <Clock size={12} className="text-primary" aria-hidden="true" />
+                <div className="flex flex-wrap items-center gap-2.5 text-xs text-text-secondary tabular-nums">
+                    <span className="inline-flex items-center gap-1 font-medium text-text-primary">
+                        <Clock size={12} className="text-text-muted" aria-hidden="true" />
                         {request.suggested_duration_minutes || 30} {isAr ? 'دقيقة' : 'min'}
                     </span>
                     {request.preferred_time_window_start && (
-                        <span className="inline-flex items-center gap-1 text-[11px]">
-                            <Calendar size={12} aria-hidden="true" />
+                        <span className="inline-flex items-center gap-1 text-xs">
+                            <Calendar size={12} className="text-text-muted" aria-hidden="true" />
                             {formatDateTime(request.preferred_time_window_start)}
                         </span>
                     )}
                 </div>
             </div>
 
-            <div className="mt-4 flex items-center justify-end gap-2 border-t border-border pt-3">
+            <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-border pt-3">
                 {canManage && (
                     <Button
                         variant="ghost"
@@ -315,7 +315,7 @@ function NextVisitCard({ request, isAr, formatDateTime, onSchedule, onDismiss, c
                         </Button>
                     </>
                 ) : isScheduled && request.fulfilled_appointment_id ? (
-                    <span className="text-[11px] font-bold text-primary">
+                    <span className="text-xs font-semibold text-primary tabular-nums">
                         {isAr ? `موعد رقم #${request.fulfilled_appointment_id}` : `Appt #${request.fulfilled_appointment_id}`}
                     </span>
                 ) : null}

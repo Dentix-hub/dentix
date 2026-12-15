@@ -213,66 +213,74 @@ export default function FinancePage() {
     };
 
     if (loading) return (
-        <div className="p-8 text-center text-slate-500 font-bold animate-pulse">
+        <div className="p-8 text-center text-slate-500 dark:text-slate-400 font-semibold">
             {t('super_admin.finance.loading') || 'جاري تحميل البيانات المالية...'}
         </div>
     );
 
     return (
         <div className="space-y-6 animate-fade-in-up" dir={isRtl ? 'rtl' : 'ltr'}>
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white dark:bg-slate-900 p-6 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800">
-                <div className="flex items-center gap-4">
-                    <div className="bg-emerald-50 dark:bg-emerald-900/20 p-4 rounded-2xl text-emerald-600 dark:text-emerald-400">
-                        <CreditCard size={32} />
-                    </div>
-                    <div>
-                        <h1 className="text-2xl font-extrabold text-slate-800 dark:text-white">{t('super_admin.finance.title') || 'الإدارة المالية'}</h1>
-                        <p className="text-slate-500 dark:text-slate-400 font-medium mt-1">{t('super_admin.finance.subtitle') || 'المدفوعات وخطط الاشتراك'}</p>
-                    </div>
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-4 border-b border-slate-200/80 dark:border-slate-800">
+                <div>
+                    <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">{t('super_admin.finance.title') || 'الإدارة المالية'}</h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 font-medium mt-1">{t('super_admin.finance.subtitle') || 'المدفوعات وخطط الاشتراك'}</p>
                 </div>
-                <div className="flex flex-wrap bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
-                    <button type="button" onClick={() => setActiveTab('commercial')} className="px-4 py-2 rounded-lg font-bold">{isRtl ? 'التهيئة والضوابط' : 'Setup & controls'}</button>
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex flex-wrap gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200/60 dark:border-slate-700/60">
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('commercial')}
+                            className={`px-3.5 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer ${activeTab === 'commercial' ? 'bg-white dark:bg-slate-700 shadow-xs text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
+                        >
+                            {t('super_admin.finance.tabs.commercial') === 'super_admin.finance.tabs.commercial' ? (isRtl ? 'التهيئة والضوابط' : 'Setup & controls') : t('super_admin.finance.tabs.commercial')}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('payments')}
+                            className={`px-3.5 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer ${activeTab === 'payments' ? 'bg-white dark:bg-slate-700 shadow-xs text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
+                        >
+                            {t('super_admin.finance.tabs.payments') || 'المدفوعات'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('subscriptions')}
+                            className={`px-3.5 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer ${activeTab === 'subscriptions' ? 'bg-white dark:bg-slate-700 shadow-xs text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
+                        >
+                            {t('super_admin.finance.tabs.subscriptions') || 'الاشتراكات'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('plans')}
+                            className={`px-3.5 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer ${activeTab === 'plans' ? 'bg-white dark:bg-slate-700 shadow-xs text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
+                        >
+                            {t('super_admin.finance.tabs.plans') || 'الخطط'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('reports')}
+                            className={`px-3.5 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer ${activeTab === 'reports' ? 'bg-white dark:bg-slate-700 shadow-xs text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'}`}
+                        >
+                            {t('super_admin.finance.tabs.reports') || 'التقارير'}
+                        </button>
+                    </div>
                     <button
-                        onClick={() => setActiveTab('payments')}
-                        className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === 'payments' ? 'bg-white dark:bg-slate-700 shadow text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}
+                        type="button"
+                        onClick={() => {
+                            setShowPaymentModal(true);
+                            if (plans.length > 0) {
+                                setPaymentForm(prev => ({ 
+                                    ...prev, 
+                                    plan_id: plans[0].id, 
+                                    amount: plans[0].price != null ? plans[0].price : '' 
+                                }));
+                            }
+                        }}
+                        className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-sm transition-colors cursor-pointer"
                     >
-                        {t('super_admin.finance.tabs.payments') || 'المدفوعات'}
-                    </button>
-                    <button
-                        onClick={() => setActiveTab('subscriptions')}
-                        className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === 'subscriptions' ? 'bg-white dark:bg-slate-700 shadow text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}
-                    >
-                        {t('super_admin.finance.tabs.subscriptions') || 'الاشتراكات'}
-                    </button>
-                    <button
-                        onClick={() => setActiveTab('plans')}
-                        className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === 'plans' ? 'bg-white dark:bg-slate-700 shadow text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}
-                    >
-                        {t('super_admin.finance.tabs.plans') || 'الخطط'}
-                    </button>
-                    <button
-                        onClick={() => setActiveTab('reports')}
-                        className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === 'reports' ? 'bg-white dark:bg-slate-700 shadow text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}
-                    >
-                        {t('super_admin.finance.tabs.reports') || 'التقارير'}
+                        <PlusCircle size={18} />
+                        {t('super_admin.payments.record_button') || 'تسجيل دفعة'}
                     </button>
                 </div>
-                <button
-                    onClick={() => {
-                        setShowPaymentModal(true);
-                        if (plans.length > 0) {
-                            setPaymentForm(prev => ({ 
-                                ...prev, 
-                                plan_id: plans[0].id, 
-                                amount: plans[0].price != null ? plans[0].price : '' 
-                            }));
-                        }
-                    }}
-                    className="flex items-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-bold shadow-lg shadow-emerald-500/30 transition-all transform hover:scale-105"
-                >
-                    <PlusCircle size={20} />
-                    {t('super_admin.payments.record_button') || 'تسجيل دفعة'}
-                </button>
             </div>
 
             {activeTab === 'commercial' ? (<CommercialLaunchControls onCatalogApplied={fetchData} />) : activeTab === 'payments' ? (
@@ -315,15 +323,15 @@ export default function FinancePage() {
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         {/* Clinic Selection */}
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                             <label htmlFor="payment_tenant_select" className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-300">
-                                <PlusCircle size={16} /> {t('super_admin.tenants.title') || 'العيادة'}
+                                <PlusCircle size={15} /> {t('super_admin.tenants.title') || 'العيادة'}
                             </label>
                             <select
                                 id="payment_tenant_select"
                                 value={paymentForm.tenant_id}
                                 onChange={(e) => handleClinicChange(e.target.value)}
-                                className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold"
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none text-sm font-bold"
                             >
                                 <option value="">{t('super_admin.payments.select_clinic') || 'اختر العيادة'}</option>
                                 {(Array.isArray(tenants) ? tenants : []).map(t => (
@@ -333,9 +341,9 @@ export default function FinancePage() {
                         </div>
 
                         {/* Plan Selection */}
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                             <label htmlFor="payment_plan_select" className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-300">
-                                <CreditCard size={16} /> {t('super_admin.tenants.plan') || 'الخطة'}
+                                <CreditCard size={15} /> {t('super_admin.tenants.plan') || 'الخطة'}
                             </label>
                             <select
                                 id="payment_plan_select"
@@ -349,7 +357,7 @@ export default function FinancePage() {
                                         amount: p?.price != null ? p.price : '' 
                                     }));
                                 }}
-                                className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold"
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none text-sm font-bold"
                             >
                                 {(Array.isArray(plans) ? plans : []).map(p => (
                                     <option key={p.id} value={p.id}>
@@ -360,9 +368,9 @@ export default function FinancePage() {
                         </div>
 
                         {/* Amount */}
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                             <label htmlFor="payment_amount_input" className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-300">
-                                <Banknote size={16} /> {t('super_admin.payments.amount_col') || 'المبلغ المدفوع'}
+                                <Banknote size={15} /> {t('super_admin.payments.amount_col') || 'المبلغ المدفوع'}
                             </label>
                             <input
                                 id="payment_amount_input"
@@ -371,21 +379,21 @@ export default function FinancePage() {
                                 min="0"
                                 value={paymentForm.amount}
                                 onChange={(e) => setPaymentForm(prev => ({ ...prev, amount: e.target.value }))}
-                                className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold"
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none text-sm font-bold tabular-nums"
                                 placeholder="0.00"
                             />
                         </div>
 
                         {/* Paid By (Users) */}
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                             <label htmlFor="payment_paid_by_select" className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-300">
-                                <User size={16} /> {t('super_admin.payments.paid_by_col') || 'تم الدفع بواسطة'}
+                                <User size={15} /> {t('super_admin.payments.paid_by_col') || 'تم الدفع بواسطة'}
                             </label>
                             <select
                                 id="payment_paid_by_select"
                                 value={paymentForm.paid_by}
                                 onChange={(e) => setPaymentForm(prev => ({ ...prev, paid_by: e.target.value }))}
-                                className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold"
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none text-sm font-bold"
                                 disabled={!paymentForm.tenant_id}
                             >
                                 <option value="">{t('super_admin.payments.select_user') || 'اختر المستخدم'}</option>
@@ -397,9 +405,9 @@ export default function FinancePage() {
 
 
                         {/* Payment Date */}
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                             <label className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-300">
-                                <Calendar size={16} /> {t('super_admin.payments.date_col') || 'تاريخ الدفع'}
+                                <Calendar size={15} /> {t('super_admin.payments.date_col') || 'تاريخ الدفع'}
                             </label>
                             <DateTimePicker
                                 mode="date"
@@ -409,9 +417,9 @@ export default function FinancePage() {
                         </div>
 
                         {/* Payment Method */}
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                             <label className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-300">
-                                <Landmark size={16} /> {t('super_admin.payments.method_col') || 'وسيلة الدفع'}
+                                <Landmark size={15} /> {t('super_admin.payments.method_col') || 'وسيلة الدفع'}
                             </label>
                             <div className="grid grid-cols-3 gap-2">
                                 {[
@@ -423,9 +431,9 @@ export default function FinancePage() {
                                         key={method.id}
                                         type="button"
                                         onClick={() => setPaymentForm(prev => ({ ...prev, payment_method: method.id }))}
-                                        className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border-2 transition-all ${paymentForm.payment_method === method.id
+                                        className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border transition-colors cursor-pointer ${paymentForm.payment_method === method.id
                                             ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400'
-                                            : 'border-slate-100 dark:border-slate-800 text-slate-500 hover:border-slate-300'
+                                            : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-slate-300'
                                             }`}
                                     >
                                         <method.icon size={16} />
@@ -437,14 +445,14 @@ export default function FinancePage() {
                     </div>
 
                     {/* Notes */}
-                    <div className="space-y-2">
+                    <div className="space-y-1.5">
                         <label className="text-sm font-bold text-slate-700 dark:text-slate-300">
                             {t('common.notes') || 'ملاحظات إضافية'}
                         </label>
                         <textarea
                             value={paymentForm.notes}
                             onChange={(e) => setPaymentForm(prev => ({ ...prev, notes: e.target.value }))}
-                            className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-medium min-h-[80px]"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-medium min-h-[80px]"
                             placeholder={t('super_admin.payments.notes_placeholder') || 'أضف أي ملاحظات هنا...'}
                         />
                     </div>
@@ -454,14 +462,14 @@ export default function FinancePage() {
                             type="button"
                             onClick={() => setShowPaymentModal(false)}
                             disabled={processing}
-                            className="px-6 py-3 rounded-xl font-bold text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            className="px-5 py-2.5 rounded-xl font-bold text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                         >
                             {t('common.cancel') || 'إلغاء'}
                         </button>
                         <button
                             type="submit"
                             disabled={processing}
-                            className="px-6 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/30 transition-all"
+                            className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 dark:disabled:bg-slate-700 text-white rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                         >
                             {processing ? (t('common.saving') || 'جاري الحفظ...') : (
                                 <>

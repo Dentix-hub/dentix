@@ -94,23 +94,23 @@ export default function SessionManager() {
 
     if (loading && sessions.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center h-64 space-y-4" dir={isRtl ? 'rtl' : 'ltr'}>
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-emerald-600"></div>
-                <p className="text-slate-500 font-bold animate-pulse">{t('super_admin.sessions.loading') || 'جاري جلب الجلسات النشطة...'}</p>
+            <div className="flex flex-col items-center justify-center h-64 space-y-3" dir={isRtl ? 'rtl' : 'ltr'}>
+                <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600"></div>
+                <p className="text-slate-500 dark:text-slate-400 font-semibold text-sm">{t('super_admin.sessions.loading') || 'جاري جلب الجلسات النشطة...'}</p>
             </div>
         );
     }
 
     return (
-        <div className="space-y-6 animate-in fade-in duration-500" dir={isRtl ? 'rtl' : 'ltr'}>
+        <div className="space-y-6 animate-in fade-in duration-300" dir={isRtl ? 'rtl' : 'ltr'}>
             {/* Header / Search Controls */}
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div className="text-start">
-                    <h2 className="text-2xl font-black text-slate-800 dark:text-white flex items-center gap-2">
-                        <Monitor className="text-emerald-500" />
+                    <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <Monitor className="text-indigo-500" size={20} />
                         {t('super_admin.sessions.title') || 'إدارة الجلسات النشطة'}
                     </h2>
-                    <p className="text-slate-500 dark:text-slate-400 font-bold text-sm">
+                    <p className="text-slate-500 dark:text-slate-400 font-medium text-sm">
                         {t('super_admin.sessions.subtitle') || 'مراقبة وإنهاء جلسات المستخدمين في جميع العيادات'}
                     </p>
                 </div>
@@ -119,14 +119,14 @@ export default function SessionManager() {
                         type="button"
                         onClick={() => fetchSessions(true)}
                         disabled={loading || isRefreshing}
-                        className="p-3 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shadow-sm cursor-pointer disabled:opacity-50"
+                        className="p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
                         title={t('common.refresh') || 'تحديث'}
                         aria-label={t('common.refresh') || 'تحديث'}
                     >
-                        <RefreshCw size={20} className={isRefreshing ? 'animate-spin text-indigo-600' : 'text-slate-600 dark:text-slate-300'} />
+                        <RefreshCw size={18} className={isRefreshing ? 'animate-spin text-indigo-600' : 'text-slate-600 dark:text-slate-300'} />
                     </button>
                     <div className="relative flex-1 md:w-80">
-                        <Search className={`absolute ${isRtl ? 'start-4' : 'end-4'} top-1/2 -translate-y-1/2 text-slate-400`} size={20} />
+                        <Search className={`absolute ${isRtl ? 'start-3.5' : 'end-3.5'} top-1/2 -translate-y-1/2 text-text-muted`} size={18} />
                         <input 
                             type="text"
                             placeholder={t('super_admin.sessions.search_placeholder') || 'بحث بالاسم، العيادة، أو IP...'}
@@ -135,88 +135,100 @@ export default function SessionManager() {
                                 const val = e.target.value;
                                 startTransition(() => setSearchTerm(val));
                             }}
-                            className={`w-full ${isRtl ? 'ps-12 pe-4' : 'pe-12 ps-4'} py-3 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl shadow-sm outline-none focus:ring-2 focus:ring-emerald-500 font-bold text-slate-800 dark:text-slate-200 text-start`}
+                            className={`w-full ${isRtl ? 'ps-10 pe-3.5' : 'pe-10 ps-3.5'} py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-slate-800 dark:text-slate-200 text-start`}
                         />
                     </div>
                 </div>
             </div>
 
-            {/* Session Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {filteredSessions.map((session) => (
-                    <div key={session.id} className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 p-6 shadow-sm hover:shadow-md transition-all group flex flex-col justify-between">
-                        <div>
-                            <div className="flex justify-between items-start mb-6">
-                                <div className="flex items-center gap-4">
-                                    <div className="w-14 h-14 rounded-2xl bg-slate-50 dark:bg-slate-800 flex items-center justify-center text-slate-400 group-hover:bg-emerald-50 dark:group-hover:bg-emerald-900/20 group-hover:text-emerald-600 transition-colors shrink-0">
-                                        {getDeviceIcon(session.user_agent)}
-                                    </div>
-                                    <div className="text-start">
-                                        <h4 className="font-black text-slate-800 dark:text-white leading-tight">
-                                            {session.username || t('super_admin.sessions.anonymous_user') || 'مستخدم غير معروف'}
-                                        </h4>
-                                        <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                                            {session.tenant || 'System'}
-                                        </p>
-                                    </div>
-                                </div>
-                                <button 
-                                    type="button"
-                                    onClick={() => setTargetSession(session)}
-                                    disabled={isTerminating && targetSession?.id === session.id}
-                                    className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-xl transition-all cursor-pointer disabled:opacity-40"
-                                    title={t('super_admin.sessions.terminate_btn') || 'إنهاء الجلسة'}
-                                    aria-label={`${t('super_admin.sessions.terminate_btn') || 'إنهاء الجلسة'} ${session.username || ''}`}
-                                >
-                                    <LogOut size={20} />
-                                </button>
-                            </div>
-
-                            <div className="space-y-3">
-                                <div className="flex items-center justify-between text-xs font-bold py-2 border-b border-slate-50 dark:border-slate-800">
-                                    <span className="text-slate-400 flex items-center gap-1">
-                                        <Globe size={14} /> IP & Location
-                                    </span>
-                                    <div className="flex flex-col items-end text-start">
-                                        <span className="text-slate-600 dark:text-slate-300 font-mono">{session.ip_address || '—'}</span>
-                                        {session.location && (
-                                            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
-                                                {session.location.city}, {session.location.country_code}
+            {/* Compact Sessions Table */}
+            {filteredSessions.length > 0 && (
+                <div className="bg-white dark:bg-slate-900 rounded-card border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+                    <div className="overflow-x-auto">
+                        <table className="w-full border-collapse">
+                            <thead>
+                                <tr className="bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 text-xs font-bold text-start border-b border-slate-100 dark:border-slate-800">
+                                    <th className="px-4 py-3 text-start">{t('super_admin.audit.admin', isRtl ? 'المستخدم / العيادة' : 'User / Clinic')}</th>
+                                    <th className="px-4 py-3 text-start">{t('super_admin.sessions.ip_location', isRtl ? 'عنوان IP والموقع' : 'IP & Location')}</th>
+                                    <th className="px-4 py-3 text-start">{t('super_admin.sessions.last_active') || 'آخر نشاط'}</th>
+                                    <th className="px-4 py-3 text-start">{t('super_admin.sessions.start_time') || 'تاريخ البدء'}</th>
+                                    <th className="px-4 py-3 text-end">{t('super_admin.security.actions', isRtl ? 'الإجراء' : 'Action')}</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                {filteredSessions.map((session) => (
+                                    <tr key={session.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
+                                        <td className="px-4 py-3.5 text-start">
+                                            <div className="flex items-center gap-3">
+                                                <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400 shrink-0">
+                                                    {getDeviceIcon(session.user_agent)}
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <div className="font-bold text-sm text-slate-900 dark:text-white leading-tight">
+                                                        {session.username || t('super_admin.sessions.anonymous_user') || 'مستخدم غير معروف'}
+                                                    </div>
+                                                    <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                                        {session.tenant || (isRtl ? 'النظام' : 'System')}
+                                                    </div>
+                                                    <div
+                                                        className="text-xs text-text-muted truncate max-w-xs mt-0.5"
+                                                        title={session.user_agent || t('super_admin.sessions.unknown_device', isRtl ? 'جهاز غير معروف' : 'Unknown device')}
+                                                    >
+                                                        {session.user_agent || t('super_admin.sessions.unknown_user_agent', isRtl ? 'متصفح غير معروف' : 'Unknown user agent')}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </td>
+                                        <td className="px-4 py-3.5 text-start">
+                                            <div className="flex flex-col">
+                                                <span className="text-xs text-slate-700 dark:text-slate-300 font-mono tabular-nums flex items-center gap-1" dir="ltr">
+                                                    <Globe size={12} className="text-text-muted shrink-0" />
+                                                    {session.ip_address || '—'}
+                                                </span>
+                                                {session.location && (
+                                                    <span className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
+                                                        {session.location.city}, {session.location.country_code}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
+                                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
+                                            <span className="inline-flex items-center gap-1.5">
+                                                <Clock size={13} className="text-text-muted" />
+                                                {session.last_active ? new Date(session.last_active).toLocaleString(i18n.language) : '—'}
                                             </span>
-                                        )}
-                                    </div>
-                                </div>
-                                <div className="flex items-center justify-between text-xs font-bold py-2 border-b border-slate-50 dark:border-slate-800">
-                                    <span className="text-slate-400 flex items-center gap-1">
-                                        <Clock size={14} /> {t('super_admin.sessions.last_active') || 'آخر نشاط'}
-                                    </span>
-                                    <span className="text-slate-600 dark:text-slate-300">
-                                        {session.last_active ? new Date(session.last_active).toLocaleString(i18n.language) : '—'}
-                                    </span>
-                                </div>
-                                <div className="flex items-center justify-between text-xs font-bold py-2">
-                                    <span className="text-slate-400 flex items-center gap-1">
-                                        <Calendar size={14} /> {t('super_admin.sessions.start_time') || 'تاريخ البدء'}
-                                    </span>
-                                    <span className="text-slate-600 dark:text-slate-300">
-                                        {session.created_at ? new Date(session.created_at).toLocaleDateString(i18n.language) : '—'}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="mt-4 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-2xl text-[10px] font-bold text-slate-400 truncate" title={session.user_agent || 'Unknown device'}>
-                            {session.user_agent || 'Unknown user agent'}
-                        </div>
+                                        </td>
+                                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
+                                            <span className="inline-flex items-center gap-1.5">
+                                                <Calendar size={13} className="text-text-muted" />
+                                                {session.created_at ? new Date(session.created_at).toLocaleDateString(i18n.language) : '—'}
+                                            </span>
+                                        </td>
+                                        <td className="px-4 py-3.5 text-end">
+                                            <button 
+                                                type="button"
+                                                onClick={() => setTargetSession(session)}
+                                                disabled={isTerminating && targetSession?.id === session.id}
+                                                className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-xl transition-colors cursor-pointer disabled:opacity-40"
+                                                title={t('super_admin.sessions.terminate_btn') || 'إنهاء الجلسة'}
+                                                aria-label={`${t('super_admin.sessions.terminate_btn') || 'إنهاء الجلسة'} ${session.username || ''}`}
+                                            >
+                                                <LogOut size={18} />
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
                     </div>
-                ))}
-            </div>
+                </div>
+            )}
 
             {/* Empty State */}
             {filteredSessions.length === 0 && !loading && (
-                <div className="text-center py-20 bg-slate-50 dark:bg-slate-800/20 rounded-[3rem] border-2 border-dashed border-slate-200 dark:border-slate-800">
-                    <ShieldAlert size={48} className="mx-auto text-slate-300 dark:text-slate-600 mb-4" />
-                    <p className="text-slate-500 dark:text-slate-400 font-bold">
+                <div className="text-center py-16 bg-slate-50 dark:bg-slate-800/20 rounded-card border border-dashed border-slate-200 dark:border-slate-800">
+                    <ShieldAlert size={40} className="mx-auto text-slate-300 dark:text-slate-600 mb-3" />
+                    <p className="text-slate-500 dark:text-slate-400 font-bold text-sm">
                         {searchTerm ? (t('super_admin.sessions.no_search_matches') || 'لا توجد جلسات نشطة تطابق البحث') : (t('super_admin.sessions.no_active_sessions') || 'لا توجد جلسات نشطة حالياً')}
                     </p>
                 </div>

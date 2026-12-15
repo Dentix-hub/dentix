@@ -1,4 +1,4 @@
-import { Baby, Sparkles } from 'lucide-react';
+import { Baby, SlidersHorizontal, X } from 'lucide-react';
 import ClinicalChartRenderer from '@/features/clinical-chart/components/ClinicalChartRenderer';
 import ChartStickyToolBanner from '@/features/clinical-chart/components/ChartStickyToolBanner';
 import ChartQuickActionLauncher from '@/features/clinical-chart/components/ChartQuickActionLauncher';
@@ -102,7 +102,7 @@ const PatientChartTabPanel = ({
                 <button
                     type="button"
                     onClick={() => setIsPediatric(value => !value)}
-                    className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${isPediatric ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-300' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}
+                    className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-control border px-3 py-2 text-sm font-medium transition-colors duration-fast ${isPediatric ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-300' : 'border-border bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
                     title={t('patient_details.chart.pediatric_mode')}
                 >
                     <Baby size={16} className="shrink-0" aria-hidden="true" />
@@ -113,7 +113,7 @@ const PatientChartTabPanel = ({
                     onClick={() => setIsMultiSelectMode(value => !value)}
                     aria-pressed={isMultiSelectMode}
                     data-testid="chart-multi-select-toggle"
-                    className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${isMultiSelectMode ? 'border-blue-500 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-300 ring-2 ring-blue-500' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}
+                    className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-control border px-3 py-2 text-sm font-medium transition-colors duration-fast ${isMultiSelectMode ? 'border-primary bg-primary/10 text-primary-700 dark:text-primary-300' : 'border-border bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
                 >
                     <span>{t('patient_details.chart.multi_select', 'Multi-Select')}</span>
                 </button>
@@ -122,10 +122,10 @@ const PatientChartTabPanel = ({
                     onClick={() => setIsQuickLauncherOpen(value => !value)}
                     aria-pressed={isQuickLauncherOpen || !!activeStickyTool}
                     data-testid="chart-quick-tool-toggle"
-                    className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${isQuickLauncherOpen || activeStickyTool ? 'border-blue-500 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-300 ring-2 ring-blue-500' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}
+                    className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-control border px-3 py-2 text-sm font-medium transition-colors duration-fast ${isQuickLauncherOpen || activeStickyTool ? 'border-primary bg-primary/10 text-primary-700 dark:text-primary-300' : 'border-border bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary'}`}
                     title={t('patient_details.chart.quick_tools', 'Quick Tools')}
                 >
-                    <Sparkles size={16} className="shrink-0 text-amber-500" aria-hidden="true" />
+                    <SlidersHorizontal size={15} className="shrink-0" aria-hidden="true" />
                     <span>{t('patient_details.chart.quick_tools', 'Quick Tools')}</span>
                 </button>
                 {Number(id) > 0 && (
@@ -144,7 +144,7 @@ const PatientChartTabPanel = ({
                     type="button"
                     onClick={() => setIsToothSelectModalOpen(true)}
                     data-testid="header-advanced-entry-button"
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    className="inline-flex min-h-10 items-center justify-center gap-2 rounded-control border border-slate-200 dark:border-border bg-surface-subtle px-3 py-2 text-sm font-medium text-text-secondary transition-colors duration-fast hover:bg-surface-hover hover:text-text-primary"
                     title={t('patient_details.chart.advanced_entry_tooltip', 'Open classic treatment entry modal')}
                 >
                     <span>{t('patient_details.chart.advanced_entry', 'Advanced Entry')}</span>
@@ -186,10 +186,10 @@ const PatientChartTabPanel = ({
                         <button
                             type="button"
                             onClick={() => setCareSessionDisabledNotice(null)}
-                            className="text-amber-700 hover:text-amber-900 text-sm font-bold px-2 py-0.5 rounded"
+                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-amber-700 hover:bg-amber-100 hover:text-amber-900 dark:text-amber-300 dark:hover:bg-amber-900/40"
                             aria-label="Close"
                         >
-                            ✕
+                            <X size={15} aria-hidden="true" />
                         </button>
                     </div>
                 )}

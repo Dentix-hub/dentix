@@ -2,13 +2,9 @@ import { readdir, readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 
-const srcRoot = path.resolve(process.cwd(), 'src');
-const strict = process.argv.includes('--strict');
-const diffBaseArg = process.argv.find(arg => arg.startsWith('--diff-base='));
-const diffBase = diffBaseArg?.slice('--diff-base='.length);
-
-const rules = [
+export const rules = [
   {
     id: 'arbitrary-z-index',
     message: 'Use the canonical z-layer scale instead of arbitrary z-[…].',
@@ -42,7 +38,70 @@ const rules = [
     pattern: /from\s+["'](?:@radix-ui\/react-(?:dialog|dropdown-menu|select|tooltip)|@headlessui\/react)["']/g,
     outsideSharedUiOnly: true,
   },
+  {
+    id: 'decorative-gradient',
+    message: 'Avoid decorative bg-gradient-* classes; use opaque semantic surfaces and borders.',
+    pattern: /\bbg-gradient-to-(?:[trbl]{1,2})\b/g,
+    skipTests: true,
+  },
+  {
+    id: 'content-backdrop-blur',
+    message: 'Restrict backdrop-blur-* to canonical overlay backdrops in shared/ui rather than content surfaces.',
+    pattern: /\bbackdrop-blur(?:-[a-z0-9[\]]+)?\b/g,
+    outsideSharedUiOnly: true,
+    skipTests: true,
+  },
+  {
+    id: 'raw-ui-emoji',
+    message: 'Use Lucide/SVG clinical icons instead of raw UI emoji glyphs in application components.',
+    pattern: /\p{Extended_Pictographic}/gu,
+    skipTests: true,
+    allowlist: [
+      'src/hooks/useTextToSpeech.js',
+      'src/main.jsx',
+      'src/utils/aiResponseFormatter.js',
+    ],
+  },
+  {
+    id: 'low-contrast-primary-button',
+    message: 'Use bg-primary-700 text-white (5.93:1 WCAG AA) instead of low-contrast bg-primary text-white (2.77:1).',
+    pattern: /(?<=^|[\s"'`])bg-primary(?=$|[\s"'`}])[^\n]*(?<=[\s"'`])text-white(?=$|[\s"'`}])|(?<=^|[\s"'`])text-white(?=$|[\s"'`}])[^\n]*(?<=[\s"'`])bg-primary(?=$|[\s"'`}])/gm,
+    skipTests: true,
+  },
+  {
+    id: 'light-mode-slate-400',
+    message: 'Use text-text-muted (#64748b, 4.76:1) instead of low-contrast light-mode text-slate-400/text-gray-400 (2.56:1).',
+    pattern: /(?<=^|[\s"'`])text-(?:slate|gray)-400(?=$|[\s"'`}])/gm,
+    skipTests: true,
+  },
+  {
+    id: 'micro-font-size',
+    message: 'Use text-xs (12px) minimum legible font size outside anatomical dental SVG diagrams.',
+    pattern: /\btext-\[(?:8|9|10)px\]/g,
+    skipTests: true,
+    allowPrefixes: ['src/features/dental/'],
+  },
 ];
+
+function normalizeRelativePath(raw) {
+  return String(raw || '')
+    .replaceAll('\\', '/')
+    .replace(/^\.\//, '');
+}
+
+export function isTestFile(rel) {
+  const normalized = normalizeRelativePath(rel);
+  return /\.(?:test|spec)\.[jt]sx?$/.test(normalized);
+}
+
+function shouldSkipRule(rule, rel) {
+  const normalized = normalizeRelativePath(rel);
+  if (rule.skipTests && isTestFile(normalized)) return true;
+  if (rule.outsideSharedUiOnly && normalized.startsWith('src/shared/ui/')) return true;
+  if (rule.allowlist?.includes(normalized)) return true;
+  if (rule.allowPrefixes?.some((prefix) => normalized.startsWith(prefix))) return true;
+  return false;
+}
 
 async function walk(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -59,42 +118,63 @@ function lineFor(text, index) {
   return text.slice(0, index).split('\n').length;
 }
 
-function collectLineFindings(text, rel, line, findings) {
-  const inSharedUi = rel.startsWith('src/shared/ui/');
+export function collectLineFindings(text, rel, line, findings = []) {
+  const normalizedRel = normalizeRelativePath(rel);
   for (const rule of rules) {
-    if (rule.outsideSharedUiOnly && inSharedUi) continue;
+    if (shouldSkipRule(rule, normalizedRel)) continue;
     rule.pattern.lastIndex = 0;
     for (const match of text.matchAll(rule.pattern)) {
       findings.push({
         rule: rule.id,
         message: rule.message,
-        file: rel,
+        file: normalizedRel,
         line,
         sample: match[0].replace(/\s+/g, ' ').slice(0, 120),
       });
     }
   }
+  return findings;
+}
+
+export function scanSourceText(text, rel) {
+  const normalizedRel = normalizeRelativePath(rel);
+  const findings = [];
+  for (const rule of rules) {
+    if (shouldSkipRule(rule, normalizedRel)) continue;
+    rule.pattern.lastIndex = 0;
+    for (const match of text.matchAll(rule.pattern)) {
+      findings.push({
+        rule: rule.id,
+        message: rule.message,
+        file: normalizedRel,
+        line: lineFor(text, match.index ?? 0),
+        sample: match[0].replace(/\s+/g, ' ').slice(0, 120),
+      });
+    }
+  }
+  return findings;
 }
 
 function normalizeDiffPath(raw) {
   let value = raw.replace(/^b\//, '');
   if (value.startsWith('frontend/')) value = value.slice('frontend/'.length);
-  return value;
+  return normalizeRelativePath(value);
 }
 
-function scanAddedDiff(base) {
-  const output = execFileSync(
-    'git',
-    ['diff', '--unified=0', `${base}...HEAD`, '--', 'src'],
-    { cwd: process.cwd(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-  );
+export function scanAddedDiffText(output) {
   const findings = [];
   let currentFile = '';
   let nextLine = 0;
 
   for (const rawLine of output.split('\n')) {
     if (rawLine.startsWith('+++ ')) {
-      currentFile = normalizeDiffPath(rawLine.slice(4).trim());
+      const target = rawLine.slice(4).trim();
+      if (target === '/dev/null') {
+        currentFile = '';
+        continue;
+      }
+      const normalized = normalizeDiffPath(target);
+      currentFile = /\.(?:js|jsx|ts|tsx)$/.test(normalized) ? normalized : '';
       continue;
     }
     if (rawLine.startsWith('@@ ')) {
@@ -112,6 +192,15 @@ function scanAddedDiff(base) {
   }
 
   return findings;
+}
+
+function scanAddedDiff(base) {
+  const output = execFileSync(
+    'git',
+    ['diff', '--unified=0', `${base}...HEAD`, '--', 'src'],
+    { cwd: process.cwd(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  return scanAddedDiffText(output);
 }
 
 function printFindings(findings, heading) {
@@ -132,50 +221,54 @@ function printFindings(findings, heading) {
   }
 }
 
-if (diffBase) {
-  const findings = scanAddedDiff(diffBase);
-  printFindings(findings, `Dentix new-violation guardrail — diff base ${diffBase}`);
+async function main() {
+  const srcRoot = path.resolve(process.cwd(), 'src');
+  const strict = process.argv.includes('--strict');
+  const diffBaseArg = process.argv.find((arg) => arg.startsWith('--diff-base='));
+  const diffBase = diffBaseArg?.slice('--diff-base='.length);
+
+  if (diffBase) {
+    const findings = scanAddedDiff(diffBase);
+    printFindings(findings, `Dentix new-violation guardrail — diff base ${diffBase}`);
+    if (findings.length > 0) {
+      console.error(`\nFound ${findings.length} newly-added design-system violation(s). Migrate the added code to canonical tokens/primitives instead of increasing legacy debt.`);
+      process.exit(1);
+    }
+    console.log('\nNo newly-added guarded violations detected. Existing legacy debt remains handled by the report-only inventory.');
+    process.exit(0);
+  }
+
+  const files = await walk(srcRoot);
+  const findings = [];
+  for (const file of files) {
+    const rel = path.relative(process.cwd(), file).replaceAll(path.sep, '/');
+    const text = await readFile(file, 'utf8');
+    findings.push(...scanSourceText(text, rel));
+  }
+
+  console.log('Dentix Design System guardrail report');
+  console.log(`Mode: ${strict ? 'strict' : 'report-only'}`);
+  console.log(`Scanned ${files.length} source files; found ${findings.length} legacy violations.`);
+  printFindings(findings, 'Legacy inventory');
+
+  if (!strict) {
+    console.log('\nReport-only rollout: legacy findings do not fail CI. New violations are enforced separately against the PR diff.');
+    process.exit(0);
+  }
+
   if (findings.length > 0) {
-    console.error(`\nFound ${findings.length} newly-added design-system violation(s). Migrate the added code to canonical tokens/primitives instead of increasing legacy debt.`);
+    console.error('\nStrict guardrails failed. Migrate or baseline legacy violations before enabling repository-wide strict mode.');
     process.exit(1);
   }
-  console.log('\nNo newly-added guarded violations detected. Existing legacy debt remains handled by the report-only inventory.');
-  process.exit(0);
 }
 
-const files = await walk(srcRoot);
-const findings = [];
-for (const file of files) {
-  const rel = path.relative(process.cwd(), file).replaceAll(path.sep, '/');
-  const text = await readFile(file, 'utf8');
-  const inSharedUi = rel.startsWith('src/shared/ui/');
+const isMainModule =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-  for (const rule of rules) {
-    if (rule.outsideSharedUiOnly && inSharedUi) continue;
-    rule.pattern.lastIndex = 0;
-    for (const match of text.matchAll(rule.pattern)) {
-      findings.push({
-        rule: rule.id,
-        message: rule.message,
-        file: rel,
-        line: lineFor(text, match.index ?? 0),
-        sample: match[0].replace(/\s+/g, ' ').slice(0, 120),
-      });
-    }
-  }
-}
-
-console.log('Dentix Design System guardrail report');
-console.log(`Mode: ${strict ? 'strict' : 'report-only'}`);
-console.log(`Scanned ${files.length} source files; found ${findings.length} legacy violations.`);
-printFindings(findings, 'Legacy inventory');
-
-if (!strict) {
-  console.log('\nReport-only rollout: legacy findings do not fail CI. New violations are enforced separately against the PR diff.');
-  process.exit(0);
-}
-
-if (findings.length > 0) {
-  console.error('\nStrict guardrails failed. Migrate or baseline legacy violations before enabling repository-wide strict mode.');
-  process.exit(1);
+if (isMainModule) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
 }

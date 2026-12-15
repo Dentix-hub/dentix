@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' hide TextDirection;
 import '../../../../core/l10n/app_localizations.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../controllers/dashboard_notifier.dart';
 import '../../../appointments/presentation/controllers/appointment_notifier.dart';
 import '../../../appointments/domain/entities/appointment_entity.dart';
@@ -62,12 +63,14 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    l10n.welcomeBack,
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
+                    DateFormat('EEEE, MMM d').format(DateTime.now()),
+                    style: AppTheme.numericStyle(
+                      Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 16),
                   _buildStatsGrid(context, stats),
                   const SizedBox(height: 24),
                   _buildQuickActions(context),
@@ -85,6 +88,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   }
 
   Widget _buildQuickActions(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return SizedBox(
       height: 100,
       child: ListView(
@@ -92,23 +96,23 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
         children: [
           _buildQuickActionCard(
             context,
-            icon: Icons.attach_money,
-            label: 'Financial', // TODO: Localize
-            color: Colors.green,
+            icon: Icons.payments_outlined,
+            label: l10n.financial,
+            color: AppColors.success,
             onTap: () => context.push('/financial'),
           ),
           _buildQuickActionCard(
             context,
             icon: Icons.medication,
-            label: 'Prescriptions', // TODO: Localize
-            color: Colors.orange,
+            label: l10n.prescriptions,
+            color: AppColors.warning,
             onTap: () => context.push('/prescriptions'),
           ),
           _buildQuickActionCard(
             context,
             icon: Icons.biotech,
-            label: 'Lab Orders', // TODO: Localize
-            color: Colors.blue,
+            label: l10n.labOrders,
+            color: AppColors.primary,
             onTap: () => context.push('/lab-orders'),
           ),
         ],
@@ -123,27 +127,23 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     required Color color,
     required VoidCallback onTap,
   }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 100,
-        margin: const EdgeInsets.only(right: 12),
+        width: 104,
+        margin: const EdgeInsetsDirectional.only(end: 12),
         decoration: BoxDecoration(
           color: Theme.of(context).cardColor,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isDark ? AppColors.borderDark : AppColors.border,
+          ),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.1),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, color: color, size: 24),
-            ),
+            Icon(icon, color: color, size: 22),
             const SizedBox(height: 8),
             Text(
               label,
@@ -158,37 +158,45 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
   Widget _buildStatsGrid(BuildContext context, dynamic stats) {
     final l10n = AppLocalizations.of(context)!;
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 2,
-      mainAxisSpacing: 16,
-      crossAxisSpacing: 16,
-      childAspectRatio: 1.2,
+    return Column(
       children: [
         _buildStatCard(
-          icon: Icons.people,
-          title: l10n.totalPatients,
-          value: stats.totalPatients.toString(),
-          color: AppColors.primary,
-        ),
-        _buildStatCard(
-          icon: Icons.calendar_today,
-          title: l10n.todayAppointments,
-          value: stats.todayAppointments.toString(),
-          color: AppColors.secondary,
-        ),
-        _buildStatCard(
-          icon: Icons.attach_money,
+          icon: Icons.payments_outlined,
           title: l10n.todayRevenue,
-          value: '\$${stats.todayRevenue.toStringAsFixed(0)}',
+          value: '${stats.todayRevenue.toStringAsFixed(0)} ${l10n.currency}',
           color: AppColors.success,
+          fullWidth: true,
         ),
-        _buildStatCard(
-          icon: Icons.pending_actions,
-          title: 'Pending Appts', // Swapped from Pending Payments
-          value: stats.pendingAppointments?.toString() ?? '0',
-          color: AppColors.warning,
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _buildStatCard(
+                icon: Icons.people,
+                title: l10n.totalPatients,
+                value: stats.totalPatients.toString(),
+                color: AppColors.primary,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _buildStatCard(
+                icon: Icons.calendar_today,
+                title: l10n.todayAppointments,
+                value: stats.todayAppointments.toString(),
+                color: AppColors.secondary,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _buildStatCard(
+                icon: Icons.pending_actions,
+                title: l10n.pendingAppointments,
+                value: stats.pendingAppointments?.toString() ?? '0',
+                color: AppColors.warning,
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -199,44 +207,70 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     required String title,
     required String value,
     required Color color,
+    bool fullWidth = false,
   }) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(icon, color: color, size: 24),
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                  ),
+    return SizedBox(
+      width: fullWidth ? double.infinity : null,
+      child: Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: EdgeInsets.all(fullWidth ? 16 : 12),
+          child: fullWidth
+              ? Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          value,
+                          style: AppTheme.numericStyle(
+                            TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.bold,
+                              color: color,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Icon(icon, color: color, size: 24),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(icon, color: color, size: 20),
+                    const SizedBox(height: 10),
+                    Text(
+                      value,
+                      style: AppTheme.numericStyle(
+                        const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ],
         ),
       ),
     );
@@ -283,6 +317,8 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   }
 
   Widget _buildAppointmentItem(AppointmentEntity appointment) {
+    final l10n = AppLocalizations.of(context)!;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
@@ -292,17 +328,18 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
             appointment.patientName?.isNotEmpty == true
                 ? appointment.patientName![0]
                 : '?',
-            style: const TextStyle(color: AppColors.primary),
+            style: const TextStyle(color: AppColors.primaryDark),
           ),
         ),
-        title: Text(appointment.patientName ?? 'Unknown'),
+        title: Text(appointment.patientName ?? l10n.unknown),
         subtitle: Text(
-          '${appointment.startTime} - ${appointment.procedureType ?? 'General'}',
+          '${appointment.startTime} - ${appointment.procedureType ?? l10n.general}',
         ),
-        trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
-        onTap: () {
-          // TODO: Maybe navigate to detail
-        },
+        trailing: Icon(
+          isRtl ? Icons.chevron_left : Icons.chevron_right,
+          color: AppColors.textDisabled,
+        ),
+        onTap: () => context.go('/appointments'),
       ),
     );
   }

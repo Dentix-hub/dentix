@@ -17,12 +17,11 @@ class SettingsPage extends ConsumerWidget {
     final themeMode = ref.watch(themeModeProvider);
     final locale = ref.watch(localeProvider);
     final authState = ref.watch(authProvider);
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final chevronIcon = isRtl ? Icons.chevron_left : Icons.chevron_right;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.settings),
-        automaticallyImplyLeading: false,
-      ),
+      appBar: AppBar(title: Text(l10n.settings)),
       body: SafeArea(
         child: ListView(
           children: [
@@ -37,14 +36,14 @@ class SettingsPage extends ConsumerWidget {
               leading: const Icon(Icons.dark_mode_outlined),
               title: Text(l10n.theme),
               subtitle: Text(_getThemeLabel(themeMode, l10n)),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: Icon(chevronIcon),
               onTap: () => _showThemeDialog(context, ref, themeMode, l10n),
             ),
             ListTile(
               leading: const Icon(Icons.language_outlined),
               title: Text(l10n.language),
               subtitle: Text(locale.displayName),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: Icon(chevronIcon),
               onTap: () => _showLanguageDialog(context, ref, locale, l10n),
             ),
 
@@ -55,7 +54,7 @@ class SettingsPage extends ConsumerWidget {
             ListTile(
               leading: const Icon(Icons.lock_outlined),
               title: Text(l10n.changePassword),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: Icon(chevronIcon),
               onTap: () {
                 Navigator.push(
                   context,
@@ -88,30 +87,30 @@ class SettingsPage extends ConsumerWidget {
   }
 
   Widget _buildProfileSection(BuildContext context, AuthState authState) {
+    final l10n = AppLocalizations.of(context)!;
     final user = authState.mapOrNull(authenticated: (state) => state.user);
 
-    final String displayName = user?.username ?? 'User'; // Fallback
+    final String displayName = user?.username ?? l10n.userFallback;
     final String displayEmail = user?.email ?? '';
-    // Role could be displayed too if needed: user?.role
 
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Row(
         children: [
           Container(
-            width: 60,
-            height: 60,
+            width: 56,
+            height: 56,
             decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.1),
+              color: AppColors.primary.withValues(alpha: 0.12),
               shape: BoxShape.circle,
             ),
             child: Center(
               child: Text(
                 displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
                 style: const TextStyle(
-                  fontSize: 24,
+                  fontSize: 22,
                   fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+                  color: AppColors.primaryDark,
                 ),
               ),
             ),
@@ -137,12 +136,6 @@ class SettingsPage extends ConsumerWidget {
                 ],
               ],
             ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.edit_outlined),
-            onPressed: () {
-              // TODO: Edit profile
-            },
           ),
         ],
       ),

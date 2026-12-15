@@ -350,32 +350,27 @@ const TreatmentPlansCard = memo(({
     return (
         <section
             data-testid="clinical-treatment-plans-card"
-            className="rounded-2xl border border-slate-200 bg-white shadow-sm transition-all dark:border-slate-800 dark:bg-slate-900"
+            className="rounded-card border border-border bg-surface"
             dir={isRtl ? 'rtl' : 'ltr'}
         >
             {/* Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
-                <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400">
-                        <ClipboardList size={20} aria-hidden="true" />
+                <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-primary/10 text-primary">
+                        <ClipboardList size={18} aria-hidden="true" />
                     </div>
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <h3 className="font-bold text-slate-800 dark:text-white">
-                                {t('clinical_plans.title', 'Treatment Plans')}
-                            </h3>
-                            {!isLoading && !isError && (
-                                <span
-                                    data-testid="clinical-plans-count-badge"
-                                    className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                                >
-                                    {plans.length}
-                                </span>
-                            )}
-                        </div>
-                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                            {t('clinical_plans.subtitle', 'Patient treatment plans and phases')}
-                        </p>
+                    <div className="flex items-center gap-2">
+                        <h3 className="text-base font-semibold text-text-primary">
+                            {t('clinical_plans.title', 'Treatment Plans')}
+                        </h3>
+                        {!isLoading && !isError && (
+                            <span
+                                data-testid="clinical-plans-count-badge"
+                                className="inline-flex items-center rounded-control bg-surface-subtle px-2 py-0.5 text-xs font-semibold text-text-secondary tabular-nums"
+                            >
+                                {plans.length}
+                            </span>
+                        )}
                     </div>
                 </div>
 
@@ -385,9 +380,9 @@ const TreatmentPlansCard = memo(({
                             type="button"
                             data-testid="compare-clinical-plans-button"
                             onClick={() => setIsCompareOpen(true)}
-                            className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-control border border-border bg-surface-subtle px-3 py-1.5 text-xs font-semibold text-text-primary transition-colors hover:bg-surface-hover focus:outline-none focus:ring-2 focus:ring-primary/30"
                         >
-                            <GitCompare size={16} aria-hidden="true" />
+                            <GitCompare size={15} aria-hidden="true" />
                             <span>{t('clinical_plans.compare_plans', 'Compare Plans')}</span>
                         </button>
                     )}
@@ -396,9 +391,9 @@ const TreatmentPlansCard = memo(({
                         type="button"
                         data-testid="new-clinical-plan-button"
                         onClick={handleOpenCreate}
-                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                        className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-control bg-primary-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-primary-800 focus:outline-none focus:ring-2 focus:ring-primary/40"
                     >
-                        <Plus size={16} aria-hidden="true" />
+                        <Plus size={15} aria-hidden="true" />
                         <span>{t('clinical_plans.new_plan', 'New Plan')}</span>
                     </button>
 
@@ -406,45 +401,45 @@ const TreatmentPlansCard = memo(({
                         type="button"
                         data-testid="toggle-clinical-plans-collapse"
                         onClick={() => setIsCollapsed((prev) => !prev)}
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-control border border-border text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
                         title={isCollapsed ? t('clinical_plans.expand', 'Expand') : t('clinical_plans.collapse', 'Collapse')}
                         aria-label={isCollapsed ? t('clinical_plans.expand', 'Expand') : t('clinical_plans.collapse', 'Collapse')}
                     >
-                        {isCollapsed ? <ChevronDown size={18} /> : <ChevronUp size={18} />}
+                        {isCollapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
                     </button>
                 </div>
             </div>
 
             {/* Collapsible Content */}
             {!isCollapsed && (
-                <div className="border-t border-slate-100 p-4 pt-3 dark:border-slate-800/80 sm:p-5 sm:pt-4">
+                <div className="border-t border-border p-4 sm:p-5">
                     {isLoading ? (
                         <div
                             data-testid="clinical-plans-loading"
-                            className="flex items-center justify-center py-8 text-sm text-slate-500 dark:text-slate-400"
+                            className="flex items-center justify-center py-8 text-sm text-text-secondary"
                         >
-                            <Loader2 size={20} className="animate-spin ltr:mr-2 rtl:ml-2" />
+                            <Loader2 size={18} className="animate-spin me-2" />
                             <span>{t('common.loading', 'Loading...')}</span>
                         </div>
                     ) : isError ? (
                         <div
                             data-testid="clinical-plans-error"
-                            className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-400"
+                            className="rounded-control border border-red-200 bg-red-50 p-3.5 text-xs text-red-700 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-400"
                         >
                             {error?.response?.data?.detail || error?.message || t('patient_details.unknown_error')}
                         </div>
                     ) : plans.length === 0 ? (
                         <div
                             data-testid="clinical-plans-empty"
-                            className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 py-8 px-4 text-center dark:border-slate-800 dark:bg-slate-900/50"
+                            className="flex flex-col items-center justify-center rounded-card border border-dashed border-border bg-surface-subtle/40 py-8 px-4 text-center"
                         >
-                            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500">
-                                <ClipboardList size={24} />
+                            <div className="flex h-11 w-11 items-center justify-center rounded-control bg-surface-subtle text-text-muted">
+                                <ClipboardList size={20} />
                             </div>
-                            <p className="mt-3 text-sm font-semibold text-slate-700 dark:text-slate-300">
+                            <p className="mt-3 text-sm font-semibold text-text-primary">
                                 {t('clinical_plans.empty_state', 'No treatment plans created yet.')}
                             </p>
-                            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                            <p className="mt-1 text-xs text-text-secondary">
                                 {t('clinical_plans.empty_cta', 'Create your first plan for this patient')}
                             </p>
                             <button

@@ -67,7 +67,7 @@ describe('EditPatientModal', () => {
             initialData,
         });
 
-        const saveButton = screen.getByRole('button', { name: 'common.save' });
+        const saveButton = screen.getByRole('button', { name: 'patient_details.edit_modal.save_changes' });
         fireEvent.click(saveButton);
 
         await waitFor(() => {
@@ -100,7 +100,7 @@ describe('EditPatientModal', () => {
             initialData,
         });
 
-        const saveButton = screen.getByRole('button', { name: 'common.save' });
+        const saveButton = screen.getByRole('button', { name: 'patient_details.edit_modal.save_changes' });
         fireEvent.click(saveButton);
 
         await waitFor(() => {

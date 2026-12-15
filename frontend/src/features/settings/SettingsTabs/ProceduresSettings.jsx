@@ -2,9 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import logger from '@/utils/logger';
 import { getMaterials, getProcedureWeights, setProcedureWeight, deleteProcedureWeight } from '@/api/inventory';
 import * as api from '@/api';
-import { Package, X, Search, Plus, Edit2, Trash2, FlaskConical } from 'lucide-react';
+import { Package, Search, Plus, Edit2, Trash2, FlaskConical, Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { ConfirmDialog, toast } from '@/shared/ui';
+import { Button, ConfirmDialog, Modal, toast } from '@/shared/ui';
 import { useProcedures } from '@/shared/context/ProceduresContext';
 import { useProcedureChartStyles } from '@/features/clinical-chart/hooks/useProcedureChartStyles';
 import {
@@ -80,23 +80,24 @@ const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
     };
     if (!isOpen) return null;
     return (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
-            <div className="bg-white dark:bg-slate-800 w-full max-w-2xl rounded-3xl p-6 shadow-2xl scale-100 animate-in zoom-in-95 duration-200 flex flex-col">
-                <div className="flex justify-between items-center mb-6">
-                    <div>
-                        <h3 className="text-xl font-bold text-slate-800 dark:text-white">{t('procedures_settings.materials_title', { name: procedure?.name || '' })}</h3>
-                        <p className="text-sm text-slate-500">{t('procedures_settings.materials_subtitle')}</p>
-                    </div>
-                    <button onClick={onClose}><X /></button>
-                </div>
-                <div className="space-y-4 animate-in fade-in slide-in-from-start-4">
-                    <div className="flex gap-2 items-end bg-slate-50 dark:bg-slate-900/50 p-4 rounded-xl border border-slate-100 dark:border-slate-700">
-                        <div className="flex-1">
-                            <label className="text-xs font-bold mb-1 block text-slate-600 dark:text-slate-400">{t('procedures_settings.material_label')}</label>
+        <>
+            <Modal
+                isOpen={isOpen}
+                onClose={onClose}
+                title={t('procedures_settings.materials_title', { name: procedure?.name || '' })}
+                size="2xl"
+            >
+                <div className="space-y-4">
+                    <p className="-mt-1 text-sm text-text-secondary">{t('procedures_settings.materials_subtitle')}</p>
+
+                    <div className="flex flex-wrap items-end gap-2 rounded-card border border-border bg-surface-subtle/60 p-4">
+                        <div className="min-w-44 flex-1">
+                            <label htmlFor="proc-material-select" className="mb-1 block text-xs font-bold text-text-secondary">{t('procedures_settings.material_label')}</label>
                             <select
+                                id="proc-material-select"
                                 value={selectedMaterial}
                                 onChange={e => setSelectedMaterial(e.target.value)}
-                                className="w-full p-2 rounded-lg border bg-white dark:bg-slate-800 dark:border-slate-600"
+                                className="w-full rounded-control border border-border bg-surface px-3 py-2 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             >
                                 <option value="">{t('procedures_settings.choose_material')}</option>
                                 {materials.map(m => (
@@ -105,50 +106,70 @@ const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
                             </select>
                         </div>
                         <div className="w-24">
-                            <label className="text-xs font-bold mb-1 block text-slate-600 dark:text-slate-400">{t('procedures_settings.quantity_label')}</label>
+                            <label htmlFor="proc-material-amount" className="mb-1 block text-xs font-bold text-text-secondary">{t('procedures_settings.quantity_label')}</label>
                             <input
-                                type="number" step="0.1"
+                                id="proc-material-amount"
+                                type="number"
+                                step="0.1"
                                 value={amount}
                                 onChange={e => setAmount(e.target.value)}
-                                className="w-full p-2 rounded-lg border text-center bg-white dark:bg-slate-800 dark:border-slate-600"
+                                className="w-full rounded-control border border-border bg-surface px-3 py-2 text-center text-sm tabular-nums text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             />
                         </div>
-                        <button
+                        <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            icon={Plus}
                             onClick={handleAdd}
                             disabled={!selectedMaterial}
-                            className="bg-indigo-600 text-white p-2.5 rounded-lg hover:bg-indigo-700 disabled:opacity-50"
-                        >
-                            <Plus size={20} />
-                        </button>
+                            aria-label={t('procedures_settings.add_btn', 'إضافة')}
+                            className="h-10"
+                        />
                     </div>
+
                     {/* List */}
                     <div className="space-y-2">
                         {weights.length === 0 ? (
-                            <div className="text-center py-8 text-slate-500">{t('procedures_settings.no_materials')}</div>
+                            <div className="py-8 text-center text-text-secondary">{t('procedures_settings.no_materials')}</div>
                         ) : weights.map(w => {
                             const mat = materials.find(m => m.id === w.material_id);
                             return (
-                                <div key={w.id} className="flex justify-between items-center p-3 bg-white dark:bg-slate-800 border dark:border-slate-700 rounded-xl shadow-sm">
+                                <div key={w.id} className="flex items-center justify-between rounded-control border border-border bg-surface p-3">
                                     <div className="flex items-center gap-3">
-                                        <div className="p-2 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 rounded-lg"><Package size={18} /></div>
+                                        <div className="rounded-control bg-primary/10 p-2 text-primary">
+                                            <Package size={18} aria-hidden="true" />
+                                        </div>
                                         <div>
-                                            <div className="font-bold dark:text-slate-200">{mat?.name || t('procedures_settings.unknown_material')}</div>
-                                            <div className="text-xs text-slate-500">{t('procedures_settings.deducts', { weight: w.weight, unit: mat?.base_unit || '' })}</div>
+                                            <div className="font-bold text-text-primary">{mat?.name || t('procedures_settings.unknown_material')}</div>
+                                            <div className="text-xs tabular-nums text-text-secondary">{t('procedures_settings.deducts', { weight: w.weight, unit: mat?.base_unit || '' })}</div>
                                         </div>
                                     </div>
-                                    <button onClick={() => handleDelete(w.id)} className="text-xs text-red-500 hover:align-baseline hover:text-red-700">{t('procedures_settings.delete')}</button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleDelete(w.id)}
+                                        className="rounded-control px-2.5 py-1 text-xs font-bold text-rose-600 transition-colors hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                                    >
+                                        {t('procedures_settings.delete')}
+                                    </button>
                                 </div>
                             );
                         })}
                     </div>
-                    <div className="bg-blue-50 dark:bg-blue-900/20 p-3 rounded-lg text-xs text-blue-700 dark:text-blue-300 mt-4">
-                        💡 {t('procedures_settings.coverage_tip_prefix')} <b>{t('procedures_settings.coverage_tip_section')}</b>.
+
+                    <div className="flex items-start gap-2 rounded-control border border-primary/20 bg-primary/5 p-3 text-xs text-text-secondary">
+                        <Info size={14} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+                        <span>{t('procedures_settings.coverage_tip_prefix')} <b className="text-text-primary">{t('procedures_settings.coverage_tip_section')}</b>.</span>
+                    </div>
+
+                    <div className="border-t border-border pt-4">
+                        <Button type="button" variant="secondary" onClick={onClose} className="w-full">
+                            {t('procedures_settings.close')}
+                        </Button>
                     </div>
                 </div>
-                <div className="pt-4 border-t dark:border-slate-700 mt-6">
-                    <button onClick={onClose} className="w-full py-3 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl hover:bg-slate-200 dark:hover:bg-slate-600">{t('procedures_settings.close')}</button>
-                </div>
-            </div>
+            </Modal>
+
             <ConfirmDialog
                 isOpen={deleteWeightId !== null}
                 onClose={() => setDeleteWeightId(null)}
@@ -159,7 +180,7 @@ const ProceduresMaterialsModal = ({ isOpen, onClose, procedure }) => {
                 cancelText={t('procedures_settings.cancel')}
                 variant="danger"
             />
-        </div>
+        </>
     );
 };
 const ProceduresSettings = ({ setMessage }) => {
@@ -355,16 +376,19 @@ const ProceduresSettings = ({ setMessage }) => {
         <div className="space-y-6">
             <div className="flex justify-between gap-4">
                 <div className="relative flex-1">
-                    <Search className="absolute end-4 top-3.5 text-slate-500" size={20} />
+                    <Search className="pointer-events-none absolute end-4 top-3.5 text-text-muted" size={20} aria-hidden="true" />
                     <input
                         type="text"
                         placeholder={t('procedures_settings.search_placeholder')}
-                        className="w-full p-3 pe-12 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 outline-none focus:border-indigo-500 font-bold"
+                        className="w-full rounded-control border border-border bg-surface p-3 pe-12 font-bold text-text-primary placeholder:text-text-muted outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
                         value={procSearch}
                         onChange={(e) => setProcSearch(e.target.value)}
                     />
                 </div>
-                <button
+                <Button
+                    type="button"
+                    variant="primary"
+                    icon={Plus}
                     onClick={() => {
                         setEditingProc(null);
                         setNewProc({ name: '', price: '', requires_lab: false });
@@ -374,15 +398,14 @@ const ProceduresSettings = ({ setMessage }) => {
                         });
                         setIsProcModalOpen(true);
                     }}
-                    className="px-6 py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 transition flex items-center gap-2"
+                    className="px-6 py-3"
                 >
-                    <Plus size={20} />
                     {t('procedures_settings.add_btn', 'إضافة')}
-                </button>
+                </Button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {isProcLoading ? (
-                    <div className="col-span-2 text-center py-10 text-slate-500">{t('procedures_settings.loading')}</div>
+                    <div className="col-span-2 py-10 text-center text-text-secondary">{t('procedures_settings.loading')}</div>
                 ) : filteredProcedures.map(proc => {
                     const isGlobalTemplate = 'tenant_id' in proc && proc.tenant_id === null;
                     const initialStyle = resolveInitialRowStyle(proc);
@@ -396,16 +419,16 @@ const ProceduresSettings = ({ setMessage }) => {
                             key={proc.id}
                             data-testid={`procedure-settings-row-${proc.id}`}
                             data-is-global={isGlobalTemplate ? 'true' : 'false'}
-                            className="group p-4 bg-slate-50 dark:bg-slate-900/30 rounded-xl border border-slate-100 dark:border-white/5 flex flex-col justify-between hover:bg-white dark:hover:bg-slate-800 transition-colors shadow-sm hover:shadow-md"
+                            className="group flex flex-col justify-between rounded-card border border-border bg-surface-subtle/40 p-4 transition-colors hover:border-border-strong hover:bg-surface"
                         >
-                            <div className="flex justify-between items-center">
+                            <div className="flex items-center justify-between gap-2">
                                 <div>
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <h4 className="font-bold text-slate-800 dark:text-white">{proc.name}</h4>
+                                        <h4 className="font-bold text-text-primary">{proc.name}</h4>
                                         {proc.requires_lab && (
                                             <span
                                                 data-testid={`procedure-lab-badge-${proc.id}`}
-                                                className="inline-flex items-center gap-1 rounded-md bg-teal-50 px-2 py-0.5 text-xs font-bold text-teal-700 dark:bg-teal-900/30 dark:text-teal-300"
+                                                className="inline-flex items-center gap-1 rounded-md bg-teal-50 px-2 py-0.5 text-xs font-bold text-teal-700 dark:bg-teal-950/50 dark:text-teal-300"
                                             >
                                                 <FlaskConical size={12} aria-hidden="true" />
                                                 {t('procedures_settings.lab_badge', 'معمل')}
@@ -414,39 +437,45 @@ const ProceduresSettings = ({ setMessage }) => {
                                         {isGlobalTemplate && (
                                             <span
                                                 data-testid={`global-procedure-badge-${proc.id}`}
-                                                className="rounded-md bg-slate-200/80 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+                                                className="rounded-md bg-surface-subtle px-2 py-0.5 text-xs font-semibold text-text-secondary"
                                             >
                                                 {t('procedures_settings.global_badge')}
                                             </span>
                                         )}
                                     </div>
-                                    <p className="text-indigo-600 font-bold mt-1">{proc.price} {t('procedures_settings.currency')}</p>
+                                    <p className="mt-1 font-bold tabular-nums text-primary">{proc.price} {t('procedures_settings.currency')}</p>
                                 </div>
-                                <div className="flex gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+                                <div className="flex gap-1.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100">
                                     <button
+                                        type="button"
                                         onClick={() => setMaterialModal({ open: true, procedure: proc })}
-                                        className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg"
+                                        className="rounded-control p-2 text-text-secondary transition-colors hover:bg-surface-hover hover:text-emerald-600 dark:hover:text-emerald-400"
                                         title={t('procedures_settings.consumed_materials')}
+                                        aria-label={t('procedures_settings.consumed_materials')}
                                     >
-                                        <Package size={18} />
+                                        <Package size={18} aria-hidden="true" />
                                     </button>
                                     <button
+                                        type="button"
                                         data-testid={`edit-procedure-${proc.id}`}
                                         disabled={isGlobalTemplate}
                                         onClick={() => openEditProc(proc)}
                                         title={isGlobalTemplate ? t('procedures_settings.global_edit_title') : t('procedures_settings.edit')}
-                                        className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg disabled:cursor-not-allowed disabled:opacity-40"
+                                        aria-label={isGlobalTemplate ? t('procedures_settings.global_edit_title') : t('procedures_settings.edit')}
+                                        className="rounded-control p-2 text-text-secondary transition-colors hover:bg-surface-hover hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
                                     >
-                                        <Edit2 size={18} />
+                                        <Edit2 size={18} aria-hidden="true" />
                                     </button>
                                     <button
+                                        type="button"
                                         data-testid={`delete-procedure-${proc.id}`}
                                         disabled={isGlobalTemplate}
                                         onClick={() => handleDeleteProcedure(proc.id)}
                                         title={isGlobalTemplate ? t('procedures_settings.global_delete_title') : t('procedures_settings.delete')}
-                                        className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg disabled:cursor-not-allowed disabled:opacity-40"
+                                        aria-label={isGlobalTemplate ? t('procedures_settings.global_delete_title') : t('procedures_settings.delete')}
+                                        className="rounded-control p-2 text-text-secondary transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
                                     >
-                                        <Trash2 size={18} />
+                                        <Trash2 size={18} aria-hidden="true" />
                                     </button>
                                 </div>
                             </div>
@@ -470,80 +499,86 @@ const ProceduresSettings = ({ setMessage }) => {
                 })}
             </div>
             {/* Proc Modal */}
-            {isProcModalOpen && (
-                <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
-                    <div className="bg-white dark:bg-slate-800 w-full max-w-md rounded-3xl p-8 shadow-2xl scale-100 animate-in zoom-in-95 duration-200">
-                        <h3 className="text-2xl font-bold mb-6 text-slate-800 dark:text-white">{editingProc ? t('procedures_settings.edit_modal_title') : t('procedures_settings.add_modal_title')}</h3>
-                        <form onSubmit={handleSaveProcedure} className="space-y-5">
-                            <div>
-                                <label className="text-sm font-bold text-slate-600 dark:text-slate-400 mb-2 block">{t('procedures_settings.service_name')}</label>
-                                <input
-                                    data-testid="procedure-modal-name-input"
-                                    value={newProc.name}
-                                    onChange={e => setNewProc({ ...newProc, name: e.target.value })}
-                                    className="w-full p-4 bg-slate-50 dark:bg-slate-900 rounded-xl outline-none border focus:border-indigo-500 font-bold"
-                                    required
-                                />
-                            </div>
-                            <div>
-                                <label className="text-sm font-bold text-slate-600 dark:text-slate-400 mb-2 block">{t('procedures_settings.service_price')}</label>
-                                <input
-                                    data-testid="procedure-modal-price-input"
-                                    value={newProc.price}
-                                    onChange={e => setNewProc({ ...newProc, price: e.target.value })}
-                                    type="number"
-                                    className="w-full p-4 bg-slate-50 dark:bg-slate-900 rounded-xl outline-none border focus:border-indigo-500 font-bold"
-                                    required
-                                />
-                            </div>
-                            <label className="flex items-start gap-3 rounded-xl border border-teal-200 bg-teal-50/70 p-3.5 cursor-pointer dark:border-teal-800 dark:bg-teal-950/30">
-                                <input
-                                    type="checkbox"
-                                    data-testid="procedure-modal-requires-lab-checkbox"
-                                    checked={Boolean(newProc.requires_lab || isCanonicalLabProc)}
-                                    disabled={isCanonicalLabProc}
-                                    onChange={(e) => setNewProc({ ...newProc, requires_lab: e.target.checked })}
-                                    className="mt-0.5 h-4 w-4 rounded border-teal-400 text-teal-600 focus:ring-teal-500 disabled:opacity-60"
-                                />
-                                <div className="space-y-0.5">
-                                    <div className="flex items-center gap-1.5 text-sm font-bold text-teal-900 dark:text-teal-200">
-                                        <FlaskConical size={15} className="shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
-                                        <span>{t('procedures_settings.requires_lab_label', 'خدمة مرتبطة بالمعمل')}</span>
-                                    </div>
-                                    <p className="text-xs text-teal-700 dark:text-teal-300">
-                                        {isCanonicalLabProc
-                                            ? t('procedures_settings.requires_lab_canonical_note', 'هذا الإجراء القياسي يدعم طلبات وحسابات المعمل تلقائياً.')
-                                            : t('procedures_settings.requires_lab_hint', 'عند تفعيلها يفتح قسم طلب وحساب المعمل تلقائياً عند تسجيل هذا الإجراء للمريض')}
-                                    </p>
-                                </div>
-                            </label>
-                            <ProcedureChartAppearanceControl
-                                controlId="modal-new"
-                                template={newProcStyle.template}
-                                colorKey={newProcStyle.color_key}
-                                onChangeTemplate={(nextTemplate) => setNewProcStyle((prev) => ({
-                                    template: nextTemplate,
-                                    color_key: nextTemplate === 'NONE' ? null : prev.color_key,
-                                }))}
-                                onChangeColorKey={(nextColorKey) => setNewProcStyle((prev) => ({
-                                    ...prev,
-                                    color_key: nextColorKey,
-                                }))}
-                                suggestion={suggestProcedureChartTemplate(newProc.name)}
-                                onApplySuggestion={(suggestedTemplate) => setNewProcStyle((prev) => ({
-                                    ...prev,
-                                    template: suggestedTemplate,
-                                }))}
-                                showCreateDefaultHint={!editingProc}
-                            />
-                            <div className="flex gap-3 mt-8">
-                                <button type="button" onClick={() => setIsProcModalOpen(false)} className="flex-1 py-3 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl font-bold text-slate-600 transition">{t('procedures_settings.cancel')}</button>
-                                <button data-testid="procedure-modal-submit-button" type="submit" className="flex-1 py-3 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 font-bold shadow-lg shadow-indigo-500/20 transition">{t('procedures_settings.save')}</button>
-                            </div>
-                        </form>
+            <Modal
+                isOpen={isProcModalOpen}
+                onClose={() => setIsProcModalOpen(false)}
+                title={editingProc ? t('procedures_settings.edit_modal_title') : t('procedures_settings.add_modal_title')}
+                size="md"
+            >
+                <form onSubmit={handleSaveProcedure} className="space-y-4">
+                    <div>
+                        <label htmlFor="procedure-modal-name" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('procedures_settings.service_name')}</label>
+                        <input
+                            id="procedure-modal-name"
+                            data-testid="procedure-modal-name-input"
+                            value={newProc.name}
+                            onChange={e => setNewProc({ ...newProc, name: e.target.value })}
+                            className="w-full rounded-control border border-border bg-surface px-4 py-3 font-bold text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            required
+                        />
                     </div>
-                </div>
-            )}
+                    <div>
+                        <label htmlFor="procedure-modal-price" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('procedures_settings.service_price')}</label>
+                        <input
+                            id="procedure-modal-price"
+                            data-testid="procedure-modal-price-input"
+                            value={newProc.price}
+                            onChange={e => setNewProc({ ...newProc, price: e.target.value })}
+                            type="number"
+                            className="w-full rounded-control border border-border bg-surface px-4 py-3 font-bold tabular-nums text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            required
+                        />
+                    </div>
+                    <label className="flex cursor-pointer items-start gap-3 rounded-card border border-primary/25 bg-primary/5 p-3.5">
+                        <input
+                            type="checkbox"
+                            data-testid="procedure-modal-requires-lab-checkbox"
+                            checked={Boolean(newProc.requires_lab || isCanonicalLabProc)}
+                            disabled={isCanonicalLabProc}
+                            onChange={(e) => setNewProc({ ...newProc, requires_lab: e.target.checked })}
+                            className="mt-0.5 h-4 w-4 rounded border-border text-primary focus:ring-primary/20 disabled:opacity-60"
+                        />
+                        <div className="space-y-0.5">
+                            <div className="flex items-center gap-1.5 text-sm font-bold text-text-primary">
+                                <FlaskConical size={15} className="shrink-0 text-primary" aria-hidden="true" />
+                                <span>{t('procedures_settings.requires_lab_label', 'خدمة مرتبطة بالمعمل')}</span>
+                            </div>
+                            <p className="text-xs text-text-secondary">
+                                {isCanonicalLabProc
+                                    ? t('procedures_settings.requires_lab_canonical_note', 'هذا الإجراء القياسي يدعم طلبات وحسابات المعمل تلقائياً.')
+                                    : t('procedures_settings.requires_lab_hint', 'عند تفعيلها يفتح قسم طلب وحساب المعمل تلقائياً عند تسجيل هذا الإجراء للمريض')}
+                            </p>
+                        </div>
+                    </label>
+                    <ProcedureChartAppearanceControl
+                        controlId="modal-new"
+                        template={newProcStyle.template}
+                        colorKey={newProcStyle.color_key}
+                        onChangeTemplate={(nextTemplate) => setNewProcStyle((prev) => ({
+                            template: nextTemplate,
+                            color_key: nextTemplate === 'NONE' ? null : prev.color_key,
+                        }))}
+                        onChangeColorKey={(nextColorKey) => setNewProcStyle((prev) => ({
+                            ...prev,
+                            color_key: nextColorKey,
+                        }))}
+                        suggestion={suggestProcedureChartTemplate(newProc.name)}
+                        onApplySuggestion={(suggestedTemplate) => setNewProcStyle((prev) => ({
+                            ...prev,
+                            template: suggestedTemplate,
+                        }))}
+                        showCreateDefaultHint={!editingProc}
+                    />
+                    <div className="flex gap-3 pt-2">
+                        <Button type="button" variant="secondary" onClick={() => setIsProcModalOpen(false)} className="flex-1 py-2.5">
+                            {t('procedures_settings.cancel')}
+                        </Button>
+                        <Button data-testid="procedure-modal-submit-button" type="submit" variant="primary" className="flex-1 py-2.5">
+                            {t('procedures_settings.save')}
+                        </Button>
+                    </div>
+                </form>
+            </Modal>
             {/* Materials Modal */}
             <ProceduresMaterialsModal
                 isOpen={materialModal.open}

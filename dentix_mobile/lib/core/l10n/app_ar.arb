@@ -224,10 +224,6 @@
   "@noAllergies": {
     "description": "No allergies message"
   },
-  "retry": "إعادة المحاولة",
-  "@retry": {
-    "description": "Retry button label"
-  },
   "noTreatments": "لا توجد علاجات بعد",
   "@noTreatments": {
     "description": "No treatments message"
@@ -248,10 +244,6 @@
   "@themeDark": {
     "description": "Dark theme option"
   },
-  "language": "اللغة",
-  "@language": {
-    "description": "Language setting label"
-  },
   "theme": "السمة",
   "@theme": {
     "description": "Theme setting label"
@@ -260,13 +252,279 @@
   "@security": {
     "description": "Security section label"
   },
-  "changePassword": "تغيير كلمة المرور",
-  "@changePassword": {
-    "description": "Change password option"
+  "financialOverview": "النظرة المالية العامة",
+  "@financialOverview": {
+    "description": "Financial overview page title"
   },
-  "logout": "تسجيل الخروج",
-  "@logout": {
-    "description": "Logout button"
+  "recordPayment": "تسجيل دفعة",
+  "@recordPayment": {
+    "description": "Record payment button"
+  },
+  "revenue": "الإيرادات",
+  "@revenue": {
+    "description": "Revenue label"
+  },
+  "expense": "المصروفات",
+  "@expense": {
+    "description": "Expense label"
+  },
+  "netIncome": "صافي الدخل",
+  "@netIncome": {
+    "description": "Net income label"
+  },
+  "transactionNumber": "معاملة رقم {number}",
+  "@transactionNumber": {
+    "description": "Transaction number label",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "amount": "المبلغ",
+  "@amount": {
+    "description": "Amount field label"
+  },
+  "date": "التاريخ",
+  "@date": {
+    "description": "Date field label"
+  },
+  "patientId": "رقم المريض",
+  "@patientId": {
+    "description": "Patient ID field label"
+  },
+  "description": "الوصف",
+  "@description": {
+    "description": "Description field label"
+  },
+  "requiredField": "هذا الحقل مطلوب",
+  "@requiredField": {
+    "description": "Required field error message"
+  },
+  "invalidAmount": "يرجى إدخال مبلغ صحيح",
+  "@invalidAmount": {
+    "description": "Invalid amount error message"
+  },
+  "invalidNumber": "يرجى إدخال رقم صحيح",
+  "@invalidNumber": {
+    "description": "Invalid number error message"
+  },
+  "paymentRecorded": "تم تسجيل الدفعة بنجاح",
+  "@paymentRecorded": {
+    "description": "Payment recorded success message"
+  },
+  "prescriptions": "الوصفات الطبية",
+  "@prescriptions": {
+    "description": "Prescriptions page title"
+  },
+  "createPrescription": "إنشاء وصفة طبية",
+  "@createPrescription": {
+    "description": "Create prescription button"
+  },
+  "noPrescriptions": "لا توجد وصفات طبية بعد",
+  "@noPrescriptions": {
+    "description": "No prescriptions message"
+  },
+  "medications": "الأدوية",
+  "@medications": {
+    "description": "Medications section label"
+  },
+  "addMedication": "إضافة دواء",
+  "@addMedication": {
+    "description": "Add medication button"
+  },
+  "medication": "دواء",
+  "@medication": {
+    "description": "Medication label"
+  },
+  "medicationId": "رقم الدواء",
+  "@medicationId": {
+    "description": "Medication ID field label"
+  },
+  "dosage": "الجرعة",
+  "@dosage": {
+    "description": "Dosage field label"
+  },
+  "frequency": "التكرار",
+  "@frequency": {
+    "description": "Frequency field label"
+  },
+  "duration": "المدة",
+  "@duration": {
+    "description": "Duration field label"
+  },
+  "noMedicationsAdded": "لم تتم إضافة أدوية بعد",
+  "@noMedicationsAdded": {
+    "description": "No medications message"
+  },
+  "addAtLeastOneMedication": "يرجى إضافة دواء واحد على الأقل",
+  "@addAtLeastOneMedication": {
+    "description": "Add medication validation message"
+  },
+  "prescriptionCreated": "تم إنشاء الوصفة الطبية بنجاح",
+  "@prescriptionCreated": {
+    "description": "Prescription created success message"
+  },
+  "labOrders": "طلبات المعمل",
+  "@labOrders": {
+    "description": "Lab orders page title"
+  },
+  "createLabOrder": "إنشاء طلب معمل",
+  "@createLabOrder": {
+    "description": "Create lab order button"
+  },
+  "noLabOrders": "لا توجد طلبات معمل بعد",
+  "@noLabOrders": {
+    "description": "No lab orders message"
+  },
+  "dueDate": "تاريخ الاستحقاق",
+  "@dueDate": {
+    "description": "Due date label"
+  },
+  "overdue": "متأخر",
+  "@overdue": {
+    "description": "Overdue badge label"
+  },
+  "all": "الكل",
+  "@all": {
+    "description": "All filter option"
+  },
+  "statusPending": "قيد الانتظار",
+  "@statusPending": {
+    "description": "Pending status label"
+  },
+  "statusInProgress": "قيد التنفيذ",
+  "@statusInProgress": {
+    "description": "In Progress status label"
+  },
+  "statusCompleted": "مكتمل",
+  "@statusCompleted": {
+    "description": "Completed status label"
+  },
+  "statusCancelled": "ملغى",
+  "@statusCancelled": {
+    "description": "Cancelled status label"
+  },
+  "featureComingSoon": "قريباً",
+  "@featureComingSoon": {
+    "description": "Feature coming soon message"
+  },
+  "patientNumber": "مريض رقم {number}",
+  "@patientNumber": {
+    "description": "Patient number label",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "labName": "اسم المعمل",
+  "@labName": {
+    "description": "Lab name field label"
+  },
+  "workItems": "بنود العمل",
+  "@workItems": {
+    "description": "Work items section label"
+  },
+  "addWorkItem": "إضافة بند عمل",
+  "@addWorkItem": {
+    "description": "Add work item button"
+  },
+  "workItem": "بند العمل",
+  "@workItem": {
+    "description": "Work item label"
+  },
+  "workType": "نوع العمل",
+  "@workType": {
+    "description": "Work type field label"
+  },
+  "quantity": "الكمية",
+  "@quantity": {
+    "description": "Quantity field label"
+  },
+  "material": "المادة",
+  "@material": {
+    "description": "Material field label"
+  },
+  "shade": "درجة اللون",
+  "@shade": {
+    "description": "Shade field label"
+  },
+  "noWorkItemsAdded": "لم تتم إضافة بنود عمل بعد",
+  "@noWorkItemsAdded": {
+    "description": "No work items message"
+  },
+  "addAtLeastOneWorkItem": "يرجى إضافة بند عمل واحد على الأقل",
+  "@addAtLeastOneWorkItem": {
+    "description": "Add work item validation message"
+  },
+  "labOrderCreated": "تم إنشاء طلب المعمل بنجاح",
+  "@labOrderCreated": {
+    "description": "Lab order created success message"
+  },
+  "currentPassword": "كلمة المرور الحالية",
+  "@currentPassword": {
+    "description": "Current password field label"
+  },
+  "newPassword": "كلمة المرور الجديدة",
+  "@newPassword": {
+    "description": "New password field label"
+  },
+  "confirmPassword": "تأكيد كلمة المرور",
+  "@confirmPassword": {
+    "description": "Confirm password field label"
+  },
+  "passwordTooShort": "كلمة المرور يجب أن تكون 6 أحرف على الأقل",
+  "@passwordTooShort": {
+    "description": "Password too short error message"
+  },
+  "passwordsDoNotMatch": "كلمتا المرور غير متطابقتين",
+  "@passwordsDoNotMatch": {
+    "description": "Passwords do not match error message"
+  },
+  "passwordChanged": "تم تغيير كلمة المرور بنجاح",
+  "@passwordChanged": {
+    "description": "Password changed success message"
+  },
+  "passwordChangeFailed": "فشل تغيير كلمة المرور",
+  "@passwordChangeFailed": {
+    "description": "Password change failed message"
+  },
+  "fullName": "الاسم الكامل",
+  "@fullName": {
+    "description": "Full name label"
+  },
+  "phone": "رقم الهاتف",
+  "@phone": {
+    "description": "Phone number label"
+  },
+  "dateOfBirth": "تاريخ الميلاد",
+  "@dateOfBirth": {
+    "description": "Date of birth label"
+  },
+  "gender": "الجنس",
+  "@gender": {
+    "description": "Gender label"
+  },
+  "address": "العنوان",
+  "@address": {
+    "description": "Address label"
+  },
+  "notes": "ملاحظات",
+  "@notes": {
+    "description": "Notes label"
+  },
+  "save": "حفظ",
+  "@save": {
+    "description": "Save button"
+  },
+  "male": "ذكر",
+  "@male": {
+    "description": "Male gender option"
+  },
+  "female": "أنثى",
+  "@female": {
+    "description": "Female gender option"
   },
   "appointmentCreated": "تم إنشاء الموعد بنجاح",
   "@appointmentCreated": {
@@ -275,5 +533,65 @@
   "noInfoAvailable": "لا توجد معلومات متاحة",
   "@noInfoAvailable": {
     "description": "No information available message"
+  },
+  "currency": "ج.م",
+  "@currency": {
+    "description": "Display currency label"
+  },
+  "financial": "المالية",
+  "@financial": {
+    "description": "Financial shortcut label"
+  },
+  "pendingAppointments": "المواعيد المعلقة",
+  "@pendingAppointments": {
+    "description": "Pending appointments stat label"
+  },
+  "userFallback": "مستخدم",
+  "@userFallback": {
+    "description": "Fallback user display name"
+  },
+  "patientAdded": "تمت إضافة المريض بنجاح",
+  "@patientAdded": {
+    "description": "Patient added confirmation message"
+  },
+  "startTime": "وقت البدء",
+  "@startTime": {
+    "description": "Appointment start time field label"
+  },
+  "endTime": "وقت الانتهاء",
+  "@endTime": {
+    "description": "Appointment end time field label"
+  },
+  "procedure": "الإجراء",
+  "@procedure": {
+    "description": "Dental procedure field label"
+  },
+  "enterPatientId": "أدخل رقم المريض مباشرة",
+  "@enterPatientId": {
+    "description": "Helper hint for patient ID input"
+  },
+  "unknown": "غير معروف",
+  "@unknown": {
+    "description": "Unknown patient fallback label"
+  },
+  "general": "عام",
+  "@general": {
+    "description": "General procedure fallback label"
+  },
+  "confirmCancelAppointment": "هل أنت متأكد من إلغاء هذا الموعد؟",
+  "@confirmCancelAppointment": {
+    "description": "Cancel appointment confirmation prompt"
+  },
+  "yes": "نعم",
+  "@yes": {
+    "description": "Affirmative action button"
+  },
+  "completeAppointmentQuestion": "إتمام الموعد؟",
+  "@completeAppointmentQuestion": {
+    "description": "Complete appointment dialog title"
+  },
+  "markAppointmentCompleted": "هل تريد تحديد هذا الموعد كمكتمل؟",
+  "@markAppointmentCompleted": {
+    "description": "Complete appointment dialog confirmation message"
   }
 }

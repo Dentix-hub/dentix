@@ -23,26 +23,26 @@ export default function ChartStickyToolBanner({
             data-testid="chart-sticky-tool-banner"
             role="region"
             aria-live="polite"
-            className="flex flex-col gap-3 rounded-2xl border-2 border-blue-500 bg-blue-50/95 p-3.5 shadow-sm dark:border-blue-400 dark:bg-blue-950/80 sm:flex-row sm:items-center sm:justify-between"
+            className="flex flex-col gap-3 rounded-card border border-primary/40 bg-primary/5 p-3.5 sm:flex-row sm:items-center sm:justify-between"
         >
             <div className="flex flex-wrap items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
-                    <MousePointerClick className="h-5 w-5" aria-hidden="true" />
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-primary-700 text-white">
+                    <MousePointerClick className="h-4 w-4" aria-hidden="true" />
                 </div>
 
                 <div className="space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+                        <span className="text-xs font-semibold text-primary-700 dark:text-primary-300">
                             {t('patient_details.chart.sticky_tool_active', 'Sticky Tool Active')}:
                         </span>
-                        <span className="text-sm font-bold text-slate-900 dark:text-white">
+                        <span className="text-sm font-bold text-text-primary">
                             {displayName}
                         </span>
                         <span
-                            className={`rounded px-1.5 py-0.2 text-[10px] font-semibold ${
+                            className={`rounded-control px-1.5 py-0.5 text-[11px] font-medium ${
                                 isFinding
-                                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
-                                    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300'
+                                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                                    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
                             }`}
                         >
                             {isFinding
@@ -52,7 +52,7 @@ export default function ChartStickyToolBanner({
                         {appliedCount > 0 && (
                             <span
                                 data-testid="sticky-applied-count"
-                                className="rounded-full bg-blue-600 px-2 py-0.5 text-xs font-bold text-white shadow-sm"
+                                className="rounded-control bg-primary-700 px-2 py-0.5 text-xs font-semibold text-white tabular-nums"
                             >
                                 {t('patient_details.chart.sticky_applied', {
                                     count: appliedCount,
@@ -61,7 +61,7 @@ export default function ChartStickyToolBanner({
                             </span>
                         )}
                     </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                    <p className="text-xs text-text-secondary">
                         {t(
                             'patient_details.chart.sticky_instructions',
                             'Click teeth on the chart to apply. Press Esc or click Exit when done.'
@@ -72,8 +72,8 @@ export default function ChartStickyToolBanner({
 
             <div className="flex flex-wrap items-center gap-2">
                 {isSurfaceCapable && targetKind === 'surface' && onSurfaceToggle && (
-                    <div className="flex items-center gap-1 rounded-xl border border-blue-200 bg-white/80 p-1 dark:border-blue-800 dark:bg-slate-900/80">
-                        <span className="px-1 text-[11px] font-bold text-slate-500">
+                    <div className="flex items-center gap-1 rounded-control border border-border bg-surface p-1">
+                        <span className="px-1 text-[11px] font-medium text-text-secondary">
                             {t('patient_details.chart.surfaces', 'Surfaces')}:
                         </span>
                         {['M', 'D', 'O', 'I', 'B', 'L', 'P'].map((surf) => {
@@ -85,10 +85,10 @@ export default function ChartStickyToolBanner({
                                     onClick={() => onSurfaceToggle(surf)}
                                     aria-pressed={isSelected}
                                     data-testid={`sticky-surface-pill-${surf}`}
-                                    className={`min-h-11 min-w-11 rounded-lg px-2.5 py-1 text-xs font-bold transition-all ${
+                                    className={`min-h-9 min-w-9 rounded-control px-2 py-1 text-xs font-semibold transition-colors duration-fast ${
                                         isSelected
-                                            ? 'bg-blue-600 text-white shadow-sm'
-                                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                                            ? 'bg-primary-700 text-white'
+                                            : 'bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary'
                                     }`}
                                 >
                                     {surf}
@@ -102,11 +102,11 @@ export default function ChartStickyToolBanner({
                     type="button"
                     onClick={onExit}
                     data-testid="exit-sticky-mode-button"
-                    className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-blue-300 bg-white px-3.5 py-2 text-xs font-bold text-blue-900 shadow-sm transition-colors hover:bg-blue-50 dark:border-blue-700 dark:bg-slate-900 dark:text-blue-200 dark:hover:bg-slate-800"
+                    className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-control border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary transition-colors hover:bg-surface-hover"
                 >
                     <X className="h-4 w-4" aria-hidden="true" />
                     <span>{t('patient_details.chart.exit_sticky', 'Exit Sticky Mode')}</span>
-                    <kbd className="ms-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                    <kbd className="ms-1 rounded bg-surface-subtle px-1.5 py-0.5 text-xs text-text-muted">
                         Esc
                     </kbd>
                 </button>

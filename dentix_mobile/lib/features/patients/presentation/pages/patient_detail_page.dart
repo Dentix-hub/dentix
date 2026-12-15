@@ -4,6 +4,7 @@ import '../../../../core/l10n/app_localizations.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../domain/entities/patient_entity.dart';
 import '../../../treatments/presentation/controllers/treatment_notifier.dart';
 import '../../../treatments/domain/entities/treatment_entity.dart';
@@ -341,8 +342,13 @@ class _PatientDetailPageState extends ConsumerState<PatientDetailPage>
         ),
         title: Text(
           '${appointment.appointmentDate} - ${appointment.startTime}',
+          style: AppTheme.numericStyle(
+            const TextStyle(fontWeight: FontWeight.w500),
+          ),
         ),
-        subtitle: Text(appointment.procedureType ?? 'General Checkup'),
+        subtitle: Text(
+          appointment.procedureType ?? AppLocalizations.of(context)!.general,
+        ),
         trailing: Text(
           appointment.status.toUpperCase(),
           style: TextStyle(
@@ -358,13 +364,13 @@ class _PatientDetailPageState extends ConsumerState<PatientDetailPage>
   Color _getStatusColor(String status) {
     switch (status.toLowerCase()) {
       case 'completed':
-        return Colors.green;
+        return AppColors.success;
       case 'cancelled':
-        return Colors.red;
+        return AppColors.error;
       case 'scheduled':
-        return Colors.blue;
+        return AppColors.primary;
       default:
-        return Colors.grey;
+        return AppColors.textSecondary;
     }
   }
 
@@ -410,13 +416,16 @@ class _PatientDetailPageState extends ConsumerState<PatientDetailPage>
   }
 
   Widget _buildInfoCard({required String title, required String content}) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.surface.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppColors.divider),
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isDark ? AppColors.borderDark : AppColors.border,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

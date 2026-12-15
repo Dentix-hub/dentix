@@ -1,7 +1,7 @@
-import { isValidElement } from 'react';
+import { forwardRef, isValidElement } from 'react';
 import { Loader2 } from 'lucide-react';
 
-const Button = ({
+const Button = forwardRef(({
     children,
     variant = 'primary',
     size = 'md',
@@ -12,7 +12,7 @@ const Button = ({
     onClick,
     type = 'button',
     ...props
-}) => {
+}, ref) => {
     const baseStyles = 'inline-flex items-center justify-center rounded-control font-bold transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-50 disabled:cursor-not-allowed';
 
     const variants = {
@@ -24,13 +24,15 @@ const Button = ({
     };
 
     const sizes = {
+        xs: 'px-2.5 py-1.5 text-xs min-h-9',
         sm: 'px-3 py-1.5 text-xs',
-        md: 'px-5 py-2.5 text-sm',
+        md: 'px-5 py-2.5 text-sm min-h-11',
         lg: 'px-6 py-3.5 text-base',
     };
 
     return (
         <button
+            ref={ref}
             type={type}
             className={`${baseStyles} ${variants[variant] || variants.primary} ${sizes[size] || sizes.md} ${className}`}
             onClick={onClick}
@@ -44,12 +46,14 @@ const Button = ({
                 isValidElement(Icon) ? (
                     <span className="me-2" aria-hidden="true">{Icon}</span>
                 ) : (
-                    <Icon className={`me-2 ${size === 'sm' ? 'h-3 w-3' : 'h-4 w-4'}`} aria-hidden="true" />
+                    <Icon className={`me-2 ${size === 'xs' || size === 'sm' ? 'h-3 w-3' : 'h-4 w-4'}`} aria-hidden="true" />
                 )
             ) : null}
             {children}
         </button>
     );
-};
+});
+
+Button.displayName = 'Button';
 
 export default Button;

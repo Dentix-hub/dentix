@@ -529,7 +529,7 @@ export default function HistoricalCareSessionModal({
                         <label className="text-xs font-bold text-text-primary">
                             {t('care_session.delivered_steps', 'Delivered Clinical Steps')}
                         </label>
-                        <span className="text-[10px] text-text-secondary">
+                        <span className="text-xs text-text-secondary">
                             {steps.length} {t('care_session.steps_added', 'steps recorded')}
                         </span>
                     </div>
@@ -609,7 +609,7 @@ export default function HistoricalCareSessionModal({
                                 'Clinical Measurements & Observations',
                             )}
                         </label>
-                        <span className="text-[10px] text-text-secondary">
+                        <span className="text-xs text-text-secondary">
                             {observations.length} {t('care_session.obs_added', 'measurements')}
                         </span>
                     </div>

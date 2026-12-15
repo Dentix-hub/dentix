@@ -99,8 +99,7 @@ class _RecordPaymentBottomSheetState
                 keyboardType: TextInputType.number,
                 decoration: InputDecoration(
                   labelText: l10n.amount,
-                  prefixIcon: const Icon(Icons.attach_money),
-                  border: const OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.payments_outlined),
                 ),
                 validator: (value) {
                   if (value == null || value.isEmpty) {
@@ -122,7 +121,6 @@ class _RecordPaymentBottomSheetState
                   decoration: InputDecoration(
                     labelText: l10n.date,
                     prefixIcon: const Icon(Icons.calendar_today),
-                    border: const OutlineInputBorder(),
                   ),
                   child: Text(DateFormat('MMM d, yyyy').format(_selectedDate)),
                 ),
@@ -136,7 +134,6 @@ class _RecordPaymentBottomSheetState
                 decoration: InputDecoration(
                   labelText: l10n.patientId,
                   prefixIcon: const Icon(Icons.person),
-                  border: const OutlineInputBorder(),
                 ),
                 validator: (value) {
                   if (value == null || value.isEmpty) {
@@ -157,7 +154,6 @@ class _RecordPaymentBottomSheetState
                 decoration: InputDecoration(
                   labelText: l10n.description,
                   prefixIcon: const Icon(Icons.notes),
-                  border: const OutlineInputBorder(),
                   alignLabelWithHint: true,
                 ),
               ),

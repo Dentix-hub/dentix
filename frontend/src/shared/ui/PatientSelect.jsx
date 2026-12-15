@@ -48,7 +48,7 @@ export default function PatientSelect({ patients = [], value, onChange, onQuickA
                         </div>
                     </div>
                     <Transition as={Fragment} leave="transition ease-in duration-100" leaveFrom="opacity-100" leaveTo="opacity-0" afterLeave={() => setQuery('')}>
-                        <ComboboxOptions className="absolute mt-1 max-h-64 w-full overflow-auto rounded-xl bg-white dark:bg-slate-900 py-2 text-base shadow-2xl ring-1 ring-black/5 focus:outline-none sm:text-sm z-[100] border border-border/50">
+                        <ComboboxOptions className="absolute mt-1 max-h-64 w-full overflow-auto rounded-xl bg-white dark:bg-slate-900 py-2 text-base shadow-medium ring-1 ring-black/5 focus:outline-none sm:text-sm z-dropdown border border-border/50">
                             {options.length === 0 && debouncedQuery !== '' ? (
                                 <div className="py-6 px-4 text-slate-500 italic text-center text-xs font-bold">{t('common.no_results', 'No results found')}</div>
                             ) : options.map((patient) => (
@@ -60,10 +60,10 @@ export default function PatientSelect({ patients = [], value, onChange, onQuickA
                                     {({ selected, focus }) => (
                                         <>
                                             <div className="flex items-center gap-3">
-                                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-[10px] ${focus ? 'bg-white/20 text-white' : 'bg-primary/10 text-primary'}`}>{patient.name?.charAt(0).toUpperCase() || '?'}</div>
+                                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs ${focus ? 'bg-white/20 text-white' : 'bg-primary/10 text-primary'}`}>{patient.name?.charAt(0).toUpperCase() || '?'}</div>
                                                 <div className="flex min-w-0 flex-1 flex-col">
                                                     <span className="truncate text-sm font-bold" dir="auto">{patient.name}</span>
-                                                    <span className={`text-[10px] font-bold ${focus ? 'text-white/70' : 'text-slate-500'}`}>
+                                                    <span className={`text-xs font-bold ${focus ? 'text-white/70' : 'text-slate-500'}`}>
                                                         <span dir="ltr">#{patient.file_number || patient.id}</span>{patient.phone ? <> · <span dir="ltr">{patient.phone}</span></> : null}
                                                     </span>
                                                 </div>

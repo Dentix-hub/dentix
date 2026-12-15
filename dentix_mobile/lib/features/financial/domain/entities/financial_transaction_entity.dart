@@ -31,10 +31,15 @@ class FinancialTransactionEntity with _$FinancialTransactionEntity {
   /// Check if transaction is expense
   bool get isExpense => type == TransactionType.expense;
 
-  /// Get formatted amount with sign
+  /// Get formatted amount with sign (currency-neutral)
   String get formattedAmount {
     final sign = isRevenue ? '+' : '-';
-    return '$sign\$${amount.toStringAsFixed(2)}';
+    return '$sign${amount.toStringAsFixed(2)}';
+  }
+
+  /// Get formatted amount with localized currency label
+  String formatWithCurrency(String currency) {
+    return '$formattedAmount $currency';
   }
 }
 

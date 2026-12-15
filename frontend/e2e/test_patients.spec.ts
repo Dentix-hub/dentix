@@ -125,15 +125,17 @@ test.describe('Patient Workspace V2', () => {
     await searchFor(page, `#${patient.id}`);
     await expect(page.getByRole('link', { name: patient.name, exact: true })).toBeVisible({ timeout: 10000 });
 
-    const archiveButton = page.getByRole('button', { name: /Archive patient|أرشفة المريض/i }).first();
-    await archiveButton.click();
+    const moreActionsButton = page.getByRole('button', { name: /More actions|المزيد من الإجراءات/i }).first();
+    await moreActionsButton.click();
+    await page.getByRole('menuitem', { name: /Archive patient|أرشفة المريض/i }).click();
     const confirmation = page.getByRole('dialog', { name: /Archive patient|أرشفة المريض/i });
     await expect(confirmation.getByText(patient.name)).toBeVisible();
     await confirmation.getByRole('button', { name: /Cancel|إلغاء/i }).click();
-    await expect(archiveButton).toBeFocused();
+    await expect(moreActionsButton).toBeFocused();
     await expect(page.getByRole('link', { name: patient.name, exact: true })).toBeVisible();
 
-    await archiveButton.click();
+    await moreActionsButton.click();
+    await page.getByRole('menuitem', { name: /Archive patient|أرشفة المريض/i }).click();
     await confirmation.getByRole('button', { name: /Confirm|تأكيد/i }).click();
 
     await expect(page.getByRole('link', { name: patient.name, exact: true })).toHaveCount(0, { timeout: 10000 });

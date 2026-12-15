@@ -261,7 +261,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                     detail = null;
                 }
             }
-            setExportError(detail || 'فشل تصدير بيانات العيادة للنسخة المحلية');
+            setExportError(detail || t('super_admin.tenant_detail.local_export_fail', 'فشل تصدير بيانات العيادة للنسخة المحلية'));
         } finally {
             setExportLoading(false);
         }
@@ -317,25 +317,25 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
 
                 {loading ? (
                     <div className="space-y-6 animate-pulse">
-                        <div className="h-32 bg-slate-100 dark:bg-slate-800 rounded-3xl" />
+                        <div className="h-32 bg-slate-100 dark:bg-slate-800 rounded-card" />
                         <div className="grid grid-cols-2 gap-4">
-                            <div className="h-24 bg-slate-100 dark:bg-slate-800 rounded-2xl" />
-                            <div className="h-24 bg-slate-100 dark:bg-slate-800 rounded-2xl" />
+                            <div className="h-24 bg-slate-100 dark:bg-slate-800 rounded-xl" />
+                            <div className="h-24 bg-slate-100 dark:bg-slate-800 rounded-xl" />
                         </div>
                     </div>
                 ) : !data ? (
-                    <div className="p-8 text-center text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-2xl">
+                    <div className="p-8 text-center text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-card">
                         <Activity className="mx-auto mb-3 opacity-20" size={48} />
                         <p className="font-bold">{t('super_admin.tenant_detail.load_failed')}</p>
                         <p className="text-xs mt-1">{t('super_admin.tenant_detail.retry_hint')}</p>
                     </div>
                 ) : (
                     <>
-                        <div className="bg-gradient-to-br from-indigo-500 to-teal-600 p-6 rounded-3xl text-white shadow-lg shadow-indigo-500/20">
-                            <h3 className="text-2xl font-bold mb-1">
+                        <div className="bg-slate-900 dark:bg-slate-800/90 p-5 rounded-card border border-slate-800 dark:border-slate-700 text-white">
+                            <h3 className="text-xl font-bold mb-1">
                                 {data.tenant?.name || t('super_admin.tenant_detail.unnamed')}
                             </h3>
-                            <p className="text-indigo-100 flex items-center gap-2 text-sm">
+                            <p className="text-slate-300 flex items-center gap-2 text-sm">
                                 <Globe size={14} />
                                 <span>
                                     {data.tenant?.domain
@@ -344,10 +344,10 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                 </span>
                             </p>
 
-                            <div className="mt-6 flex flex-col gap-3">
+                            <div className="mt-5 flex flex-col gap-3">
                                 <select
                                     aria-label={t('super_admin.tenant_detail.auto_admin')}
-                                    className="w-full bg-white/20 text-white placeholder-white/50 border border-white/20 rounded-xl px-4 py-2.5 outline-none focus:ring-2 focus:ring-white/50 [&>option]:text-slate-800 text-sm"
+                                    className="w-full bg-slate-800 dark:bg-slate-900 text-white placeholder-slate-400 border border-slate-700 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-indigo-500 [&>option]:text-slate-800 text-sm"
                                     value={selectedUser}
                                     onChange={(event) => setSelectedUser(event.target.value)}
                                 >
@@ -366,12 +366,12 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         onChange={(event) => setReason(event.target.value)}
                                         placeholder={t('super_admin.tenant_detail.reason_placeholder')}
                                         aria-label={t('super_admin.tenant_detail.reason_placeholder')}
-                                        className="w-full bg-white/20 text-white placeholder-white/70 border border-white/20 rounded-xl px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-white/50"
+                                        className="w-full bg-slate-800 dark:bg-slate-900 text-white placeholder-slate-400 border border-slate-700 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
                                     />
-                                    <div className="flex items-center justify-between text-[11px] text-white/80 mt-1 px-1">
+                                    <div className="flex items-center justify-between text-xs text-slate-300 mt-1.5 px-1">
                                         <span>{t('super_admin.tenant_detail.readonly_scope')}</span>
                                         {reason && reason.trim().length < 5 && (
-                                            <span className="text-rose-200">{t('super_admin.tenant_detail.min_reason')}</span>
+                                            <span className="text-rose-300">{t('super_admin.tenant_detail.min_reason')}</span>
                                         )}
                                     </div>
                                 </div>
@@ -380,7 +380,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                     type="button"
                                     onClick={handleStartImpersonation}
                                     disabled={!reason || reason.trim().length < 5}
-                                    className="w-full bg-white/20 hover:bg-white/30 disabled:opacity-40 disabled:cursor-not-allowed backdrop-blur-md px-4 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all"
+                                    className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2.5 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
                                 >
                                     <Shield size={16} />
                                     {t('super_admin.tenant_detail.start_impersonation')}
@@ -388,52 +388,52 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-4">
-                            <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
-                                <Users size={20} className="text-teal-500 mb-2" />
-                                <div className="text-xl font-bold text-slate-800 dark:text-white">{data.stats?.patients_count || 0}</div>
-                                <div className="text-xs text-slate-500">{t('super_admin.tenant_detail.patients')}</div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                                <Users size={18} className="text-teal-500 mb-2" />
+                                <div className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">{data.stats?.patients_count || 0}</div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400">{t('super_admin.tenant_detail.patients')}</div>
                             </div>
-                            <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
-                                <Calendar size={20} className="text-blue-500 mb-2" />
-                                <div className="text-xl font-bold text-slate-800 dark:text-white">{data.stats?.appointments_count || 0}</div>
-                                <div className="text-xs text-slate-500">{t('super_admin.tenant_detail.appointments')}</div>
+                            <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                                <Calendar size={18} className="text-blue-500 mb-2" />
+                                <div className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">{data.stats?.appointments_count || 0}</div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400">{t('super_admin.tenant_detail.appointments')}</div>
                             </div>
-                            <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
-                                <DollarSign size={20} className="text-amber-500 mb-2" />
-                                <div className="text-xl font-bold text-slate-800 dark:text-white">{(data.stats?.total_revenue || 0).toLocaleString(i18n.language)}</div>
-                                <div className="text-xs text-slate-500">{t('super_admin.tenant_detail.revenue')}</div>
+                            <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                                <DollarSign size={18} className="text-amber-500 mb-2" />
+                                <div className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">{(data.stats?.total_revenue || 0).toLocaleString(i18n.language)}</div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400">{t('super_admin.tenant_detail.revenue')}</div>
                             </div>
-                            <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
-                                <Shield size={20} className="text-indigo-500 mb-2" />
-                                <div className="text-xl font-bold text-slate-800 dark:text-white">{data.tenant?.plan || 'trial'}</div>
-                                <div className="text-xs text-slate-500">{t('super_admin.tenant_detail.current_plan')}</div>
+                            <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                                <Shield size={18} className="text-indigo-500 mb-2" />
+                                <div className="text-lg font-bold text-slate-900 dark:text-white">{data.tenant?.plan || 'trial'}</div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400">{t('super_admin.tenant_detail.current_plan')}</div>
                             </div>
                         </div>
 
-                        <div className="space-y-4">
-                            <h4 className="text-sm font-bold text-slate-400 uppercase tracking-wider">
+                        <div className="space-y-3">
+                            <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400">
                                 {t('super_admin.tenant_detail.contact_info')}
                             </h4>
-                            <div className="space-y-3">
-                                <div className="flex items-center gap-4 p-4 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-100 dark:border-slate-800">
-                                    <div className="p-2.5 bg-white dark:bg-slate-800 rounded-xl shadow-sm text-indigo-500">
-                                        <Mail size={18} />
+                            <div className="space-y-2.5">
+                                <div className="flex items-center gap-3 p-3.5 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                                    <div className="p-2 bg-white dark:bg-slate-800 rounded-lg border border-slate-200/60 dark:border-slate-700 text-indigo-500">
+                                        <Mail size={16} />
                                     </div>
                                     <div className="flex-1 min-w-0">
-                                        <div className="text-xs text-slate-500 mb-0.5">{t('super_admin.tenant_detail.email')}</div>
+                                        <div className="text-xs text-slate-500 dark:text-slate-400 mb-0.5">{t('super_admin.tenant_detail.email')}</div>
                                         <div className="text-sm font-bold text-slate-800 dark:text-white truncate">
                                             {data.tenant?.admin_email || unavailable}
                                         </div>
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-4 p-4 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-100 dark:border-slate-800">
-                                    <div className="p-2.5 bg-white dark:bg-slate-800 rounded-xl shadow-sm text-teal-500">
-                                        <Phone size={18} />
+                                <div className="flex items-center gap-3 p-3.5 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                                    <div className="p-2 bg-white dark:bg-slate-800 rounded-lg border border-slate-200/60 dark:border-slate-700 text-teal-500">
+                                        <Phone size={16} />
                                     </div>
                                     <div className="flex-1 min-w-0">
-                                        <div className="text-xs text-slate-500 mb-0.5">{t('super_admin.tenant_detail.phone')}</div>
-                                        <div className="text-sm font-bold text-slate-800 dark:text-white">
+                                        <div className="text-xs text-slate-500 dark:text-slate-400 mb-0.5">{t('super_admin.tenant_detail.phone')}</div>
+                                        <div className="text-sm font-bold text-slate-800 dark:text-white tabular-nums" dir="ltr">
                                             {data.tenant?.contact_phone || unavailable}
                                         </div>
                                     </div>
@@ -441,36 +441,36 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                             </div>
                         </div>
 
-                        <div className="space-y-4">
-                            <h4 className="text-sm font-bold text-slate-400 uppercase tracking-wider">
+                        <div className="space-y-3">
+                            <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400">
                                 {t('super_admin.tenant_detail.activity_title')}
                             </h4>
-                            <div className="space-y-3">
-                                <div className="flex items-center justify-between p-4 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800">
+                            <div className="space-y-2.5">
+                                <div className="flex items-center justify-between p-3.5 bg-white dark:bg-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800">
                                     <div className="flex items-center gap-3">
-                                        <div className="p-2 bg-slate-50 dark:bg-slate-700 rounded-lg text-slate-500">
-                                            <Clock size={16} />
+                                        <div className="p-2 bg-slate-50 dark:bg-slate-700 rounded-lg text-slate-500 dark:text-slate-300">
+                                            <Clock size={15} />
                                         </div>
                                         <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
                                             {t('super_admin.tenant_detail.joined')}
                                         </span>
                                     </div>
-                                    <span className="text-sm font-bold text-slate-800 dark:text-white">
+                                    <span className="text-sm font-bold text-slate-800 dark:text-white tabular-nums">
                                         {data.tenant?.created_at
                                             ? format(new Date(data.tenant.created_at), 'dd MMM yyyy', { locale: dateLocale })
                                             : '-'}
                                     </span>
                                 </div>
-                                <div className="flex items-center justify-between p-4 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800">
+                                <div className="flex items-center justify-between p-3.5 bg-white dark:bg-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800">
                                     <div className="flex items-center gap-3">
-                                        <div className="p-2 bg-slate-50 dark:bg-slate-700 rounded-lg text-slate-500">
-                                            <Activity size={16} />
+                                        <div className="p-2 bg-slate-50 dark:bg-slate-700 rounded-lg text-slate-500 dark:text-slate-300">
+                                            <Activity size={15} />
                                         </div>
                                         <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
                                             {t('super_admin.tenant_detail.last_activity')}
                                         </span>
                                     </div>
-                                    <span className="text-sm font-bold text-slate-800 dark:text-white">
+                                    <span className="text-sm font-bold text-slate-800 dark:text-white tabular-nums">
                                         {data.stats?.last_activity
                                             ? format(new Date(data.stats.last_activity), 'dd MMM HH:mm', { locale: dateLocale })
                                             : t('super_admin.tenant_detail.no_activity')}
@@ -481,9 +481,9 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
 
                         {/* PR-03: Commercial Entitlements & Subscription Access (Visually distinct from rollout pilots) */}
                         {entitlements && (
-                            <div className="space-y-4">
+                            <div className="space-y-3">
                                 <div className="flex items-center justify-between">
-                                    <h4 className="text-sm font-bold text-slate-400 uppercase tracking-wider">
+                                    <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400">
                                         {t('super_admin.tenant_detail.entitlements_title', 'الاستحقاقات التجارية والاشتراك')}
                                     </h4>
                                     <span
@@ -505,7 +505,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
 
                                 {/* Hard Disabled Alert */}
                                 {entitlements.is_hard_disabled && (
-                                    <div className="flex items-center gap-3 p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 rounded-2xl text-xs font-semibold">
+                                    <div className="flex items-center gap-3 p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 rounded-xl text-xs font-semibold">
                                         <AlertTriangle size={18} className="text-rose-600 shrink-0" />
                                         <span>
                                             {t(
@@ -517,22 +517,22 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                 )}
 
                                 {/* Plan & Lifecycle Summary */}
-                                <div className="p-4 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-3">
+                                <div className="p-4 bg-white dark:bg-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800 space-y-3">
                                     <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700/60">
                                         <div>
-                                            <span className="text-xs text-slate-400 block font-medium">
+                                            <span className="text-xs text-slate-500 dark:text-slate-400 block font-medium">
                                                 {t('super_admin.tenant_detail.effective_plan', 'الباقة المعتمدة')}
                                             </span>
-                                            <span className="text-base font-bold text-slate-800 dark:text-white">
+                                            <span className="text-base font-bold text-slate-900 dark:text-white">
                                                 {isRtl ? entitlements.plan_display_name_ar : entitlements.plan_display_name_en}
                                             </span>
                                         </div>
                                         <div className="text-end">
-                                            <span className="text-xs text-slate-400 block font-medium">
+                                            <span className="text-xs text-slate-500 dark:text-slate-400 block font-medium">
                                                 {t('super_admin.tenant_detail.status', 'حالة الاشتراك')}
                                             </span>
                                             <span
-                                                className={`inline-block px-2 py-0.5 rounded-md text-xs font-bold uppercase ${
+                                                className={`inline-block px-2 py-0.5 rounded-md text-xs font-bold ${
                                                     entitlements.effective_subscription_status === 'active' || entitlements.effective_subscription_status === 'trial'
                                                         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
                                                         : entitlements.effective_subscription_status === 'grace'
@@ -547,21 +547,21 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
 
                                     {/* Dates & Periods */}
                                     <div className="grid grid-cols-2 gap-2 text-xs">
-                                        <div className="p-2.5 bg-slate-50 dark:bg-slate-700/40 rounded-xl">
-                                            <span className="text-slate-400 block mb-0.5">
+                                        <div className="p-2.5 bg-slate-50 dark:bg-slate-700/40 rounded-lg">
+                                            <span className="text-slate-500 dark:text-slate-400 block mb-0.5">
                                                 {t('super_admin.tenant_detail.sub_end_date', 'تاريخ انتهاء الباقة')}
                                             </span>
-                                            <span className="font-bold text-slate-700 dark:text-slate-200">
+                                            <span className="font-bold text-slate-800 dark:text-slate-200 tabular-nums">
                                                 {entitlements.subscription_end_date
                                                     ? format(new Date(entitlements.subscription_end_date), 'dd MMM yyyy', { locale: dateLocale })
                                                     : t('super_admin.tenant_detail.not_set', 'غير محدد')}
                                             </span>
                                         </div>
-                                        <div className="p-2.5 bg-slate-50 dark:bg-slate-700/40 rounded-xl">
-                                            <span className="text-slate-400 block mb-0.5">
+                                        <div className="p-2.5 bg-slate-50 dark:bg-slate-700/40 rounded-lg">
+                                            <span className="text-slate-500 dark:text-slate-400 block mb-0.5">
                                                 {t('super_admin.tenant_detail.grace_until', 'فترة السماح حتى')}
                                             </span>
-                                            <span className="font-bold text-slate-700 dark:text-slate-200">
+                                            <span className="font-bold text-slate-800 dark:text-slate-200 tabular-nums">
                                                 {entitlements.grace_period_until
                                                     ? format(new Date(entitlements.grace_period_until), 'dd MMM yyyy', { locale: dateLocale })
                                                     : t('super_admin.tenant_detail.none', 'لا توجد')}
@@ -570,7 +570,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                     </div>
 
                                     {/* Clinical Invariant Notice */}
-                                    <div className="p-2.5 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 rounded-xl text-xs text-indigo-900 dark:text-indigo-200 flex items-center gap-2">
+                                    <div className="p-2.5 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 rounded-lg text-xs text-indigo-900 dark:text-indigo-200 flex items-center gap-2">
                                         <Lock size={14} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
                                         <span>
                                             {t(
@@ -583,44 +583,44 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
 
                                 {/* Truthful Capacities: Seats & AI */}
                                 <div className="grid grid-cols-2 gap-3">
-                                    <div className="p-3.5 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-1">
+                                    <div className="p-3.5 bg-white dark:bg-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800 space-y-1">
                                         <div className="flex items-center gap-2 text-teal-600 dark:text-teal-400">
                                             <Users size={16} />
                                             <span className="text-xs font-bold">
                                                 {t('super_admin.tenant_detail.seats_capacity', 'المقاعد النشطة')}
                                             </span>
                                         </div>
-                                        <div className="text-lg font-bold text-slate-800 dark:text-white">
+                                        <div className="text-lg font-bold text-slate-800 dark:text-white tabular-nums">
                                             {entitlements.capacities?.seats?.used || 0}
-                                            <span className="text-xs font-normal text-slate-400">
+                                            <span className="text-xs font-normal text-text-muted">
                                                 {' / '}
                                                 {entitlements.capacities?.seats?.limit != null
                                                     ? entitlements.capacities.seats.limit
                                                     : t('super_admin.tenant_detail.unlimited', 'غير محدد')}
                                             </span>
                                         </div>
-                                        <div className="text-[11px] text-slate-400">
+                                        <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                                             {entitlements.capacities?.seats?.is_exhausted
                                                 ? t('super_admin.tenant_detail.seats_exhausted', 'تم استنفاد المقاعد')
                                                 : `${t('super_admin.tenant_detail.seats_remaining', 'المتبقي')}: ${entitlements.capacities?.seats?.remaining ?? '-'}`}
                                         </div>
                                     </div>
 
-                                    <div className="p-3.5 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-1">
+                                    <div className="p-3.5 bg-white dark:bg-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800 space-y-1">
                                         <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
                                             <Cpu size={16} />
                                             <span className="text-xs font-bold">
                                                 {t('super_admin.tenant_detail.ai_capacity', 'حد الذكاء الاصطناعي')}
                                             </span>
                                         </div>
-                                        <div className="text-lg font-bold text-slate-800 dark:text-white">
+                                        <div className="text-lg font-bold text-slate-800 dark:text-white tabular-nums">
                                             {entitlements.capacities?.ai?.daily_limit || 0}
-                                            <span className="text-xs font-normal text-slate-400">
+                                            <span className="text-xs font-normal text-text-muted">
                                                 {' '}
                                                 {t('super_admin.tenant_detail.per_day', 'طلب / يوم')}
                                             </span>
                                         </div>
-                                        <div className="text-xs text-slate-500 space-y-1">
+                                        <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1 tabular-nums">
                                             <p>{isRtl ? 'المستهلك / المحجوز / غير محسوم' : 'Consumed / reserved / uncertain'}: {entitlements.capacities?.ai?.consumed_count ?? '—'} / {entitlements.capacities?.ai?.reserved_count ?? '—'} / {entitlements.capacities?.ai?.uncertain_count ?? '—'}</p>
                                             <p>{isRtl ? 'المتبقي' : 'Remaining'}: {entitlements.capacities?.ai?.remaining_quota ?? unavailable}</p>
                                             <p>{isRtl ? 'موعد التجديد اليومي' : 'Daily reset'}: {entitlements.capacities?.ai?.end_utc || unavailable} ({entitlements.capacities?.ai?.timezone || '—'})</p>
@@ -632,12 +632,12 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                     const res = await api.get(`/api/v1/admin/tenants/${tenantId}/entitlements`).catch(() => ({ data: null }));
                                     if (activeTenant.current === tenantId) setEntitlements(res.data?.data ?? res.data);
                                 }} />
-                                {entitlements.future_plan_id && <p className="rounded border border-sky-200 p-3 text-sm dark:border-sky-700">
+                                {entitlements.future_plan_id && <p className="rounded-xl border border-sky-200 p-3 text-sm dark:border-sky-700 tabular-nums">
                                     {isRtl ? 'الباقة المدفوعة التالية' : 'Next paid plan'}: {availablePlans.find(p => p.id === entitlements.future_plan_id)?.display_name_ar || `#${entitlements.future_plan_id}`} · {isRtl ? 'تبدأ' : 'Starts'}: {entitlements.future_plan_start_date}
                                 </p>}
                                 {/* Capabilities Access Table */}
-                                <div className="p-4 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-2.5">
-                                    <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
+                                <div className="p-4 bg-white dark:bg-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800 space-y-2.5">
+                                    <div className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-2">
                                         {t('super_admin.tenant_detail.capabilities_matrix', 'مصفوفة الخدمات والإمكانيات')}
                                     </div>
                                     <div className="space-y-1.5 divide-y divide-slate-100 dark:divide-slate-700/50">
@@ -649,7 +649,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                                         {cap.effective_allowed ? (
                                                             <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
                                                         ) : (
-                                                            <XCircle size={15} className="text-slate-400 shrink-0" />
+                                                            <XCircle size={15} className="text-text-muted shrink-0" />
                                                         )}
                                                         <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
                                                             {isRtl ? cap.display_name_ar : cap.display_name_en}
@@ -657,7 +657,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                                     </div>
                                                     <div className="flex items-center gap-1.5 shrink-0">
                                                         <span
-                                                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                                            className={`px-1.5 py-0.5 rounded text-xs font-bold ${
                                                                 cap.effective_allowed
                                                                     ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-400'
                                                                     : 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-400'
@@ -667,7 +667,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                                                 ? t('super_admin.tenant_detail.allowed', 'متاح')
                                                                 : t('super_admin.tenant_detail.denied', 'محجوب')}
                                                         </span>
-                                                        <span className="text-[10px] text-slate-400">
+                                                        <span className="text-xs text-text-muted">
                                                             ({cap.enforcement_status === 'enforced'
                                                                 ? t('super_admin.tenant_detail.status_enforced', 'مطبق')
                                                                 : t('super_admin.tenant_detail.status_shadow', 'ظل')})
@@ -681,17 +681,17 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                         )}
 
                         {/* PR-11 Commercial & Security Lifecycle Actions */}
-                        <div className="space-y-4">
-                            <h4 className="text-sm font-bold text-slate-400 uppercase tracking-wider">
+                        <div className="space-y-3">
+                            <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400">
                                 {t('super_admin.tenant_detail.admin_actions_title', 'التحكم الإداري والتجاري')}
                             </h4>
-                            <div className="p-4 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-3">
+                            <div className="p-4 bg-white dark:bg-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800 space-y-3">
                                 <div className="grid grid-cols-2 gap-2 text-xs font-bold">
                                     {data.tenant?.subscription_status !== 'suspended_admin' ? (
                                         <button
                                             type="button"
                                             onClick={() => handleOpenAction('suspend')}
-                                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl transition-all cursor-pointer"
+                                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl transition-colors cursor-pointer"
                                         >
                                             <PauseCircle size={15} />
                                             <span>{t('super_admin.tenant_detail.btn_suspend', 'إيقاف تجاري')}</span>
@@ -700,7 +700,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         <button
                                             type="button"
                                             onClick={() => handleOpenAction('reactivate')}
-                                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl transition-all cursor-pointer"
+                                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl transition-colors cursor-pointer"
                                         >
                                             <PlayCircle size={15} />
                                             <span>{t('super_admin.tenant_detail.btn_reactivate', 'إعادة التفعيل')}</span>
@@ -711,7 +711,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         <button
                                             type="button"
                                             onClick={() => handleOpenAction('security_disable')}
-                                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-xl transition-all cursor-pointer"
+                                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-xl transition-colors cursor-pointer"
                                         >
                                             <PowerOff size={15} />
                                             <span>{t('super_admin.tenant_detail.btn_security_disable', 'تعطيل أمني')}</span>
@@ -720,7 +720,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         <button
                                             type="button"
                                             onClick={() => handleOpenAction('reactivate')}
-                                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl transition-all cursor-pointer"
+                                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl transition-colors cursor-pointer"
                                         >
                                             <PlayCircle size={15} />
                                             <span>{t('super_admin.tenant_detail.btn_reactivate', 'إعادة التفعيل')}</span>
@@ -732,11 +732,11 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                 <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
                                     <div className="flex items-center justify-between text-xs">
                                         <span className="font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
-                                            <ArrowDownCircle size={14} className="text-slate-400" />
+                                            <ArrowDownCircle size={14} className="text-text-muted" />
                                             {t('super_admin.tenant_detail.schedule_downgrade', 'جدولة تخفيض عند التجديد')}
                                         </span>
                                         {data.tenant?.scheduled_downgrade_plan_id && (
-                                            <span className="text-[11px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">
+                                            <span className="text-xs font-bold text-amber-600 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">
                                                 {t('super_admin.tenant_detail.downgrade_scheduled', 'مجدول')}
                                             </span>
                                         )}
@@ -760,7 +760,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                             type="button"
                                             onClick={handleScheduleDowngrade}
                                             disabled={!selectedDowngradePlan || downgradeLoading}
-                                            className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-bold rounded-xl transition-all shrink-0 cursor-pointer"
+                                            className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-bold rounded-xl transition-colors shrink-0 cursor-pointer"
                                         >
                                             {t('super_admin.tenant_detail.schedule_btn', 'جدولة')}
                                         </button>
@@ -773,8 +773,8 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         <span className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
                                             {t('super_admin.tenant_detail.local_export_title', 'تصدير للنسخة المحلية (Offline .dmig)')}
                                         </span>
-                                        <span className="text-[11px] text-slate-500 block">
-                                            نقل المرضى والحسابات والأشعة والموظفين إلى جهاز العيادة بدون إنترنت
+                                        <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                                            {t('super_admin.tenant_detail.local_export_desc', 'نقل المرضى والحسابات والأشعة والموظفين إلى جهاز العيادة بدون إنترنت')}
                                         </span>
                                     </div>
                                     <button
@@ -783,27 +783,27 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                             setExportError('');
                                             setExportModalOpen(true);
                                         }}
-                                        className="flex items-center gap-1.5 px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl transition-all shrink-0 cursor-pointer"
+                                        className="flex items-center gap-1.5 px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl transition-colors shrink-0 cursor-pointer"
                                     >
                                         <Download size={14} />
-                                        <span>تصدير بيانات العيادة للأوفلاين</span>
+                                        <span>{t('super_admin.tenant_detail.local_export_btn', 'تصدير بيانات العيادة للأوفلاين')}</span>
                                     </button>
                                 </div>
                             </div>
                         </div>
 
-                        <div className="space-y-4">
-                            <h4 className="text-sm font-bold text-slate-400 uppercase tracking-wider">
+                        <div className="space-y-3">
+                            <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400">
                                 {t('super_admin.tenant_detail.features_title', 'ميزات العيادة ومسار البداية')}
                             </h4>
-                            <div className="p-4 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-3">
+                            <div className="p-4 bg-white dark:bg-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800 space-y-3">
                                 <div>
                                     <span className="text-sm font-bold text-slate-800 dark:text-white block">
                                         {t('super_admin.tenant_detail.onboarding_checklist', 'دليل البداية وقائمة المهام')}
                                     </span>
                                     <span className="text-xs text-slate-500">
                                         {t('super_admin.tenant_detail.effective_status', 'الحالة الفعلية')}:{' '}
-                                        <strong className={effectiveState ? 'text-emerald-500 font-bold' : 'text-slate-400 font-bold'}>
+                                        <strong className={effectiveState ? 'text-emerald-500 font-bold' : 'text-text-muted font-bold'}>
                                             {effectiveState
                                                 ? t('super_admin.tenant_detail.status_enabled', 'مفعل')
                                                 : t('super_admin.tenant_detail.status_disabled', 'معطل')}
@@ -858,7 +858,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
                     <button
                         type="button"
-                        className="w-full py-3 bg-slate-800 dark:bg-slate-700 text-white font-bold rounded-2xl hover:bg-slate-900 transition-colors"
+                        className="w-full py-2.5 bg-slate-800 dark:bg-slate-700 text-white font-bold text-sm rounded-xl hover:bg-slate-900 dark:hover:bg-slate-600 transition-colors cursor-pointer"
                         onClick={onClose}
                     >
                         {t('super_admin.tenant_detail.close')}
@@ -874,7 +874,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                 >
                     <div className="space-y-4 pt-2">
                         {actionModal.loading && !actionModal.preview ? (
-                            <div className="p-4 text-center text-xs text-slate-500 animate-pulse">
+                            <div className="p-4 text-center text-xs text-slate-500">
                                 {t('super_admin.tenant_detail.loading_preview', 'جاري جلب معاينة الأثر...')}
                             </div>
                         ) : (
@@ -882,19 +882,19 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                 {actionModal.preview && (
                                     <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl space-y-2 text-xs border border-slate-100 dark:border-slate-700/60">
                                         <div className="flex justify-between">
-                                            <span className="text-slate-400">{t('super_admin.tenant_detail.current_status', 'الحالة الحالية')}:</span>
+                                            <span className="text-text-muted">{t('super_admin.tenant_detail.current_status', 'الحالة الحالية')}:</span>
                                             <span className="font-bold text-slate-700 dark:text-slate-300">
                                                 {String(actionModal.preview.previous_state?.subscription_status || '')}
                                             </span>
                                         </div>
                                         <div className="flex justify-between">
-                                            <span className="text-slate-400">{t('super_admin.tenant_detail.resulting_status', 'الحالة الناتجة')}:</span>
+                                            <span className="text-text-muted">{t('super_admin.tenant_detail.resulting_status', 'الحالة الناتجة')}:</span>
                                             <span className="font-bold text-indigo-600 dark:text-indigo-400">
                                                 {String(actionModal.preview.resulting_state?.subscription_status || '')}
                                             </span>
                                         </div>
                                         {actionModal.preview.clinical_history_preserved && (
-                                            <div className="pt-2 border-t border-slate-200 dark:border-slate-700 text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                                            <div className="pt-2 border-t border-slate-200 dark:border-slate-700 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                                                 <Lock size={12} className="shrink-0" />
                                                 <span>{t('super_admin.tenant_detail.invariant_guarantee', 'قراءة السجلات السريرية السابقة تظل متاحة ومحمية قانونياً.')}</span>
                                             </div>
@@ -914,7 +914,7 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-xs outline-none focus:ring-2 focus:ring-indigo-500"
                                     />
                                     {actionModal.reason && actionModal.reason.trim().length < 5 && (
-                                        <p className="text-[11px] text-rose-500 mt-1">
+                                        <p className="text-xs text-rose-500 mt-1">
                                             {t('super_admin.tenant_detail.min_reason', 'الحد الأدنى 5 أحرف')}
                                         </p>
                                     )}
@@ -948,18 +948,18 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                     onClose={() => {
                         if (!exportLoading) setExportModalOpen(false);
                     }}
-                    title="تصدير بيانات العيادة للنسخة المحلية (.dmig)"
+                    title={t('super_admin.tenant_detail.local_export_modal_title', 'تصدير بيانات العيادة للنسخة المحلية (.dmig)')}
                     maxWidth="max-w-md"
                 >
                     <div className="space-y-4 pt-2">
                         {!exportResult ? (
                             <form onSubmit={handleLocalMigrationExport} className="space-y-4">
                                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                                    يتم إنشاء ملف <code dir="ltr">.dmig</code> مشفّر يحتوي على بيانات هذه العيادة فقط مع مفتاح نقل يُعرض لمرة واحدة.
+                                    {t('super_admin.tenant_detail.local_export_modal_desc', 'يتم إنشاء ملف .dmig مشفّر يحتوي على بيانات هذه العيادة فقط مع مفتاح نقل يُعرض لمرة واحدة.')}
                                 </p>
                                 <div>
                                     <label htmlFor="local-export-password" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                        كلمة مرور المدير العام (للتأكيد الأمني)
+                                        {t('super_admin.tenant_detail.local_export_pw_label', 'كلمة مرور المدير العام (للتأكيد الأمني)')}
                                     </label>
                                     <input
                                         id="local-export-password"
@@ -967,8 +967,8 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         required
                                         value={exportPassword}
                                         onChange={(e) => setExportPassword(e.target.value)}
-                                        placeholder="أدخل كلمة المرور..."
-                                        className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-sky-500"
+                                        placeholder={t('super_admin.tenant_detail.local_export_pw_placeholder', 'أدخل كلمة المرور...')}
+                                        className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-sky-500"
                                     />
                                 </div>
                                 <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
@@ -978,10 +978,10 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         onChange={(e) => setExportIncludeAttachments(e.target.checked)}
                                         className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
                                     />
-                                    <span>تضمين صور وأشعة المرضى (Google Drive / Cloudinary)</span>
+                                    <span>{t('super_admin.tenant_detail.local_export_include_attachments', 'تضمين صور وأشعة المرضى (Google Drive / Cloudinary)')}</span>
                                 </label>
                                 {exportError && (
-                                    <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+                                    <div role="alert" className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs font-bold text-rose-700 dark:text-rose-300">
                                         {exportError}
                                     </div>
                                 )}
@@ -990,62 +990,67 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         type="button"
                                         disabled={exportLoading}
                                         onClick={() => setExportModalOpen(false)}
-                                        className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs rounded-xl transition-all cursor-pointer"
+                                        className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs rounded-xl transition-colors cursor-pointer"
                                     >
-                                        إلغاء
+                                        {t('common.cancel', 'إلغاء')}
                                     </button>
                                     <button
                                         type="submit"
                                         disabled={!exportPassword || exportLoading}
-                                        className="flex-1 py-2.5 bg-sky-600 hover:bg-sky-700 disabled:opacity-40 text-white font-bold text-xs rounded-xl transition-all cursor-pointer"
+                                        className="flex-1 py-2.5 bg-sky-600 hover:bg-sky-700 disabled:opacity-40 text-white font-bold text-xs rounded-xl transition-colors cursor-pointer"
                                     >
-                                        {exportLoading ? 'جاري التجهيز والتنزيل...' : 'إنشاء وتنزيل ملف النقل (.dmig)'}
+                                        {exportLoading ? t('super_admin.tenant_detail.local_export_generating', 'جاري التجهيز والتنزيل...') : t('super_admin.tenant_detail.local_export_submit', 'إنشاء وتنزيل ملف النقل (.dmig)')}
                                     </button>
                                 </div>
                             </form>
                         ) : (
                             <div className="space-y-4">
-                                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 space-y-2">
-                                    <p className="font-extrabold">تم إنشاء وتنزيل الملف بنجاح: {exportResult.filename}</p>
-                                    <p className="font-bold text-amber-800">
-                                        احتفظ بمفتاح النقل التالي — لن يُعرض مرة أخرى بعد إغلاق النافذة:
+                                <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 p-3 text-xs text-emerald-900 dark:text-emerald-200 space-y-2">
+                                    <p className="font-bold">
+                                        {t('super_admin.tenant_detail.local_export_success_msg', {
+                                            filename: exportResult.filename,
+                                            defaultValue: `تم إنشاء وتنزيل الملف بنجاح: ${exportResult.filename}`,
+                                        })}
+                                    </p>
+                                    <p className="font-bold text-amber-800 dark:text-amber-300">
+                                        {t('super_admin.tenant_detail.local_export_transfer_key_warning', 'احتفظ بمفتاح النقل التالي — لن يُعرض مرة أخرى بعد إغلاق النافذة:')}
                                     </p>
                                     <div className="flex items-center gap-2">
-                                        <code dir="ltr" className="flex-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-2 font-mono text-[11px] break-all text-slate-900">
+                                        <code dir="ltr" className="flex-1 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono text-xs break-all text-slate-900 dark:text-slate-100 tabular-nums">
                                             {exportResult.transferKey}
                                         </code>
                                         <button
                                             type="button"
                                             onClick={handleCopyTransferKey}
-                                            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-[11px] font-bold text-white shrink-0 cursor-pointer"
+                                            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 dark:bg-slate-700 px-3 py-2 text-xs font-bold text-white shrink-0 cursor-pointer"
                                         >
                                             {copiedTransferKey ? <Check size={14} /> : <Copy size={14} />}
-                                            <span>{copiedTransferKey ? 'تم النسخ' : 'نسخ المفتاح'}</span>
+                                            <span>{copiedTransferKey ? t('super_admin.tenant_detail.local_export_copied_key', 'تم النسخ') : t('super_admin.tenant_detail.local_export_copy_key', 'نسخ المفتاح')}</span>
                                         </button>
                                     </div>
                                 </div>
 
                                 {exportResult.summary && (
-                                    <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-xs space-y-1.5">
+                                    <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-xs space-y-1.5 tabular-nums">
                                         <div className="flex justify-between">
-                                            <span className="text-slate-500">المرضى:</span>
-                                            <span className="font-bold">{exportResult.summary.counts?.patients ?? 0}</span>
+                                            <span className="text-slate-500 dark:text-slate-400">{t('super_admin.tenant_detail.local_export_count_patients', 'المرضى')}:</span>
+                                            <span className="font-bold text-slate-900 dark:text-white">{exportResult.summary.counts?.patients ?? 0}</span>
                                         </div>
                                         <div className="flex justify-between">
-                                            <span className="text-slate-500">العلاجات:</span>
-                                            <span className="font-bold">{exportResult.summary.counts?.treatments ?? 0}</span>
+                                            <span className="text-slate-500 dark:text-slate-400">{t('super_admin.tenant_detail.local_export_count_treatments', 'العلاجات')}:</span>
+                                            <span className="font-bold text-slate-900 dark:text-white">{exportResult.summary.counts?.treatments ?? 0}</span>
                                         </div>
                                         <div className="flex justify-between">
-                                            <span className="text-slate-500">المدفوعات:</span>
-                                            <span className="font-bold">{exportResult.summary.counts?.payments ?? 0}</span>
+                                            <span className="text-slate-500 dark:text-slate-400">{t('super_admin.tenant_detail.local_export_count_payments', 'المدفوعات')}:</span>
+                                            <span className="font-bold text-slate-900 dark:text-white">{exportResult.summary.counts?.payments ?? 0}</span>
                                         </div>
                                         <div className="flex justify-between">
-                                            <span className="text-slate-500">المستخدمون:</span>
-                                            <span className="font-bold">{exportResult.summary.counts?.users ?? 0}</span>
+                                            <span className="text-slate-500 dark:text-slate-400">{t('super_admin.tenant_detail.local_export_count_users', 'المستخدمون')}:</span>
+                                            <span className="font-bold text-slate-900 dark:text-white">{exportResult.summary.counts?.users ?? 0}</span>
                                         </div>
                                         <div className="flex justify-between">
-                                            <span className="text-slate-500">الصور والأشعة المُضمّنة:</span>
-                                            <span className="font-bold">
+                                            <span className="text-slate-500 dark:text-slate-400">{t('super_admin.tenant_detail.local_export_count_attachments', 'الصور والأشعة المُضمّنة')}:</span>
+                                            <span className="font-bold text-slate-900 dark:text-white">
                                                 {exportResult.summary.attachments_summary?.downloaded ?? 0} / {exportResult.summary.attachments_summary?.total ?? 0}
                                             </span>
                                         </div>
@@ -1058,9 +1063,9 @@ const TenantDetailPanel = memo(function TenantDetailPanel({ tenantId, onClose, o
                                         setExportResult(null);
                                         setExportModalOpen(false);
                                     }}
-                                    className="w-full py-2.5 bg-slate-900 text-white font-bold text-xs rounded-xl cursor-pointer"
+                                    className="w-full py-2.5 bg-slate-900 dark:bg-slate-700 text-white font-bold text-xs rounded-xl cursor-pointer"
                                 >
-                                    إغلاق
+                                    {t('super_admin.tenant_detail.close', 'إغلاق')}
                                 </button>
                             </div>
                         )}

@@ -23,14 +23,12 @@ describe('StatCard Component', () => {
         expect(screen.getByText('+10% increase')).toBeInTheDocument();
     });
 
-    it('calls onClick when clicked', () => {
+    it('calls onClick when clicked and renders accessible button semantics', () => {
         const handleClick = vi.fn();
         render(<StatCard icon={MockIcon} title="Click Me" value="0" onClick={handleClick} />);
 
-        // Find the clickable container (the parent div)
-        // Since StatCard doesn't have a role/testId on root, we click the text's parent or similar
-        // Or we can add data-testid to the component for better testing, but using text is fine for now
-        fireEvent.click(screen.getByText('Click Me').closest('div').parentElement.parentElement);
+        const btn = screen.getByRole('button', { name: /Click Me/ });
+        fireEvent.click(btn);
 
         expect(handleClick).toHaveBeenCalledTimes(1);
     });

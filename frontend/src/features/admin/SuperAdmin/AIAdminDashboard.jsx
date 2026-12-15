@@ -65,121 +65,102 @@ export default function AIAdminDashboard() {
         : '$0.0000';
 
     return (
-        <div className="space-y-8 animate-in fade-in duration-500" dir={isRtl ? 'rtl' : 'ltr'}>
-            {/* Header */}
-            <div className="relative p-8 rounded-3xl bg-indigo-600 overflow-hidden shadow-xl shadow-indigo-500/20">
-                <div className="absolute top-0 end-0 w-96 h-96 bg-indigo-400 rounded-full blur-[100px] opacity-20 -me-20 -mt-20 pointer-events-none" />
-                <div className="absolute bottom-0 start-0 w-64 h-64 bg-indigo-900 rounded-full blur-[80px] opacity-30 -ms-20 -mb-20 pointer-events-none" />
-                
-                <div className="relative flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-                    <div className="text-start">
-                        <div className="flex items-center gap-3 mb-2">
-                            <div className="p-2 bg-white/20 backdrop-blur-md rounded-xl">
-                                <Cpu className="text-white" size={24} />
-                            </div>
-                            <span className="text-indigo-100 font-bold uppercase tracking-widest text-xs">
-                                {t('super_admin.ai.command_center') || 'مركز إدارة الذكاء الاصطناعي'}
-                            </span>
-                        </div>
-                        <h1 className="text-3xl md:text-4xl font-extrabold text-white tracking-tight">
-                            {t('super_admin.ai.title') || 'تحليلات واستهلاك الذكاء الاصطناعي'}
-                        </h1>
-                        <p className="text-indigo-100/80 mt-2 font-medium max-w-xl text-sm">
-                            {t('super_admin.ai.subtitle') || 'مراقبة دقيقة للأداء والتكاليف ومعدلات النجاح لخدمات الذكاء الاصطناعي'}
-                        </p>
-                    </div>
+        <div className="space-y-6" dir={isRtl ? 'rtl' : 'ltr'}>
+            {/* Clean Flat Header */}
+            <div className="flex flex-col items-start justify-between gap-4 border-b border-border pb-5 md:flex-row md:items-center">
+                <div className="min-w-0 text-start">
+                    <h1 className="flex items-center gap-2.5 text-2xl font-bold text-text-primary">
+                        <Cpu className="shrink-0 text-primary" size={24} aria-hidden="true" />
+                        <span>{t('super_admin.ai.title') || 'تحليلات واستهلاك الذكاء الاصطناعي'}</span>
+                    </h1>
+                    <p className="mt-1 max-w-xl text-sm font-medium text-text-secondary">
+                        {t('super_admin.ai.subtitle') || 'مراقبة دقيقة للأداء والتكاليف ومعدلات النجاح لخدمات الذكاء الاصطناعي'}
+                    </p>
+                </div>
 
-                    <div className="flex bg-white/10 backdrop-blur-md p-1.5 rounded-2xl border border-white/10 shrink-0">
-                        {[
-                            { id: 'today', label: t('super_admin.ai.periods.today') || 'اليوم' },
-                            { id: 'week', label: t('super_admin.ai.periods.week') || 'الأسبوع' },
-                            { id: 'month', label: t('super_admin.ai.periods.month') || 'الشهر' }
-                        ].map((p) => (
-                            <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => setPeriod(p.id)}
-                                className={`px-5 py-2 rounded-xl text-sm font-bold transition-all cursor-pointer ${
-                                    period === p.id ? 'bg-white text-indigo-600 shadow-md' : 'text-white hover:bg-white/10'
-                                }`}
-                            >
-                                {p.label}
-                            </button>
-                        ))}
-                    </div>
+                <div className="flex shrink-0 rounded-control border border-border bg-surface-subtle p-1">
+                    {[
+                        { id: 'today', label: t('super_admin.ai.periods.today') || 'اليوم' },
+                        { id: 'week', label: t('super_admin.ai.periods.week') || 'الأسبوع' },
+                        { id: 'month', label: t('super_admin.ai.periods.month') || 'الشهر' }
+                    ].map((p) => (
+                        <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setPeriod(p.id)}
+                            className={`cursor-pointer rounded-control px-4 py-1.5 text-sm font-bold transition-colors ${
+                                period === p.id ? 'border border-border bg-surface text-primary' : 'text-text-secondary hover:text-text-primary'
+                            }`}
+                        >
+                            {p.label}
+                        </button>
+                    ))}
                 </div>
             </div>
 
-            {/* Truthful Top Metrics Grid (3 authentic metrics) */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm transition-colors">
-                    <div className={`w-14 h-14 rounded-2xl flex items-center justify-center mb-4 bg-blue-50 text-blue-500 dark:bg-blue-500/10 ${isRtl ? 'me-auto' : 'ms-auto'}`}>
-                        <Activity size={28} />
+            {/* Flat Top Metrics Strip */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div className="rounded-card border border-border bg-surface p-5">
+                    <div className="mb-2 flex items-center justify-between text-text-secondary">
+                        <span className="text-xs font-bold">
+                            {t('super_admin.ai.stats.total_requests') || 'إجمالي الطلبات'}
+                        </span>
+                        <Activity size={18} className="text-text-muted" aria-hidden="true" />
                     </div>
-                    <p className="text-slate-500 dark:text-slate-400 font-bold text-xs uppercase tracking-widest text-start">
-                        {t('super_admin.ai.stats.total_requests') || 'إجمالي الطلبات'}
-                    </p>
-                    <div className="flex items-baseline gap-1 mt-1 text-start">
-                        <h3 className="text-3xl font-black text-slate-800 dark:text-white">{stats?.total_requests ?? 0}</h3>
-                    </div>
+                    <h3 className="text-2xl font-bold tabular-nums text-text-primary sm:text-3xl">{stats?.total_requests ?? 0}</h3>
                 </div>
 
-                <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm transition-colors">
-                    <div className={`w-14 h-14 rounded-2xl flex items-center justify-center mb-4 bg-emerald-50 text-emerald-500 dark:bg-emerald-500/10 ${isRtl ? 'me-auto' : 'ms-auto'}`}>
-                        <ShieldCheck size={28} />
+                <div className="rounded-card border border-border bg-surface p-5">
+                    <div className="mb-2 flex items-center justify-between text-text-secondary">
+                        <span className="text-xs font-bold">
+                            {t('super_admin.ai.stats.success_rate') || 'نسبة النجاح'}
+                        </span>
+                        <ShieldCheck size={18} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                     </div>
-                    <p className="text-slate-500 dark:text-slate-400 font-bold text-xs uppercase tracking-widest text-start">
-                        {t('super_admin.ai.stats.success_rate') || 'نسبة النجاح'}
-                    </p>
-                    <div className="flex items-baseline gap-1 mt-1 text-start">
-                        <h3 className="text-3xl font-black text-slate-800 dark:text-white">{successRateFormatted}</h3>
-                    </div>
+                    <h3 className="text-2xl font-bold tabular-nums text-text-primary sm:text-3xl">{successRateFormatted}</h3>
                 </div>
 
-                <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm transition-colors">
-                    <div className={`w-14 h-14 rounded-2xl flex items-center justify-center mb-4 bg-amber-50 text-amber-500 dark:bg-amber-500/10 ${isRtl ? 'me-auto' : 'ms-auto'}`}>
-                        <DollarSign size={28} />
+                <div className="rounded-card border border-border bg-surface p-5">
+                    <div className="mb-2 flex items-center justify-between text-text-secondary">
+                        <span className="text-xs font-bold">
+                            {t('super_admin.ai.stats.estimated_cost') || 'التكلفة المقدرة'}
+                        </span>
+                        <DollarSign size={18} className="text-amber-600 dark:text-amber-400" aria-hidden="true" />
                     </div>
-                    <p className="text-slate-500 dark:text-slate-400 font-bold text-xs uppercase tracking-widest text-start">
-                        {t('super_admin.ai.stats.estimated_cost') || 'التكلفة المقدرة'}
-                    </p>
-                    <div className="flex items-baseline gap-1 mt-1 text-start">
-                        <h3 className="text-3xl font-black text-slate-800 dark:text-white">{costFormatted}</h3>
-                    </div>
+                    <h3 className="text-2xl font-bold tabular-nums text-text-primary sm:text-3xl">{costFormatted}</h3>
                 </div>
             </div>
 
             {/* Charts Section */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                 {/* Tool Usage Chart */}
-                <div className="p-8 rounded-[2.5rem] bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm">
-                    <div className="flex justify-between items-center mb-8">
+                <div className="rounded-card border border-border bg-surface p-5 sm:p-6">
+                    <div className="mb-6 flex items-center justify-between">
                         <div className="text-start">
-                            <h3 className="text-xl font-black text-slate-800 dark:text-white">{t('super_admin.ai.charts.tool_usage') || 'استخدام الأدوات'}</h3>
-                            <p className="text-sm text-slate-400 font-medium mt-1">{t('super_admin.ai.charts.most_used') || 'أكثر الأدوات طلباً في الفترة المحددة'}</p>
+                            <h3 className="text-lg font-bold text-text-primary">{t('super_admin.ai.charts.tool_usage') || 'استخدام الأدوات'}</h3>
+                            <p className="mt-1 text-sm font-medium text-text-secondary">{t('super_admin.ai.charts.most_used') || 'أكثر الأدوات طلباً في الفترة المحددة'}</p>
                         </div>
-                        <BarChart3 className="text-indigo-500 shrink-0" size={24} />
+                        <BarChart3 className="shrink-0 text-primary" size={20} aria-hidden="true" />
                     </div>
                     
                     <div className="h-80 w-full" dir="ltr">
                         <LazyChart>
                             <ResponsiveContainer width="100%" height="100%">
                                 <BarChart data={stats?.tool_usage || []}>
-                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-slate-200 dark:text-slate-800" opacity={0.6} />
-                                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#94A3B8', fontSize: 11, fontWeight: 700}} />
-                                    <YAxis axisLine={false} tickLine={false} tick={{fill: '#94A3B8', fontSize: 11, fontWeight: 700}} />
+                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-border" opacity={0.6} />
+                                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#94A3B8', fontSize: 11, fontWeight: 600}} />
+                                    <YAxis axisLine={false} tickLine={false} tick={{fill: '#94A3B8', fontSize: 11, fontWeight: 600}} />
                                     <Tooltip 
-                                        cursor={{fill: 'rgba(99, 102, 241, 0.05)'}}
+                                        cursor={{fill: 'rgba(14, 165, 233, 0.06)'}}
                                         contentStyle={{
-                                            borderRadius: '1rem', 
+                                            borderRadius: '12px', 
                                             border: '1px solid rgba(148, 163, 184, 0.2)', 
-                                            boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)', 
-                                            backgroundColor: '#1e293b',
+                                            backgroundColor: '#0f172a',
                                             color: '#f8fafc'
                                         }}
                                         itemStyle={{ fontWeight: 700, color: '#f8fafc' }}
                                     />
-                                    <Bar dataKey="value" fill="#6366F1" radius={[8, 8, 0, 0]} barSize={36} />
+                                    <Bar dataKey="value" fill="#0ea5e9" radius={[6, 6, 0, 0]} barSize={36} />
                                 </BarChart>
                             </ResponsiveContainer>
                         </LazyChart>
@@ -187,51 +168,44 @@ export default function AIAdminDashboard() {
                 </div>
 
                 {/* Trend Chart */}
-                <div className="p-8 rounded-[2.5rem] bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm">
-                    <div className="flex justify-between items-center mb-8">
+                <div className="rounded-card border border-border bg-surface p-5 sm:p-6">
+                    <div className="mb-6 flex items-center justify-between">
                         <div className="text-start">
-                            <h3 className="text-xl font-black text-slate-800 dark:text-white">{t('super_admin.ai.charts.usage_trends') || 'اتجاهات الاستخدام'}</h3>
-                            <p className="text-sm text-slate-400 font-medium mt-1">{t('super_admin.ai.charts.daily_activity') || 'النشاط اليومي حسب الفترة'}</p>
+                            <h3 className="text-lg font-bold text-text-primary">{t('super_admin.ai.charts.usage_trends') || 'اتجاهات الاستخدام'}</h3>
+                            <p className="mt-1 text-sm font-medium text-text-secondary">{t('super_admin.ai.charts.daily_activity') || 'النشاط اليومي حسب الفترة'}</p>
                         </div>
-                        <Activity className="text-emerald-500 shrink-0" size={24} />
+                        <Activity className="shrink-0 text-emerald-600 dark:text-emerald-400" size={20} aria-hidden="true" />
                     </div>
                     
                     <div className="h-80 w-full" dir="ltr">
                         <LazyChart>
                             <ResponsiveContainer width="100%" height="100%">
                                 <AreaChart data={stats?.usage_trends || []}>
-                                    <defs>
-                                        <linearGradient id="usageGradient" x1="0" y1="0" x2="0" y2="1">
-                                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.25}/>
-                                            <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
-                                        </linearGradient>
-                                    </defs>
-                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-slate-200 dark:text-slate-800" opacity={0.6} />
+                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" className="text-border" opacity={0.6} />
                                     <XAxis 
                                         dataKey="date" 
                                         axisLine={false} 
                                         tickLine={false} 
-                                        tick={{fill: '#94A3B8', fontSize: 11, fontWeight: 700}}
+                                        tick={{fill: '#94A3B8', fontSize: 11, fontWeight: 600}}
                                         tickFormatter={(val) => {
                                             try {
-                                                return new Date(val).toLocaleDateString(i18n.language, {day: 'numeric', month: 'short'});
+                                                return new Date(val).toLocaleDateString(i18n?.language || 'en', {day: 'numeric', month: 'short'});
                                             } catch {
                                                 return val;
                                             }
                                         }}
                                     />
-                                    <YAxis axisLine={false} tickLine={false} tick={{fill: '#94A3B8', fontSize: 11, fontWeight: 700}} />
+                                    <YAxis axisLine={false} tickLine={false} tick={{fill: '#94A3B8', fontSize: 11, fontWeight: 600}} />
                                     <Tooltip 
                                         contentStyle={{
-                                            borderRadius: '1rem', 
+                                            borderRadius: '12px', 
                                             border: '1px solid rgba(148, 163, 184, 0.2)', 
-                                            boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)', 
-                                            backgroundColor: '#1e293b',
+                                            backgroundColor: '#0f172a',
                                             color: '#f8fafc'
                                         }}
                                         itemStyle={{ fontWeight: 700, color: '#f8fafc' }}
                                     />
-                                    <Area type="monotone" dataKey="count" stroke="#10b981" strokeWidth={3} fillOpacity={1} fill="url(#usageGradient)" />
+                                    <Area type="monotone" dataKey="count" stroke="#10b981" strokeWidth={2.5} fillOpacity={0.12} fill="#10b981" />
                                 </AreaChart>
                             </ResponsiveContainer>
                         </LazyChart>
@@ -240,91 +214,88 @@ export default function AIAdminDashboard() {
             </div>
 
             {/* Bottom Grid: Top Users & Recent Logs */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
                 {/* Top Engaged Users */}
-                <div className="lg:col-span-1 p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-                    <div>
-                        <div className="flex items-center gap-3 mb-6">
-                            <Users className="text-emerald-500" size={24} />
-                            <h3 className="text-xl font-black text-slate-800 dark:text-white">{t('super_admin.ai.users.top_engaged') || 'أكثر المستخدمين تفاعلاً'}</h3>
-                        </div>
-                        
-                        <div className="space-y-3">
-                            {stats?.top_users?.length > 0 ? stats.top_users.map((u, i) => (
-                                <div key={i} className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-                                    <div className="flex items-center gap-3 text-start">
-                                        <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold shrink-0">
-                                            {u.name ? u.name.charAt(0).toUpperCase() : '?'}
-                                        </div>
-                                        <div>
-                                            <div className="font-bold text-slate-700 dark:text-slate-200 text-sm">{u.name || 'Unknown'}</div>
-                                            <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{t('super_admin.ai.users.system_user') || 'مستخدم'}</div>
-                                        </div>
+                <div className="flex flex-col rounded-card border border-border bg-surface p-5 sm:p-6 lg:col-span-1">
+                    <div className="mb-4 flex items-center gap-2.5 border-b border-border pb-3">
+                        <Users className="text-emerald-600 dark:text-emerald-400" size={20} aria-hidden="true" />
+                        <h3 className="text-lg font-bold text-text-primary">{t('super_admin.ai.users.top_engaged') || 'أكثر المستخدمين تفاعلاً'}</h3>
+                    </div>
+                    
+                    <div className="divide-y divide-border">
+                        {stats?.top_users?.length > 0 ? stats.top_users.map((u, i) => (
+                            <div key={i} className="flex items-center justify-between py-3">
+                                <div className="flex items-center gap-3 text-start">
+                                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-emerald-500/10 text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                                        {u.name ? u.name.charAt(0).toUpperCase() : '?'}
                                     </div>
-                                    <div className="text-base font-black text-indigo-600 dark:text-indigo-400">{u.count}</div>
+                                    <div className="text-sm font-bold text-text-primary">{u.name || t('common.unknown', 'Unknown')}</div>
                                 </div>
-                            )) : (
-                                <div className="p-8 text-center text-slate-400 font-medium italic">
-                                    {t('super_admin.ai.users.no_users') || 'لا يوجد نشاط مستخدمين مسجل'}
-                                </div>
-                            )}
-                        </div>
+                                <div className="text-base font-bold tabular-nums text-primary">{u.count}</div>
+                            </div>
+                        )) : (
+                            <div className="p-8 text-center text-sm font-medium text-text-muted">
+                                {t('super_admin.ai.users.no_users') || 'لا يوجد نشاط مستخدمين مسجل'}
+                            </div>
+                        )}
                     </div>
                 </div>
 
                 {/* Recent Activity Log */}
-                <div className="lg:col-span-2 p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm overflow-hidden">
-                    <div className="flex items-center gap-3 mb-6">
-                        <Terminal className="text-indigo-500" size={24} />
-                        <h3 className="text-xl font-black text-slate-800 dark:text-white">{t('super_admin.ai.logs.title') || 'سجل العمليات الأخير'}</h3>
+                <div className="overflow-hidden rounded-card border border-border bg-surface p-5 sm:p-6 lg:col-span-2">
+                    <div className="mb-4 flex items-center gap-2.5 border-b border-border pb-3">
+                        <Terminal className="text-primary" size={20} aria-hidden="true" />
+                        <h3 className="text-lg font-bold text-text-primary">{t('super_admin.ai.logs.title') || 'سجل العمليات الأخير'}</h3>
                     </div>
 
-                    <div className="overflow-x-auto min-w-full">
-                        <table className="w-full text-start">
+                    <div className="min-w-full overflow-x-auto">
+                        <table className="w-full text-start tabular-nums">
                             <thead>
-                                <tr className="text-slate-400 text-xs font-bold uppercase tracking-widest border-b border-slate-100 dark:border-slate-800 text-start">
-                                    <th className="pb-4 pe-4 text-start">{t('super_admin.ai.logs.user') || 'المستخدم'}</th>
-                                    <th className="pb-4 text-start">{t('super_admin.ai.logs.tool') || 'الأداة'}</th>
-                                    <th className="pb-4 text-start">{t('super_admin.ai.logs.status') || 'الحالة'}</th>
-                                    <th className="pb-4 text-start">{t('super_admin.ai.logs.time') || 'الوقت'}</th>
+                                <tr className="border-b border-border text-start text-xs font-bold text-text-secondary">
+                                    <th className="pb-3 pe-4 text-start">{t('super_admin.ai.logs.user') || 'المستخدم'}</th>
+                                    <th className="pb-3 text-start">{t('super_admin.ai.logs.tool') || 'الأداة'}</th>
+                                    <th className="pb-3 text-start">{t('super_admin.ai.logs.status') || 'الحالة'}</th>
+                                    <th className="pb-3 text-start">{t('super_admin.ai.logs.time') || 'الوقت'}</th>
                                 </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            <tbody className="divide-y divide-border">
                                 {logs.length === 0 ? (
                                     <tr>
-                                        <td colSpan={4} className="p-8 text-center text-slate-400 font-medium italic">
+                                        <td colSpan={4} className="p-8 text-center text-sm font-medium text-text-muted">
                                             {t('super_admin.ai.logs.no_logs') || 'لا توجد سجلات ذكاء اصطناعي حديثة'}
                                         </td>
                                     </tr>
                                 ) : (
                                     logs.map((log, idx) => (
-                                        <tr key={log.id || idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                                            <td className="py-4 pe-4 text-start">
-                                                <div className="font-bold text-slate-700 dark:text-slate-200 text-sm">{log.username || 'System'}</div>
-                                                <div className="text-[10px] text-slate-400 font-bold">Tenant ID: {log.tenant_id ?? 'Global'}</div>
+                                        <tr key={log.id || idx} className="transition-colors hover:bg-surface-hover/50">
+                                            <td className="py-3.5 pe-4 text-start">
+                                                <div className="text-sm font-bold text-text-primary">{log.username || t('super_admin.users.system', 'System')}</div>
+                                                <div className="text-xs font-medium text-text-muted">
+                                                    {log.tenant_id ? t('super_admin.tenant_detail.clinic_number', { id: log.tenant_id, defaultValue: `#${log.tenant_id}` }) : t('super_admin.audit.system_global', 'Global')}
+                                                </div>
                                             </td>
-                                            <td className="py-4 text-start">
-                                                <span className="px-3 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-bold text-xs">
-                                                    {log.tool || log.response_tool || 'N/A'}
+                                            <td className="py-3.5 text-start">
+                                                <span className="rounded-control bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary">
+                                                    {log.tool || log.response_tool || '—'}
                                                 </span>
                                             </td>
-                                            <td className="py-4 text-start">
+                                            <td className="py-3.5 text-start">
                                                 {(log.status === 'SUCCESS' || log.success) ? (
-                                                    <div className="flex items-center gap-1.5 text-emerald-500 font-bold text-xs">
-                                                        <ShieldCheck size={16} />
+                                                    <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                                                        <ShieldCheck size={15} aria-hidden="true" />
                                                         <span>{t('super_admin.ai.logs.success') || 'ناجح'}</span>
                                                     </div>
                                                 ) : (
-                                                    <div className="flex items-center gap-1.5 text-rose-500 font-bold text-xs">
-                                                        <AlertCircle size={16} />
+                                                    <div className="flex items-center gap-1.5 text-xs font-bold text-rose-600 dark:text-rose-400">
+                                                        <AlertCircle size={15} aria-hidden="true" />
                                                         <span>{t('super_admin.ai.logs.failed') || 'فاشل'}</span>
                                                     </div>
                                                 )}
                                             </td>
-                                            <td className="py-4 text-start">
-                                                <div className="flex items-center gap-1.5 text-slate-400 font-medium text-xs">
-                                                    <Clock size={14} />
-                                                    <span>{log.created_at ? new Date(log.created_at).toLocaleTimeString(i18n.language) : '—'}</span>
+                                            <td className="py-3.5 text-start">
+                                                <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums text-text-secondary">
+                                                    <Clock size={14} aria-hidden="true" />
+                                                    <span>{log.created_at ? new Date(log.created_at).toLocaleTimeString(i18n?.language) : '—'}</span>
                                                 </div>
                                             </td>
                                         </tr>
@@ -341,14 +312,14 @@ export default function AIAdminDashboard() {
 
 function LoadingPulse() {
     return (
-        <div className="space-y-8 animate-pulse">
-            <div className="h-64 rounded-3xl bg-slate-200 dark:bg-slate-800" />
-            <div className="grid grid-cols-3 gap-6">
-                {[1, 2, 3].map(i => <div key={i} className="h-32 rounded-2xl bg-slate-200 dark:bg-slate-800" />)}
+        <div className="space-y-6 animate-pulse">
+            <div className="h-24 rounded-card border border-border bg-surface" />
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                {[1, 2, 3].map(i => <div key={i} className="h-28 rounded-card border border-border bg-surface" />)}
             </div>
-            <div className="grid grid-cols-2 gap-8">
-                <div className="h-80 rounded-3xl bg-slate-200 dark:bg-slate-800" />
-                <div className="h-80 rounded-3xl bg-slate-200 dark:bg-slate-800" />
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <div className="h-80 rounded-card border border-border bg-surface" />
+                <div className="h-80 rounded-card border border-border bg-surface" />
             </div>
         </div>
     );

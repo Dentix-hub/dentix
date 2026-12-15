@@ -43,11 +43,11 @@ export default function ChairsideSelectionBar({
     return (
         <div
             data-testid="chairside-selection-bar"
-            className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-4"
+            className="space-y-4 rounded-card border border-border bg-surface p-4"
         >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
                 <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-bold text-slate-700 dark:text-slate-300">
+                    <span className="text-sm font-semibold text-text-secondary">
                         {t('patient_details.chart.selected_teeth', 'Selected Teeth')}:
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5" data-testid="selected-teeth-badges">
@@ -60,10 +60,10 @@ export default function ChairsideSelectionBar({
                                     key={toothKey}
                                     type="button"
                                     onClick={() => setActiveToothKey(toothKey)}
-                                    className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+                                    className={`inline-flex min-h-10 items-center gap-1.5 rounded-control px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors duration-fast ${
                                         isActive
-                                            ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500 ring-offset-1'
-                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                                            ? 'bg-primary-700 text-white'
+                                            : 'border border-border bg-surface-subtle text-text-primary hover:bg-surface-hover'
                                     }`}
                                     data-testid={`selected-tooth-badge-${toothKey}`}
                                 >
@@ -94,12 +94,12 @@ export default function ChairsideSelectionBar({
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     {activeCareSession ? (
                         <button
                             type="button"
                             onClick={onOpenRctWorkflow}
-                            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-blue-600 bg-blue-50 px-3.5 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
+                            className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-control border border-primary bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary-700 hover:bg-primary/15 dark:text-primary-300"
                             data-testid="chairside-active-session-button"
                         >
                             <span>{t('care_session.active_session_btn', 'RCT Steps')}</span>
@@ -108,7 +108,7 @@ export default function ChairsideSelectionBar({
                         <button
                             type="button"
                             onClick={() => onStartRctSession?.(resolvedActiveTooth || selectedTeeth[0])}
-                            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50 px-3.5 py-2 text-xs font-bold text-purple-700 hover:bg-purple-100 dark:border-purple-800 dark:bg-purple-900/30 dark:text-purple-300"
+                            className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-control border border-primary/30 bg-primary/5 px-3 py-1.5 text-xs font-semibold text-primary-700 hover:bg-primary/10 dark:text-primary-300"
                             data-testid="chairside-start-rct-button"
                         >
                             <span>{t('care_session.start_rct_btn', 'Start RCT')}</span>
@@ -117,7 +117,7 @@ export default function ChairsideSelectionBar({
                     <button
                         type="button"
                         onClick={handleClearSelection}
-                        className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                        className="inline-flex min-h-10 items-center justify-center rounded-control border border-border bg-surface-subtle px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                         data-testid="clear-selection-button"
                     >
                         {t('patient_details.chart.clear_selection', 'Clear Selection')}
@@ -125,7 +125,7 @@ export default function ChairsideSelectionBar({
                     <button
                         type="button"
                         onClick={handleRecordTreatmentFromSelection}
-                        className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        className="inline-flex min-h-10 items-center justify-center rounded-control border border-slate-300 dark:border-border bg-surface px-3.5 py-1.5 text-xs font-semibold text-text-primary hover:bg-surface-hover"
                         data-testid="record-treatment-button"
                         title={t('patient_details.chart.advanced_entry_tooltip', 'Open classic treatment entry modal')}
                     >
@@ -136,10 +136,10 @@ export default function ChairsideSelectionBar({
 
             {resolvedActiveTooth && (
                 <div
-                    className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40"
+                    className="flex flex-wrap items-center gap-2 border-b border-border pb-3"
                     data-testid="surface-pill-bar"
                 >
-                    <span className="me-1 text-xs font-bold text-slate-500 dark:text-slate-400">
+                    <span className="me-1 text-xs font-semibold text-text-secondary tabular-nums">
                         {t('patient_details.chart.surfaces', 'Surfaces')} ({resolvedActiveTooth}):
                     </span>
                     {['M', 'D', 'O', 'I', 'B', 'L', 'P'].map((code) => {
@@ -151,10 +151,10 @@ export default function ChairsideSelectionBar({
                                 onClick={() => handleToggleSurface(code)}
                                 aria-pressed={isSelected}
                                 data-testid={`surface-pill-${code}`}
-                                className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all ${
+                                className={`min-h-9 min-w-9 rounded-control border px-2.5 py-1 text-xs font-semibold transition-colors duration-fast ${
                                     isSelected
-                                        ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-                                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                                        ? 'border-primary-700 bg-primary-700 text-white'
+                                        : 'border-border bg-surface-subtle text-text-primary hover:bg-surface-hover'
                                 }`}
                             >
                                 {code}

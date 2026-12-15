@@ -24,7 +24,8 @@ import DoctorSettingsDrawer from '../compensation/components/DoctorSettingsDrawe
 export default function DoctorDetailPage() {
     const { doctorId } = useParams();
     const { t, i18n } = useTranslation();
-    const isRtl = i18n.language?.startsWith('ar');
+    const isRtl = (i18n.resolvedLanguage || i18n.language || 'ar').startsWith('ar');
+    const dateLocale = isRtl ? 'ar-EG' : 'en-US';
     const { canConfigFinance } = useFinancePermissions();
 
     const {
@@ -34,7 +35,6 @@ export default function DoctorDetailPage() {
         isLoading,
         isError,
         refetch,
-        updateDateRange,
         updateCompensation,
         isUpdating,
     } = useDoctorDetails(doctorId);
@@ -64,8 +64,8 @@ export default function DoctorDetailPage() {
             sortable: false,
             width: '130px',
             cell: (row) => (
-                <span className="font-mono text-xs text-text-secondary">
-                    {row.date ? new Date(row.date).toLocaleDateString('ar-EG') : '—'}
+                <span className="font-mono tabular-nums text-xs text-text-secondary">
+                    {row.date ? new Date(row.date).toLocaleDateString(dateLocale) : '—'}
                 </span>
             ),
         },
@@ -84,7 +84,7 @@ export default function DoctorDetailPage() {
             align: 'end',
             sortable: false,
             cell: (row) => (
-                <Money amount={row.discount} size="sm" colored />
+                <Money amount={row.discount} size="sm" />
             ),
         },
         {
@@ -117,8 +117,8 @@ export default function DoctorDetailPage() {
             sortable: false,
             width: '130px',
             cell: (row) => (
-                <span className="font-mono text-xs text-text-secondary">
-                    {row.date ? new Date(row.date).toLocaleDateString('ar-EG') : '—'}
+                <span className="font-mono tabular-nums text-xs text-text-secondary">
+                    {row.date ? new Date(row.date).toLocaleDateString(dateLocale) : '—'}
                 </span>
             ),
         },
@@ -128,7 +128,7 @@ export default function DoctorDetailPage() {
             align: 'end',
             sortable: false,
             cell: (row) => (
-                <Money amount={row.cost} size="sm" colored />
+                <Money amount={row.cost} size="sm" />
             ),
         },
     ];
@@ -139,15 +139,15 @@ export default function DoctorDetailPage() {
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                     <Link
-                        to={`/finance/compensation?from=${from}&to=${to}`}
-                        className="p-2 rounded-xl bg-card border border-border text-text-secondary hover:text-text-primary hover:bg-muted/60 transition-colors"
+                        to={`/finance/team/doctors?from=${from}&to=${to}`}
+                        className="p-2 rounded-control bg-card border border-border text-text-secondary hover:text-text-primary hover:bg-muted/60 transition-colors"
                         aria-label={t('common.back', 'رجوع')}
                     >
-                        {isRtl ? <ArrowRight className="w-5 h-5" /> : <ArrowLeft className="w-5 h-5" />}
+                        {isRtl ? <ArrowRight className="w-5 h-5" aria-hidden="true" /> : <ArrowLeft className="w-5 h-5" aria-hidden="true" />}
                     </Link>
                     <div>
-                        <h2 className="text-xl font-black text-text-primary flex items-center gap-2">
-                            <Stethoscope className="w-5 h-5 text-primary" />
+                        <h2 className="text-lg sm:text-xl font-bold text-text-primary flex items-center gap-2">
+                            <Stethoscope className="w-5 h-5 text-primary" aria-hidden="true" />
                             <span>{data?.doctor_name || t('finance.compensation.doctor_details', 'تفاصيل حساب الطبيب')}</span>
                         </h2>
                         <p className="text-xs text-text-secondary">
@@ -157,19 +157,17 @@ export default function DoctorDetailPage() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                    <DateRangePicker
-                        value={{ from, to }}
-                        onChange={updateDateRange}
-                    />
+                    <DateRangePicker />
 
                     {canConfigFinance && (
                         <button
                             type="button"
                             onClick={() => setIsSettingsOpen(true)}
-                            className="p-2.5 rounded-xl bg-card border border-border text-text-secondary hover:text-primary hover:bg-primary/5 transition-colors"
+                            className="p-2.5 rounded-control bg-card border border-border text-text-secondary hover:text-primary hover:bg-primary/5 transition-colors"
                             title={t('finance.compensation.edit_rules', 'تعديل القواعد')}
+                            aria-label={t('finance.compensation.edit_rules', 'تعديل القواعد')}
                         >
-                            <Settings className="w-4 h-4" />
+                            <Settings className="w-4 h-4" aria-hidden="true" />
                         </button>
                     )}
                 </div>
@@ -186,31 +184,37 @@ export default function DoctorDetailPage() {
 
             {/* Tabs & Case Drill-down Table */}
             <div className="space-y-4">
-                <div className="flex items-center gap-2 border-b border-border pb-1">
+                <div className="flex items-center gap-2 border-b border-border pb-3">
                     <button
                         type="button"
                         onClick={() => setActiveTab('treatments')}
-                        className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all ${
+                        className={`flex items-center gap-2 px-3.5 py-2 text-xs font-bold rounded-control transition-colors ${
                             activeTab === 'treatments'
-                                ? 'bg-primary text-white shadow-sm'
+                                ? 'border border-primary/20 bg-primary/10 text-primary'
                                 : 'text-text-secondary hover:text-text-primary hover:bg-muted/40'
                         }`}
                     >
-                        <FileSpreadsheet className="w-4 h-4" />
-                        <span>{t('appointments.treatments_count', 'الحالات العلاجية المنفذة')} ({treatments.length})</span>
+                        <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+                        <span>
+                            {t('finance.compensation.treatments_tab', 'الحالات العلاجية المنفذة')}{' '}
+                            <span className="tabular-nums">({treatments.length})</span>
+                        </span>
                     </button>
 
                     <button
                         type="button"
                         onClick={() => setActiveTab('labs')}
-                        className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl transition-all ${
+                        className={`flex items-center gap-2 px-3.5 py-2 text-xs font-bold rounded-control transition-colors ${
                             activeTab === 'labs'
-                                ? 'bg-primary text-white shadow-sm'
+                                ? 'border border-primary/20 bg-primary/10 text-primary'
                                 : 'text-text-secondary hover:text-text-primary hover:bg-muted/40'
                         }`}
                     >
-                        <FlaskConical className="w-4 h-4" />
-                        <span>{t('finance.expenses.lab_total', 'مطالبات المعامل')} ({labOrders.length})</span>
+                        <FlaskConical className="w-4 h-4" aria-hidden="true" />
+                        <span>
+                            {t('finance.compensation.lab_orders_tab', 'مطالبات المعامل')}{' '}
+                            <span className="tabular-nums">({labOrders.length})</span>
+                        </span>
                     </button>
                 </div>
 

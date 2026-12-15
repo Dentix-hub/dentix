@@ -24,7 +24,7 @@ export default function HeadlineMetrics({
 
     return (
         <section aria-label={t('finance.overview.headline_metrics', 'المؤشرات المالية الرئيسية')}>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 {/* 1. Net Invoiced Revenue */}
                 <MetricCard
                     title={t('finance.metrics.net_revenue', 'صافي الإيراد المحتسب')}
@@ -45,7 +45,7 @@ export default function HeadlineMetrics({
                     subtitle={t('finance.metrics.collected_sub', 'النقد المقبوض فعلياً من المرضى')}
                     icon={CreditCard}
                     to="/finance/payments"
-                    colored
+                    tone="positive"
                     isLoading={isLoading}
                     maximumFractionDigits={0}
                 />
@@ -62,18 +62,22 @@ export default function HeadlineMetrics({
                     maximumFractionDigits={0}
                 />
 
-                {/* 4. Net Operational Result */}
-                <MetricCard
-                    title={t('finance.metrics.net_result', 'صافي النتيجة التشغيلية')}
-                    amount={netResult}
-                    currency={currency}
-                    subtitle={t('finance.metrics.net_result_sub', 'التحصيل مطروحاً منه الاستقطاعات')}
-                    icon={PiggyBank}
-                    to="/finance/reports"
-                    colored
-                    isLoading={isLoading}
-                    maximumFractionDigits={0}
-                />
+                {/* 4. Net Operational Result — Hero KPI */}
+                <div className="sm:col-span-2 lg:col-span-2">
+                    <MetricCard
+                        title={t('finance.metrics.net_result', 'صافي النتيجة التشغيلية')}
+                        amount={netResult}
+                        currency={currency}
+                        subtitle={t('finance.metrics.net_result_sub', 'التحصيل مطروحاً منه الاستقطاعات')}
+                        icon={PiggyBank}
+                        to="/finance/reports"
+                        colored
+                        emphasis="hero"
+                        isLoading={isLoading}
+                        maximumFractionDigits={0}
+                        className="h-full"
+                    />
+                </div>
             </div>
         </section>
     );

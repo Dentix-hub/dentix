@@ -13,15 +13,6 @@ import {
 import DentixDrawer from '@/shared/ui/DentixDrawer';
 import { useFinancePermissions } from '../../useFinancePermissions';
 
-const EXPENSE_CATEGORIES = [
-    { value: 'Supplies', label: 'مستلزمات طبية وعيادة (Supplies)' },
-    { value: 'Utilities', label: 'فواتير وخدمات (Utilities)' },
-    { value: 'Rent', label: 'إيجار المقر (Rent)' },
-    { value: 'Maintenance', label: 'صيانة دورية وأجهزة (Maintenance)' },
-    { value: 'Salaries', label: 'أجور ورواتب إضافية (Salaries)' },
-    { value: 'Other', label: 'مصاريف عامة أخرى (Other)' },
-];
-
 export default function AddExpenseDrawer({
     isOpen,
     onClose,
@@ -29,6 +20,15 @@ export default function AddExpenseDrawer({
     isSubmitting = false,
 }) {
     const { t } = useTranslation();
+
+    const expenseCategories = [
+        { value: 'Supplies', label: t('finance.expenses.categories.supplies', 'مستلزمات طبية') },
+        { value: 'Utilities', label: t('finance.expenses.categories.utilities', 'فواتير وخدمات') },
+        { value: 'Rent', label: t('finance.expenses.categories.rent', 'إيجار') },
+        { value: 'Maintenance', label: t('finance.expenses.categories.maintenance', 'صيانة') },
+        { value: 'Salaries', label: t('finance.expenses.categories.salaries', 'رواتب وأجور') },
+        { value: 'Other', label: t('finance.expenses.categories.other', 'أخرى') },
+    ];
     const { canWriteFinance } = useFinancePermissions();
     const itemNameId = useId();
     const costId = useId();
@@ -88,20 +88,11 @@ export default function AddExpenseDrawer({
             size="md"
             closeLabel={t('common.close', 'إغلاق')}
         >
-            <div className="space-y-5">
-                <div className="flex items-center gap-3 rounded-xl bg-primary/5 p-3">
-                    <div className="rounded-xl bg-primary/10 p-2.5 text-primary">
-                        <Receipt className="h-5 w-5" aria-hidden="true" />
-                    </div>
-                    <p className="text-xs text-text-secondary">
-                        {t('finance.expenses.add_drawer_sub', 'إضافة حركة مصروفات تشغيلية للعيادة')}
-                    </p>
-                </div>
-
+            <div className="space-y-4">
                 <form id="add-expense-form" onSubmit={handleSubmit} className="space-y-4">
                     {formError && (
                         <div
-                            className="rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-xs font-semibold text-red-600 dark:text-red-400"
+                            className="rounded-control border border-red-500/20 bg-red-500/10 p-3 text-xs font-semibold text-red-600 dark:text-red-400"
                             role="alert"
                         >
                             {formError}
@@ -120,7 +111,7 @@ export default function AddExpenseDrawer({
                             value={itemName}
                             onChange={(e) => setItemName(e.target.value)}
                             placeholder={t('finance.expenses.item_placeholder', 'مثال: شراء مواد تخدير، صيانة كرسي...')}
-                            className="w-full rounded-xl border border-border bg-input px-3 py-2 text-xs text-text-primary transition-all placeholder:text-text-secondary/60 focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
+                            className="w-full rounded-control border border-border bg-input px-3 py-2 text-xs text-text-primary transition-colors placeholder:text-text-secondary/60 focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
                         />
                     </div>
 
@@ -140,7 +131,7 @@ export default function AddExpenseDrawer({
                             value={cost}
                             onChange={(e) => setCost(e.target.value)}
                             placeholder="0.00"
-                            className="w-full rounded-xl border border-border bg-input px-3 py-2 font-mono text-xs text-text-primary transition-all focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
+                            className="w-full rounded-control border border-border bg-input px-3 py-2 font-mono tabular-nums text-xs text-text-primary transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
                         />
                     </div>
 
@@ -153,16 +144,16 @@ export default function AddExpenseDrawer({
                             id={categoryId}
                             value={category}
                             onChange={(e) => setCategory(e.target.value)}
-                            className="w-full rounded-xl border border-border bg-input px-3 py-2 text-xs text-text-primary transition-all focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
+                            className="w-full rounded-control border border-border bg-input px-3 py-2 text-xs text-text-primary transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
                         >
-                            {EXPENSE_CATEGORIES.map((cat) => (
+                            {expenseCategories.map((cat) => (
                                 <option key={cat.value} value={cat.value}>
                                     {cat.label}
                                 </option>
                             ))}
                         </select>
                         <p className="text-[11px] text-text-secondary mt-1">
-                            {t('finance.expenses.lab_hint', 'مدفوعات المعامل تتسجل من صفحة المعامل، مش من المصروفات.')}{' '}
+                            {t('finance.expenses.lab_hint', 'مدفوعات المعامل تتسجل من صفحة المعامل.')}{' '}
                             <Link to="/labs" className="text-primary hover:underline font-medium">
                                 {t('finance.expenses.go_to_labs', 'صفحة المعامل')}
                             </Link>
@@ -181,7 +172,7 @@ export default function AddExpenseDrawer({
                             dir="ltr"
                             value={date}
                             onChange={(e) => setDate(e.target.value)}
-                            className="w-full rounded-xl border border-border bg-input px-3 py-2 font-mono text-xs text-text-primary transition-all focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
+                            className="w-full rounded-control border border-border bg-input px-3 py-2 font-mono tabular-nums text-xs text-text-primary transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
                         />
                     </div>
 
@@ -196,7 +187,7 @@ export default function AddExpenseDrawer({
                             value={notes}
                             onChange={(e) => setNotes(e.target.value)}
                             placeholder={t('finance.expenses.notes_placeholder', 'أي تفاصيل عن المورد أو الفاتورة...')}
-                            className="w-full rounded-xl border border-border bg-input px-3 py-2 text-xs text-text-primary transition-all placeholder:text-text-secondary/60 focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
+                            className="w-full rounded-control border border-border bg-input px-3 py-2 text-xs text-text-primary transition-colors placeholder:text-text-secondary/60 focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
                         />
                     </div>
                 </form>
@@ -205,7 +196,7 @@ export default function AddExpenseDrawer({
                     <button
                         type="button"
                         onClick={onClose}
-                        className="flex-1 rounded-xl border border-border bg-surface-elevated px-4 py-2.5 text-xs font-bold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        className="flex-1 rounded-control border border-border bg-surface-elevated px-4 py-2.5 text-xs font-bold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
                         {t('common.cancel', 'إلغاء')}
                     </button>
@@ -214,7 +205,7 @@ export default function AddExpenseDrawer({
                             type="submit"
                             form="add-expense-form"
                             disabled={isSubmitting}
-                            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white shadow-low transition-all hover:bg-primary/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                            className="flex flex-1 items-center justify-center gap-2 rounded-control bg-primary px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-primary/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                         >
                             {isSubmitting ? (
                                 <>

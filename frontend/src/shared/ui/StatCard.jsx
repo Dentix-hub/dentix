@@ -1,86 +1,51 @@
 import { isValidElement } from 'react';
 
-const colorMap = {
-    indigo: {
-        accentBg: 'bg-indigo-50 dark:bg-indigo-900/20',
-        subtextBg: 'bg-indigo-50 dark:bg-indigo-900/30',
-        subtextColor: 'text-indigo-600 dark:text-indigo-400',
-        iconBg: 'bg-indigo-100 dark:bg-indigo-900/50',
-        iconColor: 'text-indigo-600 dark:text-indigo-400'
-    },
-    emerald: {
-        accentBg: 'bg-emerald-50 dark:bg-emerald-900/20',
-        subtextBg: 'bg-emerald-50 dark:bg-emerald-900/30',
-        subtextColor: 'text-emerald-600 dark:text-emerald-400',
-        iconBg: 'bg-emerald-100 dark:bg-emerald-900/50',
-        iconColor: 'text-emerald-600 dark:text-emerald-400'
-    },
-    amber: {
-        accentBg: 'bg-amber-50 dark:bg-amber-900/20',
-        subtextBg: 'bg-amber-50 dark:bg-amber-900/30',
-        subtextColor: 'text-amber-600 dark:text-amber-400',
-        iconBg: 'bg-amber-100 dark:bg-amber-900/50',
-        iconColor: 'text-amber-600 dark:text-amber-400'
-    },
-    blue: {
-        accentBg: 'bg-blue-50 dark:bg-blue-900/20',
-        subtextBg: 'bg-blue-50 dark:bg-blue-900/30',
-        subtextColor: 'text-blue-600 dark:text-blue-400',
-        iconBg: 'bg-blue-100 dark:bg-blue-900/50',
-        iconColor: 'text-blue-600 dark:text-blue-400'
-    },
-    teal: {
-        accentBg: 'bg-teal-50 dark:bg-teal-900/20',
-        subtextBg: 'bg-teal-50 dark:bg-teal-900/30',
-        subtextColor: 'text-teal-600 dark:text-teal-400',
-        iconBg: 'bg-teal-100 dark:bg-teal-900/50',
-        iconColor: 'text-teal-600 dark:text-teal-400'
-    },
-    red: {
-        accentBg: 'bg-red-50 dark:bg-red-900/20',
-        subtextBg: 'bg-red-50 dark:bg-red-900/30',
-        subtextColor: 'text-red-600 dark:text-red-400',
-        iconBg: 'bg-red-100 dark:bg-red-900/50',
-        iconColor: 'text-red-600 dark:text-red-400'
-    },
-    rose: {
-        accentBg: 'bg-rose-50 dark:bg-rose-900/20',
-        subtextBg: 'bg-rose-50 dark:bg-rose-900/30',
-        subtextColor: 'text-rose-600 dark:text-rose-400',
-        iconBg: 'bg-rose-100 dark:bg-rose-900/50',
-        iconColor: 'text-rose-600 dark:text-rose-400'
-    },
+const TONE_MAP = {
+    primary: 'bg-primary-50 border-primary-200/70 text-primary-700 dark:bg-primary-950/50 dark:border-primary-800/60 dark:text-primary-300',
+    emerald: 'bg-emerald-50 border-emerald-200/70 text-emerald-700 dark:bg-emerald-950/50 dark:border-emerald-800/60 dark:text-emerald-300',
+    success: 'bg-emerald-50 border-emerald-200/70 text-emerald-700 dark:bg-emerald-950/50 dark:border-emerald-800/60 dark:text-emerald-300',
+    amber: 'bg-amber-50 border-amber-200/70 text-amber-800 dark:bg-amber-950/50 dark:border-amber-800/60 dark:text-amber-300',
+    warning: 'bg-amber-50 border-amber-200/70 text-amber-800 dark:bg-amber-950/50 dark:border-amber-800/60 dark:text-amber-300',
+    teal: 'bg-teal-50 border-teal-200/70 text-teal-700 dark:bg-teal-950/50 dark:border-teal-800/60 dark:text-teal-300',
+    red: 'bg-red-50 border-red-200/70 text-red-700 dark:bg-red-950/50 dark:border-red-800/60 dark:text-red-300',
+    rose: 'bg-red-50 border-red-200/70 text-red-700 dark:bg-red-950/50 dark:border-red-800/60 dark:text-red-300',
+    danger: 'bg-red-50 border-red-200/70 text-red-700 dark:bg-red-950/50 dark:border-red-800/60 dark:text-red-300',
+    neutral: 'bg-surface-subtle border-border text-text-muted',
 };
 
-const StatCard = ({ icon: Icon, title, value, subtext, label, color = "indigo", onClick }) => {
-    const styles = colorMap[color] || colorMap.indigo;
-    
-    return (
-        <div
-            onClick={(e) => {
-                if (onClick) {
-                    onClick(e);
-                }
-            }}
-            className={`relative overflow-hidden bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm transition-colors ${
-                onClick ? 'cursor-pointer hover:shadow-md hover:border-indigo-300 dark:hover:border-indigo-700' : ''
-            }`}
-        >
-            <div className={`absolute top-0 end-0 w-32 h-32 ${styles.accentBg} rounded-bl-[100px] pointer-events-none`} />
-            <div className="relative z-10 flex justify-between items-start">
-                <div>
-                    <h3 className="text-slate-500 dark:text-slate-400 text-sm font-semibold mb-1">{title || label}</h3>
-                    <p className="text-3xl font-extrabold text-slate-800 dark:text-white mb-2">{value}</p>
-                    {subtext && <p className={`text-xs font-medium px-2.5 py-1 rounded-full ${styles.subtextBg} ${styles.subtextColor} inline-block`}>{subtext}</p>}
-                </div>
-                <div className={`p-3 ${styles.iconBg} ${styles.iconColor} rounded-2xl`}>
-                    {isValidElement(Icon) ? (
-                        Icon
-                    ) : (
-                        <Icon size={28} strokeWidth={2} />
-                    )}
-                </div>
+const StatCard = ({ icon: Icon, title, value, subtext, label, color = 'neutral', onClick }) => {
+    const iconTone = TONE_MAP[color] || TONE_MAP.neutral;
+
+    const content = (
+        <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+                <h3 className="text-text-secondary text-sm font-semibold mb-1">{title || label}</h3>
+                <p className="text-2xl font-bold text-text-primary tabular-nums tracking-tight mb-1">{value}</p>
+                {subtext && <p className="text-xs font-medium text-text-muted">{subtext}</p>}
             </div>
+            {Icon && (
+                <span className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control border ${iconTone}`}>
+                    {isValidElement(Icon) ? Icon : <Icon size={18} strokeWidth={1.75} aria-hidden="true" />}
+                </span>
+            )}
+        </div>
+    );
+
+    if (onClick) {
+        return (
+            <button
+                type="button"
+                onClick={onClick}
+                className="w-full text-start bg-surface p-5 rounded-card border border-border shadow-low transition-colors duration-fast cursor-pointer hover:border-primary-300 dark:hover:border-primary-700 hover:shadow-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            >
+                {content}
+            </button>
+        );
+    }
+
+    return (
+        <div className="bg-surface p-5 rounded-card border border-border shadow-low transition-colors duration-fast">
+            {content}
         </div>
     );
 };

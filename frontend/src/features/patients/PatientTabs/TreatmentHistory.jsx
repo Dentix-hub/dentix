@@ -13,6 +13,7 @@ import {
     CalendarClock,
     Settings2,
     History,
+    AlertTriangle,
 } from 'lucide-react';
 import { fdiToPalmer } from '@/utils/toothUtils';
 import { formatTreatmentNotesForDisplay } from '@/utils/formatClinicalNotes';
@@ -227,24 +228,24 @@ const TreatmentHistory = ({
     return (
         <div
             data-testid="treatment-history-container"
-            className="bg-white rounded-2xl border border-slate-100 overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-300 dark:bg-slate-900 dark:border-slate-800"
+            className="rounded-card border border-border bg-surface overflow-hidden"
         >
             {/* Header with View Mode Switcher and Add Manual */}
-            <div className="grid min-w-0 gap-3 border-b border-slate-50 p-3 sm:p-4 bg-slate-50/50 dark:bg-slate-800/40 dark:border-slate-800">
+            <div className="grid min-w-0 gap-3 border-b border-border p-3.5 sm:p-4 bg-surface-subtle/50">
                 <div className="flex min-w-0 flex-wrap items-center gap-3">
-                    <h3 className="font-bold text-slate-700 dark:text-slate-200">
+                    <h3 className="font-semibold text-text-primary">
                         {t('patientDetails.treatment_history.title', 'Treatment & Visit History')}
                     </h3>
                     {careSessions.length > 0 && (
-                        <div className="grid w-full min-w-0 grid-cols-2 rounded-control border border-slate-200 bg-white p-1 sm:w-auto text-xs font-semibold dark:border-slate-700 dark:bg-slate-800">
+                        <div className="grid w-full min-w-0 grid-cols-2 rounded-control border border-border bg-surface p-1 sm:w-auto text-xs font-semibold tabular-nums">
                             <button
                                 type="button"
                                 data-testid="view-procedures-tab"
                                 onClick={() => setViewMode('procedures')}
-                                className={`min-h-10 rounded-control px-2 py-2 text-center transition-colors ${
+                                className={`min-h-9 rounded-control px-2.5 py-1.5 text-center transition-colors ${
                                     viewMode === 'procedures'
-                                        ? 'bg-primary text-white shadow-xs'
-                                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                                        ? 'bg-primary-700 text-white'
+                                        : 'text-text-secondary hover:text-text-primary'
                                 }`}
                             >
                                 {t('patientDetails.treatment_history.procedures_view', 'Procedures')} ({totalProceduresCount})
@@ -253,10 +254,10 @@ const TreatmentHistory = ({
                                 type="button"
                                 data-testid="view-sessions-tab"
                                 onClick={() => setViewMode('sessions')}
-                                className={`min-h-10 rounded-control px-2 py-2 text-center transition-colors ${
+                                className={`min-h-9 rounded-control px-2.5 py-1.5 text-center transition-colors ${
                                     viewMode === 'sessions'
-                                        ? 'bg-primary text-white shadow-xs'
-                                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                                        ? 'bg-primary-700 text-white'
+                                        : 'text-text-secondary hover:text-text-primary'
                                 }`}
                             >
                                 {t('patientDetails.treatment_history.sessions_view', 'Visits & Care Sessions')} ({careSessions.length})
@@ -273,9 +274,9 @@ const TreatmentHistory = ({
                             disabled={!nativeWritesEnabled}
                             aria-describedby={!nativeWritesEnabled ? 'native-session-unavailable' : undefined}
                             onClick={() => setIsHistoricalModalOpen(true)}
-                            className="inline-flex min-h-11 items-center gap-1.5 rounded-control border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            className="inline-flex min-h-10 items-center gap-1.5 rounded-control border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                            <History className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                            <History className="h-3.5 w-3.5 text-primary" />
                             <span>{t('patientDetails.treatment_history.record_past_visit', '+ Record Session')}</span>
                         </button>
                     )}
@@ -283,7 +284,7 @@ const TreatmentHistory = ({
                         <button
                             type="button"
                             onClick={onAdd}
-                            className="inline-flex min-h-11 items-center justify-center rounded-control border border-border px-3 py-2 text-sm font-bold text-primary hover:bg-primary/5"
+                            className="inline-flex min-h-10 items-center justify-center rounded-control border border-primary/30 bg-primary/5 px-3 py-1.5 text-xs font-semibold text-primary-700 hover:bg-primary/10 dark:text-primary-300"
                         >
                             {t('patientDetails.treatment_history.add_manual', '+ Add Procedure')}
                         </button>
@@ -323,11 +324,11 @@ const TreatmentHistory = ({
 
                                 return (
                                     <tr key={item.id} className="grid min-w-0 grid-cols-2 gap-3 rounded-card border border-border bg-surface p-3 transition-colors sm:table-row sm:border-0 sm:p-0 sm:hover:bg-surface-subtle">
-                                        <td className="block min-w-0 space-y-1 text-xs text-text-primary sm:table-cell sm:space-y-0 sm:p-3">
+                                        <td className="block min-w-0 space-y-1 text-xs text-text-primary tabular-nums sm:table-cell sm:space-y-0 sm:p-3">
                                             <span className="block text-xs font-medium text-text-secondary sm:hidden">{t('patientDetails.treatment_history.date', 'Date')}</span>
                                             {item.date ? new Date(item.date).toLocaleDateString() : '--'}
                                         </td>
-                                        <td className="block min-w-0 space-y-1 text-xs text-text-primary sm:table-cell sm:space-y-0 sm:p-3">
+                                        <td className="block min-w-0 space-y-1 text-xs text-text-primary tabular-nums sm:table-cell sm:space-y-0 sm:p-3">
                                             <span className="block text-xs font-medium text-text-secondary sm:hidden">{t('patientDetails.treatment_history.tooth', 'Tooth')}</span>
                                             {fdiToPalmer(item.tooth_number) || (item.tooth_number ? `T${item.tooth_number}` : '-')}
                                         </td>
@@ -391,7 +392,7 @@ const TreatmentHistory = ({
                                                                         <span className="font-mono text-blue-900 font-bold dark:text-blue-200">
                                                                             {c.length}
                                                                         </span>
-                                                                        <span className="text-[10px] text-blue-500">
+                                                                        <span className="text-xs text-blue-500">
                                                                             {t('patientDetails.treatment_history.canal_unit', 'mm')}
                                                                         </span>
                                                                     </div>
@@ -413,12 +414,13 @@ const TreatmentHistory = ({
                                                 }
                                             })()}
                                             {item.complications && (
-                                                <div className="mt-1 text-red-600 font-bold bg-red-50 p-1 rounded-md text-xs dark:bg-red-950/30 dark:text-red-400">
-                                                    ⚠ {item.complications}
+                                                <div className="mt-1 inline-flex items-center gap-1.5 rounded-control bg-red-50 px-2 py-1 text-xs font-medium text-red-700 dark:bg-red-950/30 dark:text-red-300">
+                                                    <AlertTriangle size={13} className="shrink-0" aria-hidden="true" />
+                                                    <span>{item.complications}</span>
                                                 </div>
                                             )}
                                             {formatTreatmentNotesForDisplay(item.notes, t) && (
-                                                <div className="mt-1 text-slate-500 italic text-[11px] dark:text-slate-400">
+                                                <div className="mt-1 text-slate-500 italic text-xs dark:text-slate-400">
                                                     {formatTreatmentNotesForDisplay(item.notes, t)}
                                                 </div>
                                             )}
@@ -445,30 +447,30 @@ const TreatmentHistory = ({
                                                     {isExpanded && (
                                                         <div
                                                             data-testid={`sessions-breakdown-${item.id}`}
-                                                            className="mt-2 space-y-2 rounded-xl border border-indigo-100 bg-indigo-50/30 p-2.5 dark:border-indigo-900/30 dark:bg-indigo-950/20"
+                                                            className="mt-2 space-y-2 border-s-2 border-primary/40 ps-3"
                                                         >
                                                             {matchedSessions.map((session) => (
                                                                 <div
                                                                     key={session.id}
-                                                                    className="rounded-lg border border-slate-200 bg-white p-2.5 shadow-xs dark:border-slate-700 dark:bg-slate-800"
+                                                                    className="rounded-control border border-border bg-surface-subtle/50 p-2.5"
                                                                 >
-                                                                    <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1 border-b border-slate-100 dark:border-slate-700/60">
-                                                                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                                                            <span className="font-bold text-indigo-950 dark:text-indigo-300">
+                                                                    <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-border">
+                                                                        <div className="flex min-w-0 flex-wrap items-center gap-2 tabular-nums">
+                                                                            <span className="font-semibold text-text-primary">
                                                                                 {t('care_session.session_label', 'Session')} <bdi dir="ltr">#{session.id}</bdi>
                                                                             </span>
-                                                                            <span className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                                                            <span className="flex items-center gap-1 text-xs text-text-secondary">
                                                                                 <Calendar className="h-3 w-3" />
                                                                                 {formatCareSessionDate(session)}
                                                                             </span>
                                                                             {session.is_historical && (
-                                                                                <span className="rounded bg-slate-100 px-1.5 py-0.2 text-[10px] font-semibold text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                                                                                <span className="rounded bg-slate-100 px-1.5 py-0.2 text-xs font-semibold text-slate-600 dark:bg-slate-700 dark:text-slate-300">
                                                                                     {t('care_session.past_visit_badge', 'Past visit')}
                                                                                 </span>
                                                                             )}
                                                                         </div>
                                                                         <span
-                                                                            className={`rounded-full px-2 py-0.2 text-[10px] font-bold ${
+                                                                            className={`rounded-full px-2 py-0.2 text-xs font-bold ${
                                                                                 session.status === 'completed'
                                                                                     ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                                                                                     : session.status === 'in_progress'
@@ -483,14 +485,14 @@ const TreatmentHistory = ({
                                                                     {/* Steps executed in this session */}
                                                                     {session.steps && session.steps.length > 0 && (
                                                                         <div className="mt-2 space-y-1">
-                                                                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                                                            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                                                                                 {t('care_session.steps_tab', 'Workflow Steps')} ({(session.steps || []).filter((s) => s.status === 'completed').length}/{(session.steps || []).length}):
                                                                             </span>
                                                                             <div className="flex flex-wrap gap-1">
                                                                                 {session.steps.map((step) => (
                                                                                     <span
                                                                                         key={step.id}
-                                                                                        className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
+                                                                                        className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium ${
                                                                                             step.status === 'completed'
                                                                                                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300'
                                                                                                 : 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
@@ -523,7 +525,7 @@ const TreatmentHistory = ({
                                                                             {session.next_visit_requests.map((nvr) => (
                                                                                 <div
                                                                                     key={nvr.id}
-                                                                                    className="flex items-center gap-1.5 rounded-md bg-blue-50/80 px-2 py-1 text-[11px] font-semibold text-blue-900 border border-blue-200 dark:bg-blue-950/30 dark:border-blue-900/40 dark:text-blue-300"
+                                                                                    className="flex items-center gap-1.5 rounded-md bg-blue-50/80 px-2 py-1 text-xs font-semibold text-blue-900 border border-blue-200 dark:bg-blue-950/30 dark:border-blue-900/40 dark:text-blue-300"
                                                                                 >
                                                                                     <CalendarClock className="h-3.5 w-3.5 text-blue-600" />
                                                                                     <span>{t('care_session.followup_prefix', 'Follow-up')}: {nvr.reason} ({nvr.suggested_duration_minutes}{t('care_session.duration_unit_short', 'm')})</span>
@@ -532,14 +534,14 @@ const TreatmentHistory = ({
                                                                                             type="button"
                                                                                             onClick={() => setManagingFollowUpRequest({ ...nvr, patient_id: Number(patientId) })}
                                                                                             data-testid={`manage-follow-up-btn-${nvr.id}`}
-                                                                                            className="ms-auto inline-flex items-center gap-1 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800 hover:bg-blue-200 dark:bg-blue-900/60 dark:text-blue-200"
+                                                                                            className="ms-auto inline-flex items-center gap-1 rounded bg-blue-100 px-1.5 py-0.5 text-xs font-bold text-blue-800 hover:bg-blue-200 dark:bg-blue-900/60 dark:text-blue-200"
                                                                                             title={t('common.manage', 'Manage')}
                                                                                         >
                                                                                             <Settings2 className="h-3 w-3" />
                                                                                             <span>{t('common.manage', 'Manage')}</span>
                                                                                         </button>
                                                                                     )}
-                                                                                    <span className="rounded bg-blue-200/60 px-1.5 py-0.2 text-[10px] uppercase font-bold text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                                                                                    <span className="rounded bg-blue-200/60 px-1.5 py-0.2 text-xs uppercase font-bold text-blue-800 dark:bg-blue-900 dark:text-blue-200">
                                                                                         {nvr.status}
                                                                                     </span>
                                                                                 </div>
@@ -591,11 +593,11 @@ const TreatmentHistory = ({
                                         data-testid={`proposed-work-item-row-${item.work_item_id}`}
                                         className="grid min-w-0 grid-cols-2 gap-3 rounded-card border border-border bg-surface p-3 transition-colors sm:table-row sm:border-0 sm:p-0 sm:hover:bg-surface-subtle"
                                     >
-                                        <td className="block min-w-0 space-y-1 text-xs text-text-primary sm:table-cell sm:space-y-0 sm:p-3">
+                                        <td className="block min-w-0 space-y-1 text-xs text-text-primary tabular-nums sm:table-cell sm:space-y-0 sm:p-3">
                                             <span className="block text-xs font-medium text-text-secondary sm:hidden">{t('patientDetails.treatment_history.date', 'Date')}</span>
                                             {item.date ? new Date(item.date).toLocaleDateString() : '--'}
                                         </td>
-                                        <td className="block min-w-0 space-y-1 text-xs text-text-primary sm:table-cell sm:space-y-0 sm:p-3">
+                                        <td className="block min-w-0 space-y-1 text-xs text-text-primary tabular-nums sm:table-cell sm:space-y-0 sm:p-3">
                                             <span className="block text-xs font-medium text-text-secondary sm:hidden">{t('patientDetails.treatment_history.tooth', 'Tooth')}</span>
                                             {item.toothDisplay}
                                         </td>
@@ -619,7 +621,7 @@ const TreatmentHistory = ({
                                         <td className="block min-w-0 space-y-1 text-xs text-text-primary sm:table-cell sm:space-y-0 sm:p-3 col-span-2">
                                             <span className="block text-xs font-medium text-text-secondary sm:hidden">{t('patientDetails.treatment_history.details', 'Details & Sessions')}</span>
                                             {formatTreatmentNotesForDisplay(item.notes, t) && (
-                                                <div className="mt-1 text-slate-500 italic text-[11px] dark:text-slate-400">
+                                                <div className="mt-1 text-slate-500 italic text-xs dark:text-slate-400">
                                                     {formatTreatmentNotesForDisplay(item.notes, t)}
                                                 </div>
                                             )}
@@ -650,7 +652,7 @@ const TreatmentHistory = ({
                                                                         <span className="font-bold text-indigo-950 dark:text-indigo-300">
                                                                             {t('care_session.session_label', 'Session')} <bdi dir="ltr">#{session.id}</bdi>
                                                                         </span>
-                                                                        <span className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                                                        <span className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
                                                                             <Calendar className="h-3 w-3" />
                                                                             {formatCareSessionDate(session)}
                                                                         </span>
@@ -677,37 +679,32 @@ const TreatmentHistory = ({
 
             {/* UNIFIED SESSIONS TIMELINE VIEW */}
             {viewMode === 'sessions' && (
-                <div className="p-4 space-y-3" data-testid="care-sessions-timeline-view">
+                <div className="divide-y divide-border" data-testid="care-sessions-timeline-view">
                     {careSessions.map((session) => (
                         <div
                             key={session.id}
                             data-testid={`timeline-session-${session.id}`}
-                            className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs dark:border-slate-700 dark:bg-slate-800"
+                            className="p-4"
                         >
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-700">
-                                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-white font-bold text-xs">
-                                        #{session.id}
-                                    </div>
-                                    <div>
-                                        <h4 className="text-xs font-bold text-slate-900 dark:text-white">
-                                            {t('care_session.care_session_title', 'Care Session')} <bdi dir="ltr">#{session.id}</bdi>
-                                            {session.appointment_id && (
-                                                <span className="ms-2 rounded-md bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
-                                                    {t('care_session.appt_badge', 'Appt')} #{session.appointment_id}
-                                                </span>
-                                            )}
-                                        </h4>
-                                        <p className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
-                                            <Calendar className="h-3 w-3" />
-                                            <span>{t('care_session.visit_date', 'Visit Date')}: {formatCareSessionDate(session)}</span>
-                                            {session.is_historical && (
-                                                <span className="ms-1 rounded bg-slate-100 px-1 text-[10px] font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">
-                                                    {t('care_session.historical_entry', 'Historical Entry')}
-                                                </span>
-                                            )}
-                                        </p>
-                                    </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
+                                <div className="min-w-0">
+                                    <h4 className="text-sm font-semibold text-text-primary tabular-nums">
+                                        {t('care_session.care_session_title', 'Care Session')} <bdi dir="ltr">#{session.id}</bdi>
+                                        {session.appointment_id && (
+                                            <span className="ms-2 rounded-control bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary-700 dark:text-primary-300">
+                                                {t('care_session.appt_badge', 'Appt')} #{session.appointment_id}
+                                            </span>
+                                        )}
+                                    </h4>
+                                    <p className="mt-0.5 flex items-center gap-1.5 text-xs text-text-secondary tabular-nums">
+                                        <Calendar className="h-3.5 w-3.5 text-text-muted" />
+                                        <span>{t('care_session.visit_date', 'Visit Date')}: {formatCareSessionDate(session)}</span>
+                                        {session.is_historical && (
+                                            <span className="ms-1 rounded bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-text-secondary border border-border">
+                                                {t('care_session.historical_entry', 'Historical Entry')}
+                                            </span>
+                                        )}
+                                    </p>
                                 </div>
                                 <span
                                     className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
@@ -725,7 +722,7 @@ const TreatmentHistory = ({
                             {/* Steps */}
                             {session.steps && session.steps.length > 0 && (
                                 <div className="mt-2.5 space-y-1">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                                         {t('care_session.steps_tab', 'Workflow Steps')} ({(session.steps || []).filter((s) => s.status === 'completed').length}/{(session.steps || []).length}):
                                     </span>
                                     <div className="flex flex-wrap gap-1.5">
@@ -771,7 +768,7 @@ const TreatmentHistory = ({
                                                 <CalendarClock className="h-4 w-4 text-blue-600" />
                                                 <span>{t('care_session.followup_prefix', 'Follow-up')}: {nvr.reason} ({nvr.suggested_duration_minutes}{t('care_session.duration_unit_short', 'm')})</span>
                                             </div>
-                                            <span className="rounded bg-blue-200/80 px-2 py-0.5 text-[10px] uppercase font-bold text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                                            <span className="rounded bg-blue-200/80 px-2 py-0.5 text-xs uppercase font-bold text-blue-800 dark:bg-blue-900 dark:text-blue-200">
                                                 {nvr.status}
                                             </span>
                                         </div>

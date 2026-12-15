@@ -11,23 +11,23 @@ const LEGEND_ITEMS = Object.freeze([
 
 export default function ClinicalChartWorkspaceShell({ copy, locale, onLocaleChange }) {
     return (
-        <header className="mb-5 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+        <header className="mb-5 rounded-card border border-border bg-surface p-4 sm:p-6">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
-                    <p className="text-sm font-semibold text-blue-700">{copy.eyebrow}</p>
-                    <h1 className="mt-1 text-2xl font-bold text-slate-950 sm:text-3xl">
+                    <p className="text-sm font-semibold text-primary">{copy.eyebrow}</p>
+                    <h1 className="mt-1 text-type-page text-text-primary">
                         {copy.workspaceTitle}
                     </h1>
-                    <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
+                    <p className="mt-2 max-w-3xl text-sm leading-6 text-text-secondary">
                         {copy.workspaceDescription}
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    <div aria-label="Language / اللغة" className="flex rounded-xl border border-slate-200 bg-slate-50 p-1" role="group">
+                    <div aria-label="Language / اللغة" className="flex rounded-control border border-border bg-surface-subtle p-1" role="group">
                         {Object.values(CLINICAL_CHART_LOCALES).map((localeOption) => (
                             <button
                                 aria-pressed={locale === localeOption}
-                                className="min-h-10 rounded-lg px-3 text-sm font-bold text-slate-700 outline-none transition-colors hover:bg-white focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                                className="min-h-9 rounded-control px-3 text-sm font-semibold text-text-secondary outline-none transition-colors hover:bg-surface hover:text-text-primary focus-visible:ring-2 focus-visible:ring-primary/40"
                                 key={localeOption}
                                 onClick={() => onLocaleChange(localeOption)}
                                 type="button"
@@ -36,15 +36,15 @@ export default function ClinicalChartWorkspaceShell({ copy, locale, onLocaleChan
                             </button>
                         ))}
                     </div>
-                    <span className="w-fit rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700">
+                    <span className="w-fit rounded-control border border-border bg-surface-subtle px-2.5 py-1 text-xs font-medium text-text-secondary">
                         {copy.readOnly}
                     </span>
                 </div>
             </div>
 
-            <div aria-label={copy.legendLabel} className="mt-4 flex flex-wrap gap-x-5 gap-y-2 border-t border-slate-100 pt-4" role="list">
+            <div aria-label={copy.legendLabel} className="mt-4 flex flex-wrap gap-x-5 gap-y-2 border-t border-border pt-4" role="list">
                 {LEGEND_ITEMS.map(({ key, color }) => (
-                    <div className="flex items-center gap-2 text-sm text-slate-700" key={key} role="listitem">
+                    <div className="flex items-center gap-2 text-sm text-text-secondary" key={key} role="listitem">
                         <span aria-hidden="true" className="h-3 w-3 rounded-full border border-black/10" style={{ backgroundColor: color }} />
                         <span>{copy.legend[key]}</span>
                     </div>
