@@ -3,7 +3,6 @@ import { useSearchParams } from 'react-router-dom';
 import logger from '@/utils/logger';
 import { api } from '@/api';
 import UsersManager from '@/features/admin/SuperAdmin/UsersManager';
-import { Users } from 'lucide-react';
 import { toast, ConfirmDialog } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 
@@ -140,19 +139,14 @@ export default function UsersPage() {
     };
 
     return (
-        <div className="space-y-6 animate-in fade-in duration-500">
-            <div className="flex items-center gap-4 bg-white dark:bg-slate-900 p-6 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800">
-                <div className="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-2xl text-blue-600 dark:text-blue-400 shrink-0">
-                    <Users size={32} />
-                </div>
-                <div>
-                    <h1 className="text-2xl font-extrabold text-slate-800 dark:text-white">
-                        {t('sidebar.users', 'إدارة المستخدمين')}
-                    </h1>
-                    <p className="text-slate-500 dark:text-slate-400 font-medium mt-1 text-sm">
-                        {t('super_admin.users.subtitle', 'البحث والتحكم في جميع مستخدمي النظام')}
-                    </p>
-                </div>
+        <div className="space-y-6 animate-in fade-in duration-300">
+            <div className="pb-4 border-b border-slate-200/80 dark:border-slate-800">
+                <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                    {t('sidebar.users', 'إدارة المستخدمين')}
+                </h1>
+                <p className="text-slate-500 dark:text-slate-400 font-medium mt-1 text-sm">
+                    {t('super_admin.users.subtitle', 'البحث والتحكم في جميع مستخدمي النظام')}
+                </p>
             </div>
 
             <UsersManager

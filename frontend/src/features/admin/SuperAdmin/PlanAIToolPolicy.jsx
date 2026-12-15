@@ -18,12 +18,12 @@ function ToolPicker({ value, onChange }) {
         else if (parsed && typeof parsed === 'object') selected = Object.keys(parsed).filter((key) => parsed[key] === true);
         else if (parsed !== null) malformed = true;
     } catch { malformed = true; }
-    return <div className="space-y-2 text-sm">
-        <p>{ar ? 'توريث المجموعة الحالية لا يمنح صلاحيات المستخدم أو يتجاوز قيود الاشتراك.' : 'Inheriting the current tool set never grants user permissions or bypasses subscription restrictions.'}</p>
-        <label className="block"><input type="checkbox" checked={value == null} onChange={(e) => onChange(e.target.checked ? null : '[]')} /> {ar ? 'توريث مجموعة الأدوات الحالية' : 'Inherit the current tool set'}</label>
-        {malformed && <p role="alert">{ar ? 'السياسة المحفوظة غير صالحة؛ الأدوات محجوبة حتى تصحيحها.' : 'Saved policy is invalid; tools are denied until corrected.'}</p>}
-        {query.isError && <button onClick={() => query.refetch()}>{ar ? 'تعذّر تحميل الأدوات؛ إعادة المحاولة' : 'Tools unavailable; retry'}</button>}
-        {query.isPending && <p role="status">{ar ? 'جارٍ تحميل الأدوات…' : 'Loading tools…'}</p>}
-        {value != null && !query.isError && (query.data || []).map((tool) => <label key={tool.name} className="block"><input type="checkbox" checked={selected.includes(tool.name)} onChange={(e) => onChange(JSON.stringify(e.target.checked ? [...new Set([...selected, tool.name])] : selected.filter((name) => name !== tool.name)))} /> {tool.description || tool.name}</label>)}
+    return <div className="space-y-2 text-sm text-slate-700 dark:text-slate-300">
+        <p className="text-xs text-slate-500 dark:text-slate-400">{ar ? 'توريث المجموعة الحالية لا يمنح صلاحيات المستخدم أو يتجاوز قيود الاشتراك.' : 'Inheriting the current tool set never grants user permissions or bypasses subscription restrictions.'}</p>
+        <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={value == null} onChange={(e) => onChange(e.target.checked ? null : '[]')} /> {ar ? 'توريث مجموعة الأدوات الحالية' : 'Inherit the current tool set'}</label>
+        {malformed && <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">{ar ? 'السياسة المحفوظة غير صالحة؛ الأدوات محجوبة حتى تصحيحها.' : 'Saved policy is invalid; tools are denied until corrected.'}</p>}
+        {query.isError && <button type="button" className="text-xs font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer" onClick={() => query.refetch()}>{ar ? 'تعذّر تحميل الأدوات؛ إعادة المحاولة' : 'Tools unavailable; retry'}</button>}
+        {query.isPending && <p role="status" className="text-xs text-slate-500">{ar ? 'جارٍ تحميل الأدوات…' : 'Loading tools…'}</p>}
+        {value != null && !query.isError && (query.data || []).map((tool) => <label key={tool.name} className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={selected.includes(tool.name)} onChange={(e) => onChange(JSON.stringify(e.target.checked ? [...new Set([...selected, tool.name])] : selected.filter((name) => name !== tool.name)))} /> {tool.description || tool.name}</label>)}
     </div>;
 }

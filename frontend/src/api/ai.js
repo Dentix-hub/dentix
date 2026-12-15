@@ -32,14 +32,14 @@ export const listConversations = ({ kind, patientId, limit = 50, offset = 0 } = 
     return api.get('/api/v1/ai/conversations', { params });
 };
 
-export const createConversation = (payload) =>
-    api.post('/api/v1/ai/conversations', payload);
+export const createConversation = (payload, config) =>
+    api.post('/api/v1/ai/conversations', payload, config);
 
 export const getConversation = (conversationId) =>
     api.get(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}`);
 
-export const sendConversationMessage = (conversationId, payload) =>
-    api.post(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}/send`, payload);
+export const sendConversationMessage = (conversationId, payload, config) =>
+    api.post(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}/send`, payload, config);
 
 export const deleteConversation = (conversationId) =>
     api.delete(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}`);

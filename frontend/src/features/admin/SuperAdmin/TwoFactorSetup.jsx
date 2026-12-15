@@ -123,26 +123,26 @@ export default function TwoFactorSetup({ isEnabled, onToggle }) {
     };
 
     return (
-        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 p-8 shadow-sm" dir={isRtl ? 'rtl' : 'ltr'}>
-            <div className="flex items-center gap-4 mb-6">
-                <div className={`p-4 rounded-2xl ${isEnabled ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400' : 'bg-slate-50 dark:bg-slate-800 text-slate-400'}`}>
-                    <Shield size={32} />
+        <div className="bg-white dark:bg-slate-900 rounded-card border border-slate-200/80 dark:border-slate-800 p-6" dir={isRtl ? 'rtl' : 'ltr'}>
+            <div className="flex items-center gap-4 mb-5">
+                <div className={`p-3 rounded-xl ${isEnabled ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'}`}>
+                    <Shield size={24} />
                 </div>
                 <div className="text-start">
-                    <h3 className="text-xl font-black text-slate-800 dark:text-white">
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                         {t('super_admin.two_factor.title') || 'التحقق بخطوتين (2FA)'}
                     </h3>
-                    <p className="text-slate-500 dark:text-slate-400 font-bold text-sm">
+                    <p className="text-slate-500 dark:text-slate-400 font-medium text-sm">
                         {t('super_admin.two_factor.subtitle') || 'تأمين حسابك باستخدام تطبيق Authenticator'}
                     </p>
                 </div>
                 <div className="ms-auto">
                     {isEnabled ? (
-                        <span className="px-4 py-1.5 bg-emerald-500 text-white text-xs font-black rounded-full shadow-lg shadow-emerald-500/20">
+                        <span className="px-3 py-1 bg-emerald-600 text-white text-xs font-bold rounded-full">
                             {t('common.enabled') || 'مفعل'}
                         </span>
                     ) : (
-                        <span className="px-4 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-400 text-xs font-black rounded-full">
+                        <span className="px-3 py-1 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs font-bold rounded-full">
                             {t('common.disabled') || 'غير مفعل'}
                         </span>
                     )}
@@ -159,46 +159,46 @@ export default function TwoFactorSetup({ isEnabled, onToggle }) {
                             type="button"
                             onClick={startSetup}
                             disabled={loading}
-                            className="w-full py-4 bg-slate-800 hover:bg-slate-900 disabled:bg-slate-400 text-white rounded-2xl font-black shadow-xl transition-all flex items-center justify-center gap-2"
+                            className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
                         >
-                            <Smartphone size={20} />
+                            <Smartphone size={18} />
                             {loading ? (t('common.loading') || 'جاري التحميل...') : (t('super_admin.two_factor.start_setup') || 'إعداد التحقق بخطوتين')}
                         </button>
                     </div>
                 ) : (
-                    <div className="space-y-6 animate-in slide-in-from-right duration-300 text-start">
+                    <div className="space-y-5 animate-in slide-in-from-right duration-300 text-start">
                         {setupData && (
-                            <div className="flex flex-col md:flex-row gap-8 items-center">
+                            <div className="flex flex-col md:flex-row gap-6 items-center">
                                 {setupData.qr_code && (
-                                    <div className="p-4 bg-white rounded-3xl border-4 border-slate-50 shadow-inner">
+                                    <div className="p-3 bg-white rounded-2xl border border-slate-200">
                                         <img 
                                             src={`data:image/png;base64,${setupData.qr_code}`} 
                                             alt="2FA QR Code" 
-                                            className="w-48 h-48"
+                                            className="w-44 h-44"
                                         />
                                     </div>
                                 )}
                                 <div className="flex-1 space-y-4">
                                     <div className="space-y-1">
-                                        <h4 className="font-black text-slate-800 dark:text-white">
+                                        <h4 className="font-bold text-slate-900 dark:text-white">
                                             {t('super_admin.two_factor.scan_qr') || 'امسح رمز الاستجابة السريعة'}
                                         </h4>
-                                        <p className="text-xs text-slate-500 font-bold">
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
                                             {t('super_admin.two_factor.scan_qr_desc') || 'استخدم تطبيق Google Authenticator لمسح الكود أعلاه'}
                                         </p>
                                     </div>
                                     
                                     {setupData.secret && (
-                                        <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 relative overflow-hidden group">
-                                            <p className="text-[10px] text-slate-400 font-black uppercase tracking-widest mb-1">
+                                        <div className="p-3.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
+                                            <p className="text-xs text-slate-500 dark:text-slate-400 font-bold mb-1">
                                                 {t('super_admin.two_factor.manual_secret') || 'الرمز السري اليدوي'}
                                             </p>
-                                            <div className="flex items-center justify-between">
-                                                <code className="text-sm font-black text-slate-700 dark:text-slate-200 tracking-wider select-all">{setupData.secret}</code>
+                                            <div className="flex items-center justify-between gap-2">
+                                                <code className="text-sm font-bold text-slate-800 dark:text-slate-200 tracking-wider select-all" dir="ltr">{setupData.secret}</code>
                                                 <button 
                                                     type="button" 
                                                     onClick={copySecret} 
-                                                    className="p-2 hover:bg-white dark:hover:bg-slate-700 rounded-lg text-slate-400 hover:text-slate-600 transition-colors"
+                                                    className="p-2 hover:bg-white dark:hover:bg-slate-700 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
                                                     aria-label={t('common.copy') || 'نسخ'}
                                                 >
                                                     <Copy size={16} />
@@ -210,36 +210,37 @@ export default function TwoFactorSetup({ isEnabled, onToggle }) {
                             </div>
                         )}
 
-                        <div className="space-y-2">
-                            <label htmlFor="two_factor_verification_code" className="block text-sm font-black text-slate-600 dark:text-slate-300">
+                        <div className="space-y-1.5">
+                            <label htmlFor="two_factor_verification_code" className="block text-sm font-bold text-slate-700 dark:text-slate-300">
                                 {t('super_admin.two_factor.enter_code') || 'أدخل الرمز المكون من 6 أرقام للتأكيد'}
                             </label>
                             <input 
                                 id="two_factor_verification_code"
                                 type="text"
+                                dir="ltr"
                                 maxLength="6"
                                 placeholder="000000"
                                 value={verificationCode}
                                 onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ''))}
-                                className="w-full p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border-2 border-transparent focus:border-emerald-500 outline-none text-center text-2xl font-black tracking-[0.5em] text-slate-800 dark:text-slate-200"
+                                className="w-full p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-emerald-500 outline-none text-center text-xl font-bold tracking-[0.4em] tabular-nums text-slate-800 dark:text-slate-200"
                             />
                         </div>
 
-                        <div className="flex gap-4">
+                        <div className="flex gap-3">
                             <button 
                                 type="button"
                                 onClick={verifyAndEnable}
                                 disabled={loading || verificationCode.length !== 6}
-                                className="flex-1 py-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white rounded-2xl font-black shadow-lg shadow-emerald-500/20 transition-all flex items-center justify-center gap-2"
+                                className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 dark:disabled:bg-slate-700 text-white rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
                             >
-                                <Check size={20} />
+                                <Check size={18} />
                                 {loading ? (t('common.saving') || 'جاري التفعيل...') : (t('super_admin.two_factor.activate_now') || 'تفعيل الآن')}
                             </button>
                             <button 
                                 type="button"
                                 onClick={cancelSetup}
                                 disabled={loading}
-                                className="px-6 py-4 bg-slate-100 dark:bg-slate-800 text-slate-500 rounded-2xl font-bold hover:bg-slate-200 dark:hover:bg-slate-700"
+                                className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl font-bold text-sm hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
                             >
                                 {t('common.cancel') || 'إلغاء'}
                             </button>
@@ -247,10 +248,10 @@ export default function TwoFactorSetup({ isEnabled, onToggle }) {
                     </div>
                 )
             ) : (
-                <div className="space-y-6">
-                    <div className="p-4 bg-emerald-50 dark:bg-emerald-900/10 rounded-2xl border border-emerald-100 dark:border-emerald-900/20 flex items-start gap-4">
-                        <AlertCircle className="text-emerald-500 mt-1 shrink-0" size={20} />
-                        <p className="text-sm font-bold text-emerald-800 dark:text-emerald-400 leading-relaxed text-start">
+                <div className="space-y-4">
+                    <div className="p-4 bg-emerald-50 dark:bg-emerald-950/20 rounded-xl border border-emerald-200/70 dark:border-emerald-900/30 flex items-start gap-3">
+                        <AlertCircle className="text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" size={18} />
+                        <p className="text-sm font-semibold text-emerald-800 dark:text-emerald-300 leading-relaxed text-start">
                             {t('super_admin.two_factor.enabled_desc') || 'حسابك محمي حالياً بواسطة التحقق بخطوتين. سيُطلب منك إدخال الرمز في كل مرة تقوم فيها بتسجيل الدخول من جهاز جديد.'}
                         </p>
                     </div>
@@ -258,9 +259,9 @@ export default function TwoFactorSetup({ isEnabled, onToggle }) {
                         type="button"
                         onClick={handleDisableClick}
                         disabled={loading}
-                        className="w-full py-4 border-2 border-red-100 dark:border-red-900/20 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/10 rounded-2xl font-black transition-all flex items-center justify-center gap-2"
+                        className="w-full py-2.5 px-4 border border-rose-200 dark:border-rose-900/40 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
                     >
-                        <X size={20} />
+                        <X size={18} />
                         {loading ? (t('common.loading') || 'جاري التعطيل...') : (t('super_admin.two_factor.disable_btn') || 'تعطيل التحقق بخطوتين')}
                     </button>
                 </div>
@@ -298,11 +299,12 @@ export default function TwoFactorSetup({ isEnabled, onToggle }) {
                         <input
                             id="two_factor_disable_code"
                             type="text"
+                            dir="ltr"
                             maxLength="6"
                             placeholder="000000"
                             value={disableCode}
                             onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, ''))}
-                            className="w-full p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 outline-none text-center font-mono tracking-widest text-sm"
+                            className="w-full p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 outline-none text-center font-mono tracking-widest text-sm tabular-nums text-slate-800 dark:text-slate-200"
                         />
                     </div>
                     <div className="flex justify-end gap-3 pt-2">

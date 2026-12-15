@@ -3,7 +3,7 @@ import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
 import { Save, Plus, Trash2, Printer } from 'lucide-react';
 import { getSavedMedications, saveMedication, deleteSavedMedication, updateTenantSettings, getTenantSettings } from '@/api';
-import { ConfirmDialog } from '@/shared/ui';
+import { Button, ConfirmDialog } from '@/shared/ui';
 export default function RxSettings({ setMessage }) {
     const { t } = useTranslation();
     const [headerInfo, setHeaderInfo] = useState({
@@ -75,153 +75,157 @@ export default function RxSettings({ setMessage }) {
         }
     };
     return (
-        <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+        <div className="space-y-8 divide-y divide-border">
             {/* Header Settings Section */}
-            <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-white/5 p-6 shadow-sm">
-                <div className="flex items-center gap-3 mb-6">
-                    <div className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-500/10 flex items-center justify-center text-indigo-600">
-                        <Printer size={20} />
-                    </div>
+            <div className="space-y-5">
+                <div className="flex items-start gap-3">
+                    <Printer size={20} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
                     <div>
-                        <h3 className="text-lg font-bold text-slate-800 dark:text-white">{t('rx_settings.title')}</h3>
-                        <p className="text-sm text-slate-500">{t('rx_settings.subtitle')}</p>
+                        <h3 className="text-lg font-bold text-text-primary">{t('rx_settings.title')}</h3>
+                        <p className="text-sm text-text-secondary">{t('rx_settings.subtitle')}</p>
                     </div>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                     <div>
-                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">{t('rx_settings.doctor_name')}</label>
+                        <label htmlFor="rx-doctor-name" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('rx_settings.doctor_name')}</label>
                         <input
+                            id="rx-doctor-name"
                             type="text"
                             value={headerInfo.doctor_name}
                             onChange={(e) => setHeaderInfo({ ...headerInfo, doctor_name: e.target.value })}
                             placeholder={t('rx_settings.doctor_name')}
-                            className="w-full p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 transition-colors"
+                            className="w-full rounded-control border border-border bg-surface p-3 text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
                         />
                     </div>
                     <div>
-                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">{t('rx_settings.doctor_title')}</label>
+                        <label htmlFor="rx-doctor-title" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('rx_settings.doctor_title')}</label>
                         <input
+                            id="rx-doctor-title"
                             type="text"
                             value={headerInfo.doctor_title}
                             onChange={(e) => setHeaderInfo({ ...headerInfo, doctor_title: e.target.value })}
                             placeholder={t('rx_settings.doctor_title')}
-                            className="w-full p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 transition-colors"
+                            className="w-full rounded-control border border-border bg-surface p-3 text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
                         />
                     </div>
                     <div>
-                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">{t('rx_settings.address')}</label>
+                        <label htmlFor="rx-clinic-address" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('rx_settings.address')}</label>
                         <input
+                            id="rx-clinic-address"
                             type="text"
                             value={headerInfo.clinic_address}
                             onChange={(e) => setHeaderInfo({ ...headerInfo, clinic_address: e.target.value })}
                             placeholder={t('rx_settings.address')}
-                            className="w-full p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 transition-colors"
+                            className="w-full rounded-control border border-border bg-surface p-3 text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
                         />
                     </div>
                     <div>
-                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">{t('rx_settings.phone')}</label>
+                        <label htmlFor="rx-clinic-phone" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('rx_settings.phone')}</label>
                         <input
+                            id="rx-clinic-phone"
                             type="text"
                             dir="ltr"
                             value={headerInfo.clinic_phone}
                             onChange={(e) => setHeaderInfo({ ...headerInfo, clinic_phone: e.target.value })}
                             placeholder="010xxxxxxx"
-                            className="w-full p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 transition-colors text-start"
+                            className="w-full rounded-control border border-border bg-surface p-3 text-start tabular-nums text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
                         />
                     </div>
                 </div>
-                <div className="mt-6 flex justify-end">
-                    <button
+                <div className="flex justify-end">
+                    <Button
+                        type="button"
+                        variant="primary"
+                        icon={Save}
+                        isLoading={loading}
                         onClick={handleSaveHeader}
-                        disabled={loading}
-                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-xl font-bold flex items-center gap-2 transition-all shadow-lg shadow-indigo-500/20"
                     >
-                        <Save size={18} />
                         {t('rx_settings.save')}
-                    </button>
+                    </Button>
                 </div>
             </div>
             {/* Saved Medications Section */}
-            <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-white/5 p-6 shadow-sm">
-                <div className="flex items-center gap-3 mb-6">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-500/10 flex items-center justify-center text-emerald-600">
-                        <Plus size={20} />
-                    </div>
-                    <div>
-                        <h3 className="text-lg font-bold text-slate-800 dark:text-white">{t('rx_settings.saved_meds')}</h3>
-                        <p className="text-sm text-slate-500">{t('rx_settings.saved_meds_subtitle')}</p>
-                    </div>
+            <div className="space-y-5 pt-8">
+                <div>
+                    <h3 className="text-lg font-bold text-text-primary">{t('rx_settings.saved_meds')}</h3>
+                    <p className="text-sm text-text-secondary">{t('rx_settings.saved_meds_subtitle')}</p>
                 </div>
                 {/* Add Form */}
-                <form onSubmit={handleAddMedication} className="bg-slate-50 dark:bg-slate-900/50 p-4 rounded-xl mb-6 grid grid-cols-1 md:grid-cols-4 gap-4 items-end border border-slate-200 dark:border-slate-700">
+                <form onSubmit={handleAddMedication} className="grid grid-cols-1 items-end gap-4 rounded-card border border-border bg-surface-subtle/50 p-4 md:grid-cols-4">
                     <div className="md:col-span-1">
-                        <label className="block text-xs font-bold text-slate-500 mb-1">{t('rx_settings.med_name')}</label>
+                        <label htmlFor="rx-med-name" className="mb-1 block text-xs font-bold text-text-secondary">{t('rx_settings.med_name')}</label>
                         <input
+                            id="rx-med-name"
                             type="text"
                             required
                             dir="ltr"
                             value={newMed.name}
                             onChange={(e) => setNewMed({ ...newMed, name: e.target.value })}
-                            className="w-full p-2 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-600 outline-none focus:border-emerald-500 text-start"
+                            className="w-full rounded-control border border-border bg-surface p-2 text-start text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             placeholder={t('rx_settings.plac_name')}
                         />
                     </div>
                     <div className="md:col-span-1">
-                        <label className="block text-xs font-bold text-slate-500 mb-1">{t('rx_settings.dose')}</label>
+                        <label htmlFor="rx-med-dose" className="mb-1 block text-xs font-bold text-text-secondary">{t('rx_settings.dose')}</label>
                         <input
+                            id="rx-med-dose"
                             type="text"
                             value={newMed.default_dose}
                             onChange={(e) => setNewMed({ ...newMed, default_dose: e.target.value })}
-                            className="w-full p-2 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-600 outline-none focus:border-emerald-500"
+                            className="w-full rounded-control border border-border bg-surface p-2 text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             placeholder={t('rx_settings.plac_dose')}
                         />
                     </div>
                     <div className="md:col-span-1">
-                        <label className="block text-xs font-bold text-slate-500 mb-1">{t('rx_settings.notes')}</label>
+                        <label htmlFor="rx-med-notes" className="mb-1 block text-xs font-bold text-text-secondary">{t('rx_settings.notes')}</label>
                         <input
+                            id="rx-med-notes"
                             type="text"
                             value={newMed.notes}
                             onChange={(e) => setNewMed({ ...newMed, notes: e.target.value })}
-                            className="w-full p-2 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-600 outline-none focus:border-emerald-500"
+                            className="w-full rounded-control border border-border bg-surface p-2 text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             placeholder={t('rx_settings.plac_notes')}
                         />
                     </div>
-                    <button
+                    <Button
                         type="submit"
-                        className="bg-emerald-500 hover:bg-emerald-600 text-white p-2 rounded-lg font-bold flex items-center justify-center gap-2 transition-colors h-[42px]"
+                        variant="primary"
+                        icon={Plus}
+                        className="h-[42px]"
                     >
-                        <Plus size={18} />
                         {t('rx_settings.add_btn')}
-                    </button>
+                    </Button>
                 </form>
                 {/* List */}
                 <div className="overflow-x-auto">
                     <table className="w-full text-start">
                         <thead>
-                            <tr className="border-b border-slate-100 dark:border-slate-700 text-slate-500 text-sm">
+                            <tr className="border-b border-border text-sm text-text-secondary">
                                 <th className="pb-3 pe-2 text-start">{t('rx_settings.table.name')}</th>
-                                <th className="pb-3 px-2">{t('rx_settings.table.dose')}</th>
-                                <th className="pb-3 px-2">{t('rx_settings.table.notes')}</th>
-                                <th className="pb-3 ps-2 w-20"></th>
+                                <th className="px-2 pb-3 text-start">{t('rx_settings.table.dose')}</th>
+                                <th className="px-2 pb-3 text-start">{t('rx_settings.table.notes')}</th>
+                                <th className="w-20 pb-3 ps-2"></th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                        <tbody className="divide-y divide-border">
                             {medications.length === 0 ? (
                                 <tr>
-                                    <td colSpan="4" className="py-8 text-center text-slate-500">{t('rx_settings.table.empty')}</td>
+                                    <td colSpan="4" className="py-8 text-center text-text-secondary">{t('rx_settings.table.empty')}</td>
                                 </tr>
                             ) : (
                                 medications.map(med => (
-                                    <tr key={med.id} className="group hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
-                                        <td className="py-3 pe-2 font-bold text-slate-800 dark:text-slate-200 text-start" dir="ltr">{med.name}</td>
-                                        <td className="py-3 px-2 text-slate-600 dark:text-slate-400">{med.default_dose}</td>
-                                        <td className="py-3 px-2 text-slate-500 text-sm">{med.notes}</td>
+                                    <tr key={med.id} className="group transition-colors hover:bg-surface-hover/50">
+                                        <td className="py-3 pe-2 text-start font-bold text-text-primary" dir="ltr">{med.name}</td>
+                                        <td className="px-2 py-3 text-text-secondary">{med.default_dose}</td>
+                                        <td className="px-2 py-3 text-sm text-text-muted">{med.notes}</td>
                                         <td className="py-3 ps-2 text-end">
                                             <button
+                                                type="button"
                                                 onClick={() => handleDeleteMed(med.id)}
-                                                className="text-red-400 hover:text-red-500 p-1 rounded-lg hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100"
+                                                className="rounded-control p-1.5 text-rose-500 opacity-100 transition-colors hover:bg-rose-50 hover:text-rose-600 focus:opacity-100 md:opacity-0 md:group-hover:opacity-100 dark:hover:bg-rose-950/30"
+                                                aria-label={t('rx_settings.messages.delete_btn', 'حذف')}
                                             >
-                                                <Trash2 size={16} />
+                                                <Trash2 size={16} aria-hidden="true" />
                                             </button>
                                         </td>
                                     </tr>

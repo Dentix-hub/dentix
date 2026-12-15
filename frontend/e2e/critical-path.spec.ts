@@ -81,7 +81,8 @@ test.describe('Dentix Critical Path', () => {
 
     await directorySearch.fill(`#${patient.id}`);
     await expect(page.getByText(patientName, { exact: true }).first()).toBeVisible({ timeout: 10000 });
-    await page.getByRole('button', { name: /Archive patient|أرشفة المريض/i }).first().click();
+    await page.getByRole('button', { name: /More actions|المزيد من الإجراءات/i }).first().click();
+    await page.getByRole('menuitem', { name: /Archive patient|أرشفة المريض/i }).click();
     const archiveDialog = page.getByRole('dialog', { name: /Archive patient|أرشفة المريض/i });
     await expect(archiveDialog.getByText(patientName)).toBeVisible({ timeout: 10000 });
     await archiveDialog.getByRole('button', { name: /Confirm|تأكيد/i }).click();

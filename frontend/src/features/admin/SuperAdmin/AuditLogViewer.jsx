@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import logger from '@/utils/logger';
-import { User, Activity, Search, RotateCcw, Download, ChevronRight, ChevronLeft, Eye, X, AlertCircle } from 'lucide-react';
+import { User, Activity, Search, RotateCcw, Download, ChevronRight, ChevronLeft, Eye, AlertCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { DateTimePicker, toast, Modal } from '@/shared/ui';
 import { api } from '@/api';
@@ -178,32 +178,33 @@ const AuditLogViewer = ({ tenants = [] }) => {
     };
 
     return (
-        <div className="space-y-6 animate-fade-in-up pb-10">
-            <div className={`flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${isRtl ? 'md:flex-row-reverse' : ''}`}>
-                <h2 className={`text-2xl font-black text-slate-800 dark:text-white flex items-center gap-3 ${isRtl ? 'flex-row-reverse' : ''}`}>
-                    <div className="p-2 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 rounded-xl">
-                        <Activity size={24} />
+        <div className="space-y-6 animate-fade-in-up pb-10" dir={isRtl ? 'rtl' : 'ltr'}>
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-3">
+                    <div className="p-2 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-xl">
+                        <Activity size={20} />
                     </div>
                     {t('super_admin.audit.title')}
                 </h2>
                 <button
+                    type="button"
                     onClick={handleExport}
-                    className={`flex items-center gap-2 px-6 py-3 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-emerald-500/20 transition-all active:scale-95 ${isRtl ? 'flex-row-reverse' : ''}`}
+                    className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-sm transition-colors cursor-pointer"
                 >
-                    <Download size={18} />
+                    <Download size={16} />
                     {t('super_admin.audit.export_csv')}
                 </button>
             </div>
 
             {/* Filters */}
-            <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] shadow-sm border border-slate-100 dark:border-slate-800 p-8">
-                <div className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 ${isRtl ? 'text-right' : 'text-left'}`}>
+            <div className="bg-white dark:bg-slate-900 rounded-card border border-slate-200/80 dark:border-slate-800 p-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-start">
                     <div>
-                        <label className="block text-xs font-black text-slate-400 mb-2 uppercase tracking-wider">{t('super_admin.audit.all_tenants')}</label>
+                        <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1.5">{t('super_admin.audit.all_tenants')}</label>
                         <select
                             value={filters.tenant_id}
                             onChange={(e) => handleFilterChange('tenant_id', e.target.value)}
-                            className="w-full px-4 py-3 rounded-2xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 text-sm font-bold outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/20 transition-colors"
                             dir={isRtl ? 'rtl' : 'ltr'}
                         >
                             <option value="">{t('super_admin.audit.all_tenants')}</option>
@@ -211,11 +212,11 @@ const AuditLogViewer = ({ tenants = [] }) => {
                         </select>
                     </div>
                     <div>
-                        <label className="block text-xs font-black text-slate-400 mb-2 uppercase tracking-wider">{t('super_admin.audit.action_type')}</label>
+                        <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1.5">{t('super_admin.audit.action_type')}</label>
                         <select
                             value={filters.action}
                             onChange={(e) => handleFilterChange('action', e.target.value)}
-                            className="w-full px-4 py-3 rounded-2xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 text-sm font-bold outline-none focus:ring-4 focus:ring-indigo-500/10 transition-all"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/20 transition-colors"
                             dir={isRtl ? 'rtl' : 'ltr'}
                         >
                             <option value="">{t('super_admin.audit.all')}</option>
@@ -225,16 +226,16 @@ const AuditLogViewer = ({ tenants = [] }) => {
                         </select>
                     </div>
                     <div>
-                        <label className="block text-xs font-black text-slate-400 mb-2 uppercase tracking-wider">{t('super_admin.audit.from_date')}</label>
+                        <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1.5">{t('super_admin.audit.from_date')}</label>
                         <DateTimePicker
                             mode="date"
                             value={filters.start_date}
                             onChange={(e) => handleFilterChange('start_date', e.target.value)}
                         />
                     </div>
-                    <div className={`flex items-end gap-3 ${isRtl ? 'flex-row-reverse' : ''}`}>
+                    <div className="flex items-end gap-2">
                         <div className="flex-1">
-                            <label className="block text-xs font-black text-slate-400 mb-2 uppercase tracking-wider">{t('super_admin.audit.to_date')}</label>
+                            <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1.5">{t('super_admin.audit.to_date')}</label>
                             <DateTimePicker
                                 mode="date"
                                 value={filters.end_date}
@@ -242,53 +243,56 @@ const AuditLogViewer = ({ tenants = [] }) => {
                             />
                         </div>
                         <button
+                            type="button"
                             onClick={() => fetchLogs()}
-                            className="p-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl shadow-lg shadow-indigo-500/20 transition-all active:scale-90"
+                            className="p-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl transition-colors cursor-pointer"
                             title={t('super_admin.audit.search')}
                         >
-                            <Search size={20} />
+                            <Search size={18} />
                         </button>
                         <button
+                            type="button"
                             onClick={handleReset}
-                            className="p-3.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 rounded-2xl transition-all"
+                            className="p-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl transition-colors cursor-pointer"
                             title={t('super_admin.audit.reset')}
                         >
-                            <RotateCcw size={20} />
+                            <RotateCcw size={18} />
                         </button>
                     </div>
                 </div>
             </div>
 
             {/* Table */}
-            <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] shadow-sm border border-slate-100 dark:border-slate-800 overflow-hidden relative">
+            <div className="bg-white dark:bg-slate-900 rounded-card border border-slate-200/80 dark:border-slate-800 overflow-hidden relative">
                 {loading && (
-                    <div className="absolute inset-0 bg-white/50 dark:bg-slate-900/50 backdrop-blur-[2px] z-10 flex items-center justify-center">
-                        <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+                    <div className="absolute inset-0 bg-white/70 dark:bg-slate-900/70 z-10 flex items-center justify-center">
+                        <div className="w-8 h-8 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
                     </div>
                 )}
                 
                 <div className="overflow-x-auto">
                     <table className="w-full border-collapse" dir={isRtl ? 'rtl' : 'ltr'}>
                         <thead>
-                            <tr className={`bg-slate-50/50 dark:bg-slate-800/30 text-slate-400 text-xs font-black uppercase tracking-widest ${isRtl ? 'text-right' : 'text-left'}`}>
-                                <th className="p-6">{t('super_admin.audit.time')}</th>
-                                <th className="p-6">{t('super_admin.audit.admin')}</th>
-                                <th className="p-6">{t('super_admin.audit.all_tenants')}</th>
-                                <th className="p-6">{t('super_admin.audit.action')}</th>
-                                <th className="p-6">{t('super_admin.audit.target')}</th>
-                                <th className="p-6"></th>
+                            <tr className="bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 text-xs font-bold text-start border-b border-slate-100 dark:border-slate-800">
+                                <th className="px-4 py-3.5">{t('super_admin.audit.time')}</th>
+                                <th className="px-4 py-3.5">{t('super_admin.audit.admin')}</th>
+                                <th className="px-4 py-3.5">{t('super_admin.audit.all_tenants')}</th>
+                                <th className="px-4 py-3.5">{t('super_admin.audit.action')}</th>
+                                <th className="px-4 py-3.5">{t('super_admin.audit.target')}</th>
+                                <th className="px-4 py-3.5"></th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                             {fetchError ? (
                                 <tr>
-                                    <td colSpan="6" className="p-16 text-center">
+                                    <td colSpan="6" className="p-12 text-center">
                                         <div className="flex flex-col items-center justify-center gap-3">
-                                            <AlertCircle size={48} className="text-rose-500" />
-                                            <p className="text-slate-700 dark:text-slate-200 font-black text-base">{fetchError}</p>
+                                            <AlertCircle size={40} className="text-rose-500" />
+                                            <p className="text-slate-800 dark:text-slate-200 font-bold text-sm">{fetchError}</p>
                                             <button
+                                                type="button"
                                                 onClick={() => fetchLogs()}
-                                                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all"
+                                                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
                                             >
                                                 {t('common.retry') || 'إعادة المحاولة'}
                                             </button>
@@ -296,51 +300,52 @@ const AuditLogViewer = ({ tenants = [] }) => {
                                     </td>
                                 </tr>
                             ) : data.logs.map(log => (
-                                <tr key={log.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors group">
-                                    <td className="p-6 text-sm font-bold text-slate-500" dir="ltr">
+                                <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
+                                    <td className="px-4 py-3.5 text-xs font-semibold text-slate-600 dark:text-slate-400 tabular-nums whitespace-nowrap" dir="ltr">
                                         {new Date(log.created_at).toLocaleString(isRtl ? 'ar-EG' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' })}
                                     </td>
-                                    <td className="p-6">
-                                        <div className={`flex items-center gap-3 ${isRtl ? 'flex-row-reverse' : ''}`}>
-                                            <div className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 group-hover:scale-110 transition-transform">
-                                                <User size={16} />
+                                    <td className="px-4 py-3.5">
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400 shrink-0">
+                                                <User size={15} />
                                             </div>
-                                            <div className={isRtl ? 'text-right' : 'text-left'}>
-                                                <p className="text-sm font-black text-slate-800 dark:text-white">{log.performed_by_username || 'System'}</p>
-                                                <p className="text-[10px] text-slate-400 font-bold">{t('super_admin.audit.ip')}: {log.ip_address || 'Internal'}</p>
+                                            <div className="text-start">
+                                                <p className="text-sm font-bold text-slate-800 dark:text-white">{log.performed_by_username || (isRtl ? 'النظام' : 'System')}</p>
+                                                <p className="text-xs text-text-muted font-medium tabular-nums">{t('super_admin.audit.ip')}: {log.ip_address || (isRtl ? 'داخلي' : 'Internal')}</p>
                                             </div>
                                         </div>
                                     </td>
-                                    <td className="p-6">
-                                        <span className="text-xs font-bold bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-full text-slate-600 dark:text-slate-400">
+                                    <td className="px-4 py-3.5">
+                                        <span className="text-xs font-semibold bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-full text-slate-600 dark:text-slate-300">
                                             {getTenantLabel(log.tenant_id)}
                                         </span>
                                     </td>
-                                    <td className="p-6">
-                                        <span className={`px-4 py-1.5 rounded-2xl text-[10px] font-black uppercase tracking-wide shadow-sm ${getActionColor(log.action)}`}>
+                                    <td className="px-4 py-3.5">
+                                        <span className={`px-3 py-1 rounded-lg text-xs font-bold ${getActionColor(log.action)}`}>
                                             {log.action}
                                         </span>
                                     </td>
-                                    <td className="p-6">
-                                        <p className={`text-xs font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-tighter ${isRtl ? 'text-right' : 'text-left'}`}>{log.entity_type}</p>
-                                        <p className={`text-[10px] text-slate-400 font-bold mt-0.5 ${isRtl ? 'text-right' : 'text-left'}`}>{t('super_admin.audit.id_label')}: {log.entity_id}</p>
+                                    <td className="px-4 py-3.5 text-start">
+                                        <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400">{log.entity_type}</p>
+                                        <p className="text-xs text-text-muted font-medium mt-0.5 tabular-nums">{t('super_admin.audit.id_label')}: {log.entity_id}</p>
                                     </td>
-                                    <td className="p-6">
+                                    <td className="px-4 py-3.5 text-end">
                                         <button 
+                                            type="button"
                                             onClick={() => setSelectedLog(log)}
-                                            className="p-3 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-500 rounded-2xl transition-all active:scale-90"
+                                            className="p-2 bg-slate-100 dark:bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-600 dark:text-slate-300 rounded-xl transition-colors cursor-pointer"
                                             aria-label={t('super_admin.audit.view_details') || 'عرض التفاصيل'}
                                         >
-                                            <Eye size={18} />
+                                            <Eye size={16} />
                                         </button>
                                     </td>
                                 </tr>
                             ))}
                             {data.logs.length === 0 && !loading && !fetchError && (
                                 <tr>
-                                    <td colSpan="6" className="p-20 text-center">
-                                        <Activity size={60} className="mx-auto text-slate-200 mb-4" />
-                                        <p className="text-slate-400 font-black text-lg">{t('super_admin.audit.no_results_found')}</p>
+                                    <td colSpan="6" className="p-14 text-center">
+                                        <Activity size={44} className="mx-auto text-slate-300 dark:text-slate-600 mb-3" />
+                                        <p className="text-slate-500 dark:text-slate-400 font-bold text-base">{t('super_admin.audit.no_results_found')}</p>
                                     </td>
                                 </tr>
                             )}
@@ -350,33 +355,36 @@ const AuditLogViewer = ({ tenants = [] }) => {
 
                 {/* Pagination */}
                 {data.pages > 1 && (
-                    <div className={`p-8 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between ${isRtl ? 'flex-row-reverse' : ''}`}>
-                        <div className="text-sm font-bold text-slate-400">
+                    <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
+                        <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
                             {t('super_admin.audit.showing_x_of_y', { count: data.logs.length, total: data.total })}
                         </div>
-                        <div className={`flex items-center gap-2 ${isRtl ? 'flex-row-reverse' : ''}`}>
+                        <div className="flex items-center gap-1.5 tabular-nums">
                             <button
+                                type="button"
                                 disabled={filters.page === 1}
                                 onClick={() => handleFilterChange('page', filters.page - 1)}
-                                className="p-3 bg-slate-100 dark:bg-slate-800 rounded-xl disabled:opacity-30 transition-all hover:bg-slate-200"
+                                className="p-2 bg-slate-100 dark:bg-slate-800 rounded-xl disabled:opacity-30 transition-colors hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
                             >
-                                {isRtl ? <ChevronRight size={20} /> : <ChevronLeft size={20} />}
+                                {isRtl ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
                             </button>
                             {[...Array(data.pages)].map((_, i) => (
                                 <button
                                     key={i}
+                                    type="button"
                                     onClick={() => handleFilterChange('page', i + 1)}
-                                    className={`w-10 h-10 rounded-xl font-black text-sm transition-all ${filters.page === i + 1 ? 'bg-indigo-600 text-white shadow-lg' : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500'}`}
+                                    className={`w-9 h-9 rounded-xl font-bold text-xs transition-colors cursor-pointer ${filters.page === i + 1 ? 'bg-indigo-600 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
                                 >
                                     {i + 1}
                                 </button>
                             ))}
                             <button
+                                type="button"
                                 disabled={filters.page === data.pages}
                                 onClick={() => handleFilterChange('page', filters.page + 1)}
-                                className="p-3 bg-slate-100 dark:bg-slate-800 rounded-xl disabled:opacity-30 transition-all hover:bg-slate-200"
+                                className="p-2 bg-slate-100 dark:bg-slate-800 rounded-xl disabled:opacity-30 transition-colors hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
                             >
-                                {isRtl ? <ChevronLeft size={20} /> : <ChevronRight size={20} />}
+                                {isRtl ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
                             </button>
                         </div>
                     </div>
@@ -384,101 +392,98 @@ const AuditLogViewer = ({ tenants = [] }) => {
             </div>
 
             {/* Details Modal */}
-            {selectedLog && (
-                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 backdrop-blur-md p-4 animate-in fade-in zoom-in duration-300">
-                    <div className="bg-white dark:bg-slate-900 rounded-[3rem] w-full max-w-4xl max-h-[85vh] overflow-hidden shadow-2xl flex flex-col">
-                        <div className={`p-8 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center ${isRtl ? 'flex-row-reverse' : ''}`}>
-                            <div className={`flex items-center gap-4 ${isRtl ? 'flex-row-reverse text-right' : 'text-left'}`}>
-                                <div className={`p-4 rounded-3xl ${getActionColor(selectedLog.action)}`}>
-                                    <Activity size={32} />
-                                </div>
-                                <div>
-                                    <h3 className="text-2xl font-black text-slate-800 dark:text-white">{t('super_admin.audit.details_title')}</h3>
-                                    <p className="text-slate-500 font-bold">{selectedLog.entity_type} {t('super_admin.audit.id_label')} #{selectedLog.entity_id}</p>
-                                </div>
+            <Modal
+                isOpen={Boolean(selectedLog)}
+                onClose={() => setSelectedLog(null)}
+                title={t('super_admin.audit.details_title')}
+                maxWidth="max-w-4xl"
+            >
+                {selectedLog && (
+                    <div className="space-y-6 text-start" dir={isRtl ? 'rtl' : 'ltr'}>
+                        <div className="flex items-center gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+                            <div className={`p-2.5 rounded-xl ${getActionColor(selectedLog.action)}`}>
+                                <Activity size={20} />
                             </div>
-                            <button onClick={() => setSelectedLog(null)} className="p-4 bg-slate-100 dark:bg-slate-800 rounded-2xl hover:bg-rose-50 hover:text-rose-500 transition-all">
-                                <X size={24} />
-                            </button>
+                            <p className="text-sm text-slate-600 dark:text-slate-300 font-bold tabular-nums">
+                                {selectedLog.entity_type} {t('super_admin.audit.id_label')} #{selectedLog.entity_id}
+                            </p>
                         </div>
 
-                        <div className={`p-8 overflow-y-auto space-y-8 ${isRtl ? 'text-right' : 'text-left'}`}>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                                <div className="space-y-6">
-                                    <h4 className="text-sm font-black text-slate-400 uppercase tracking-widest">{t('super_admin.audit.basic_info')}</h4>
-                                    <div className="space-y-4">
-                                        <div className={`flex justify-between ${isRtl ? 'flex-row-reverse' : ''}`}>
-                                            <span className="font-bold text-slate-500">{t('super_admin.audit.time')}:</span>
-                                            <span className="font-mono text-indigo-600 font-bold" dir="ltr">{new Date(selectedLog.created_at).toLocaleString(isRtl ? 'ar-EG' : 'en-US')}</span>
-                                        </div>
-                                        <div className={`flex justify-between ${isRtl ? 'flex-row-reverse' : ''}`}>
-                                            <span className="font-bold text-slate-500">{t('super_admin.audit.admin')}:</span>
-                                            <span className="font-black">{selectedLog.performed_by_username}</span>
-                                        </div>
-                                        <div className={`flex justify-between ${isRtl ? 'flex-row-reverse' : ''}`}>
-                                            <span className="font-bold text-slate-500">{t('super_admin.audit.all_tenants')}:</span>
-                                            <span className="font-black">{getTenantLabel(selectedLog.tenant_id)}</span>
-                                        </div>
-                                        <div className={`flex justify-between ${isRtl ? 'flex-row-reverse' : ''}`}>
-                                            <span className="font-bold text-slate-500">{t('super_admin.audit.ip')}:</span>
-                                            <span className="font-mono text-slate-600" dir="ltr">{selectedLog.ip_address}</span>
-                                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div className="space-y-4">
+                                <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400">{t('super_admin.audit.basic_info')}</h4>
+                                <div className="space-y-3 text-sm">
+                                    <div className="flex justify-between gap-4">
+                                        <span className="font-semibold text-slate-500 dark:text-slate-400">{t('super_admin.audit.time')}:</span>
+                                        <span className="font-mono text-indigo-600 dark:text-indigo-400 font-semibold tabular-nums" dir="ltr">{new Date(selectedLog.created_at).toLocaleString(isRtl ? 'ar-EG' : 'en-US')}</span>
                                     </div>
-                                </div>
-                                <div className="space-y-6">
-                                    <h4 className="text-sm font-black text-slate-400 uppercase tracking-widest">{t('super_admin.audit.description')}</h4>
-                                    <div className="p-6 bg-slate-50 dark:bg-slate-800 rounded-3xl border border-slate-100 dark:border-slate-700">
-                                        <p className="text-slate-700 dark:text-slate-300 font-bold">{selectedLog.details}</p>
+                                    <div className="flex justify-between gap-4">
+                                        <span className="font-semibold text-slate-500 dark:text-slate-400">{t('super_admin.audit.admin')}:</span>
+                                        <span className="font-bold text-slate-900 dark:text-white">{selectedLog.performed_by_username}</span>
+                                    </div>
+                                    <div className="flex justify-between gap-4">
+                                        <span className="font-semibold text-slate-500 dark:text-slate-400">{t('super_admin.audit.all_tenants')}:</span>
+                                        <span className="font-bold text-slate-900 dark:text-white">{getTenantLabel(selectedLog.tenant_id)}</span>
+                                    </div>
+                                    <div className="flex justify-between gap-4">
+                                        <span className="font-semibold text-slate-500 dark:text-slate-400">{t('super_admin.audit.ip')}:</span>
+                                        <span className="font-mono text-slate-700 dark:text-slate-300 tabular-nums" dir="ltr">{selectedLog.ip_address}</span>
                                     </div>
                                 </div>
                             </div>
+                            <div className="space-y-3">
+                                <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400">{t('super_admin.audit.description')}</h4>
+                                <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200/70 dark:border-slate-700">
+                                    <p className="text-sm text-slate-700 dark:text-slate-200 font-semibold">{selectedLog.details}</p>
+                                </div>
+                            </div>
+                        </div>
 
-                            {/* Values Comparison (Diff) */}
-                            {(selectedLog.old_value || selectedLog.new_value) && (
-                                <div className="space-y-6">
-                                    <h4 className="text-sm font-black text-slate-400 uppercase tracking-widest">{t('super_admin.audit.data_diff')}</h4>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                        <div className="space-y-3">
-                                            <p className={`text-xs font-black text-rose-500 bg-rose-50 dark:bg-rose-900/20 px-3 py-1 rounded-full w-fit ${isRtl ? 'me-0 ms-auto' : ''}`}>{t('super_admin.audit.old_value')}</p>
-                                            <pre className="p-6 bg-slate-900 text-emerald-400 rounded-3xl font-mono text-xs overflow-x-auto min-h-[200px]" dir="ltr">
-                                                {formatJSON(selectedLog.old_value) || t('super_admin.audit.no_data')}
-                                            </pre>
-                                        </div>
-                                        <div className="space-y-3">
-                                            <p className={`text-xs font-black text-emerald-500 bg-emerald-50 dark:bg-emerald-900/20 px-3 py-1 rounded-full w-fit ${isRtl ? 'me-0 ms-auto' : ''}`}>{t('super_admin.audit.new_value')}</p>
-                                            <pre className="p-6 bg-slate-900 text-amber-400 rounded-3xl font-mono text-xs overflow-x-auto min-h-[200px]" dir="ltr">
-                                                {formatJSON(selectedLog.new_value) || t('super_admin.audit.no_data')}
-                                            </pre>
-                                        </div>
+                        {/* Values Comparison (Diff) */}
+                        {(selectedLog.old_value || selectedLog.new_value) && (
+                            <div className="space-y-4">
+                                <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400">{t('super_admin.audit.data_diff')}</h4>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="space-y-2">
+                                        <p className="text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/20 px-3 py-1 rounded-full w-fit">{t('super_admin.audit.old_value')}</p>
+                                        <pre className="p-4 bg-slate-900 text-emerald-400 rounded-xl font-mono text-xs overflow-x-auto min-h-[160px]" dir="ltr">
+                                            {formatJSON(selectedLog.old_value) || t('super_admin.audit.no_data')}
+                                        </pre>
+                                    </div>
+                                    <div className="space-y-2">
+                                        <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 px-3 py-1 rounded-full w-fit">{t('super_admin.audit.new_value')}</p>
+                                        <pre className="p-4 bg-slate-900 text-amber-400 rounded-xl font-mono text-xs overflow-x-auto min-h-[160px]" dir="ltr">
+                                            {formatJSON(selectedLog.new_value) || t('super_admin.audit.no_data')}
+                                        </pre>
                                     </div>
                                 </div>
-                            )}
+                            </div>
+                        )}
 
-                            {/* Financial Notice */}
-                            {(selectedLog.action?.includes('PAYMENT') || selectedLog.action?.includes('CHECKOUT')) && (
-                                <div className="p-4 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-2xl text-xs text-amber-800 dark:text-amber-200 font-bold flex items-center gap-2">
-                                    <AlertCircle size={16} className="text-amber-600 shrink-0" />
-                                    <span>{t('super_admin.audit.financial_reversal_notice', 'لا يمكن التراجع عن المعاملات المالية عبر التراجع الإداري؛ استخدم دورة الاسترداد المالي المعتمدة.')}</span>
-                                </div>
-                            )}
+                        {/* Financial Notice */}
+                        {(selectedLog.action?.includes('PAYMENT') || selectedLog.action?.includes('CHECKOUT')) && (
+                            <div className="p-4 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl text-xs text-amber-800 dark:text-amber-200 font-semibold flex items-center gap-2">
+                                <AlertCircle size={16} className="text-amber-600 shrink-0" />
+                                <span>{t('super_admin.audit.financial_reversal_notice', 'لا يمكن التراجع عن المعاملات المالية عبر التراجع الإداري؛ استخدم دورة الاسترداد المالي المعتمدة.')}</span>
+                            </div>
+                        )}
 
-                            {/* Reversible Action Trigger */}
-                            {REVERSIBLE_ACTIONS.includes(selectedLog.action) && (
-                                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex justify-end">
-                                    <button
-                                        type="button"
-                                        onClick={() => setReversalState({ open: true, reason: '', loading: false })}
-                                        className="flex items-center gap-2 px-5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/30 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-2xl text-xs font-bold transition-all cursor-pointer"
-                                    >
-                                        <RotateCcw size={16} />
-                                        <span>{t('super_admin.audit.btn_reverse_policy', 'التراجع عن هذا الإجراء الإداري')}</span>
-                                    </button>
-                                </div>
-                            )}
-                        </div>
+                        {/* Reversible Action Trigger */}
+                        {REVERSIBLE_ACTIONS.includes(selectedLog.action) && (
+                            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+                                <button
+                                    type="button"
+                                    onClick={() => setReversalState({ open: true, reason: '', loading: false })}
+                                    className="flex items-center gap-2 px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/30 dark:hover:bg-rose-950/50 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                                >
+                                    <RotateCcw size={15} />
+                                    <span>{t('super_admin.audit.btn_reverse_policy', 'التراجع عن هذا الإجراء الإداري')}</span>
+                                </button>
+                            </div>
+                        )}
                     </div>
-                </div>
-            )}
+                )}
+            </Modal>
 
             {/* Reversal Reason Modal */}
             <Modal

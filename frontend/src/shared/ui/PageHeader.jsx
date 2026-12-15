@@ -16,12 +16,12 @@ export default function PageHeader({
             )}
             <div className="flex min-w-0 flex-col items-stretch justify-between gap-4 md:flex-row md:items-center">
                 <div className="min-w-0">
-                    <h1 className="flex min-w-0 items-start gap-2.5 text-2xl font-extrabold tracking-tight text-text-primary sm:items-center sm:gap-3 sm:text-3xl">
-                        {Icon && <Icon className="mt-0.5 shrink-0 text-primary sm:mt-0" size={30} aria-hidden="true" />}
+                    <h1 className="flex min-w-0 items-start gap-2.5 text-type-page tracking-tight text-text-primary sm:items-center sm:gap-3">
+                        {Icon && <Icon className="mt-0.5 shrink-0 text-primary sm:mt-0" size={22} aria-hidden="true" />}
                         <span className="min-w-0 break-words">{title}</span>
                     </h1>
                     {subtitle && (
-                        <p className="mt-1 min-w-0 break-words text-sm font-medium text-text-secondary sm:text-base md:text-lg">
+                        <p className="mt-1 min-w-0 break-words text-sm text-text-secondary">
                             {subtitle}
                         </p>
                     )}

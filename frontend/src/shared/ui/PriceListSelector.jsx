@@ -32,7 +32,7 @@ const PriceListSelector = ({ value, onChange }) => {
         };
     }, []);
 
-    if (loading) return <div className="text-sm text-gray-400">{t('common.loading')}</div>;
+    if (loading) return <div className="text-sm text-text-muted">{t('common.loading')}</div>;
 
     const valueStr = value === null || value === undefined ? '' : String(value);
 

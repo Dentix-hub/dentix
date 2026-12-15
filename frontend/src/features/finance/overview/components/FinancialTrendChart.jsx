@@ -50,8 +50,8 @@ export default function FinancialTrendChart({
     const CustomTooltip = ({ active, payload, label }) => {
         if (active && payload && payload.length) {
             return (
-                <div className="bg-card/95 backdrop-blur-sm border border-border p-3 rounded-xl shadow-xl space-y-1.5 text-xs">
-                    <p className="font-bold text-text-primary border-b border-border/50 pb-1 font-mono">
+                <div className="bg-card border border-border p-3 rounded-card shadow-medium space-y-1.5 text-xs">
+                    <p className="font-bold text-text-primary border-b border-border/50 pb-1 font-mono tabular-nums">
                         {payload[0]?.payload?.date || label}
                     </p>
                     <div className="space-y-1">
@@ -60,7 +60,7 @@ export default function FinancialTrendChart({
                                 <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
                                 {t('finance.metrics.collected', 'التحصيلات')}:
                             </span>
-                            <span className="font-mono font-bold" dir="ltr">
+                            <span className="font-mono tabular-nums font-bold" dir="ltr">
                                 {formatMoney(payload[0]?.value, { currency, locale: isArabic ? 'ar-EG' : 'en-US' })}
                             </span>
                         </div>
@@ -69,7 +69,7 @@ export default function FinancialTrendChart({
                                 <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" />
                                 {t('finance.metrics.expenses', 'المصروفات')}:
                             </span>
-                            <span className="font-mono font-bold" dir="ltr">
+                            <span className="font-mono tabular-nums font-bold" dir="ltr">
                                 {formatMoney(payload[1]?.value, { currency, locale: isArabic ? 'ar-EG' : 'en-US' })}
                             </span>
                         </div>
@@ -82,9 +82,9 @@ export default function FinancialTrendChart({
 
     if (isLoading) {
         return (
-            <div className={`p-5 rounded-2xl border border-border bg-card shadow-sm space-y-4 ${className}`}>
+            <div className={`p-5 rounded-card border border-border bg-card space-y-4 ${className}`}>
                 <div className="h-5 w-40 bg-muted rounded animate-pulse"></div>
-                <div className="h-64 bg-muted/40 rounded-xl animate-pulse"></div>
+                <div className="h-64 bg-muted/40 rounded-control animate-pulse"></div>
             </div>
         );
     }
@@ -94,7 +94,7 @@ export default function FinancialTrendChart({
     return (
         <section
             aria-label={t('finance.overview.trend_chart_title', 'اتجاهات التحصيل والمصروفات')}
-            className={`p-5 rounded-2xl border border-border bg-card shadow-sm space-y-4 ${className}`}
+            className={`p-5 rounded-card border border-border bg-card space-y-4 ${className}`}
         >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="space-y-0.5">
@@ -133,26 +133,16 @@ export default function FinancialTrendChart({
                             data={formattedData}
                             margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
                         >
-                            <defs>
-                                <linearGradient id="colorRev" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
-                                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                                </linearGradient>
-                                <linearGradient id="colorExp" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.3} />
-                                    <stop offset="95%" stopColor="#f43f5e" stopOpacity={0} />
-                                </linearGradient>
-                            </defs>
                             <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-border/40" />
                             <XAxis
                                 dataKey="displayDate"
                                 stroke="currentColor"
-                                className="text-[11px] text-text-secondary font-mono"
+                                className="text-[11px] text-text-secondary font-mono tabular-nums"
                                 tickLine={false}
                             />
                             <YAxis
                                 stroke="currentColor"
-                                className="text-[11px] text-text-secondary font-mono"
+                                className="text-[11px] text-text-secondary font-mono tabular-nums"
                                 tickLine={false}
                                 tickFormatter={(v) => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v}
                             />
@@ -162,8 +152,8 @@ export default function FinancialTrendChart({
                                 dataKey="revenue"
                                 stroke="#10b981"
                                 strokeWidth={2.5}
-                                fillOpacity={1}
-                                fill="url(#colorRev)"
+                                fillOpacity={0.08}
+                                fill="#10b981"
                                 name={t('finance.metrics.collected', 'التحصيلات')}
                             />
                             <Area
@@ -172,8 +162,8 @@ export default function FinancialTrendChart({
                                 stroke="#f43f5e"
                                 strokeWidth={2}
                                 strokeDasharray="4 4"
-                                fillOpacity={1}
-                                fill="url(#colorExp)"
+                                fillOpacity={0.06}
+                                fill="#f43f5e"
                                 name={t('finance.metrics.expenses', 'المصروفات')}
                             />
                         </AreaChart>

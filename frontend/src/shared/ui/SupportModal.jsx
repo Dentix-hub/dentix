@@ -1,14 +1,20 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { X, MessageSquare, Send, Smartphone, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Send, Smartphone, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { submitFeedback } from '@/api';
-export default function SupportModal({ isOpen, onClose, isDarkMode }) {
-    const { i18n } = useTranslation();
+import DentixDialog from './DentixDialog';
+import Input from './Input';
+import Button from './Button';
+
+export default function SupportModal({ isOpen, onClose }) {
+    const { t, i18n } = useTranslation();
     const isRtl = Boolean(i18n?.language?.startsWith('ar'));
+    const messageId = useId();
     const [loading, setLoading] = useState(false);
     const [success, setSuccess] = useState(false);
     const [form, setForm] = useState({ subject: '', message: '', priority: 'normal' });
     const [error, setError] = useState('');
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         if (!form.message) return;
@@ -20,108 +26,100 @@ export default function SupportModal({ isOpen, onClose, isDarkMode }) {
             setForm({ subject: '', message: '', priority: 'normal' });
             setTimeout(() => {
                 setSuccess(false);
-                onClose();
+                onClose?.();
             }, 3000);
-        } catch (err) {
-            setError('فشل إرسال الرسالة، يرجى المحاولة لاحقاً.');
+        } catch {
+            setError(t('static.support.error_send', 'فشل إرسال الرسالة، يرجى المحاولة لاحقاً.'));
         } finally {
             setLoading(false);
         }
     };
-    if (!isOpen) return null;
+
     return (
-        <div className="fixed inset-0 z-modal flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in" dir={isRtl ? 'rtl' : 'ltr'}>
-            <div className={`relative w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-2xl shadow-2xl border ${isDarkMode ? 'bg-slate-900 border-white/10' : 'bg-white border-slate-200'}`}>
-                {/* Header */}
-                <div className="p-8 pb-4 flex justify-between items-center sticky top-0 z-10 bg-inherit backdrop-blur-md">
-                    <div className="flex items-center gap-4">
-                        <div className="p-3 bg-indigo-500 rounded-2xl shadow-lg shadow-indigo-500/20 text-white">
-                            <MessageSquare size={32} />
+        <DentixDialog
+            open={Boolean(isOpen)}
+            onOpenChange={(nextOpen) => {
+                if (!nextOpen) onClose?.();
+            }}
+            title={t('static.support.contact_direct', 'تواصل معنا')}
+            size="2xl"
+            closeLabel={t('common.close', 'إغلاق')}
+        >
+            <div dir={isRtl ? 'rtl' : 'ltr'} className="space-y-5">
+                {success ? (
+                    <div className="py-10 text-center space-y-3">
+                        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                            <CheckCircle2 size={28} aria-hidden="true" />
                         </div>
-                        <div>
-                            <h2 className={`text-3xl font-extrabold ${isDarkMode ? 'text-white' : 'text-slate-800'}`}>تواصل معنا</h2>
-                            <p className="text-slate-500 text-base font-medium">نحن هنا لمساعدتك في أي وقت</p>
-                        </div>
+                        <h3 className="text-lg font-bold text-text-primary">
+                            {t('static.support.success_title', 'تم الإرسال بنجاح!')}
+                        </h3>
+                        <p className="text-sm text-text-secondary">
+                            {t('static.support.success_msg', 'شكراً لتواصلك معنا. سنقوم بمراجعة طلبك والرد عليك قريباً.')}
+                        </p>
                     </div>
-                    <button onClick={onClose} className={`p-2 rounded-full transition-colors ${isDarkMode ? 'hover:bg-slate-800 text-slate-500' : 'hover:bg-slate-100 text-slate-500'}`}>
-                        <X size={28} />
-                    </button>
-                </div>
-                <div className="p-8 pt-4">
-                    {success ? (
-                        <div className="text-center py-12 animate-bounce-subtle">
-                            <div className="w-20 h-20 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-6">
-                                <CheckCircle2 size={48} />
-                            </div>
-                            <h3 className={`text-xl font-bold mb-2 ${isDarkMode ? 'text-white' : 'text-slate-800'}`}>تم الإرسال بنجاح!</h3>
-                            <p className="text-slate-500">سوف يقوم فريق التطوير بمراجعة رسالتك والرد عليك في أقرب وقت.</p>
-                        </div>
-                    ) : (
-                        <form onSubmit={handleSubmit} className="space-y-8">
-                            {error && (
-                                <div className="flex items-center gap-3 p-4 bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 rounded-2xl text-sm font-bold border border-rose-100 dark:border-rose-900/30">
-                                    <AlertCircle size={18} />
-                                    {error}
-                                </div>
-                            )}
-                            <div>
-                                <label className={`block text-sm font-bold uppercase tracking-wider mb-3 pe-1 ${isDarkMode ? 'text-slate-500' : 'text-slate-500'}`}>الموضوع</label>
-                                <input
-                                    type="text"
-                                    required
-                                    value={form.subject}
-                                    onChange={(e) => setForm({ ...form, subject: e.target.value })}
-                                    className={`w-full px-6 py-4 rounded-2xl border outline-none transition-all font-bold text-lg ${isDarkMode ? 'bg-slate-800 border-white/5 text-white focus:border-indigo-500' : 'bg-slate-50 border-slate-200 text-slate-800 focus:border-indigo-500'}`}
-                                    placeholder="مثلاً: مشكلة في الحجوزات"
-                                />
-                            </div>
-                            <div>
-                                <label className={`block text-sm font-bold uppercase tracking-wider mb-3 pe-1 ${isDarkMode ? 'text-slate-500' : 'text-slate-500'}`}>رسالتك</label>
-                                <textarea
-                                    required
-                                    rows="10"
-                                    value={form.message}
-                                    onChange={(e) => setForm({ ...form, message: e.target.value })}
-                                    className={`w-full px-6 py-5 rounded-2xl border outline-none transition-all font-medium text-lg ${isDarkMode ? 'bg-slate-800 border-white/5 text-white focus:border-indigo-500' : 'bg-slate-50 border-slate-200 text-slate-800 focus:border-indigo-500'}`}
-                                    placeholder="اشرح لنا المشكلة أو الاقتراح بالتفصيل..."
-                                />
-                            </div>
-                            <button
-                                type="submit"
-                                disabled={loading}
-                                className="w-full py-4 bg-gradient-to-r from-indigo-500 to-teal-600 hover:from-indigo-600 hover:to-teal-700 text-white rounded-2xl font-bold flex items-center justify-center gap-3 shadow-xl shadow-indigo-500/20 transition-all hover:scale-[1.02] active:scale-95 disabled:opacity-50"
+                ) : (
+                    <form onSubmit={handleSubmit} className="space-y-5">
+                        {error && (
+                            <div
+                                role="alert"
+                                className="flex items-center gap-2.5 rounded-card border border-red-200 bg-red-50 p-3.5 text-sm font-medium text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200"
                             >
-                                {loading ? (
-                                    <div className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                                ) : (
-                                    <>
-                                        <Send size={20} />
-                                        إرسال الرسالة
-                                    </>
-                                )}
-                            </button>
-                            <div className="relative py-2">
-                                <div className="absolute inset-0 flex items-center">
-                                    <div className={`w-full border-t ${isDarkMode ? 'border-white/5' : 'border-slate-100'}`} />
-                                </div>
-                                <div className="relative flex justify-center text-xs uppercase">
-                                    <span className={`px-4 font-bold ${isDarkMode ? 'bg-slate-900 text-slate-500' : 'bg-white text-slate-500'}`}>أو تواصل فوراً</span>
-                                </div>
+                                <AlertCircle size={18} className="shrink-0" aria-hidden="true" />
+                                <span>{error}</span>
                             </div>
+                        )}
+
+                        <Input
+                            label={t('static.support.subject', 'الموضوع')}
+                            type="text"
+                            required
+                            value={form.subject}
+                            onChange={(e) => setForm({ ...form, subject: e.target.value })}
+                            placeholder={t('static.support.subject_placeholder', 'مثلاً: مشكلة في الحجوزات')}
+                        />
+
+                        <div className="space-y-1.5">
+                            <label htmlFor={messageId} className="block text-type-label text-text-secondary">
+                                {t('static.support.message', 'تفاصيل المشكلة')}
+                                <span className="ms-1 text-danger" aria-hidden="true">*</span>
+                            </label>
+                            <textarea
+                                id={messageId}
+                                required
+                                rows={6}
+                                value={form.message}
+                                onChange={(e) => setForm({ ...form, message: e.target.value })}
+                                className="w-full rounded-control border border-border bg-input px-3 py-2.5 text-sm text-text-primary outline-none transition-colors duration-fast placeholder:text-text-muted hover:border-border-strong focus:border-focus focus:ring-1 focus:ring-focus"
+                                placeholder={t('static.support.message_placeholder', 'اشرح لنا المشكلة بالتفصيل...')}
+                            />
+                        </div>
+
+                        <div className="flex flex-col gap-3 pt-1 sm:flex-row">
+                            <Button
+                                type="submit"
+                                variant="primary"
+                                isLoading={loading}
+                                icon={Send}
+                                className="w-full sm:flex-1"
+                            >
+                                {t('static.support.submit', 'إرسال التذكرة')}
+                            </Button>
+
                             <a
-                                href="https://wa.me/201201301415" // Replace with actual WhatsApp number
+                                href="https://wa.me/201201301415"
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="w-full py-4 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl font-bold flex items-center justify-center gap-3 shadow-xl shadow-emerald-500/20 transition-all hover:scale-[1.02] active:scale-95"
+                                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-control border border-border bg-surface-subtle px-5 py-2.5 text-sm font-bold text-text-primary transition-colors duration-fast hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                             >
-                                <Smartphone size={20} />
-                                تواصل عبر واتساب
+                                <Smartphone size={16} aria-hidden="true" />
+                                {t('static.support.whatsapp', 'واتساب')}
                             </a>
-                        </form>
-                    )}
-                </div>
+                        </div>
+                    </form>
+                )}
             </div>
-        </div>
+        </DentixDialog>
     );
 }
 

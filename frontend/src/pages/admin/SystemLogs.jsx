@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/api';
-import { Card, Button, DataTable, SkeletonBox, Modal, ConfirmDialog, IconButton, toast } from '@/shared/ui';
+import { Button, DataTable, SkeletonBox, Modal, ConfirmDialog, IconButton, toast } from '@/shared/ui';
 import { AlertTriangle, RefreshCw, Smartphone, Server, Trash2, Copy, Eye, FileSpreadsheet, AlertCircle } from 'lucide-react';
 
 export default function SystemLogs() {
@@ -119,7 +119,7 @@ export default function SystemLogs() {
         {
             header: t('super_admin.logs.col_date') || 'التاريخ',
             accessor: 'created_at',
-            render: (date) => <span className="text-xs font-medium">{date ? new Date(date).toLocaleString(i18n.language) : '—'}</span>
+            render: (date) => <span className="text-xs font-medium tabular-nums" dir="ltr">{date ? new Date(date).toLocaleString(i18n.language) : '—'}</span>
         },
         {
             header: t('super_admin.logs.col_actions') || 'إجراءات',
@@ -172,7 +172,7 @@ export default function SystemLogs() {
                         <FileSpreadsheet size={18} />
                         {t('super_admin.logs.export_csv') || 'تصدير CSV'}
                     </Button>
-                    <Button variant="outline" color="red" onClick={() => setIsClearingAll(true)} className="gap-2 cursor-pointer text-red-600 border-red-200 hover:bg-red-50 dark:hover:bg-red-950/20">
+                    <Button variant="outline" color="red" onClick={() => setIsClearingAll(true)} className="gap-2 cursor-pointer text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/50 hover:bg-rose-50 dark:hover:bg-rose-950/30">
                         <Trash2 size={18} />
                         {t('super_admin.logs.clear_all') || 'مسح الكل'}
                     </Button>
@@ -183,51 +183,49 @@ export default function SystemLogs() {
                 </div>
             </div>
 
-            <Card>
-                {isLoading ? (
-                    <div className="space-y-4 p-4">
-                        <SkeletonBox height="3rem" />
-                        <SkeletonBox height="3rem" />
-                        <SkeletonBox height="3rem" />
-                    </div>
-                ) : isError ? (
-                    <div className="p-12 text-center text-rose-500 space-y-3">
-                        <AlertCircle size={40} className="mx-auto" />
-                        <p className="font-bold">{error?.message || t('super_admin.logs.fetch_error') || 'فشل في تحميل سجل الأخطاء'}</p>
-                        <Button variant="outline" onClick={() => refetch()} className="gap-2 mx-auto">
-                            <RefreshCw size={16} />
-                            {t('common.retry') || 'إعادة المحاولة'}
-                        </Button>
-                    </div>
-                ) : (
-                    <DataTable
-                        data={logs}
-                        columns={columns}
-                        emptyMessage={t('super_admin.logs.empty_msg') || 'لا توجد أخطاء مسجلة، النظام يعمل بكفاءة! 🎉'}
-                    />
-                )}
-                {!isError && (
-                    <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                        <Button
-                            variant="ghost"
-                            disabled={page === 0}
-                            onClick={() => setPage(p => Math.max(0, p - 1))}
-                        >
-                            {t('common.previous') || 'السابق'}
-                        </Button>
-                        <span className="text-sm font-mono font-bold text-slate-600 dark:text-slate-400">
-                            {t('common.page') || 'صفحة'} {page + 1}
-                        </span>
-                        <Button
-                            variant="ghost"
-                            disabled={logs.length < limit}
-                            onClick={() => setPage(p => p + 1)}
-                        >
-                            {t('common.next') || 'التالي'}
-                        </Button>
-                    </div>
-                )}
-            </Card>
+            {isLoading ? (
+                <div className="bg-white dark:bg-slate-900 rounded-card border border-slate-200/80 dark:border-slate-800 space-y-4 p-4">
+                    <SkeletonBox height="3rem" />
+                    <SkeletonBox height="3rem" />
+                    <SkeletonBox height="3rem" />
+                </div>
+            ) : isError ? (
+                <div className="bg-white dark:bg-slate-900 rounded-card border border-slate-200/80 dark:border-slate-800 p-12 text-center text-rose-600 dark:text-rose-400 space-y-3">
+                    <AlertCircle size={40} className="mx-auto" />
+                    <p className="font-bold">{error?.message || t('super_admin.logs.fetch_error') || 'فشل في تحميل سجل الأخطاء'}</p>
+                    <Button variant="outline" onClick={() => refetch()} className="gap-2 mx-auto">
+                        <RefreshCw size={16} />
+                        {t('common.retry') || 'إعادة المحاولة'}
+                    </Button>
+                </div>
+            ) : (
+                <DataTable
+                    data={logs}
+                    columns={columns}
+                    emptyMessage={t('super_admin.logs.empty_msg') || 'لا توجد أخطاء مسجلة، النظام يعمل بكفاءة.'}
+                />
+            )}
+            {!isError && (
+                <div className="bg-white dark:bg-slate-900 px-4 py-3 rounded-card border border-slate-200/80 dark:border-slate-800 flex justify-between items-center">
+                    <Button
+                        variant="ghost"
+                        disabled={page === 0}
+                        onClick={() => setPage(p => Math.max(0, p - 1))}
+                    >
+                        {t('common.previous') || 'السابق'}
+                    </Button>
+                    <span className="text-sm font-mono font-bold tabular-nums text-slate-600 dark:text-slate-400">
+                        {t('common.page') || 'صفحة'} {page + 1}
+                    </span>
+                    <Button
+                        variant="ghost"
+                        disabled={logs.length < limit}
+                        onClick={() => setPage(p => p + 1)}
+                    >
+                        {t('common.next') || 'التالي'}
+                    </Button>
+                </div>
+            )}
 
             {/* Error Detail Modal */}
             <Modal

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Calculator, Plus, Equal, Minus } from 'lucide-react';
+import { Calculator } from 'lucide-react';
 import Money from '../../components/Money';
 import ScopeBadge from '../../components/ScopeBadge';
 
@@ -25,39 +25,39 @@ export default function DoctorCompensationEquation({
         : Math.max(0, Number(fixedSalary || 0));
 
     return (
-        <div className="p-5 rounded-2xl border border-border bg-card shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
+        <div className="p-5 rounded-card border border-border bg-card space-y-4">
+            <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-text-primary font-bold text-xs">
-                    <Calculator className="w-4 h-4 text-primary" />
+                    <Calculator className="w-4 h-4 text-primary" aria-hidden="true" />
                     <span>{t('finance.compensation.equation_title', 'معادلة احتساب مستحقات الطبيب للفترة')}</span>
                 </div>
                 <ScopeBadge scope="period" />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-7 gap-3 items-center">
-                <div className="p-3 rounded-xl border border-border bg-muted/20 space-y-1 text-center">
-                    <span className="text-[10px] font-bold text-text-secondary block">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x rtl:lg:divide-x-reverse divide-border overflow-hidden rounded-card border border-border bg-surface-subtle/40">
+                <div className="p-3.5 space-y-1 text-center">
+                    <span className="text-[11px] font-semibold text-text-secondary block">
                         {t('finance.metrics.collected', 'المحصل')}
                     </span>
-                    <Money amount={collected} size="sm" colored />
+                    <Money amount={collected} size="sm" tone="positive" />
                 </div>
-                <div className="flex justify-center text-text-secondary"><Minus className="w-4 h-4" /></div>
-                <div className="p-3 rounded-xl border border-border bg-muted/20 space-y-1 text-center">
-                    <span className="text-[10px] font-bold text-text-secondary block">
+                <div className="p-3.5 space-y-1 text-center">
+                    <span className="text-[11px] font-semibold text-text-secondary block">
+                        <span className="me-1 text-text-muted" aria-hidden="true">−</span>
                         {t('finance.expenses.lab_total', 'تكاليف المعمل')}
                     </span>
-                    <Money amount={labCost} size="sm" colored />
+                    <Money amount={labCost} size="sm" />
                 </div>
-                <div className="flex justify-center text-text-secondary"><Equal className="w-4 h-4" /></div>
-                <div className="p-3 rounded-xl border border-primary/20 bg-primary/5 space-y-1 text-center">
-                    <span className="text-[10px] font-bold text-primary block">
+                <div className="p-3.5 space-y-1 text-center bg-primary/5">
+                    <span className="text-[11px] font-semibold text-primary block tabular-nums">
+                        <span className="me-1 text-text-muted" aria-hidden="true">=</span>
                         {t('finance.compensation.commission_calc', 'العمولة')} ({commissionPercent}%)
                     </span>
                     <Money amount={commissionAmount} size="sm" />
                 </div>
-                <div className="flex justify-center text-text-secondary"><Plus className="w-4 h-4" /></div>
-                <div className="p-3 rounded-xl border border-border bg-muted/20 space-y-1 text-center">
-                    <span className="text-[10px] font-bold text-text-secondary block">
+                <div className="p-3.5 space-y-1 text-center">
+                    <span className="text-[11px] font-semibold text-text-secondary block">
+                        <span className="me-1 text-text-muted" aria-hidden="true">+</span>
                         {t('finance.compensation.fixed_salary', 'الراتب الثابت')}
                     </span>
                     <Money amount={periodFixedSalary} size="sm" />
@@ -68,7 +68,13 @@ export default function DoctorCompensationEquation({
                 <span className="text-xs font-bold text-text-secondary">
                     {t('finance.compensation.total_entitlement', 'إجمالي المستحقات النهائية للطبيب')}
                 </span>
-                <div className="flex items-center gap-2"><Money amount={totalDue} size="xl" colored /></div>
+                <div className="flex items-center gap-2">
+                    <Money
+                        amount={totalDue}
+                        size="xl"
+                        tone={authoritativeTotal > 0 ? 'warning' : 'neutral'}
+                    />
+                </div>
             </div>
         </div>
     );

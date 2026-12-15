@@ -38,6 +38,8 @@
     "select_month": "Select month & year",
     "select_date": "Select date",
     "select_date_time": "Select date & time",
+    "select_option": "Select an option",
+    "more_actions": "More actions",
     "searching": "Searching...",
     "close": "Close",
     "error": "Error",
@@ -92,6 +94,9 @@
     "toggle_sidebar": "Toggle sidebar",
     "open_menu": "Open menu",
     "processing": "Processing...",
+    "cancel_request": "Cancel request",
+    "request_cancelled": "Request cancelled.",
+    "elapsed_seconds": "{{seconds}}s",
     "unknown": "Unknown",
     "patient": "Patient",
     "time": "Time",
@@ -557,7 +562,22 @@
     "years_short": "y",
     "timeline": {
       "lab_order": "Lab Order",
-      "attachment": "Attachment Uploaded"
+      "attachment": "Attachment Uploaded",
+      "filters": {
+        "all": "All",
+        "clinical": "Clinical",
+        "payments": "Payments",
+        "labs": "Labs",
+        "files": "Files"
+      },
+      "lab_status": {
+        "pending": "Pending",
+        "in_progress": "In Progress",
+        "completed": "Completed",
+        "cancelled": "Cancelled",
+        "received": "Received",
+        "sent": "Sent"
+      }
     }
   },
   "patientDetails": {
@@ -592,7 +612,13 @@
       "title": "X-Rays & Attachments",
       "upload": "Upload File",
       "refresh_tooltip": "Refresh List",
-      "empty": "No attached files"
+      "empty": "No attached files",
+      "actions": {
+        "preview": "Preview {{name}}",
+        "link_context": "Link clinical context for {{name}}",
+        "open": "Open {{name}}",
+        "delete": "Delete {{name}}"
+      }
     },
     "lab_orders": {
       "stats": {
@@ -745,6 +771,7 @@
         }
       },
       "adjustments": {
+        "menu_label": "Adjustments",
         "discount_btn": "General Discount",
         "refund_btn": "Refund",
         "transfer_btn": "Transfer Credit",
@@ -876,6 +903,7 @@
     },
     "form": {
       "title": "Book New Appointment",
+      "schedule_followup_title": "Schedule Next-Visit Follow-up",
       "select_patient": "Select Patient",
       "select_patient_placeholder": "-- Select Patient --",
       "datetime": "Date & Time",
@@ -883,6 +911,13 @@
       "notes_placeholder": "Additional notes...",
       "confirm_btn": "Confirm Booking",
       "cancel_btn": "Cancel"
+    },
+    "list": {
+      "search_placeholder": "Search by patient name or notes...",
+      "all_statuses": "All Statuses",
+      "date_filter": "Filter by date",
+      "clear_filters": "Clear Filters",
+      "no_matching": "No appointments match the current filters."
     },
     "messages": {
       "fill_all": "Please fill all fields",
@@ -1069,11 +1104,13 @@
           "base_price": "Base Price",
           "list_price": "List Price",
           "saved": "Saved ✅"
-        }
+        },
+        "update_fail": "Failed to update price"
       },
       "deactivated_success": "Price list deactivated successfully",
       "deactivate_title": "Deactivate Price List",
-      "deactivate_btn": "Deactivate"
+      "deactivate_btn": "Deactivate",
+      "save_fail": "Error saving price list"
     },
     "push": {
       "title": "Web Push Notifications",
@@ -1135,6 +1172,17 @@
       "view_reports": "Reports & Stats",
       "manage_users": "Manage Users",
       "manage_settings": "General Settings"
+    },
+    "table": {
+      "user": "User",
+      "role": "Role",
+      "scope": "Scope & Permissions",
+      "actions": "Actions",
+      "custom_perms_count": "{{count}} permissions"
+    },
+    "messages": {
+      "save_error": "Failed to save user",
+      "delete_error": "Failed to delete user"
     }
   },
   "language": {
@@ -1225,7 +1273,8 @@
       "doctor_select": "Select Doctor...",
       "doctor_hint": "Assigning a doctor allows them to view this patient.",
       "default_option": "-- Default --",
-      "insurance_tag": "(Insurance)"
+      "insurance_tag": "(Insurance)",
+      "save_changes": "Save Changes"
     },
     "alerts": {
       "tooth_update_fail": "Failed to update tooth status",
@@ -1541,7 +1590,11 @@
       "open_packages_tooltip": "{{count}} open packages. Click to close one by one.",
       "load_error": "Failed to load inventory data"
     },
+    "units": {
+      "unit": "units"
+    },
     "warehouses": {
+      "title": "Warehouses",
       "add_button": "Add New Warehouse",
       "empty_title": "No warehouses added",
       "empty_desc": "Start by adding your first warehouse.",
@@ -1558,7 +1611,20 @@
       "name_placeholder": "e.g. Main Clinic Store",
       "type": "Type",
       "type_main": "Main Warehouse",
-      "type_clinic": "Clinic / Sub-store"
+      "type_clinic": "Clinic / Sub-store",
+      "delete_tooltip": "Delete warehouse",
+      "details": {
+        "title": "Contents: {{name}}",
+        "empty_title": "Warehouse is empty",
+        "empty_desc": "There are currently no materials stored in this warehouse.",
+        "box_unit": "box",
+        "table": {
+          "material": "Material",
+          "type": "Type",
+          "total_quantity": "Total Quantity",
+          "status": "Status"
+        }
+      }
     },
     "materials": {
       "modal_add": "Add New Material",
@@ -1692,6 +1758,11 @@
       "usage_bar": "Package currently in use",
       "started_at": "Started:",
       "close": "Close",
+      "unit_placeholder": "e.g., ml, g, pcs",
+      "expiry_date": "Expiry Date",
+      "supplier": "Supplier",
+      "warehouse_label": "Warehouse",
+      "main_warehouse": "Main",
       "messages": {
         "update_success": "Material properties updated successfully",
         "update_fail": "Failed to update material"
@@ -1712,6 +1783,29 @@
   },
   "labs": {
     "title": "Dental Labs",
+    "global_modal": {
+      "title": "Lab Orders",
+      "orders_count": "{{count}} orders",
+      "search_label": "Search by patient or lab name",
+      "search_placeholder": "Search by patient or lab name...",
+      "status_filter_label": "Filter by order status",
+      "all_statuses": "All Statuses",
+      "empty": "No lab orders found",
+      "status": {
+        "pending": "Pending",
+        "in_progress": "In Progress",
+        "completed": "Completed",
+        "cancelled": "Cancelled"
+      },
+      "table": {
+        "lab": "Laboratory",
+        "patient": "Patient",
+        "work": "Work",
+        "status": "Status",
+        "cost": "Cost",
+        "date": "Order Date"
+      }
+    },
     "subtitle": "Manage Prosthetics and Denture Labs",
     "add_button": "Add Lab",
     "search_placeholder": "Search for a lab...",
@@ -1850,17 +1944,28 @@
         "messages": {
           "add_fail": "Failed to add payment",
           "invalid_amount": "Please enter a valid amount greater than zero",
-          "overpay": "Payment amount exceeds remaining balance for order"
+          "overpay": "Payment amount exceeds remaining balance for order",
+          "allocate_fail": "Failed to allocate payment to order",
+          "deallocate_fail": "Failed to unlink payment"
+        },
+        "methods": {
+          "cash": "Cash",
+          "bank_transfer": "Bank Transfer",
+          "cheque": "Cheque",
+          "vodafone_cash": "Vodafone Cash"
         }
       }
     }
   },
   "ai_chat": {
     "title": "Smart Assistant",
-    "subtitle": "Smart Dent AI - 🎤 Voice + Text",
-    "welcome_message": "Hello! 👋 I am your smart assistant. I can help you with:\n• Searching patient files\n• Check accounts\n• Show appointments\n• 🎙️ **Medical Scribe Mode** - Speak during treatment and I'll record details\n\n🎤 Type or press mic to speak",
+    "subtitle": "Dentix AI Assistant — Text & Voice",
+    "welcome_message": "Hello! I am your smart assistant. I can help you with:\n• Searching patient files\n• Checking accounts\n• Viewing appointments\n• **Medical Scribe Mode** — Speak during treatment to record details\n\nType a message or press the microphone button to speak.",
     "listening": "Listening...",
     "processing": "Processing...",
+    "cancel_request": "Cancel request",
+    "request_cancelled": "Request cancelled.",
+    "elapsed_seconds": "{{seconds}}s",
     "toggle_sound_on": "Enable Sound",
     "toggle_sound_off": "Mute Sound",
     "quick_actions": {
@@ -1876,10 +1981,10 @@
       "clinic": "Clinic info"
     },
     "scribe_mode": {
-      "button_active": "🎙️ Recording...",
+      "button_active": "Recording...",
       "button_inactive": "Scribe",
       "tooltip": "Medical Scribe Mode - Speak during treatment",
-      "banner": "🎙️ **Medical Scribe Mode** - Speak loudly: \"Patient has caries...\"",
+      "banner": "Medical Scribe Mode — Speak clearly: \"Patient has caries...\"",
       "stop": "Stop"
     },
     "chat": {
@@ -1942,6 +2047,38 @@
       "confirm": "Confirm action",
       "cancel": "Cancel action",
       "no_parameters": "No fields to display",
+      "fields": {
+        "patient_name": "Patient Name",
+        "patient_id": "Patient ID",
+        "amount": "Amount",
+        "tooth_number": "Tooth Number",
+        "tooth_key": "Tooth",
+        "procedure": "Procedure",
+        "procedure_name": "Procedure",
+        "procedure_code": "Procedure Code",
+        "date": "Date",
+        "time": "Time",
+        "scheduled_at": "Scheduled At",
+        "duration_minutes": "Duration (min)",
+        "notes": "Notes",
+        "diagnosis": "Diagnosis",
+        "doctor_id": "Doctor",
+        "doctor_name": "Doctor",
+        "phone": "Phone",
+        "age": "Age",
+        "gender": "Gender",
+        "item_id": "Item ID",
+        "quantity": "Quantity",
+        "cost": "Cost",
+        "discount": "Discount",
+        "status": "Status",
+        "category": "Category",
+        "reason": "Reason",
+        "payment_notes": "Payment Notes",
+        "clinical_notes": "Clinical Notes",
+        "treatment_cost": "Treatment Cost",
+        "treatment_procedure": "Treatment Procedure"
+      },
       "scheduled_at": "Schedule",
       "timezone": "Timezone",
       "doctor": "Doctor",
@@ -2250,6 +2387,7 @@
   "auth": {
     "show_password": "Show password",
     "hide_password": "Hide password",
+    "clinical_trust_cue": "Secure clinical workspace for dental teams",
     "login": {
       "dark_mode": "Dark mode",
       "title": "Smart Clinic",
@@ -2569,8 +2707,8 @@
     "title": "Backup & Data Protection",
     "cloud_title": "Cloud Backup (Google Drive)",
     "status_label": "Connection Status",
-    "connected": "Connected & Active ✅",
-    "disconnected": "Disconnected ❌",
+    "connected": "Connected",
+    "disconnected": "Disconnected",
     "checking": "Checking...",
     "connect_btn": "Connect Account",
     "google_not_configured": "Google connection is not configured",
@@ -2600,7 +2738,7 @@
     "restore_warning": "Warning: Restoring a backup will delete all current data and replace it with the new version. Are you sure?",
     "restore_success": "Data restored successfully! Refreshing page...",
     "danger_zone": {
-      "title": "Danger Zone ⛔",
+      "title": "Danger Zone",
       "purge_patients": "Permanently Delete Soft-Deleted Patients",
       "purge_desc": "This action will permanently wipe all previously deleted patients to free up space. This cannot be undone.",
       "purge_confirm": "Are you absolutely sure? This will remove all soft-deleted patients forever.",
@@ -2663,7 +2801,9 @@
     "deactivated_success": "Insurance provider deactivated successfully",
     "deactivate_title": "Deactivate Insurance Provider",
     "deactivate_confirm": "Are you sure you want to deactivate this insurance provider?",
-    "deactivate_btn": "Deactivate"
+    "deactivate_btn": "Deactivate",
+    "save_fail": "Error saving provider. Please check inputs.",
+    "deactivate_fail": "Failed to deactivate insurance provider"
   },
   "command_palette": {
     "placeholder": "Search anything...",
@@ -2831,7 +2971,8 @@
         "payments": "Payments",
         "subscriptions": "Subscriptions",
         "plans": "Plans",
-        "reports": "Reports"
+        "reports": "Reports",
+        "commercial": "Setup & Controls"
       },
       "monthly_forecast_title": "Projected Monthly Revenue (Forecast)",
       "currency": "EGP",
@@ -2847,7 +2988,10 @@
       "loading": "Loading reports...",
       "error_fetch": "Failed to fetch financial data",
       "export_success": "Report ({{type}}) exported successfully",
-      "high_risk": "High Risk"
+      "high_risk": "High Risk",
+      "revenue_col": "Revenue",
+      "last_active_col": "Last Active",
+      "days_overdue": "Days Overdue"
     },
     "health": {
       "title": "System Health",
@@ -2931,7 +3075,7 @@
       "save_btn": "Save Feature",
       "rollout_invalid": "Rollout percentage must be between 0 and 100",
       "global_update_fail": "Failed to update global feature state",
-      "rollout_label": "Rollout Percentage",
+      "rollout_label": "Rollout: {{percentage}}%",
       "enable": "Enable",
       "disable": "Disable",
       "close_create": "Cancel Creation",
@@ -2997,12 +3141,12 @@
       "error_deleting": "Failed to delete message"
     },
     "tenants": {
-            "search_placeholder": "Search by clinic name, domain, or phone...",
-            "search_btn": "Search",
-            "search_fail": "Failed to search clinics",
-            "no_search_results": "No matching clinics found",
-            "extension_reason_required": "Document the reason for the free support extension.",
-            "extension_help": "This grants a documented free support extension. Record paid collection through Finance.",
+      "search_placeholder": "Search by clinic name, domain, or phone...",
+      "search_btn": "Search",
+      "search_fail": "Failed to search clinics",
+      "no_search_results": "No matching clinics found",
+      "extension_reason_required": "Document the reason for the free support extension.",
+      "extension_help": "This grants a documented free support extension. Record paid collection through Finance.",
       "title": "Clinic",
       "plan": "Subscription Plan",
       "status": "Subscription Status",
@@ -3023,46 +3167,48 @@
       "select_plan": "Select Plan",
       "clinic_name": "Clinic Name",
       "manual_renewal": "Manual Renewal",
-      "archive_action": "Archive Action",
-      "permanent_delete_title": "Permanent Delete Title",
-      "permanent_short": "Permanent Short",
-      "change_plan_title": "Change Plan Title",
-      "change_plan_msg": "Change Plan Msg",
-      "plan_changed_success": "Plan Changed Success",
-      "plan_change_failed": "Plan Change Failed",
-      "reset_pw_title": "Reset Pw Title",
-      "reset_pw_msg": "Reset Pw Msg",
-      "archive_title": "Archive Title",
-      "archive_msg": "Archive Msg",
-      "archive_btn": "Archive Btn",
-      "archive_success": "Archive Success",
-      "archive_fail": "Archive Fail",
-      "restore_title": "Restore Title",
-      "restore_msg": "Restore Msg",
-      "restore_btn": "Restore Btn",
-      "restore_success": "Restore Success",
-      "restore_fail": "Restore Fail",
-      "permanent_title": "Permanent Title",
-      "permanent_msg": "Permanent Msg",
-      "permanent_btn": "Permanent Btn",
-      "permanent_success": "Permanent Success",
-      "permanent_fail": "Permanent Fail",
-      "subtitle": "Tenants Subtitle",
-      "manual_renewal_title": "Manual Renewal Title",
-      "plan_label": "Plan Label",
+      "archive_action": "Archive clinic (recoverable)",
+      "permanent_delete_title": "Permanent delete",
+      "permanent_short": "Delete permanently",
+      "change_plan_title": "Change subscription plan",
+      "change_plan_msg": "Are you sure you want to change this plan? The new period will start today.",
+      "plan_changed_success": "Plan updated successfully",
+      "plan_change_failed": "Failed to change plan",
+      "reset_pw_title": "Reset password",
+      "reset_pw_msg": "Are you sure you want to reset this account password?",
+      "archive_title": "Archive clinic",
+      "archive_msg": "Are you sure you want to archive this clinic? You can restore and reactivate it later.",
+      "archive_btn": "Archive",
+      "archive_success": "Clinic archived successfully",
+      "archive_fail": "Failed to archive clinic",
+      "restore_title": "Restore clinic",
+      "restore_msg": "Are you sure you want to restore this clinic and re-enable access?",
+      "restore_btn": "Restore",
+      "restore_success": "Clinic restored successfully",
+      "restore_fail": "Failed to restore clinic",
+      "permanent_title": "Permanently delete clinic",
+      "permanent_msg": "Warning: This permanently deletes the clinic and all its data (patients, appointments, users, logs) and cannot be undone. Are you sure?",
+      "permanent_btn": "Delete permanently",
+      "permanent_success": "Clinic deleted permanently",
+      "permanent_fail": "Failed to permanently delete clinic",
+      "subtitle": "Manage clinics and manual subscription renewals",
+      "manual_renewal_title": "Documented manual subscription renewal",
+      "plan_label": "Subscription plan",
       "current_plan": "Current Plan",
       "extension_days": "Extension Days",
       "renewal_notes": "Renewal Notes",
-      "notes_placeholder": "Notes Placeholder",
-      "documenting": "Documenting",
+      "notes_placeholder": "e.g. Paid in cash or via bank receipt #...",
+      "documenting": "Recording renewal...",
       "confirm_renewal": "Confirm Renewal",
-      "reset_pw_modal_title": "Reset Pw Modal Title",
+      "reset_pw_modal_title": "Reset user password",
       "select_user": "Select User",
       "choose_user": "Choose User",
-      "new_pw": "New Pw",
-      "pw_placeholder": "Pw Placeholder",
-      "pw_hint": "Pw Hint",
-      "reset_pw_action": "Reset Pw Action"
+      "new_pw": "New password",
+      "pw_placeholder": "Enter new password (minimum 6 characters)",
+      "pw_hint": "Account lockouts and status will be cleared automatically",
+      "reset_pw_action": "Reset password",
+      "status_disabled_tag": "[Disabled]",
+      "status_locked_tag": "[Locked]"
     },
     "users": {
       "title": "Users Management",
@@ -3083,24 +3229,24 @@
       "search_instruction": "Search to view users",
       "loading": "Loading...",
       "system": "System",
-      "search_fail": "Search Fail",
-      "deactivate_action": "Deactivate Action",
-      "activate_action": "Activate Action",
-      "toggle_status_title": "Toggle Status Title",
-      "toggle_status_msg": "Toggle Status Msg",
-      "this_user": "This User",
-      "status_changed_to": "Status Changed To",
-      "user_successfully": "User Successfully",
-      "status_change_fail": "Status Change Fail",
-      "subtitle": "Users Subtitle"
+      "search_fail": "Failed to search users",
+      "deactivate_action": "Deactivate",
+      "activate_action": "Activate",
+      "toggle_status_title": "Change user status",
+      "toggle_status_msg": "Are you sure you want to",
+      "this_user": "this user?",
+      "status_changed_to": "Successfully updated",
+      "user_successfully": "user status",
+      "status_change_fail": "Failed to change user status",
+      "subtitle": "Search and manage all platform users"
     },
     "payments": {
-            "preview_failed": "Payment preview could not load. Nothing was saved.",
-            "preview_title": "Preview payment and subscription period",
-            "preview_before": "Current subscription end (UTC)",
-            "preview_after": "Subscription end after payment (UTC)",
-            "preview_paid_start": "Paid plan starts (UTC)",
-            "preview_replay": "This receipt is already recorded. Confirming retrieves it without adding another period.",
+      "preview_failed": "Payment preview could not load. Nothing was saved.",
+      "preview_title": "Preview payment and subscription period",
+      "preview_before": "Current subscription end (UTC)",
+      "preview_after": "Subscription end after payment (UTC)",
+      "preview_paid_start": "Paid plan starts (UTC)",
+      "preview_replay": "This receipt is already recorded. Confirming retrieves it without adding another period.",
       "title": "Payment History",
       "record_button": "Record Payment",
       "date_col": "Date",
@@ -3154,7 +3300,7 @@
       "view_all": "View all logs"
     },
     "plans": {
-            "patient_limit_unenforced": "Legacy display metadata only; patient limits are not enforced or sold.",
+      "patient_limit_unenforced": "Legacy display metadata only; patient limits are not enforced or sold.",
       "title": "Plans Management",
       "edit_plan": "Edit Plan",
       "add_plan": "Add New Plan",
@@ -3227,7 +3373,10 @@
       "no_active_sessions": "No active sessions currently",
       "terminate_confirm_title": "Confirm Session Termination",
       "terminate_confirm_msg": "Are you sure you want to terminate this session? The user will be logged out immediately.",
-      "terminate_confirm_btn": "Terminate Session"
+      "terminate_confirm_btn": "Terminate Session",
+      "ip_location": "IP & Location",
+      "unknown_device": "Unknown device",
+      "unknown_user_agent": "Unknown user agent"
     },
     "settings": {
       "save_success": "Settings saved successfully",
@@ -3247,7 +3396,8 @@
       "support_working_hours": "Working Hours",
       "maintenance_confirm_title": "Confirm Maintenance Mode Change",
       "maintenance_disable_confirm": "Are you sure you want to disable maintenance mode and reopen the system for everyone?",
-      "maintenance_enable_confirm": "Are you sure you want to enable maintenance mode? Non-admin users will be blocked."
+      "maintenance_enable_confirm": "Are you sure you want to enable maintenance mode? Non-admin users will be blocked.",
+      "save_support_info": "Save Support Information"
     },
     "tenant_detail": {
       "unavailable": "Unavailable",
@@ -3257,7 +3407,7 @@
       "load_failed": "Failed to load clinic details",
       "retry_hint": "Please try again later",
       "unnamed": "Unnamed",
-      "clinic_number": "Clinic #:",
+      "clinic_number": "Clinic #{{id}}",
       "auto_admin": "Auto Admin",
       "reason_placeholder": "Access reason (at least 5 characters)",
       "readonly_scope": "Session Scope: Read-Only",
@@ -3325,7 +3475,28 @@
       "action_suspend_title": "Commercial Suspension",
       "action_security_title": "Security Disable (Emergency)",
       "action_reactivate_title": "Reactivate Clinic",
-      "local_export_title": "Export for Local Edition (Offline .dmig)"
+      "local_export_title": "Export for Local Edition (Offline .dmig)",
+      "local_export_desc": "Transfer patients, accounts, X-rays, and staff to the clinic device for offline use",
+      "local_export_btn": "Export clinic data for offline",
+      "local_export_modal_title": "Generate offline clinic transfer package",
+      "local_export_modal_desc": "Creates an encrypted offline migration file (.dmig) containing all clinic records, users, and files so you can restore the same clinic on a local machine later without any link to cloud records.",
+      "local_export_pw_label": "Super Admin password (security verification)",
+      "local_export_pw_placeholder": "Enter Super Admin password",
+      "local_export_include_attachments": "Include patient attachments (images & X-rays)",
+      "local_export_fail": "Failed to export clinic transfer file",
+      "local_export_generating": "Generating & downloading...",
+      "local_export_submit": "Generate and download (.dmig)",
+      "local_export_success_msg": "Transfer package generated successfully ({{filename}}). Save the Transfer Key below now because it will not be shown again.",
+      "local_export_transfer_key_label": "Transfer Key",
+      "local_export_transfer_key_warning": "Keep this key secret — the desktop app will require it to decrypt the package.",
+      "local_export_copy_key": "Copy Key",
+      "local_export_copied_key": "Copied",
+      "local_export_count_patients": "Patients",
+      "local_export_count_treatments": "Treatments",
+      "local_export_count_payments": "Payments",
+      "local_export_count_users": "Users",
+      "local_export_count_attachments": "Attachments",
+      "ai_quota_disabled": "AI is disabled for this clinic"
     },
     "two_factor": {
       "invalid_setup_payload": "Invalid two-factor setup data",
@@ -3398,15 +3569,15 @@
     "backup": {
       "oauth_success": "Google Drive connected successfully",
       "oauth_failed": "Failed to connect Google Drive",
-      "oauth_error": "An error occurred during Google OAuth authentication",
+      "oauth_error": "Connection error: {{status}} — {{error}}",
       "drive_not_configured": "Cloud backup target not configured yet",
       "connect_failed": "Failed to connect to cloud storage service",
       "started_msg": "Backup process started in background",
       "trigger_failed": "Failed to trigger backup process",
       "disconnect_success": "Google Drive disconnected successfully",
       "disconnect_fail": "Failed to disconnect Google Drive",
-      "policy_title": "Central Backup Policy",
-      "policy_desc": "Configure backup frequency and encrypted cloud storage",
+      "policy_title": "System and database backup policy",
+      "policy_desc": "Raw database download and restore over HTTP are disabled to protect tenant isolation. Full backups and restores are managed only through isolated secure server CLI commands.",
       "drive_title": "Google Drive Cloud Backup",
       "drive_subtitle": "Connect Google Drive to store scheduled backups automatically",
       "connected": "Connected",
@@ -3457,45 +3628,46 @@
         "profile": "Profile",
         "backup": "Cloud Backup",
         "security": "Security",
-        "sessions": "Active Sessions"
+        "sessions": "Active Sessions",
+        "commercial": "Commercial Controls"
       },
       "title": "System Settings & Administration",
       "subtitle": "Central control over platform options, maintenance, backups, and security"
     },
     "palette": {
-      "overview_title": "Overview Title",
-      "overview_sub": "Overview Sub",
-      "tenants_title": "Tenants Title",
-      "tenants_sub": "Tenants Sub",
-      "users_title": "Users Title",
-      "users_sub": "Users Sub",
-      "finance_title": "Finance Title",
-      "finance_sub": "Finance Sub",
-      "support_title": "Support Title",
-      "support_sub": "Support Sub",
-      "ai_title": "Ai Title",
-      "ai_sub": "Ai Sub",
-      "logs_title": "Logs Title",
-      "logs_sub": "Logs Sub",
-      "settings_title": "Settings Title",
-      "settings_sub": "Settings Sub",
+      "overview_title": "Command Center",
+      "overview_sub": "System overview and platform metrics",
+      "tenants_title": "Clinics & Tenants",
+      "tenants_sub": "Active subscriptions and clinic accounts",
+      "users_title": "Users Management",
+      "users_sub": "Platform accounts and administrators",
+      "finance_title": "Finance & Billing",
+      "finance_sub": "Revenue, payments, and subscriptions",
+      "support_title": "Support & Messages",
+      "support_sub": "Clinic support inbox and announcements",
+      "ai_title": "AI Analytics",
+      "ai_sub": "AI usage and cost breakdown",
+      "logs_title": "System Logs",
+      "logs_sub": "Server error monitoring and diagnostics",
+      "settings_title": "System Settings",
+      "settings_sub": "Platform configuration, features, and security",
       "clinic": "Clinic",
       "plan": "Plan",
-      "search_placeholder": "Search Placeholder",
-      "no_results": "No Results",
+      "search_placeholder": "Search clinics, users, or admin pages...",
+      "no_results": "No results found for",
       "quick_suggestions": "Quick Suggestions",
-      "to_select": "To Select",
-      "to_navigate": "To Navigate",
-      "esc_to_close": "Esc To Close"
+      "to_select": "to select",
+      "to_navigate": "to navigate",
+      "esc_to_close": "Press ESC to close"
     },
     "overview": {
-      "title": "Overview Title",
-      "subtitle": "Overview Subtitle",
+      "title": "Command Center",
+      "subtitle": "Central system analytics and platform operations",
       "platform_admin": "Platform Admin",
-      "stats_error": "Stats Error"
+      "stats_error": "Failed to load Command Center statistics"
     },
     "impersonate": {
-      "reason_required": "Reason Required"
+      "reason_required": "Access reason is required (at least 5 characters)"
     }
   },
   "finance": {
@@ -3597,7 +3769,11 @@
       "choose_patient": "Select patient from list...",
       "notes_label": "Receipt Notes (Optional)",
       "notes_placeholder": "e.g., Payment toward ortho installment / filling session...",
-      "save_payment": "Save Payment"
+      "save_payment": "Save Payment",
+      "filter_patient_prefix": "Patient",
+      "filter_file_prefix": "File",
+      "filter_receipt_prefix": "Receipt",
+      "filter_doctor_prefix": "Doctor"
     },
     "expenses": {
       "title": "Expenses & Operations",
@@ -3636,7 +3812,16 @@
       "lab_hint": "Laboratory payments are recorded on the Labs page, not in Expenses.",
       "go_to_labs": "Labs Page",
       "lab_payments_note": "Lab payments appear in the transaction activity log",
-      "view_activity": "View Activity Log"
+      "view_activity": "View Activity Log",
+      "categories": {
+        "supplies": "Medical Supplies",
+        "utilities": "Utilities",
+        "rent": "Rent",
+        "maintenance": "Maintenance",
+        "laboratory": "Laboratory",
+        "salaries": "Salaries",
+        "other": "Other"
+      }
     },
     "compensation": {
       "doctors": "Doctor Compensation",
@@ -3665,7 +3850,9 @@
       "search_placeholder": "Search by doctor name...",
       "no_doctors": "No doctors found for this period",
       "doctor_details": "Doctor Account Breakdown",
-      "doctor_details_sub": "Detailed statement of treatments and lab deductions"
+      "doctor_details_sub": "Detailed statement of treatments and lab deductions",
+      "treatments_tab": "Performed Treatments",
+      "lab_orders_tab": "Lab Orders"
     },
     "doctors": {
       "title": "Doctor Earnings & Rates",
@@ -3701,6 +3888,7 @@
       "remaining_sub": "Pending salaries not yet disbursed",
       "search_placeholder": "Search by employee name...",
       "no_employees": "No employees registered in payroll",
+      "add_staff_cta": "Add Staff Member",
       "current_month": "Current Month",
       "invalid_amount": "Please enter a valid amount greater than zero",
       "record_payment_title": "Disburse Staff Salary",
@@ -3721,7 +3909,15 @@
       "hired_on": "Hired:",
       "prorated_formula": "Calc:",
       "prorated_explanation": "Prorated from hire date",
-      "days_worked_hint": "Payable salary is calculated automatically from the hire date; this field records worked days on the slip."
+      "days_worked_hint": "Payable salary is calculated automatically from the hire date; this field records worked days on the slip.",
+      "roles": {
+        "receptionist": "Receptionist",
+        "nurse": "Nurse",
+        "assistant": "Dental Assistant",
+        "accountant": "Accountant",
+        "doctor": "Doctor",
+        "admin": "Admin"
+      }
     },
     "activity": {
       "title": "Financial Activity Feed",
@@ -3843,7 +4039,11 @@
       "metric_doctor_dues": "Doctor Dues",
       "metric_staff_dues": "Staff Payroll",
       "metric_total_deductions": "Total Deductions",
-      "metric_net_operational_result": "Net Operational Result"
+      "metric_net_operational_result": "Net Operational Result",
+      "col_metric": "Metric",
+      "col_current_period": "Current Period",
+      "col_previous_period": "Previous Period",
+      "col_change": "Change %"
     },
     "permissions": {
       "access_denied": "Access Restricted",
@@ -4108,6 +4308,9 @@
     "open_unified_visits": "Open visit workspace and history",
     "past_visit_badge": "Past visit",
     "step_completed": "Completed",
+    "step_partial": "Partial",
+    "step_skipped": "Skipped",
+    "step_pending": "Pending",
     "maf_taper": "Master file taper",
     "invalid_taper": "Enter a positive numeric taper.",
     "legacy_history_readonly": "Previous session records (read-only)",
@@ -4275,6 +4478,7 @@
     "notes_label": "General Notes",
     "edit_title": "Edit Treatment",
     "create_title": "Record Treatment",
+    "manual_entry_option": "Enter manual procedure (unlisted)",
     "errors": {
       "surfaces_required_for_teeth": "Please specify surfaces for the following teeth: {{teeth}}",
       "tooth_prefix": "Tooth",
@@ -4401,7 +4605,28 @@
     "doctor": "Assigned Doctor",
     "status": "Status",
     "actions": "Actions",
-    "schedule": "Schedule"
+    "schedule": "Schedule",
+    "status_requested": "Requested",
+    "status_scheduled": "Scheduled",
+    "status_postponed": "Postponed",
+    "status_stopped": "Stopped",
+    "status_completed": "Completed",
+    "status_cancelled": "Cancelled",
+    "days_overdue": "({{count}}d overdue)",
+    "due_today": "(Today)",
+    "in_days": "(in {{count}}d)",
+    "patient_fallback": "Patient #{{id}}",
+    "clinical_care": "Clinical Care",
+    "tooth_number": "Tooth #{{tooth}}",
+    "duration_minutes": "{{minutes}} min duration",
+    "procedures": {
+      "ENDO_RCT": "Endodontics (RCT)",
+      "PROS_CROWN": "Crown",
+      "PROS_BRIDGE": "Bridge",
+      "REST_COMPOSITE": "Composite Restoration",
+      "SURG_EXTRACTION": "Extraction",
+      "PROS_DENTURE": "Denture"
+    }
   },
   "templates": {
     "page_title": "Clinical Workflow Templates & Custom Fields",
@@ -4491,6 +4716,21 @@
     "reprint": "Print Again",
     "close_window": "Close Window",
     "back_to_patient": "Back to Patient"
+  },
+  "rx": {
+    "modal_title": "Write Prescription",
+    "saved_meds_show": "Choose from saved medications",
+    "saved_meds_hide": "Hide saved medications",
+    "drug_label": "Medication",
+    "drug_placeholder": "e.g., Amoxicillin 500mg",
+    "dose_label": "Dosage & Frequency",
+    "dose_placeholder": "e.g., 1 cap every 8 hours",
+    "notes_label": "Additional Instructions",
+    "notes_placeholder": "Additional instructions for the patient...",
+    "add_drug": "Add Another Medication",
+    "remove_drug": "Remove medication",
+    "print_save": "Print & Save",
+    "validation_empty": "Please add at least one medication before saving and printing"
   },
   "procedures_settings": {
     "materials_title": "Materials for: {{name}}",

@@ -30,9 +30,19 @@ vi.mock('@/hooks/usePatients', () => ({
 
 vi.mock('@/features/patients/modals/PatientModal.jsx', () => ({ default: () => null }));
 
+function openMoreActionsMenu(trigger) {
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+}
+
 function openList(route = '/patients') {
     render(<MemoryRouter initialEntries={[route]}><Patients /></MemoryRouter>);
-    return screen.getAllByRole('button', { name: 'patients.archive_patient' })[0];
+    return screen.getAllByRole('button', { name: 'common.more_actions' })[0];
+}
+
+function triggerArchive(trigger) {
+    openMoreActionsMenu(trigger);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'patients.archive_patient' }));
 }
 
 function confirm() {
@@ -48,7 +58,7 @@ describe('Patients directory archive confirmation', () => {
 
     it('shows the selected patient and restores focus on cancel without writing', async () => {
         const trigger = openList();
-        fireEvent.click(trigger);
+        triggerArchive(trigger);
         const dialog = screen.getByRole('dialog');
         expect(within(dialog).getByText('patients.archive_confirm: Synthetic Patient')).toBeVisible();
         fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
@@ -61,13 +71,12 @@ describe('Patients directory archive confirmation', () => {
         let complete;
         archive.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
         const trigger = openList('/patients?scope=recent');
-        fireEvent.click(trigger);
+        triggerArchive(trigger);
         const button = confirm();
         act(() => {
             button.click();
             button.click();
         });
-        fireEvent.click(trigger);
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         expect(archive).toHaveBeenCalledExactlyOnceWith(42);
         expect(screen.getAllByRole('link', { name: 'Synthetic Patient' }).length).toBeGreaterThan(0);
@@ -79,10 +88,10 @@ describe('Patients directory archive confirmation', () => {
     it('keeps the patient in the list after failure and allows a new confirmation', async () => {
         archive.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce();
         const trigger = openList();
-        fireEvent.click(trigger);
+        triggerArchive(trigger);
         await act(async () => fireEvent.click(confirm()));
         expect(screen.getAllByRole('link', { name: 'Synthetic Patient' }).length).toBeGreaterThan(0);
-        fireEvent.click(trigger);
+        triggerArchive(trigger);
         await act(async () => fireEvent.click(confirm()));
         expect(archive.mock.calls).toEqual([[42], [42]]);
     });
@@ -90,6 +99,7 @@ describe('Patients directory archive confirmation', () => {
     it('keeps archive unavailable to the doctor role', () => {
         role.value = 'doctor';
         render(<MemoryRouter><Patients /></MemoryRouter>);
+        expect(screen.queryByRole('menuitem', { name: 'patients.archive_patient' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'patients.archive_patient' })).not.toBeInTheDocument();
         expect(archive).not.toHaveBeenCalled();
     });

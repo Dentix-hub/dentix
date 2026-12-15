@@ -44,19 +44,20 @@ export default function MonthPicker({ month, onChange }) {
     const isCurrent = month === currentMonth;
 
     return (
-        <div className="inline-flex items-center gap-2 bg-card border border-border rounded-xl p-1.5 shadow-xs">
+        <div className="inline-flex items-center gap-2 bg-card border border-border rounded-card p-1.5">
             <button
                 type="button"
                 onClick={handlePrev}
-                className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-muted transition-colors"
+                className="p-1.5 rounded-control text-text-secondary hover:text-text-primary hover:bg-muted transition-colors"
                 title={t('common.prev_month', 'الشهر السابق')}
+                aria-label={t('common.prev_month', 'الشهر السابق')}
             >
-                {isRtl ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+                {isRtl ? <ChevronRight className="w-4 h-4" aria-hidden="true" /> : <ChevronLeft className="w-4 h-4" aria-hidden="true" />}
             </button>
 
-            <div className="flex items-center gap-2 px-3 py-1 bg-muted/40 rounded-lg">
-                <Calendar className="w-4 h-4 text-primary" />
-                <span className="text-xs sm:text-sm font-bold text-text-primary">
+            <div className="flex items-center gap-2 px-3 py-1 bg-muted/40 rounded-control">
+                <Calendar className="w-4 h-4 text-primary" aria-hidden="true" />
+                <span className="text-xs sm:text-sm font-bold text-text-primary tabular-nums">
                     {formattedMonth}
                 </span>
             </div>
@@ -64,19 +65,20 @@ export default function MonthPicker({ month, onChange }) {
             <button
                 type="button"
                 onClick={handleNext}
-                className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-muted transition-colors"
+                className="p-1.5 rounded-control text-text-secondary hover:text-text-primary hover:bg-muted transition-colors"
                 title={t('common.next_month', 'الشهر التالي')}
+                aria-label={t('common.next_month', 'الشهر التالي')}
             >
-                {isRtl ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                {isRtl ? <ChevronLeft className="w-4 h-4" aria-hidden="true" /> : <ChevronRight className="w-4 h-4" aria-hidden="true" />}
             </button>
 
             {!isCurrent && (
                 <button
                     type="button"
                     onClick={() => onChange(currentMonth)}
-                    className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-primary hover:bg-primary/10 rounded-lg transition-colors ms-1 border border-primary/20"
+                    className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-primary hover:bg-primary/10 rounded-control transition-colors ms-1 border border-primary/20"
                 >
-                    <RotateCcw className="w-3 h-3" />
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
                     <span>{t('finance.payroll.current_month', 'الشهر الحالي')}</span>
                 </button>
             )}

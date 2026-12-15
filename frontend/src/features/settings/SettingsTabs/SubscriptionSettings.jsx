@@ -46,28 +46,28 @@ const SubscriptionSettings = ({ currentUser }) => {
 
     return (
         <div className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="p-6 bg-slate-50 dark:bg-slate-900/30 rounded-2xl border border-slate-100 dark:border-white/5">
-                    <div className="flex items-center gap-3 text-slate-500 mb-2">
-                        <Shield size={20} />
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-card border border-border bg-surface-subtle/40 p-5">
+                    <div className="mb-1.5 flex items-center gap-2 text-sm text-text-secondary">
+                        <Shield size={18} aria-hidden="true" />
                         <span className="font-bold">{t('settings.subscription.clinic_name')}</span>
                     </div>
-                    <p className="text-2xl font-bold text-slate-800 dark:text-white">{clinicName}</p>
+                    <p className="text-xl font-bold text-text-primary sm:text-2xl">{clinicName}</p>
                 </div>
 
-                <div className="p-6 bg-slate-50 dark:bg-slate-900/30 rounded-2xl border border-slate-100 dark:border-white/5">
-                    <div className="flex items-center gap-3 text-slate-500 mb-2">
-                        <CreditCard size={20} />
+                <div className="rounded-card border border-border bg-surface-subtle/40 p-5">
+                    <div className="mb-1.5 flex items-center gap-2 text-sm text-text-secondary">
+                        <CreditCard size={18} aria-hidden="true" />
                         <span className="font-bold">{t('settings.subscription.current_plan')}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
-                        <p className={`text-2xl font-bold ${tenant.plan === 'premium' ? 'text-amber-500' : 'text-blue-600'}`}>
+                        <p className={`text-xl font-bold sm:text-2xl ${tenant.plan === 'premium' ? 'text-amber-600 dark:text-amber-400' : 'text-primary'}`}>
                             {planLabel}
                         </p>
                         {effectiveStatus && (
                             <span
                                 aria-label={t('settings.subscription.status_label')}
-                                className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 uppercase"
+                                className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary"
                             >
                                 {effectiveStatus}
                             </span>
@@ -75,14 +75,14 @@ const SubscriptionSettings = ({ currentUser }) => {
                     </div>
                 </div>
 
-                <div className="p-6 bg-slate-50 dark:bg-slate-900/30 rounded-2xl border border-slate-100 dark:border-white/5 md:col-span-2">
-                    <div className="flex flex-col md:flex-row justify-between items-center gap-4">
+                <div className="rounded-card border border-border bg-surface-subtle/40 p-5 md:col-span-2">
+                    <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
                         <div>
-                            <div className="flex items-center gap-2 text-slate-500 mb-1">
-                                <Calendar size={18} />
+                            <div className="mb-1 flex items-center gap-2 text-sm text-text-secondary">
+                                <Calendar size={18} aria-hidden="true" />
                                 <span className="font-bold">{t('settings.subscription.expiry_date')}</span>
                             </div>
-                            <p className="text-xl font-bold text-slate-800 dark:text-white">
+                            <p className="text-xl font-bold tabular-nums text-text-primary">
                                 {expiryDate
                                     ? new Date(expiryDate).toLocaleDateString(dateLocale, { year: 'numeric', month: 'long', day: 'numeric' })
                                     : t('settings.subscription.unlimited')}
@@ -92,7 +92,7 @@ const SubscriptionSettings = ({ currentUser }) => {
                         {expiryDate && (() => {
                             const daysLeft = Math.ceil((new Date(expiryDate) - new Date()) / (1000 * 60 * 60 * 24));
                             return (
-                                <div className={`px-4 py-2 rounded-lg font-bold ${daysLeft < 7 ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' : 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'}`}>
+                                <div className={`rounded-control px-4 py-2 text-sm font-bold tabular-nums ${daysLeft < 7 ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'}`}>
                                     {daysLeft <= 0 ? (isGrace ? t('settings.subscription.grace_period') : t('settings.subscription.expired')) : t('settings.subscription.days_remaining', { count: daysLeft })}
                                 </div>
                             );
@@ -102,18 +102,18 @@ const SubscriptionSettings = ({ currentUser }) => {
             </div>
 
             {(seats || aiQuota) && (
-                <div className="p-6 bg-slate-50 dark:bg-slate-900/30 rounded-2xl border border-slate-100 dark:border-white/5 space-y-4">
-                    <h3 className="font-bold text-slate-800 dark:text-white text-sm">
+                <div className="space-y-4 rounded-card border border-border bg-surface-subtle/40 p-5">
+                    <h3 className="text-sm font-bold text-text-primary">
                         {t('settings.subscription.capacities_title')}
                     </h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                         {seats && (
-                            <div className="p-4 rounded-xl bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5">
-                                <div className="flex items-center gap-2 text-slate-500 text-xs font-bold mb-1">
-                                    <Users size={16} />
+                            <div className="rounded-control border border-border bg-surface p-4">
+                                <div className="mb-1 flex items-center gap-2 text-xs font-bold text-text-secondary">
+                                    <Users size={16} aria-hidden="true" />
                                     <span>{t('settings.subscription.seats_label')}</span>
                                 </div>
-                                <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                                <p className="text-sm font-bold tabular-nums text-text-primary">
                                     {seats.limit !== null && seats.limit !== undefined
                                         ? t('settings.subscription.seats_usage', { used: seats.used ?? 0, limit: seats.limit })
                                         : t('settings.subscription.seats_unlimited', { used: seats.used ?? 0 })}
@@ -121,12 +121,12 @@ const SubscriptionSettings = ({ currentUser }) => {
                             </div>
                         )}
                         {aiQuota && (
-                            <div className="p-4 rounded-xl bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5">
-                                <div className="flex items-center gap-2 text-slate-500 text-xs font-bold mb-1">
-                                    <Sparkles size={16} />
+                            <div className="rounded-control border border-border bg-surface p-4">
+                                <div className="mb-1 flex items-center gap-2 text-xs font-bold text-text-secondary">
+                                    <Sparkles size={16} aria-hidden="true" />
                                     <span>{t('settings.subscription.ai_quota_label')}</span>
                                 </div>
-                                <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                                <p className="text-sm font-bold tabular-nums text-text-primary">
                                     {aiQuota.is_enabled
                                         ? t('settings.subscription.ai_quota_usage', {
                                             remaining: aiQuota.remaining_quota ?? 0,
@@ -141,11 +141,11 @@ const SubscriptionSettings = ({ currentUser }) => {
             )}
 
             {sellableCapabilities.length > 0 && (
-                <div className="p-6 bg-slate-50 dark:bg-slate-900/30 rounded-2xl border border-slate-100 dark:border-white/5 space-y-4">
-                    <h3 className="font-bold text-slate-800 dark:text-white text-sm">
+                <div className="space-y-4 rounded-card border border-border bg-surface-subtle/40 p-5">
+                    <h3 className="text-sm font-bold text-text-primary">
                         {t('settings.subscription.capabilities_title')}
                     </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         {sellableCapabilities.map((cap) => {
                             const allowed = Boolean(cap.effective_allowed);
                             const label = isAr
@@ -154,11 +154,11 @@ const SubscriptionSettings = ({ currentUser }) => {
                             return (
                                 <div
                                     key={cap.key}
-                                    className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 text-xs font-bold"
+                                    className="flex items-center justify-between gap-2 rounded-control border border-border bg-surface px-3 py-2.5 text-xs font-bold"
                                 >
-                                    <span className="text-slate-700 dark:text-slate-200 truncate">{label}</span>
-                                    <span className={`inline-flex items-center gap-1 shrink-0 ${allowed ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
-                                        {allowed ? <CheckCircle2 size={14} /> : <Lock size={14} />}
+                                    <span className="truncate text-text-primary">{label}</span>
+                                    <span className={`inline-flex shrink-0 items-center gap-1 ${allowed ? 'text-emerald-600 dark:text-emerald-400' : 'text-text-muted'}`}>
+                                        {allowed ? <CheckCircle2 size={14} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />}
                                         {allowed ? t('settings.subscription.capability_enabled') : t('settings.subscription.capability_locked')}
                                     </span>
                                 </div>
@@ -169,19 +169,19 @@ const SubscriptionSettings = ({ currentUser }) => {
             )}
 
             {/* Policy & Invariant Card */}
-            <div className="p-6 bg-indigo-50/50 dark:bg-indigo-950/20 rounded-2xl border border-indigo-100 dark:border-indigo-900/30">
+            <div className="rounded-card border border-primary/20 bg-primary/5 p-5">
                 <div className="flex items-start gap-3">
-                    <Info size={20} className="text-indigo-600 dark:text-indigo-400 mt-1 shrink-0" />
-                    <div className="space-y-2 text-sm text-slate-700 dark:text-slate-300">
-                        <p className="font-bold text-indigo-950 dark:text-indigo-200">
+                    <Info size={20} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+                    <div className="space-y-2 text-sm text-text-secondary">
+                        <p className="font-bold text-text-primary">
                             {t('settings.subscription.policy_title')}
                         </p>
                         <div className="flex items-center gap-2 text-xs">
-                            <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <CheckCircle2 size={16} className="shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                             <span>{t('settings.subscription.policy_read_access')}</span>
                         </div>
                         <div className="flex items-center gap-2 text-xs">
-                            <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <CheckCircle2 size={16} className="shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                             <span>{t('settings.subscription.policy_renewal')}</span>
                         </div>
                     </div>

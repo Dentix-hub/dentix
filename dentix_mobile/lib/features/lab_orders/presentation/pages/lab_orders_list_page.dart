@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/l10n/app_localizations.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../domain/entities/lab_order_entity.dart';
 import '../controllers/lab_order_notifier.dart';
 import 'create_lab_order_page.dart';
@@ -214,7 +215,9 @@ class _LabOrdersListPageState extends ConsumerState<LabOrdersListPage> {
                     Expanded(
                       child: Text(
                         '${item.workType} x${item.quantity}',
-                        style: const TextStyle(fontWeight: FontWeight.w500),
+                        style: AppTheme.numericStyle(
+                          const TextStyle(fontWeight: FontWeight.w500),
+                        ),
                       ),
                     ),
                   ],
@@ -233,11 +236,13 @@ class _LabOrdersListPageState extends ConsumerState<LabOrdersListPage> {
                 const SizedBox(width: 8),
                 Text(
                   '${AppLocalizations.of(context)!.dueDate}: ${DateFormat('MMM d, yyyy').format(DateTime.parse(labOrder.dueDate))}',
-                  style: TextStyle(
-                    color: isOverdue
-                        ? AppColors.error
-                        : AppColors.textSecondary,
-                    fontWeight: isOverdue ? FontWeight.bold : null,
+                  style: AppTheme.numericStyle(
+                    TextStyle(
+                      color: isOverdue
+                          ? AppColors.error
+                          : AppColors.textSecondary,
+                      fontWeight: isOverdue ? FontWeight.bold : null,
+                    ),
                   ),
                 ),
                 if (isOverdue) ...[

@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import PropTypes from 'prop-types';
 import { useTranslation } from 'react-i18next';
 import { QueryClientContext } from '@tanstack/react-query';
-import { Check, AlertCircle, FlaskConical } from 'lucide-react';
+import { Check, AlertCircle, AlertTriangle, FlaskConical } from 'lucide-react';
 
 import DentixBottomSheet from '@/shared/ui/DentixBottomSheet';
 import { toast } from '@/shared/ui';
@@ -513,7 +513,7 @@ export default function QuickTreatmentSheet({
             toast((toastObj) => (
                 <div className="flex flex-col gap-2 max-w-xs" dir={isRtl ? 'rtl' : 'ltr'}>
                     <div className="flex items-center gap-2 text-red-700 font-bold text-sm">
-                        <span>⚠️</span>
+                        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
                         <span>{t('quick_treatment_sheet.stock_insufficient', 'نقص في المخزون')}</span>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">
@@ -864,7 +864,7 @@ export default function QuickTreatmentSheet({
                             className="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50/70 p-2.5 text-xs text-blue-800 dark:border-blue-900/50 dark:bg-blue-950/40 dark:text-blue-300"
                         >
                             <div className="flex items-center gap-2">
-                                <span className="rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white uppercase">
+                                <span className="rounded-md bg-blue-600 px-2 py-0.5 text-xs font-bold text-white uppercase">
                                     {t('clinical_plans.linked_plan_item', 'Plan Item')}
                                 </span>
                                 <span className="font-semibold">
@@ -872,7 +872,7 @@ export default function QuickTreatmentSheet({
                                     {treatment.procedure || treatment.work_item_code || `#${treatment.clinical_work_item_id}`}
                                 </span>
                                 {treatment.tooth_number && (
-                                    <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-900/60 dark:text-blue-200">
+                                    <span className="rounded bg-blue-100 px-1.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/60 dark:text-blue-200">
                                         #{treatment.tooth_number} {treatment.surface ? `(${treatment.surface})` : ''}
                                     </span>
                                 )}
@@ -887,7 +887,7 @@ export default function QuickTreatmentSheet({
                             className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300"
                         >
                             <div className="flex items-center gap-2 flex-wrap">
-                                <span className="rounded-md bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700 uppercase dark:bg-slate-800 dark:text-slate-200">
+                                <span className="rounded-md bg-slate-200 px-2 py-0.5 text-xs font-bold text-slate-700 uppercase dark:bg-slate-800 dark:text-slate-200">
                                     {t(`treatment_modal.prefill_source.${treatment.prefill_source}`, treatment.prefill_source)}
                                 </span>
                                 {treatment.procedure && (
@@ -896,7 +896,7 @@ export default function QuickTreatmentSheet({
                                     </span>
                                 )}
                                 {treatment.tooth_number && (
-                                    <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                                    <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                                         #{treatment.tooth_number} {treatment.surface ? `(${treatment.surface})` : ''}
                                     </span>
                                 )}
@@ -934,16 +934,16 @@ export default function QuickTreatmentSheet({
                                             >
                                                 <span className="font-mono">{fdi}</span>
                                                 {palmer && String(palmer) !== String(fdi) && (
-                                                    <span className="text-blue-600/70 font-mono text-[10px] dark:text-blue-300/70">
+                                                    <span className="text-blue-600/70 font-mono text-xs dark:text-blue-300/70">
                                                         ({palmer})
                                                     </span>
                                                 )}
                                                 {surfs.length > 0 ? (
-                                                    <span className="rounded bg-indigo-100 px-1 py-0.2 font-mono text-[10px] text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
+                                                    <span className="rounded bg-indigo-100 px-1 py-0.2 font-mono text-xs text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
                                                         {surfs.join('')}
                                                     </span>
                                                 ) : (
-                                                    <span className="text-[10px] text-slate-400">
+                                                    <span className="text-xs text-text-muted">
                                                         ({t('quick_treatment_sheet.whole_tooth_short', 'كامل')})
                                                     </span>
                                                 )}
@@ -1004,7 +1004,7 @@ export default function QuickTreatmentSheet({
                                     {t('quick_treatment_sheet.tooth_condition_label', 'حالة السن')}
                                 </span>
                                 {selectedCondition && (
-                                    <span className="rounded bg-slate-200 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700 dark:bg-slate-700 dark:text-slate-300">
+                                    <span className="rounded bg-slate-200 px-2 py-0.5 font-mono text-xs font-bold text-slate-700 dark:bg-slate-700 dark:text-slate-300">
                                         {getConditionLabel(selectedCondition)}
                                     </span>
                                 )}
@@ -1173,7 +1173,9 @@ export default function QuickTreatmentSheet({
                                     className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs font-bold text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                                 >
                                     <option value="">اختر الإجراء العلاجي...</option>
-                                    <option value="MANUAL_ENTRY_OPTION" className="font-bold text-blue-600 bg-blue-50">✍️ كتابة إجراء يدوي (غير مضاف)</option>
+                                    <option value="MANUAL_ENTRY_OPTION" className="font-bold text-blue-600 bg-blue-50">
+                                        {t('quick_treatment_sheet.manual_entry_option', 'كتابة إجراء يدوي (غير مضاف)')}
+                                    </option>
                                     {safeProcedures.map((p) => (
                                         <option key={p.id} value={p.name}>{p.name}</option>
                                     ))}
@@ -1196,7 +1198,7 @@ export default function QuickTreatmentSheet({
                                     {isUnpriced && (
                                         <span
                                             data-testid="quick-treatment-unpriced-hint"
-                                            className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+                                            className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
                                         >
                                             {t('quick_treatment_sheet.unpriced_hint', 'غير مسعّر')}
                                         </span>

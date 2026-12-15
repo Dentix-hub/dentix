@@ -305,7 +305,7 @@ export default function DateTimePicker({
                                                     <>
                                                         <div className="mb-2 grid grid-cols-7 gap-1">
                                                             {days.slice(0, 7).map(day => (
-                                                                <span key={day.getDay()} className="py-1 text-center text-[10px] font-bold text-slate-500">
+                                                                <span key={day.getDay()} className="py-1 text-center text-xs font-bold text-slate-500">
                                                                     {format(day, isArabic ? 'EEE' : 'EEEEEE', { locale })}
                                                                 </span>
                                                             ))}
@@ -321,7 +321,7 @@ export default function DateTimePicker({
                                                                         type="button"
                                                                         onClick={() => handleDateClick(day)}
                                                                         aria-label={format(day, 'yyyy-MM-dd')}
-                                                                        className={`relative flex aspect-square min-h-9 min-w-0 items-center justify-center rounded-xl text-xs font-bold transition-colors sm:min-h-10 sm:text-sm ${isSelectedDay ? 'bg-primary text-white shadow-medium' : inCurrentMonth ? 'text-text-primary hover:bg-primary/10' : 'text-slate-400 opacity-45'}`}
+                                                                        className={`relative flex aspect-square min-h-9 min-w-0 items-center justify-center rounded-xl text-xs font-bold transition-colors sm:min-h-10 sm:text-sm ${isSelectedDay ? 'bg-primary-700 text-white shadow-medium' : inCurrentMonth ? 'text-text-primary hover:bg-primary/10' : 'text-text-muted opacity-70'}`}
                                                                         aria-pressed={isSelectedDay}
                                                                         data-picker-option="day"
                                                                     >
@@ -365,7 +365,7 @@ export default function DateTimePicker({
 
                                                 <div className="space-y-4">
                                                     <div>
-                                                        <label className="mb-2 block text-[10px] font-bold uppercase tracking-widest text-slate-500">{t('common.hour', 'Hour')}</label>
+                                                        <label className="mb-2 block text-xs font-bold uppercase tracking-widest text-slate-500">{t('common.hour', 'Hour')}</label>
                                                         <div dir="ltr" className="grid grid-cols-6 gap-1.5 md:grid-cols-4 md:gap-2">
                                                             {[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(hour => (
                                                                 <button
@@ -375,7 +375,7 @@ export default function DateTimePicker({
                                                                     aria-label={`${t('common.hour', 'Hour')} ${hour}`}
                                                                     aria-pressed={tempTime.hours === hour}
                                                                     data-picker-option="hour"
-                                                                    className={`min-h-11 rounded-xl text-xs font-bold transition-colors ${tempTime.hours === hour ? 'bg-primary text-white shadow-medium' : 'border border-border bg-surface-elevated text-text-primary hover:bg-surface-hover'}`}
+                                                                    className={`min-h-11 rounded-xl text-xs font-bold transition-colors ${tempTime.hours === hour ? 'bg-primary-700 text-white shadow-medium' : 'border border-border bg-surface-elevated text-text-primary hover:bg-surface-hover'}`}
                                                                 >
                                                                     {hour}
                                                                 </button>
@@ -384,7 +384,7 @@ export default function DateTimePicker({
                                                     </div>
 
                                                     <div>
-                                                        <label className="mb-2 block text-[10px] font-bold uppercase tracking-widest text-slate-500">{t('common.minute', 'Minutes')}</label>
+                                                        <label className="mb-2 block text-xs font-bold uppercase tracking-widest text-slate-500">{t('common.minute', 'Minutes')}</label>
                                                         <div dir="ltr" className="grid grid-cols-4 gap-2">
                                                             {[0, 15, 30, 45].map(minute => (
                                                                 <button
@@ -394,7 +394,7 @@ export default function DateTimePicker({
                                                                     aria-label={`${t('common.minute', 'Minutes')} ${minute.toString().padStart(2, '0')}`}
                                                                     aria-pressed={tempTime.minutes === minute}
                                                                     data-picker-option="minute"
-                                                                    className={`min-h-11 rounded-xl text-xs font-bold transition-colors ${tempTime.minutes === minute ? 'bg-primary text-white shadow-medium' : 'border border-border bg-surface-elevated text-text-primary hover:bg-surface-hover'}`}
+                                                                    className={`min-h-11 rounded-xl text-xs font-bold transition-colors ${tempTime.minutes === minute ? 'bg-primary-700 text-white shadow-medium' : 'border border-border bg-surface-elevated text-text-primary hover:bg-surface-hover'}`}
                                                                 >
                                                                     {minute.toString().padStart(2, '0')}
                                                                 </button>
@@ -410,7 +410,7 @@ export default function DateTimePicker({
                                                                 onClick={() => setTempTime(current => ({ ...current, ampm: period }))}
                                                                 aria-pressed={tempTime.ampm === period}
                                                                 data-picker-option="period"
-                                                                className={`min-h-11 rounded-lg text-xs font-bold transition-colors ${tempTime.ampm === period ? 'bg-primary text-white shadow-low' : 'text-slate-500 hover:bg-surface-hover hover:text-text-primary'}`}
+                                                                className={`min-h-11 rounded-lg text-xs font-bold transition-colors ${tempTime.ampm === period ? 'bg-primary-700 text-white shadow-low' : 'text-slate-500 hover:bg-surface-hover hover:text-text-primary'}`}
                                                             >
                                                                 {isArabic ? (period === 'AM' ? 'صباحًا' : 'مساءً') : period}
                                                             </button>

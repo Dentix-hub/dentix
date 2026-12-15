@@ -72,17 +72,17 @@ export default function PlanCard({
     return (
         <div
             data-testid={`clinical-plan-item-${plan.id}`}
-            className="group rounded-xl border border-slate-200/90 bg-white p-4 transition-all hover:border-emerald-200 hover:shadow-sm dark:border-slate-800 dark:bg-slate-950/40 dark:hover:border-slate-700"
+            className="rounded-card border border-border bg-surface p-4"
         >
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                        <h4 className="font-bold text-slate-800 dark:text-white">
+                        <h4 className="font-semibold text-text-primary">
                             {plan.title}
                         </h4>
                         <span
                             data-testid={`clinical-plan-status-${plan.id}`}
-                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold ${getStatusBadgeClass(
+                            className={`inline-flex items-center rounded-control border px-2 py-0.5 text-xs font-medium ${getStatusBadgeClass(
                                 plan.status
                             )}`}
                         >
@@ -91,9 +91,12 @@ export default function PlanCard({
                                 plan.status
                             )}
                         </span>
+                    </div>
+
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary tabular-nums">
                         <span
                             data-testid={`plan-estimate-badge-${plan.id}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                            className="inline-flex items-center gap-1 font-semibold text-text-primary"
                             title={
                                 (plan.unpriced_items_count ?? 0) > 0
                                     ? t('clinical_plans.contains_unpriced', 'Contains unpriced procedures')
@@ -114,21 +117,15 @@ export default function PlanCard({
                             )}
                         </span>
                         {planTotalItems > 0 && (
-                            <span
-                                data-testid={`plan-progress-${plan.id}`}
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                            >
-                                {t('clinical_plans.progress_done', '{{completed}} of {{total}} done', {
+                            <span data-testid={`plan-progress-${plan.id}`} className="text-text-secondary">
+                                · {t('clinical_plans.progress_done', '{{completed}} of {{total}} done', {
                                     completed: planCompletedItems,
                                     total: planTotalItems,
                                 })}
                             </span>
                         )}
-                    </div>
-
-                    <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
                         <span className="inline-flex items-center gap-1">
-                            <Layers size={14} className="text-slate-400" />
+                            <Layers size={13} className="text-text-muted" aria-hidden="true" />
                             <span>
                                 {phasesCount}{' '}
                                 {phasesCount === 1
@@ -136,24 +133,23 @@ export default function PlanCard({
                                     : t('clinical_plans.phases_count_plural', 'Phases')}
                             </span>
                         </span>
-
                         {formattedDate && (
                             <span className="inline-flex items-center gap-1">
-                                <Calendar size={14} className="text-slate-400" />
+                                <Calendar size={13} className="text-text-muted" aria-hidden="true" />
                                 <span>{formattedDate}</span>
                             </span>
                         )}
                     </div>
 
                     {plan.notes && (
-                        <div className="mt-2.5 flex items-start gap-1.5 text-xs text-slate-600 dark:text-slate-400">
-                            <FileText size={14} className="mt-0.5 shrink-0 text-slate-400" />
+                        <div className="mt-2 flex items-start gap-1.5 text-xs text-text-secondary">
+                            <FileText size={13} className="mt-0.5 shrink-0 text-text-muted" aria-hidden="true" />
                             <p className="whitespace-pre-wrap">{plan.notes}</p>
                         </div>
                     )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                     {/* Transition buttons based on allowed transitions (Decision 1) */}
                     {plan.status === 'draft' && (
                         <>
@@ -162,7 +158,7 @@ export default function PlanCard({
                                 data-testid={`plan-transition-proposed-${plan.id}`}
                                 onClick={() => onTransitionPlan(plan, 'proposed')}
                                 disabled={isTransitionPending}
-                                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 shadow-sm transition-colors hover:bg-blue-100 disabled:opacity-50 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-900/50"
+                                className="inline-flex min-h-9 items-center gap-1 rounded-control border border-primary/30 bg-primary/10 px-2.5 py-1.5 text-xs font-semibold text-primary-700 transition-colors hover:bg-primary/15 disabled:opacity-50 dark:text-primary-300"
                             >
                                 <Send size={13} />
                                 <span>{t('clinical_plans.actions.propose', 'Propose')}</span>
@@ -172,7 +168,7 @@ export default function PlanCard({
                                 data-testid={`plan-transition-cancelled-${plan.id}`}
                                 onClick={() => onTransitionPlan(plan, 'cancelled')}
                                 disabled={isTransitionPending}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-500 shadow-sm transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+                                className="inline-flex min-h-9 items-center gap-1 rounded-control border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-950/30 dark:hover:text-red-400"
                             >
                                 <XCircle size={13} />
                                 <span>{t('clinical_plans.actions.cancel', 'Cancel')}</span>
@@ -187,7 +183,7 @@ export default function PlanCard({
                                 data-testid={`plan-transition-accepted-${plan.id}`}
                                 onClick={() => onTransitionPlan(plan, 'accepted')}
                                 disabled={isTransitionPending}
-                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 shadow-sm transition-colors hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                                className="inline-flex min-h-9 items-center gap-1 rounded-control border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
                             >
                                 <CheckCircle2 size={13} />
                                 <span>{t('clinical_plans.actions.accept', 'Accept')}</span>
@@ -197,7 +193,7 @@ export default function PlanCard({
                                 data-testid={`plan-transition-cancelled-${plan.id}`}
                                 onClick={() => onTransitionPlan(plan, 'cancelled')}
                                 disabled={isTransitionPending}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-500 shadow-sm transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+                                className="inline-flex min-h-9 items-center gap-1 rounded-control border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-950/30 dark:hover:text-red-400"
                             >
                                 <XCircle size={13} />
                                 <span>{t('clinical_plans.actions.cancel', 'Cancel')}</span>
@@ -212,7 +208,7 @@ export default function PlanCard({
                                 data-testid={`plan-transition-completed-${plan.id}`}
                                 onClick={() => onTransitionPlan(plan, 'completed')}
                                 disabled={isTransitionPending}
-                                className="inline-flex items-center gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1.5 text-xs font-semibold text-purple-700 shadow-sm transition-colors hover:bg-purple-100 disabled:opacity-50 dark:border-purple-800 dark:bg-purple-950/40 dark:text-purple-300 dark:hover:bg-purple-900/50"
+                                className="inline-flex min-h-9 items-center gap-1 rounded-control border border-primary/30 bg-primary/10 px-2.5 py-1.5 text-xs font-semibold text-primary-700 transition-colors hover:bg-primary/15 disabled:opacity-50 dark:text-primary-300"
                             >
                                 <CheckCircle2 size={13} />
                                 <span>{t('clinical_plans.actions.complete', 'Complete')}</span>
@@ -222,7 +218,7 @@ export default function PlanCard({
                                 data-testid={`plan-transition-cancelled-${plan.id}`}
                                 onClick={() => onTransitionPlan(plan, 'cancelled')}
                                 disabled={isTransitionPending}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-500 shadow-sm transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+                                className="inline-flex min-h-9 items-center gap-1 rounded-control border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-950/30 dark:hover:text-red-400"
                             >
                                 <XCircle size={13} />
                                 <span>{t('clinical_plans.actions.cancel', 'Cancel')}</span>
@@ -236,10 +232,10 @@ export default function PlanCard({
                         data-testid={`overlay-plan-button-${plan.id}`}
                         onClick={() => onToggleOverlay?.(plan.id, null)}
                         aria-pressed={activeOverlayPlanId === plan.id && activeOverlayPhaseId === null}
-                        className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-xs transition-colors ${
+                        className={`inline-flex min-h-9 items-center gap-1.5 rounded-control border px-3 py-1.5 text-xs font-semibold transition-colors ${
                             activeOverlayPlanId === plan.id && activeOverlayPhaseId === null
-                                ? 'border-blue-600 bg-blue-600 text-white dark:border-blue-500 dark:bg-blue-600'
-                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                                ? 'border-primary-700 bg-primary-700 text-white'
+                                : 'border-border bg-surface-subtle text-text-primary hover:bg-surface-hover'
                         }`}
                         title={
                             activeOverlayPlanId === plan.id && activeOverlayPhaseId === null
@@ -262,7 +258,7 @@ export default function PlanCard({
                             data-testid={`add-phase-button-${plan.id}`}
                             onClick={() => onAddPhase(plan)}
                             disabled={isAddPhasePending}
-                            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            className="inline-flex min-h-9 items-center gap-1.5 rounded-control border border-border bg-surface-subtle px-3 py-1.5 text-xs font-semibold text-text-primary transition-colors hover:bg-surface-hover disabled:opacity-50"
                         >
                             {isAddPhasePending ? (
                                 <Loader2 size={13} className="animate-spin" />
@@ -277,7 +273,7 @@ export default function PlanCard({
                         type="button"
                         data-testid={`toggle-plan-accordion-${plan.id}`}
                         onClick={onToggleExpand}
-                        className="inline-flex min-h-11 w-11 items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-control border border-border text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
                         aria-label={isExpanded ? t('clinical_plans.collapse', 'Collapse') : t('clinical_plans.expand', 'Expand')}
                     >
                         {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
@@ -289,7 +285,7 @@ export default function PlanCard({
             {isExpanded && (
                 <div
                     data-testid={`plan-phases-accordion-${plan.id}`}
-                    className="mt-4 space-y-3 border-t border-slate-100 pt-3 dark:border-slate-800/70"
+                    className="mt-4 divide-y divide-border border-t border-border pt-3"
                 >
                     {(plan.phases || []).map((phase, idx) => (
                         <PlanPhaseCard

@@ -32,13 +32,13 @@ describe('Dashboard charts render real Recharts series', () => {
         expect(container.querySelectorAll('.recharts-cartesian-axis').length).toBe(2);
     });
 
-    it('draws a sector for each nonempty appointment status and labels the legend', async () => {
+    it('draws a horizontal bar for each nonempty appointment status and labels the axis', async () => {
         const { container } = render(<StatusChart data={[
             { name: 'مكتمل', value: 2, fill: '#10b981' },
             { name: 'انتظار', value: 1, fill: '#f59e0b' },
         ]} />);
-        await waitFor(() => expect(container.querySelectorAll('.recharts-pie-sector').length).toBe(2));
-        expect(screen.getByText('مكتمل')).toBeInTheDocument();
-        expect(screen.getByText('انتظار')).toBeInTheDocument();
+        await waitFor(() => expect(container.querySelectorAll('.recharts-bar-rectangle').length).toBe(2));
+        expect(screen.getAllByText('مكتمل').length).toBeGreaterThan(0);
+        expect(screen.getAllByText('انتظار').length).toBeGreaterThan(0);
     });
 });

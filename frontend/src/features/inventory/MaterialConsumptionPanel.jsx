@@ -209,7 +209,7 @@ const MaterialConsumptionPanel = ({ procedureId, doctorId, onMaterialsChange, in
                             {/* Top Row: Category Name & Quantity */}
                             <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2">
-                                    {(isDivisible || isReusable) ? <Droplets size={16} className={selected ? 'text-primary' : 'text-slate-400'} /> : <Package size={16} className={selected ? 'text-primary' : 'text-slate-400'} />}
+                                    {(isDivisible || isReusable) ? <Droplets size={16} className={selected ? 'text-primary' : 'text-text-muted'} /> : <Package size={16} className={selected ? 'text-primary' : 'text-text-muted'} />}
                                     <span className="font-bold text-slate-700 dark:text-slate-200 text-sm">{sugg.category_name_ar}</span>
                                 </div>
                                 
@@ -292,7 +292,7 @@ const MaterialConsumptionPanel = ({ procedureId, doctorId, onMaterialsChange, in
                                             ))}
                                         </select>
                                     ) : (
-                                        <div className="text-[10px] text-amber-600 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2 py-1.5 rounded border border-amber-100 dark:border-amber-800">
+                                        <div className="text-xs text-amber-600 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2 py-1.5 rounded border border-amber-100 dark:border-amber-800">
                                             {t('inventory.materials.no_materials_in_category')}
                                         </div>
                                     )}
@@ -301,7 +301,7 @@ const MaterialConsumptionPanel = ({ procedureId, doctorId, onMaterialsChange, in
                                 <div className="flex items-center gap-1.5">
                                     {/* Session info */}
                                     {sugg.has_active_session && (
-                                        <span className="text-[10px] font-bold px-1.5 py-1 bg-green-50 dark:bg-green-950/50 text-green-700 dark:text-green-300 rounded flex items-center gap-1 border border-green-100 dark:border-green-800 whitespace-nowrap">
+                                        <span className="text-xs font-bold px-1.5 py-1 bg-green-50 dark:bg-green-950/50 text-green-700 dark:text-green-300 rounded flex items-center gap-1 border border-green-100 dark:border-green-800 whitespace-nowrap">
                                             <CheckCircle2 size={10} />
                                             {t('inventory.materials.active_session')}
                                             {(sugg.max_uses > 1 || isReusable) && (
@@ -314,7 +314,7 @@ const MaterialConsumptionPanel = ({ procedureId, doctorId, onMaterialsChange, in
                                     
                                     {/* Confidence indicator (Only if there is a material) */}
                                     {sugg.material_id && sugg.reason && (
-                                        <span className={`text-[10px] px-1.5 py-1 rounded border whitespace-nowrap ${sugg.confidence > 0.8 ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-100 dark:border-emerald-800' : 'bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-300 border-slate-200 dark:border-slate-700'}`} title={sugg.reason}>
+                                        <span className={`text-xs px-1.5 py-1 rounded border whitespace-nowrap ${sugg.confidence > 0.8 ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-100 dark:border-emerald-800' : 'bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-300 border-slate-200 dark:border-slate-700'}`} title={sugg.reason}>
                                             {sugg.confidence > 0.8 ? 'مقترح' : 'بديل'}
                                         </span>
                                     )}

@@ -105,11 +105,21 @@ export default function Patients() {
         }
     };
 
-    return (
-        <div className="min-h-screen space-y-5 pb-20 animate-in fade-in duration-300">
-            <PatientQuickActions onAddClick={() => setIsModalOpen(true)} />
+    const totalCount = useMemo(() => {
+        if (activeIsLoading) return null;
+        if (scope === 'recent') return patients.length;
+        const firstPageTotal = directory.data?.pages?.[0]?.total;
+        return typeof firstPageTotal === 'number' ? firstPageTotal : patients.length;
+    }, [activeIsLoading, scope, directory.data, patients.length]);
 
-            <section className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
+    return (
+        <div className="min-h-screen space-y-5 pb-20">
+            <PatientQuickActions
+                onAddClick={() => setIsModalOpen(true)}
+                patientCount={totalCount}
+            />
+
+            <section className="overflow-hidden rounded-card border border-border bg-surface">
                 <PatientFilters
                     search={search}
                     onSearchChange={setSearch}

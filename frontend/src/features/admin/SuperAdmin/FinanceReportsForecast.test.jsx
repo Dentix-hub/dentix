@@ -23,6 +23,8 @@ vi.mock('@/api', () => ({
 vi.mock('@/components/charts/LazyChart', () => ({
     LazyChart: ({ children }) => <div data-testid="lazy-chart">{children}</div>,
     ResponsiveContainer: ({ children }) => <div>{children}</div>,
+    BarChart: ({ children }) => <div>{children}</div>,
+    Bar: ({ children }) => <div>{children}</div>,
     PieChart: ({ children }) => <div>{children}</div>,
     Pie: () => <div />,
     Cell: () => <div />,

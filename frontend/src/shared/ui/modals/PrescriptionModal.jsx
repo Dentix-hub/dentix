@@ -1,33 +1,40 @@
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Star, Plus, Trash2 } from 'lucide-react';
 import logger from '@/utils/logger';
-import { X, Star, Plus } from 'lucide-react';
 import { getSavedMedications } from '@/api';
+import Modal from '../Modal';
+import Button from '../Button';
+
 export default function PrescriptionModal({ isOpen, onClose, onPrint }) {
+    const { t } = useTranslation();
     const [drugs, setDrugs] = useState([{ name: '', dose: '' }]);
     const [notes, setNotes] = useState('');
     const [savedMeds, setSavedMeds] = useState([]);
     const [showSavedList, setShowSavedList] = useState(false);
     const [validationError, setValidationError] = useState('');
+
     useEffect(() => {
         if (isOpen) {
             setValidationError('');
             loadSavedMeds();
         }
     }, [isOpen]);
+
     const loadSavedMeds = async () => {
         try {
             const res = await getSavedMedications();
-            setSavedMeds(res.data);
+            setSavedMeds(Array.isArray(res.data) ? res.data : []);
         } catch (err) {
-            logger.error("Failed to load saved medications", err);
+            logger.error('Failed to load saved medications', err);
         }
     };
-    if (!isOpen) return null;
+
     const handleAddDrug = () => {
-        setDrugs([...drugs, { name: '', dose: '' }]);
+        setDrugs((prev) => [...prev, { name: '', dose: '' }]);
     };
+
     const handleSelectSavedMed = (med) => {
-        // If the last line is empty, use it. Otherwise add new line.
         const lastDrug = drugs[drugs.length - 1];
         if (!lastDrug.name && !lastDrug.dose) {
             const newDrugs = [...drugs];
@@ -38,6 +45,7 @@ export default function PrescriptionModal({ isOpen, onClose, onPrint }) {
         }
         setShowSavedList(false);
     };
+
     const handlePrint = () => {
         const validDrugs = drugs
             .map((d) => ({
@@ -45,107 +53,142 @@ export default function PrescriptionModal({ isOpen, onClose, onPrint }) {
                 dose: (d.dose || '').trim(),
             }))
             .filter((d) => d.name.length > 0);
+
         if (validDrugs.length === 0) {
-            setValidationError('يرجى إضافة دواء واحد على الأقل قبل الحفظ والطباعة');
+            setValidationError(t('rx.validation_empty', 'يرجى إضافة دواء واحد على الأقل قبل الحفظ والطباعة'));
             return;
         }
         setValidationError('');
         onPrint({ drugs: validDrugs, notes: notes.trim() });
     };
+
     return (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-            <div className="bg-surface-elevated text-text-primary border border-border dark:bg-slate-900 dark:text-slate-100 w-full max-w-2xl rounded-2xl p-6 shadow-2xl h-[80vh] flex flex-col">
-                <div className="flex justify-between items-center mb-4">
-                    <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100">كتابة روشتة</h3>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        aria-label="إغلاق"
-                        className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors"
-                    >
-                        <X />
-                    </button>
-                </div>
-                <div className="flex-1 overflow-y-auto space-y-4 relative">
-                    {/* Saved Meds Quick Access */}
-                    {savedMeds.length > 0 && (
-                        <div className="mb-4">
-                            <button
-                                type="button"
-                                onClick={() => setShowSavedList(!showSavedList)}
-                                className="flex items-center gap-2 text-sm text-yellow-700 dark:text-yellow-300 font-bold bg-yellow-50 dark:bg-yellow-900/30 px-3 py-2 rounded-lg hover:bg-yellow-100 dark:hover:bg-yellow-900/50 transition-colors"
-                            >
-                                <Star size={16} className="fill-yellow-500" />
-                                {showSavedList ? 'إخفاء الأدوية المحفوظة' : 'اختر من الأدوية المحفوظة'}
-                            </button>
-                            {showSavedList && (
-                                <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl max-h-40 overflow-y-auto">
-                                    {savedMeds.map(med => (
-                                        <button
-                                            type="button"
-                                            key={med.id}
-                                            onClick={() => handleSelectSavedMed(med)}
-                                            className="text-right p-2 hover:bg-white dark:hover:bg-slate-700 rounded-lg border border-transparent hover:border-slate-200 dark:hover:border-slate-600 transition-all flex flex-col items-start gap-1"
-                                        >
-                                            <span className="font-bold text-slate-800 dark:text-slate-100 text-sm" dir="ltr">{med.name}</span>
-                                            <span className="text-xs text-slate-500 dark:text-slate-400">{med.default_dose}</span>
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-                    )}
+        <Modal
+            isOpen={isOpen}
+            onClose={onClose}
+            title={t('rx.modal_title', 'كتابة روشتة طبية')}
+            size="2xl"
+        >
+            <div className="space-y-4">
+                {savedMeds.length > 0 && (
+                    <div>
+                        <button
+                            type="button"
+                            onClick={() => setShowSavedList((prev) => !prev)}
+                            className="inline-flex min-h-10 items-center gap-2 rounded-control border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 transition-colors hover:bg-amber-100 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/60"
+                        >
+                            <Star size={16} className="fill-amber-500 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                            <span>
+                                {showSavedList
+                                    ? t('rx.saved_meds_hide', 'إخفاء الأدوية المحفوظة')
+                                    : t('rx.saved_meds_show', 'اختر من الأدوية المحفوظة')}
+                            </span>
+                        </button>
+                        {showSavedList && (
+                            <div className="mt-2 grid max-h-44 grid-cols-1 gap-2 overflow-y-auto rounded-card border border-border bg-surface-subtle p-3 sm:grid-cols-2">
+                                {savedMeds.map((med) => (
+                                    <button
+                                        type="button"
+                                        key={med.id}
+                                        onClick={() => handleSelectSavedMed(med)}
+                                        className="flex flex-col items-start gap-1 rounded-control border border-transparent p-2 text-start transition-colors hover:border-border hover:bg-surface"
+                                    >
+                                        <span className="text-sm font-bold text-text-primary" dir="ltr">{med.name}</span>
+                                        <span className="text-xs text-text-secondary">{med.default_dose}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                <div className="space-y-3">
                     {drugs.map((d, i) => (
-                        <div key={i} className="flex gap-2">
-                            <input
-                                value={d.name}
-                                onChange={e => {
-                                    const n = [...drugs];
-                                    n[i] = { ...n[i], name: e.target.value };
-                                    setDrugs(n);
-                                    if (validationError) setValidationError('');
-                                }}
-                                placeholder="الدواء"
-                                className="flex-1 p-3 bg-slate-50 text-slate-900 border border-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-700 rounded-xl outline-none"
-                                dir="ltr"
-                            />
-                            <input
-                                value={d.dose}
-                                onChange={e => {
-                                    const n = [...drugs];
-                                    n[i] = { ...n[i], dose: e.target.value };
-                                    setDrugs(n);
-                                }}
-                                placeholder="الجرعة"
-                                className="w-1/3 p-3 bg-slate-50 text-slate-900 border border-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-700 rounded-xl outline-none"
-                            />
+                        <div key={i} className="flex flex-col gap-2 rounded-card border border-border bg-surface-subtle p-3 sm:flex-row sm:items-end">
+                            <div className="min-w-0 flex-1 space-y-1">
+                                <label htmlFor={`rx-drug-name-${i}`} className="block text-xs font-semibold text-text-secondary">
+                                    {t('rx.drug_label', 'الدواء')}
+                                </label>
+                                <input
+                                    id={`rx-drug-name-${i}`}
+                                    value={d.name}
+                                    onChange={(e) => {
+                                        const next = [...drugs];
+                                        next[i] = { ...next[i], name: e.target.value };
+                                        setDrugs(next);
+                                        if (validationError) setValidationError('');
+                                    }}
+                                    placeholder={t('rx.drug_placeholder', 'الدواء')}
+                                    className="w-full rounded-control border border-border bg-input px-3 py-2.5 text-sm text-text-primary outline-none transition-colors focus:border-focus focus:ring-1 focus:ring-focus"
+                                    dir="ltr"
+                                />
+                            </div>
+                            <div className="w-full space-y-1 sm:w-1/3">
+                                <label htmlFor={`rx-drug-dose-${i}`} className="block text-xs font-semibold text-text-secondary">
+                                    {t('rx.dose_label', 'الجرعة')}
+                                </label>
+                                <input
+                                    id={`rx-drug-dose-${i}`}
+                                    value={d.dose}
+                                    onChange={(e) => {
+                                        const next = [...drugs];
+                                        next[i] = { ...next[i], dose: e.target.value };
+                                        setDrugs(next);
+                                    }}
+                                    placeholder={t('rx.dose_placeholder', 'الجرعة')}
+                                    className="w-full rounded-control border border-border bg-input px-3 py-2.5 text-sm text-text-primary outline-none transition-colors focus:border-focus focus:ring-1 focus:ring-focus"
+                                />
+                            </div>
                             {drugs.length > 1 && (
-                                <button type="button" onClick={() => setDrugs(drugs.filter((_, idx) => idx !== i))} className="text-red-500 font-bold px-2">X</button>
+                                <button
+                                    type="button"
+                                    onClick={() => setDrugs((prev) => prev.filter((_, idx) => idx !== i))}
+                                    aria-label={t('rx.remove_drug', 'حذف الدواء')}
+                                    title={t('rx.remove_drug', 'حذف الدواء')}
+                                    className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center self-end rounded-control border border-red-200 bg-red-50 text-red-700 transition-colors hover:bg-red-100 dark:border-red-800/60 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-950/60"
+                                >
+                                    <Trash2 size={16} aria-hidden="true" />
+                                </button>
                             )}
                         </div>
                     ))}
-                    {validationError && (
-                        <p role="alert" data-testid="rx-validation-error" className="text-sm font-bold text-red-600 dark:text-red-400">
-                            {validationError}
-                        </p>
-                    )}
-                    <button type="button" onClick={handleAddDrug} className="text-primary text-sm font-bold hover:underline flex items-center gap-1">
-                        <Plus size={16} />
-                        دواء آخر
-                    </button>
+                </div>
+
+                {validationError && (
+                    <p role="alert" data-testid="rx-validation-error" className="text-sm font-semibold text-danger">
+                        {validationError}
+                    </p>
+                )}
+
+                <div>
+                    <Button type="button" variant="ghost" size="sm" icon={Plus} onClick={handleAddDrug}>
+                        {t('rx.add_drug', 'إضافة دواء آخر')}
+                    </Button>
+                </div>
+
+                <div className="space-y-1.5">
+                    <label htmlFor="rx-notes" className="block text-type-label text-text-secondary">
+                        {t('rx.notes_label', 'تعليمات إضافية')}
+                    </label>
                     <textarea
+                        id="rx-notes"
                         value={notes}
-                        onChange={e => setNotes(e.target.value)}
-                        placeholder="تعليمات إضافية"
-                        className="w-full p-3 bg-slate-50 text-slate-900 border border-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-700 rounded-xl mt-4 h-32 outline-none"
+                        onChange={(e) => setNotes(e.target.value)}
+                        placeholder={t('rx.notes_placeholder', 'تعليمات إضافية')}
+                        className="h-28 w-full resize-y rounded-control border border-border bg-input p-3 text-sm text-text-primary outline-none transition-colors focus:border-focus focus:ring-1 focus:ring-focus"
                     />
                 </div>
-                <div className="flex justify-end gap-3 mt-4">
-                    <button type="button" onClick={onClose} className="px-4 py-2 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 rounded-lg font-medium transition-colors">إلغاء</button>
-                    <button type="button" onClick={handlePrint} className="px-6 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700 font-bold">طباعة وحفظ</button>
+
+                <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
+                    <Button type="button" variant="secondary" onClick={onClose}>
+                        {t('common.cancel', 'إلغاء')}
+                    </Button>
+                    <Button type="button" variant="primary" onClick={handlePrint}>
+                        {t('rx.print_save', 'طباعة وحفظ')}
+                    </Button>
                 </div>
             </div>
-        </div>
+        </Modal>
     );
 }
 

@@ -34,6 +34,7 @@ export default function DataTable({
     onRetry,
     renderMobileCard, // Optional custom mobile card renderer: (item, index) => ReactNode
     emptyMessage,
+    emptyAction = null,
     emptyIcon: EmptyIcon = Inbox,
     className = '',
 }) {
@@ -84,15 +85,15 @@ export default function DataTable({
     if (isLoading) {
         return (
             <div
-                className={`w-full bg-card border border-border rounded-xl overflow-hidden shadow-sm ${className}`}
+                className={`w-full bg-card border border-border rounded-card overflow-hidden ${className}`}
                 role="status"
                 aria-live="polite"
                 aria-label={t('common.loading', 'جاري التحميل')}
             >
                 <div className="p-4 space-y-3" aria-hidden="true">
-                    <div className="h-10 bg-muted/60 rounded-lg animate-pulse"></div>
+                    <div className="h-10 bg-muted/60 rounded-control animate-pulse"></div>
                     {Array.from({ length: 5 }).map((_, i) => (
-                        <div key={i} className="h-14 bg-muted/30 rounded-lg animate-pulse"></div>
+                        <div key={i} className="h-14 bg-muted/30 rounded-control animate-pulse"></div>
                     ))}
                 </div>
             </div>
@@ -103,7 +104,7 @@ export default function DataTable({
     if (isError) {
         return (
             <div
-                className={`w-full bg-card border border-rose-200 dark:border-rose-900/50 rounded-xl p-8 text-center space-y-4 shadow-sm ${className}`}
+                className={`w-full bg-card border border-rose-200 dark:border-rose-900/50 rounded-card p-8 text-center space-y-4 ${className}`}
                 role="alert"
             >
                 <div className="w-12 h-12 rounded-full bg-rose-100 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 mx-auto flex items-center justify-center">
@@ -121,7 +122,7 @@ export default function DataTable({
                     <button
                         type="button"
                         onClick={onRetry}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-primary hover:bg-primary/90 rounded-lg transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                        className="inline-flex min-h-10 items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-primary-700 hover:bg-primary-800 rounded-control transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2"
                     >
                         <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>{t('common.retry', 'إعادة المحاولة')}</span>
@@ -135,7 +136,7 @@ export default function DataTable({
     if (!data || data.length === 0) {
         return (
             <div
-                className={`w-full bg-card border border-border rounded-xl p-12 text-center space-y-3 shadow-sm ${className}`}
+                className={`w-full bg-card border border-border rounded-card p-12 text-center space-y-3 ${className}`}
                 role="status"
             >
                 <div className="w-12 h-12 rounded-full bg-muted text-text-secondary mx-auto flex items-center justify-center">
@@ -144,6 +145,11 @@ export default function DataTable({
                 <h4 className="text-sm font-semibold text-text-secondary">
                     {emptyMessage || t('common.no_data', 'لا توجد بيانات للعرض')}
                 </h4>
+                {emptyAction && (
+                    <div className="pt-1 flex justify-center">
+                        {emptyAction}
+                    </div>
+                )}
             </div>
         );
     }
@@ -151,11 +157,11 @@ export default function DataTable({
     return (
         <div className={`w-full space-y-3 ${className}`}>
             {/* Desktop Table View */}
-            <div className="hidden md:block w-full bg-card border border-border rounded-xl overflow-hidden shadow-sm">
+            <div className="hidden md:block w-full bg-card border border-border rounded-card overflow-hidden">
                 <div className="overflow-x-auto">
                     <table className="w-full text-xs sm:text-sm text-start border-collapse">
                         <thead>
-                            <tr className="border-b border-border bg-muted/40 text-text-secondary font-bold text-xs uppercase tracking-wider">
+                            <tr className="border-b border-border bg-muted/40 text-text-secondary font-semibold text-xs">
                                 {columns.map((col) => {
                                     const isSorted = sortBy === col.id;
                                     const ariaSort = col.sortable
@@ -174,15 +180,15 @@ export default function DataTable({
                                                 <button
                                                     type="button"
                                                     onClick={() => handleHeaderClick(col)}
-                                                    className={`inline-flex items-center gap-1.5 rounded-md hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${getAlignmentClass(col.align)}`}
+                                                    className={`inline-flex items-center gap-1.5 rounded-md hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2 ${getAlignmentClass(col.align)}`}
                                                 >
                                                     <span>{col.header}</span>
                                                     <span className="text-text-secondary/70" aria-hidden="true">
                                                         {isSorted ? (
                                                             sortDirection === 'asc' ? (
-                                                                <ChevronUp className="w-3.5 h-3.5 text-primary" />
+                                                                <ChevronUp className="w-3.5 h-3.5 text-primary-700 dark:text-primary-400" />
                                                             ) : (
-                                                                <ChevronDown className="w-3.5 h-3.5 text-primary" />
+                                                                <ChevronDown className="w-3.5 h-3.5 text-primary-700 dark:text-primary-400" />
                                                             )
                                                         ) : (
                                                             <ChevronsUpDown className="w-3.5 h-3.5 opacity-50" />
@@ -239,7 +245,7 @@ export default function DataTable({
                         <div
                             key={rowKey}
                             role="listitem"
-                            className="p-4 rounded-xl border border-border bg-card shadow-sm space-y-2"
+                            className="p-4 rounded-card border border-border bg-card space-y-2"
                         >
                             {columns.map((col) => (
                                 <div
@@ -261,8 +267,8 @@ export default function DataTable({
 
             {/* Pagination Controls */}
             {totalItems > pageSize && onPageChange && (
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-2 py-3 bg-card border border-border rounded-xl">
-                    <div className="text-xs text-text-secondary">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-3 py-3 bg-card border border-border rounded-card">
+                    <div className="text-xs text-text-secondary tabular-nums">
                         {t('common.showing_results', 'عرض {{from}} إلى {{to}} من أصل {{total}} سجل', {
                             from: (page - 1) * pageSize + 1,
                             to: Math.min(page * pageSize, totalItems),
@@ -275,13 +281,13 @@ export default function DataTable({
                             type="button"
                             onClick={() => onPageChange(page - 1)}
                             disabled={!canPrev}
-                            className="p-1.5 rounded-lg border border-border bg-card text-text-primary hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                            className="p-1.5 rounded-control border border-border bg-card text-text-primary hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                             aria-label={t('common.prev_page', 'الصفحة السابقة')}
                         >
                             <ChevronLeft className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
                         </button>
 
-                        <span className="px-3 py-1 text-xs font-bold text-text-primary" aria-live="polite">
+                        <span className="px-3 py-1 text-xs font-bold text-text-primary tabular-nums" aria-live="polite">
                             {page} / {totalPages}
                         </span>
 
@@ -289,7 +295,7 @@ export default function DataTable({
                             type="button"
                             onClick={() => onPageChange(page + 1)}
                             disabled={!canNext}
-                            className="p-1.5 rounded-lg border border-border bg-card text-text-primary hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                            className="p-1.5 rounded-control border border-border bg-card text-text-primary hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                             aria-label={t('common.next_page', 'الصفحة التالية')}
                         >
                             <ChevronRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />

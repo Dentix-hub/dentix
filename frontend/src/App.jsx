@@ -13,7 +13,6 @@ import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 import { ProceduresProvider } from '@/shared/context/ProceduresContext';
 import { RoutePerfDiagnostics } from '@/utils/perfDiagnostics';
 const Layout = lazy(() => import('@/layouts/Layout'));
-import BackgroundWrapper from '@/shared/ui/BackgroundWrapper';
 import RootErrorBoundary from '@/shared/ui/ErrorBoundary';
 import GlobalErrorFallback from '@/shared/ui/GlobalErrorFallback';
 // React Query for data caching
@@ -132,7 +131,6 @@ function AppRoutes() {
         return (
             <>
                 <ImpersonationBar />
-                <BackgroundWrapper />
                 <NetworkStatusBanner />
                 <Suspense fallback={<LoadingSpinner />}>
                     <Routes>
@@ -157,7 +155,6 @@ function AppRoutes() {
             <>
                 <RoutePerfDiagnostics />
                 <ImpersonationBar />
-                <BackgroundWrapper />
                 <NetworkStatusBanner />
                 <Suspense fallback={<LoadingSpinner />}>
                     <Routes>

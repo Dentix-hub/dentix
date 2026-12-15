@@ -4,6 +4,24 @@ import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
 import { useAuth } from '@/auth/useAuth';
 
+const BANNER_STYLES = {
+    error: {
+        surface: 'bg-red-700 text-white border-red-800',
+        textClass: 'text-white',
+        btnClass: 'bg-white/15 text-white hover:bg-white/25',
+    },
+    warning: {
+        surface: 'bg-amber-100 text-amber-950 border-amber-300 dark:bg-amber-950 dark:text-amber-100 dark:border-amber-800',
+        textClass: 'text-amber-950 dark:text-amber-100',
+        btnClass: 'bg-amber-950/10 text-amber-950 hover:bg-amber-950/15 dark:bg-white/15 dark:text-amber-100 dark:hover:bg-white/25',
+    },
+    info: {
+        surface: 'bg-primary-700 text-white border-primary-800',
+        textClass: 'text-white',
+        btnClass: 'bg-white/15 text-white hover:bg-white/25',
+    },
+};
+
 const SubscriptionBanner = () => {
     const { t } = useTranslation();
     const { tenant, entitlements } = useTenantStore();
@@ -21,7 +39,6 @@ const SubscriptionBanner = () => {
                     message: t('sidebar.subscription.expired_readonly', 'تم انتهاء الاشتراك — وضع القراءة فقط مفعل'),
                     type: 'error',
                     icon: ShieldAlert,
-                    bg: 'bg-red-600',
                 };
             }
             if (status === 'GRACE' || entitlements.is_in_grace) {
@@ -34,7 +51,6 @@ const SubscriptionBanner = () => {
                     message: t('sidebar.subscription.grace_period', { count: graceDays, defaultValue: `فترة السماح سارية (متبقي ${graceDays} يوم)` }),
                     type: 'warning',
                     icon: AlertTriangle,
-                    bg: 'bg-amber-500',
                 };
             }
             if (status === 'TRIAL') {
@@ -46,7 +62,6 @@ const SubscriptionBanner = () => {
                             message: t('sidebar.subscription.trial_ending_soon', { count: daysLeft, defaultValue: `الباقة التجريبية تنتهي قريباً (متبقي ${daysLeft} يوم)` }),
                             type: 'info',
                             icon: Info,
-                            bg: 'bg-indigo-600',
                         };
                     }
                 }
@@ -56,7 +71,6 @@ const SubscriptionBanner = () => {
                     message: t('sidebar.subscription.security_disabled', 'تم تعطيل الحساب لأسباب أمنية. يرجى التواصل مع إدارة النظام.'),
                     type: 'error',
                     icon: ShieldAlert,
-                    bg: 'bg-red-700',
                 };
             }
             if (status === 'SUSPENDED') {
@@ -64,7 +78,6 @@ const SubscriptionBanner = () => {
                     message: t('sidebar.subscription.commercial_suspended', 'تم تعليق الاشتراك تجارياً. تواصل مع الدعم الفني للتفعيل.'),
                     type: 'error',
                     icon: ShieldAlert,
-                    bg: 'bg-rose-600',
                 };
             }
             if (entitlements.subscription_end_date) {
@@ -75,7 +88,6 @@ const SubscriptionBanner = () => {
                         message: t('sidebar.subscription.expiring_soon', { count: daysLeft }),
                         type: 'info',
                         icon: Info,
-                        bg: 'bg-indigo-600',
                     };
                 }
             }
@@ -98,14 +110,12 @@ const SubscriptionBanner = () => {
                     message: t('sidebar.subscription.grace_period', { count: graceDaysLeft }),
                     type: 'warning',
                     icon: AlertTriangle,
-                    bg: 'bg-amber-500',
                 };
             }
             return {
                 message: t('sidebar.subscription.expired_readonly'),
                 type: 'error',
                 icon: ShieldAlert,
-                bg: 'bg-red-600',
             };
         }
 
@@ -114,7 +124,6 @@ const SubscriptionBanner = () => {
                 message: t('sidebar.subscription.expiring_soon', { count: daysLeft }),
                 type: 'info',
                 icon: Info,
-                bg: 'bg-indigo-600',
             };
         }
 
@@ -124,18 +133,19 @@ const SubscriptionBanner = () => {
     if (!bannerInfo) return null;
 
     const BannerIcon = bannerInfo.icon;
+    const tone = BANNER_STYLES[bannerInfo.type] || BANNER_STYLES.info;
 
     return (
-        <div className={`${bannerInfo.bg} relative z-50 border-b border-white/10 px-2 py-2 text-white shadow-lg animate-in slide-in-from-top duration-300 sm:px-4`}>
-            <div className="mx-auto flex min-w-0 max-w-7xl flex-col items-stretch justify-center gap-2 text-xs font-bold sm:flex-row sm:items-center sm:gap-3 sm:text-sm sm:text-center">
+        <div className={`${tone.surface} relative z-50 border-b px-2 py-2 sm:px-4`}>
+            <div className="mx-auto flex min-w-0 max-w-7xl flex-col items-stretch justify-center gap-2 text-xs font-semibold sm:flex-row sm:items-center sm:gap-3 sm:text-sm sm:text-center">
                 <div className="flex min-w-0 items-start gap-2 sm:items-center">
-                    <BannerIcon size={18} className="mt-0.5 shrink-0 text-white motion-reduce:animate-none sm:mt-0" aria-hidden="true" />
-                    <span className="min-w-0 break-words text-white">{bannerInfo.message}</span>
+                    <BannerIcon size={16} className={`mt-0.5 shrink-0 sm:mt-0 ${tone.textClass}`} aria-hidden="true" />
+                    <span className={`min-w-0 break-words tabular-nums ${tone.textClass}`}>{bannerInfo.message}</span>
                 </div>
                 <button
                     type="button"
                     onClick={() => { window.location.href = '/settings'; }}
-                    className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-white/20 px-3 py-2 text-xs text-white transition-colors hover:bg-white/30 sm:ms-2 sm:w-auto"
+                    className={`inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-control px-3 py-2 text-xs font-semibold transition-colors sm:ms-2 sm:w-auto ${tone.btnClass}`}
                 >
                     <CreditCard size={14} aria-hidden="true" />
                     {t('settings.tabs.subscription')}

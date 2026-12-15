@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import logger from '@/utils/logger';
 import { api } from '@/api';
 import { Modal, toast, ConfirmDialog } from '@/shared/ui';
-import { Building2, Key, CalendarPlus } from 'lucide-react';
+import { Key, CalendarPlus } from 'lucide-react';
 import TenantsManager from '@/features/admin/SuperAdmin/TenantsManager';
 import TenantDetailPanel from '@/features/admin/SuperAdmin/TenantDetailPanel';
 import { setAdminToken } from '@/utils';
@@ -424,15 +424,10 @@ export default function TenantsPage() {
     if (loading) return <div className="p-8 text-center text-slate-500 font-bold">{t('common.loading', 'جاري تحميل العيادات...')}</div>;
 
     return (
-        <div className="space-y-6 animate-in fade-in duration-500">
-            <div className="flex items-center gap-4 bg-white dark:bg-slate-900 p-6 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800">
-                <div className="bg-indigo-50 dark:bg-indigo-900/20 p-4 rounded-2xl text-indigo-600 dark:text-indigo-400 shrink-0">
-                    <Building2 size={32} />
-                </div>
-                <div>
-                    <h1 className="text-2xl font-extrabold text-slate-800 dark:text-white">{t('sidebar.clinics', 'إدارة العيادات')}</h1>
-                    <p className="text-slate-500 dark:text-slate-400 font-medium mt-1 text-sm">{t('super_admin.tenants.subtitle', 'التحكم في العيادات والتجديد الإداري اليدوي')}</p>
-                </div>
+        <div className="space-y-6 animate-in fade-in duration-300">
+            <div className="pb-4 border-b border-slate-200/80 dark:border-slate-800">
+                <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">{t('sidebar.clinics', 'إدارة العيادات')}</h1>
+                <p className="text-slate-500 dark:text-slate-400 font-medium mt-1 text-sm">{t('super_admin.tenants.subtitle', 'التحكم في العيادات والتجديد الإداري اليدوي')}</p>
             </div>
 
             <TenantsManager
@@ -468,16 +463,16 @@ export default function TenantsPage() {
                     size="lg"
                     mobileVariant="dialog"
                 >
-                    <div className="space-y-6">
-                        <p className="text-slate-500 dark:text-slate-400 text-sm font-bold">{renewalModalTenant.name}</p>
-                        <p>{t('super_admin.tenants.extension_help')}</p>
+                    <div className="space-y-4">
+                        <p className="text-slate-600 dark:text-slate-300 text-sm font-bold">{renewalModalTenant.name}</p>
+                        <p className="text-sm text-slate-500 dark:text-slate-400">{t('super_admin.tenants.extension_help')}</p>
                         <form onSubmit={handleManualRenewalSubmit} className="space-y-4">
                             <div>
-                                <label className="block text-sm font-bold text-slate-500 mb-1.5">{t('super_admin.tenants.plan_label', 'باقة الاشتراك')}</label>
+                                <label className="block text-sm font-semibold text-slate-600 dark:text-slate-300 mb-1.5">{t('super_admin.tenants.plan_label', 'باقة الاشتراك')}</label>
                                 <select
                                     value={renewalForm.plan_id}
                                     onChange={(e) => setRenewalForm({ ...renewalForm, plan_id: e.target.value })}
-                                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none font-bold"
+                                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold"
                                 >
                                     <option value="">{t('super_admin.tenants.current_plan', 'الباقة الحالية')} ({renewalModalTenant.plan || 'بدون تغيير'})</option>
                                     {(plans || []).map(p => (
@@ -489,36 +484,36 @@ export default function TenantsPage() {
                             </div>
 
                             <div>
-                                <label className="block text-sm font-bold text-slate-500 mb-1.5">{t('super_admin.tenants.extension_days', 'أيام التمديد الإضافية')}</label>
+                                <label className="block text-sm font-semibold text-slate-600 dark:text-slate-300 mb-1.5">{t('super_admin.tenants.extension_days', 'أيام التمديد الإضافية')}</label>
                                 <input
                                     type="number"
                                     min="1"
                                     max="3650"
                                     value={renewalForm.extension_days}
                                     onChange={(e) => setRenewalForm({ ...renewalForm, extension_days: e.target.value })}
-                                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none font-bold"
+                                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-800 dark:text-slate-200 tabular-nums focus:ring-2 focus:ring-emerald-500 outline-none font-bold"
                                     required
                                 />
                             </div>
 
                             <div>
-                                <label className="block text-sm font-bold text-slate-500 mb-1.5">{t('super_admin.tenants.renewal_notes', 'ملاحظات التجديد / سبب التمديد')}</label>
+                                <label className="block text-sm font-semibold text-slate-600 dark:text-slate-300 mb-1.5">{t('super_admin.tenants.renewal_notes', 'ملاحظات التجديد / سبب التمديد')}</label>
                                 <textarea
                                     rows={2}
                                     required
                                     value={renewalForm.notes}
                                     onChange={(e) => setRenewalForm({ ...renewalForm, notes: e.target.value })}
                                     placeholder={t('super_admin.tenants.extension_reason_required')}
-                                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none text-sm"
+                                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none text-sm"
                                 />
                             </div>
 
                             <button
                                 type="submit"
                                 disabled={renewing}
-                                className="w-full py-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 text-lg transition-all cursor-pointer"
+                                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl font-bold flex items-center justify-center gap-2 text-sm transition-colors cursor-pointer"
                             >
-                                <CalendarPlus size={20} />
+                                <CalendarPlus size={18} />
                                 {renewing ? t('super_admin.tenants.documenting', 'جاري توثيق التجديد...') : t('super_admin.tenants.confirm_renewal', 'تأكيد وتوثيق التجديد')}
                             </button>
                         </form>
@@ -536,13 +531,13 @@ export default function TenantsPage() {
                     mobileVariant="dialog"
                 >
                     <div className="space-y-4">
-                        <p className="text-slate-500 dark:text-slate-400 text-sm font-bold">{showPasswordResetModal.tenantName}</p>
+                        <p className="text-slate-600 dark:text-slate-300 text-sm font-bold">{showPasswordResetModal.tenantName}</p>
                         <div>
-                            <label className="block text-sm font-bold text-slate-500 mb-1.5">{t('super_admin.tenants.select_user', 'المستخدم')}</label>
+                            <label className="block text-sm font-semibold text-slate-600 dark:text-slate-300 mb-1.5">{t('super_admin.tenants.select_user', 'المستخدم')}</label>
                             <select
                                 value={passwordResetForm.user_id}
                                 onChange={(e) => setPasswordResetForm({ ...passwordResetForm, user_id: e.target.value })}
-                                className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:ring-2 focus:ring-amber-500 outline-none font-bold"
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-amber-500 outline-none font-bold"
                             >
                                 <option value="">{t('super_admin.tenants.choose_user', 'اختر المستخدم')}</option>
                                 {tenantUsers.map(u => (
@@ -555,22 +550,22 @@ export default function TenantsPage() {
                             </select>
                         </div>
                         <div>
-                            <label className="block text-sm font-bold text-slate-500 mb-1.5">{t('super_admin.tenants.new_pw', 'كلمة المرور الجديدة')}</label>
+                            <label className="block text-sm font-semibold text-slate-600 dark:text-slate-300 mb-1.5">{t('super_admin.tenants.new_pw', 'كلمة المرور الجديدة')}</label>
                             <input
                                 type="text"
                                 value={passwordResetForm.new_password}
                                 onChange={(e) => setPasswordResetForm({ ...passwordResetForm, new_password: e.target.value })}
                                 placeholder={t('super_admin.tenants.pw_placeholder', 'أدخل كلمة المرور الجديدة (6 أحرف على الأقل)')}
-                                className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:ring-2 focus:ring-amber-500 outline-none font-bold"
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-amber-500 outline-none font-bold"
                             />
-                            <p className="text-xs text-slate-500 mt-2">💡 {t('super_admin.tenants.pw_hint', 'سيتم إلغاء قفل الحساب وتفعيله تلقائياً')}</p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">{t('super_admin.tenants.pw_hint', 'سيتم إلغاء قفل الحساب وتفعيله تلقائياً')}</p>
                         </div>
                         <button
                             type="button"
                             onClick={handleSubmitPasswordReset}
-                            className="w-full py-4 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 text-lg transition-all cursor-pointer"
+                            className="w-full py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 text-sm transition-colors cursor-pointer"
                         >
-                            <Key size={20} />
+                            <Key size={18} />
                             {t('super_admin.tenants.reset_pw_action', 'إعادة تعيين كلمة المرور')}
                         </button>
                     </div>
