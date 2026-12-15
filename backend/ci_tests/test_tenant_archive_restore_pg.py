@@ -1,4 +1,5 @@
 """Synthetic PostgreSQL round trip for tenant business data and identities."""
+import copy
 import uuid
 import hashlib
 from datetime import date
@@ -481,9 +482,15 @@ async def test_closed_session_learning_survives_deleted_procedure_and_repeated_r
                 assert global_price == Decimal('200')
             from backend.services.export_service import export_tenant_data
             from backend.services.tenant_archive_legacy import adapt_legacy_json
-            legacy = adapt_legacy_json(await export_tenant_data(db, tenant_id), tenant_id=tenant_id)
-            # Legacy JSON omits learning/weight tables. Keep its existing
-            # no-data-loss rejection rather than treating it as a full backup.
+            exported = await export_tenant_data(db, tenant_id)
+            # A complete JSON export must adapt without any missing section.
+            assert adapt_legacy_json(exported, tenant_id=tenant_id)['missing_sections'] == []
+            # Legacy JSON predating the learning table still omits it. Keep the
+            # existing no-data-loss rejection rather than treating an
+            # incomplete backup as a full one.
+            incomplete = copy.deepcopy(exported)
+            incomplete['data'].pop('material_learning_logs', None)
+            legacy = adapt_legacy_json(incomplete, tenant_id=tenant_id)
             from backend.services.tenant_archive import ArchiveError
             legacy_archive = encode_archive(legacy, tenant_id=tenant_id, installation_id='synthetic-learning',
                                            schema_revision='bc78a10d932e', key_id='test', key=b'l' * 32)

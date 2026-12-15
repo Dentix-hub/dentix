@@ -67,10 +67,10 @@ async def export_tenant_data(db: AsyncSession, tenant_id: int) -> Dict:
         "data": {},
     }
 
-    # 1. Users (tenant staff)
+    # 1. Users (tenant staff) - include soft-deleted rows so historical
+    # references (doctor_id, performed_by, ...) always resolve on restore.
     res = await db.execute(
-        select(models.User)
-        .filter(models.User.tenant_id == tenant_id, models.User.is_deleted.is_(False))
+        select(models.User).filter(models.User.tenant_id == tenant_id)
     )
     users = res.scalars().all()
     # Legacy JSON must not disclose login credentials, roles or authorization.
@@ -81,22 +81,20 @@ async def export_tenant_data(db: AsyncSession, tenant_id: int) -> Dict:
         for u in users
     ]
 
-    # 2. Patients
+    # 2. Patients - include soft-deleted rows: treatments, payments and lab
+    # orders may still reference an archived patient, so dropping them would
+    # make a backup impossible to restore (FK validation).
     res = await db.execute(
-        select(models.Patient)
-        .filter(models.Patient.tenant_id == tenant_id, models.Patient.is_deleted.is_(False))
+        select(models.Patient).filter(models.Patient.tenant_id == tenant_id)
     )
     patients = res.scalars().all()
     export_data["data"]["patients"] = [model_to_dict(p) for p in patients]
 
-    # 3. Appointments
+    # 3. Appointments - include soft-deleted rows for the same FK reason.
     res = await db.execute(
         select(models.Appointment)
         .join(models.Patient)
-        .filter(
-            models.Patient.tenant_id == tenant_id,
-            models.Appointment.is_deleted.is_(False),
-        )
+        .filter(models.Patient.tenant_id == tenant_id)
     )
     appointments = res.scalars().all()
     export_data["data"]["appointments"] = [model_to_dict(a) for a in appointments]
@@ -115,7 +113,9 @@ async def export_tenant_data(db: AsyncSession, tenant_id: int) -> Dict:
         .filter(models.Patient.tenant_id == tenant_id)
     )
     tooth_statuses = res.scalars().all()
-    export_data["data"]["tooth_statuses"] = [model_to_dict(ts) for ts in tooth_statuses]
+    # Registry/archive section name (legacy files used "tooth_statuses" and
+    # are still accepted by the legacy adapter's rename map).
+    export_data["data"]["tooth_status"] = [model_to_dict(ts) for ts in tooth_statuses]
 
     # 6. Prescriptions
     res = await db.execute(
@@ -432,6 +432,60 @@ async def export_tenant_data(db: AsyncSession, tenant_id: int) -> Dict:
     clinical_charges = res.scalars().all()
     export_data["data"]["clinical_charges"] = [
         model_to_dict(charge) for charge in clinical_charges
+    ]
+
+    # 41. CareSessionDrafts
+    res = await db.execute(
+        select(models.CareSessionDraft).filter(models.CareSessionDraft.tenant_id == tenant_id)
+    )
+    care_session_drafts = res.scalars().all()
+    export_data["data"]["care_session_drafts"] = [
+        model_to_dict(draft) for draft in care_session_drafts
+    ]
+
+    # 42. CareSessionProcedures
+    res = await db.execute(
+        select(models.CareSessionProcedure).filter(models.CareSessionProcedure.tenant_id == tenant_id)
+    )
+    care_session_procedures = res.scalars().all()
+    export_data["data"]["care_session_procedures"] = [
+        model_to_dict(procedure) for procedure in care_session_procedures
+    ]
+
+    # 43. MaterialLearningLogs
+    res = await db.execute(
+        select(models.MaterialLearningLog).filter(models.MaterialLearningLog.tenant_id == tenant_id)
+    )
+    material_learning_logs = res.scalars().all()
+    export_data["data"]["material_learning_logs"] = [
+        model_to_dict(log) for log in material_learning_logs
+    ]
+
+    # 44. ProcedureChartStyles
+    res = await db.execute(
+        select(models.ProcedureChartStyle).filter(models.ProcedureChartStyle.tenant_id == tenant_id)
+    )
+    procedure_chart_styles = res.scalars().all()
+    export_data["data"]["procedure_chart_styles"] = [
+        model_to_dict(style) for style in procedure_chart_styles
+    ]
+
+    # 45. TreatmentMaterialUsages
+    res = await db.execute(
+        select(models.TreatmentMaterialUsage).filter(models.TreatmentMaterialUsage.tenant_id == tenant_id)
+    )
+    treatment_material_usages = res.scalars().all()
+    export_data["data"]["treatment_material_usages"] = [
+        model_to_dict(usage) for usage in treatment_material_usages
+    ]
+
+    # 46. TreatmentSessions
+    res = await db.execute(
+        select(models.TreatmentSession).filter(models.TreatmentSession.tenant_id == tenant_id)
+    )
+    treatment_sessions = res.scalars().all()
+    export_data["data"]["treatment_sessions"] = [
+        model_to_dict(session) for session in treatment_sessions
     ]
 
     return export_data

@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Database, Upload, Download, AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import * as api from '@/api';
-import { ConfirmDialog } from '@/shared/ui';
+import { ConfirmDialog, Modal } from '@/shared/ui';
+import { queryClient } from '@/lib/queryClient';
 const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, refreshBackupStatus }) => {
     const { t, i18n } = useTranslation();
     const dateLocale = i18n?.language?.startsWith('ar') ? 'ar-EG' : 'en-US';
@@ -11,6 +12,8 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
     const [restorePreview, setRestorePreview] = useState(null);
     const [restorePassword, setRestorePassword] = useState('');
     const [restoreOperation, setRestoreOperation] = useState(null);
+    const [restoreSummary, setRestoreSummary] = useState(null);
+    const restoreFinalized = useRef(false);
     const [backupOperation, setBackupOperation] = useState(null);
     const [driveBackups, setDriveBackups] = useState([]);
     const [nextPage, setNextPage] = useState(null);
@@ -41,7 +44,6 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
 
     const extractErrorMessage = async (err, fallbackText) => {
         let detail = '';
-        const status = err?.response?.status;
         const data = err?.response?.data;
 
         if (data instanceof Blob || (data && typeof data.text === 'function')) {
@@ -70,10 +72,7 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
             detail = err.message;
         }
 
-        if (detail) {
-            return status ? `${detail} (${status})` : detail;
-        }
-        return status ? `${fallbackText} (${status})` : fallbackText;
+        return detail || fallbackText;
     };
 
     const handleExportXlsx = async () => {
@@ -153,6 +152,8 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
             setRestoring(true);
             setRestorePreview(null);
             setRestoreOperation(null);
+            setRestoreSummary(null);
+            restoreFinalized.current = false;
             const response = await api.previewClinicRestore(file);
             setRestorePreview(response.data);
         } catch (err) {
@@ -164,8 +165,10 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
     const handleConfirmRestore = async (event) => {
         event.preventDefault();
         if (!restorePreview || !restorePassword) return;
+        const previewCounts = restorePreview.counts || {};
         try {
             setRestoring(true);
+            restoreFinalized.current = false;
             const response = await api.confirmClinicRestore({
                 operation_id: restorePreview.operation_id,
                 confirmation: restorePreview.confirmation,
@@ -173,6 +176,11 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
                 password: restorePassword,
             });
             setRestoreOperation(response.data);
+            setRestoreSummary({
+                status: response.data?.status || 'confirmed',
+                counts: previewCounts,
+                total: Object.values(previewCounts).reduce((sum, count) => sum + (Number(count) || 0), 0),
+            });
             setRestorePreview(null);
             setMessage({ type: 'info', text: t('backup.restore_queued') });
         } catch (err) {
@@ -182,21 +190,43 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
             setRestoring(false);
         }
     };
-    const refreshRestoreStatus = async () => {
-        try {
-            const response = await api.getClinicRestoreStatus(restoreOperation.operation_id);
-            const operation = response.data;
-            setRestoreOperation(operation);
-            if (operation.status === 'completed') {
-                setMessage({ type: 'success', text: t('backup.restore_completed') });
-                loadUserInfo?.();
-            } else if (['failed', 'expired'].includes(operation.status)) {
-                setMessage({ type: 'error', text: t('backup.restore_failed_safe') });
-            }
-        } catch (err) {
-            setMessage({ type: 'error', text: await extractErrorMessage(err, t('backup.restore_fail')) });
+
+    // Poll the restore operation every 2 seconds until it reaches a terminal state.
+    useEffect(() => {
+        const operationId = restoreOperation?.operation_id;
+        const status = restoreOperation?.status;
+        if (!operationId || restoreFinalized.current || ['completed', 'failed', 'expired'].includes(status)) {
+            return undefined;
         }
-    };
+        const poll = async () => {
+            try {
+                const response = await api.getClinicRestoreStatus(operationId);
+                const operation = response.data;
+                setRestoreOperation(operation);
+                if (restoreFinalized.current) return;
+                if (operation.status === 'completed') {
+                    restoreFinalized.current = true;
+                    setRestoreSummary((previous) => ({
+                        ...previous,
+                        status: 'completed',
+                        counts: operation.counts || previous?.counts || {},
+                    }));
+                    setMessage({ type: 'success', text: t('backup.restore_completed') });
+                    queryClient.clear();
+                    loadUserInfo?.();
+                    refreshBackupStatus?.();
+                } else if (['failed', 'expired'].includes(operation.status)) {
+                    restoreFinalized.current = true;
+                    setRestoreSummary((previous) => ({ ...previous, status: operation.status }));
+                    setMessage({ type: 'error', text: operation.message || t('backup.restore_failed_safe') });
+                }
+            } catch {
+                setMessage({ type: 'error', text: t('backup.restore_fail') });
+            }
+        };
+        const interval = window.setInterval(() => { void poll(); }, 2000);
+        return () => window.clearInterval(interval);
+    }, [restoreOperation?.operation_id, restoreOperation?.status, loadUserInfo, refreshBackupStatus, setMessage, t]);
     const handleDriveBackup = async () => {
         try {
             if (!backupRequestKey.current) backupRequestKey.current = globalThis.crypto.randomUUID();
@@ -423,38 +453,66 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
                         <span className="font-bold">{t('backup.export_excel_btn')} (.xlsx)</span>
                     </button>
                     <div className="relative">
-                        <input type="file" accept=".json,.dentix" onChange={handleUpload} aria-label={t('backup.restore_btn')} disabled={restoring} className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0" />
-                        <div className="flex h-full flex-col items-center justify-center gap-3 rounded-card border border-dashed border-amber-300 bg-amber-50/60 p-5 text-amber-800 transition-colors dark:border-amber-800/60 dark:bg-amber-950/20 dark:text-amber-300">
-                            {restoring ? <div className="h-7 w-7 animate-spin rounded-full border-4 border-amber-500 border-t-transparent" /> : <Upload className="text-amber-600 dark:text-amber-400" size={28} aria-hidden="true" />}
+                        <input
+                            type="file"
+                            accept=".json,.dentix"
+                            onChange={handleUpload}
+                            aria-label={t('backup.restore_btn')}
+                            disabled={restoring || backupStatus?.archive_configured === false}
+                            className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                        />
+                        <div className={`flex h-full flex-col items-center justify-center gap-3 rounded-card border border-dashed p-5 transition-colors ${
+                            backupStatus?.archive_configured === false
+                                ? 'cursor-not-allowed border-border bg-surface-subtle/50 text-text-muted opacity-60'
+                                : 'border-amber-300 bg-amber-50/60 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/20 dark:text-amber-300'
+                        }`}>
+                            {restoring ? <div className="h-7 w-7 animate-spin rounded-full border-4 border-amber-500 border-t-transparent" /> : <Upload className={backupStatus?.archive_configured === false ? 'text-text-muted' : 'text-amber-600 dark:text-amber-400'} size={28} aria-hidden="true" />}
                             <span className="font-bold">{t('backup.restore_btn')} (.dentix / .json)</span>
+                            {backupStatus?.archive_configured === false && (
+                                <span className="text-center text-xs font-medium text-amber-700 dark:text-amber-400">
+                                    {backupStatus.archive_unconfigured_reason || t('backup.archive_not_configured')}
+                                </span>
+                            )}
                         </div>
                     </div>
                 </div>
-                {restorePreview && (
-                    <form onSubmit={handleConfirmRestore} className="space-y-3 rounded-card border border-amber-300 bg-amber-50/80 p-4 text-text-primary dark:border-amber-800/60 dark:bg-amber-950/25" aria-label={t('backup.preview_title')}>
-                        <h4 className="font-bold">{t('backup.preview_title')}</h4>
-                        <p className="text-sm text-text-secondary">{t('backup.restore_explanation')}</p>
-                        <p className="text-sm tabular-nums">{t('backup.preview_date')}: {restorePreview.backup_date}</p>
-                        <p className="text-sm tabular-nums">{t('backup.preview_counts')}: {Object.values(restorePreview.counts || {}).reduce((sum, count) => sum + count, 0)}</p>
-                        {restorePreview.attachment_availability && <p className="text-sm tabular-nums">{t('backup.attachments_missing')}: {restorePreview.attachment_availability.missing} · {t('backup.attachments_unverified')}: {restorePreview.attachment_availability.unverified}</p>}
-                        <ul className="grid grid-cols-1 gap-1 text-sm tabular-nums sm:grid-cols-2" aria-label={t('backup.preview_counts')}>
-                            {Object.entries(restorePreview.counts || {}).filter(([, count]) => count > 0).map(([section, count]) => <li key={section}>{t(`backup.sections.${section}`, section)}: {count}</li>)}
-                        </ul>
-                        {restorePreview.staff_mapping?.length > 0 && <div><p className="font-bold">{t('backup.staff_mapping')}</p><ul className="text-sm">{restorePreview.staff_mapping.map((staff) => <li key={staff.existing_user_id}>{staff.name}</li>)}</ul></div>}
-                        {restorePreview.legacy_unverified && <p className="font-bold">{t('backup.legacy_unverified')}</p>}
-                        {restorePreview.missing_sections?.length > 0 && <p className="text-sm">{t('backup.missing_sections')}: {restorePreview.missing_sections.map((section) => t(`backup.sections.${section}`, section)).join('، ')}</p>}
-                        <label className="block text-sm font-bold text-text-primary">{t('backup.confirm_password')}<input required type="password" autoComplete="current-password" value={restorePassword} onChange={(event) => setRestorePassword(event.target.value)} className="mt-1 block w-full rounded-control border border-border bg-surface p-2 text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20" /></label>
-                        <p className="text-sm text-text-secondary">{t('backup.confirm_password_hint')}</p>
-                        <div className="flex flex-wrap gap-2 pt-1">
-                            <button type="submit" disabled={restoring || !restorePassword} className="rounded-control bg-amber-700 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-amber-800 disabled:opacity-50">{t('backup.confirm_restore')}</button>
-                            <button type="button" onClick={() => { setRestorePreview(null); setRestorePassword(''); }} className="rounded-control border border-border bg-surface px-4 py-2 text-sm font-semibold text-text-primary hover:bg-surface-hover">{t('backup.cancel_restore')}</button>
-                        </div>
-                    </form>
+                {restoreOperation && (
+                    <div className="space-y-3 rounded-card border border-border bg-surface p-4 text-text-primary" role="status">
+                        <p className="font-bold">{t('backup.operation_status')}: {t(`backup.operation_${restoreOperation.status}`, restoreOperation.status)}</p>
+                        {!['completed', 'failed', 'expired'].includes(restoreOperation.status) && (
+                            <div className="space-y-2">
+                                <div
+                                    className="h-2 w-full overflow-hidden rounded-full bg-surface-subtle"
+                                    role="progressbar"
+                                    aria-valuetext={t('backup.restore_in_progress')}
+                                >
+                                    <div className="h-full w-1/2 animate-pulse rounded-full bg-amber-600" />
+                                </div>
+                                <p className="text-xs text-text-secondary">{t('backup.restore_in_progress')} {t('backup.restore_auto_polling')}</p>
+                            </div>
+                        )}
+                        {restoreSummary?.status === 'completed' && (
+                            <div className="space-y-2 rounded-control border border-emerald-200 bg-emerald-50/70 p-3 text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/20 dark:text-emerald-300">
+                                <p className="font-bold">{t('backup.restore_completed_summary', { total: Object.values(restoreSummary.counts || {}).reduce((sum, count) => sum + (Number(count) || 0), 0) })}</p>
+                                {Object.entries(restoreSummary.counts || {}).filter(([, count]) => count > 0).length > 0 && (
+                                    <>
+                                        <p className="text-sm font-semibold">{t('backup.restore_counts_title')}</p>
+                                        <ul className="grid grid-cols-1 gap-1 text-sm tabular-nums sm:grid-cols-2">
+                                            {Object.entries(restoreSummary.counts).filter(([, count]) => count > 0).map(([section, count]) => (
+                                                <li key={section}>{t(`backup.sections.${section}`, section)}: {count}</li>
+                                            ))}
+                                        </ul>
+                                    </>
+                                )}
+                            </div>
+                        )}
+                        {['failed', 'expired'].includes(restoreSummary?.status) && (
+                            <div className="rounded-control border border-rose-200 bg-rose-50/70 p-3 text-sm font-semibold text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/20 dark:text-rose-300" role="alert">
+                                {restoreOperation.message || t('backup.restore_failed_safe')}
+                            </div>
+                        )}
+                    </div>
                 )}
-                {restoreOperation && <div className="rounded-card border border-border bg-surface p-4 text-text-primary" role="status">
-                    <p>{t('backup.operation_status')}: {t(`backup.operation_${restoreOperation.status}`)}</p>
-                    <button type="button" onClick={refreshRestoreStatus} className="mt-2 rounded-control border border-border bg-surface-subtle px-4 py-2 text-sm font-semibold text-text-primary hover:bg-surface-hover">{t('backup.refresh_status')}</button>
-                </div>}
             </div>
             {/* Danger Zone */}
             <div className="space-y-4 border-t border-rose-200 pt-6 dark:border-rose-900/40">
@@ -476,6 +534,47 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
                     </button>
                 </div>
             </div>
+            <Modal
+                isOpen={Boolean(restorePreview)}
+                onClose={() => { setRestorePreview(null); setRestorePassword(''); }}
+                title={t('backup.preview_title')}
+                size="lg"
+            >
+                {restorePreview && (
+                    <form onSubmit={handleConfirmRestore} className="space-y-4 text-text-primary">
+                        <div className="rounded-control border border-rose-200 bg-rose-50/80 p-3 text-sm font-semibold text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/25 dark:text-rose-300" role="alert">
+                            {t('backup.restore_warning')}
+                        </div>
+                        <p className="text-sm text-text-secondary">{t('backup.restore_explanation')}</p>
+                        <p className="text-sm tabular-nums">{t('backup.preview_date')}: {restorePreview.backup_date}</p>
+                        <p className="text-sm font-semibold tabular-nums">{t('backup.preview_counts')}: {Object.values(restorePreview.counts || {}).reduce((sum, count) => sum + (Number(count) || 0), 0)}</p>
+                        {restorePreview.attachment_availability && <p className="text-sm tabular-nums">{t('backup.attachments_missing')}: {restorePreview.attachment_availability.missing} · {t('backup.attachments_unverified')}: {restorePreview.attachment_availability.unverified}</p>}
+                        <ul className="grid grid-cols-1 gap-1 rounded-control border border-border bg-surface-subtle/50 p-3 text-sm tabular-nums sm:grid-cols-2" aria-label={t('backup.preview_counts')}>
+                            {Object.entries(restorePreview.counts || {}).filter(([, count]) => count > 0).map(([section, count]) => <li key={section}>{t(`backup.sections.${section}`, section)}: {count}</li>)}
+                        </ul>
+                        {restorePreview.staff_mapping?.length > 0 && <div><p className="font-bold">{t('backup.staff_mapping')}</p><ul className="text-sm">{restorePreview.staff_mapping.map((staff) => <li key={staff.existing_user_id}>{staff.name}</li>)}</ul></div>}
+                        {restorePreview.legacy_unverified && <p className="font-bold text-amber-700 dark:text-amber-400">{t('backup.legacy_unverified')}</p>}
+                        {restorePreview.missing_sections?.length > 0 && <p className="text-sm">{t('backup.missing_sections')}: {restorePreview.missing_sections.map((section) => t(`backup.sections.${section}`, section)).join('، ')}</p>}
+                        <label className="block text-sm font-bold text-text-primary">
+                            {t('backup.confirm_password')}
+                            <input
+                                required
+                                type="password"
+                                autoComplete="current-password"
+                                value={restorePassword}
+                                onChange={(event) => setRestorePassword(event.target.value)}
+                                className="mt-1 block w-full rounded-control border border-border bg-surface p-2 text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            />
+                        </label>
+                        <p className="text-sm text-text-secondary">{t('backup.confirm_password_hint')}</p>
+                        <div className="flex flex-wrap gap-2 pt-1">
+                            <button type="submit" disabled={restoring || !restorePassword} className="rounded-control bg-amber-700 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-amber-800 disabled:opacity-50">{t('backup.confirm_restore')}</button>
+                            <button type="button" onClick={() => { setRestorePreview(null); setRestorePassword(''); }} className="rounded-control border border-border bg-surface px-4 py-2 text-sm font-semibold text-text-primary hover:bg-surface-hover">{t('backup.cancel_restore')}</button>
+                        </div>
+                    </form>
+                )}
+            </Modal>
+
             <ConfirmDialog
                 isOpen={purgeConfirmOpen}
                 onClose={() => setPurgeConfirmOpen(false)}

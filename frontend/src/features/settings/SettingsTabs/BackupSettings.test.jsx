@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import BackupSettings from './BackupSettings';
 import * as api from '@/api';
+
+const { clearQueryCache } = vi.hoisted(() => ({ clearQueryCache: vi.fn() }));
+
+vi.mock('@/lib/queryClient', () => ({
+    queryClient: { clear: clearQueryCache },
+}));
 
 vi.mock('@/api', () => ({
     exportTenantBackup: vi.fn(),
@@ -36,6 +42,7 @@ describe('BackupSettings - Excel Export', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        api.getClinicRestoreStatus.mockResolvedValue({ data: { status: 'running' } });
         window.URL.createObjectURL = vi.fn(() => 'blob:http://localhost/dummy');
         window.URL.revokeObjectURL = vi.fn();
     });
@@ -168,7 +175,7 @@ describe('BackupSettings - Excel Export', () => {
         await waitFor(() => {
             expect(mockSetMessage).toHaveBeenCalledWith({
                 type: 'error',
-                text: 'Tenant export crashed (500)',
+                text: 'Tenant export crashed',
             });
         });
     });
@@ -196,7 +203,7 @@ describe('BackupSettings - Excel Export', () => {
         await waitFor(() => {
             expect(mockSetMessage).toHaveBeenCalledWith({
                 type: 'error',
-                text: 'Excel export crashed (502)',
+                text: 'Excel export crashed',
             });
         });
     });
@@ -224,7 +231,7 @@ describe('BackupSettings - Excel Export', () => {
         await waitFor(() => {
             expect(mockSetMessage).toHaveBeenCalledWith({
                 type: 'error',
-                text: 'not-json (503)',
+                text: 'not-json',
             });
         });
     });
@@ -272,7 +279,7 @@ describe('BackupSettings - Excel Export', () => {
         await waitFor(() => {
             expect(mockSetMessage).toHaveBeenCalledWith({
                 type: 'error',
-                text: 'إعدادات ربط Google غير مكتملة (400)',
+                text: 'إعدادات ربط Google غير مكتملة',
             });
         });
     });
@@ -294,6 +301,67 @@ describe('BackupSettings - Excel Export', () => {
 
         const encryptedBtn = screen.getByText('backup.encrypted_download').closest('button');
         expect(encryptedBtn).toBeDisabled();
-        expect(screen.getByText('مفتاح تشفير النسخ الاحتياطي غير صالح')).toBeInTheDocument();
+        expect(screen.getAllByText('مفتاح تشفير النسخ الاحتياطي غير صالح').length).toBeGreaterThan(0);
+    });
+
+    it('disables the restore upload when the backup archive is not configured', () => {
+        render(
+            <BackupSettings
+                backupStatus={{
+                    connected: false,
+                    loading: false,
+                    archive_configured: false,
+                    archive_unconfigured_reason: 'Archive key missing',
+                }}
+                currentUser={mockCurrentUser}
+                setMessage={mockSetMessage}
+                loadUserInfo={mockLoadUserInfo}
+            />
+        );
+
+        expect(screen.getByLabelText('backup.restore_btn')).toBeDisabled();
+        expect(screen.getAllByText('Archive key missing').length).toBeGreaterThan(0);
+    });
+
+    it('opens the restore preview in a modal, polls every 2 seconds and clears cached clinic data on completion', async () => {
+        const intervalSpy = vi.spyOn(window, 'setInterval');
+        const clearIntervalSpy = vi.spyOn(window, 'clearInterval');
+        api.previewClinicRestore.mockResolvedValueOnce({ data: {
+            operation_id: 'operation-2', confirmation: 'token', archive_digest: 'digest',
+            counts: { patients: 2, appointments: 3 }, backup_date: '2026-02-01',
+        } });
+        api.confirmClinicRestore.mockResolvedValueOnce({ data: { operation_id: 'operation-2', status: 'confirmed' } });
+        api.getClinicRestoreStatus.mockResolvedValueOnce({ data: {
+            operation_id: 'operation-2', status: 'completed', counts: { patients: 2, appointments: 3 },
+        } });
+
+        const { unmount } = render(
+            <BackupSettings backupStatus={mockBackupStatus} currentUser={mockCurrentUser} setMessage={mockSetMessage} loadUserInfo={mockLoadUserInfo} />
+        );
+        const file = new File(['synthetic'], 'clinic.dentix', { type: 'application/octet-stream' });
+        fireEvent.change(screen.getByLabelText('backup.restore_btn'), { target: { files: [file] } });
+
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByText('backup.restore_warning')).toBeInTheDocument();
+        expect(within(dialog).getByText('backup.sections.patients: 2')).toBeInTheDocument();
+
+        fireEvent.change(within(dialog).getByLabelText('backup.confirm_password'), { target: { value: 'synthetic-password' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'backup.confirm_restore' }));
+
+        await waitFor(() => expect(api.confirmClinicRestore).toHaveBeenCalledTimes(1));
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        const intervalCall = intervalSpy.mock.calls.find(([, delay]) => delay === 2000);
+        expect(intervalCall).toBeTruthy();
+
+        await act(async () => {
+            intervalCall[0]();
+            await Promise.resolve();
+        });
+        await waitFor(() => expect(clearQueryCache).toHaveBeenCalledTimes(1));
+        expect(screen.getByText('backup.restore_completed_summary')).toBeInTheDocument();
+        expect(screen.getByText('backup.sections.appointments: 3')).toBeInTheDocument();
+
+        unmount();
+        expect(clearIntervalSpy).toHaveBeenCalled();
     });
 });

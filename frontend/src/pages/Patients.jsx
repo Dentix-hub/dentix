@@ -2,8 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/auth/useAuth';
+import { usePermissions } from '@/auth/usePermissions';
 import { ConfirmDialog, toast } from '@/shared/ui';
 import { useDeletePatient, usePatientDirectory, useRecentPatients } from '@/hooks/usePatients';
+import { restorePatient } from '@/api/patients';
+import { queryClient, queryKeys } from '@/lib/queryClient';
 import { forgetRecentPatientId, getRecentPatientIds } from '@/features/patients/recentPatients';
 import PatientTable from '@/features/patients/PatientTable';
 import PatientFilters from '@/features/patients/PatientFilters';
@@ -11,7 +14,7 @@ import PatientQuickFilters from '@/features/patients/PatientQuickFilters';
 import PatientQuickActions from '@/features/patients/PatientQuickActions';
 import PatientModal from '@/features/patients/modals/PatientModal.jsx';
 
-const VALID_SCOPES = new Set(['all', 'today', 'recent', 'mine']);
+const VALID_SCOPES = new Set(['all', 'today', 'recent', 'archived', 'mine']);
 
 export default function Patients() {
     const { t } = useTranslation();
@@ -27,7 +30,11 @@ export default function Patients() {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const archivePatient = useDeletePatient();
     const [patientToArchive, setPatientToArchive] = useState(null);
+    const [patientToRestore, setPatientToRestore] = useState(null);
     const archiveInFlight = useRef(false);
+    const restoreInFlight = useRef(false);
+    const { canEditModule } = usePermissions();
+    const canRestorePatient = canEditModule('patients');
     const isDoctor = user?.role === 'doctor';
 
     useEffect(() => {
@@ -105,6 +112,27 @@ export default function Patients() {
         }
     };
 
+    const requestRestore = useCallback((id, name) => {
+        if (!restoreInFlight.current) setPatientToRestore({ id, name });
+    }, []);
+
+    const confirmRestore = async () => {
+        if (!patientToRestore || restoreInFlight.current) return;
+        const { id } = patientToRestore;
+        restoreInFlight.current = true;
+        try {
+            await restorePatient(id);
+            toast.success(t('patients.restore_success'));
+            await queryClient.invalidateQueries({ queryKey: queryKeys.patients });
+            await queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
+        } catch (err) {
+            const detail = err.response?.data?.detail;
+            toast.error(typeof detail === 'string' ? detail : t('patients.restore_error'));
+        } finally {
+            restoreInFlight.current = false;
+        }
+    };
+
     const totalCount = useMemo(() => {
         if (activeIsLoading) return null;
         if (scope === 'recent') return patients.length;
@@ -139,6 +167,8 @@ export default function Patients() {
                     scope={scope}
                     onRetry={activeRefetch}
                     onArchive={requestArchive}
+                    canRestore={canRestorePatient}
+                    onRestore={requestRestore}
                     onAdd={() => setIsModalOpen(true)}
                     hasNextPage={scope !== 'recent' && directory.hasNextPage}
                     isFetchingNextPage={directory.isFetchingNextPage}
@@ -152,6 +182,16 @@ export default function Patients() {
                 onConfirm={() => { void confirmArchive(); }}
                 title={t('patients.archive_patient')}
                 message={t('patients.archive_confirm', { name: patientToArchive?.name })}
+                confirmText={t('common.confirm')}
+                cancelText={t('common.cancel')}
+            />
+
+            <ConfirmDialog
+                isOpen={Boolean(patientToRestore)}
+                onClose={() => setPatientToRestore(null)}
+                onConfirm={() => { void confirmRestore(); }}
+                title={t('patients.restore_patient')}
+                message={t('patients.restore_confirm', { name: patientToRestore?.name })}
                 confirmText={t('common.confirm')}
                 cancelText={t('common.cancel')}
             />
