@@ -23,11 +23,14 @@ import SmartLearningModal from './components/SmartLearningModal';
 import TrackSessionModal from './components/TrackSessionModal';
 import MaterialDetailsModal from './components/MaterialDetailsModal';
 import { Button, ConfirmDialog, toast } from '@/shared/ui';
+import { usePermissions } from '@/auth/usePermissions';
 
 const ITEMS_PER_PAGE = 25;
 
 const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
     const { t, i18n } = useTranslation();
+    const { canEditModule } = usePermissions();
+    const canEditInventory = canEditModule('inventory');
     const queryClient = useQueryClient();
     const [searchQuery, setSearchQuery] = useState('');
     const [filter, setFilter] = useState('ALL');
@@ -199,24 +202,28 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                             <option value="LOW">{t('inventory.filters.low')}</option>
                             <option value="CRITICAL">{t('inventory.filters.critical')}</option>
                         </select>
-                        <Button
-                            type="button"
-                            variant="secondary"
-                            icon={ArrowDownLeft}
-                            onClick={onReceiveStock}
-                            className="min-h-11 w-full lg:w-auto"
-                        >
-                            {t('inventory.actions.receive_stock')}
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="primary"
-                            icon={Plus}
-                            onClick={onAddMaterial}
-                            className="min-h-11 w-full lg:w-auto"
-                        >
-                            {t('inventory.actions.new_material')}
-                        </Button>
+                        {canEditInventory && (
+                            <>
+                                <Button
+                                    type="button"
+                                    variant="secondary"
+                                    icon={ArrowDownLeft}
+                                    onClick={onReceiveStock}
+                                    className="min-h-11 w-full lg:w-auto"
+                                >
+                                    {t('inventory.actions.receive_stock')}
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="primary"
+                                    icon={Plus}
+                                    onClick={onAddMaterial}
+                                    className="min-h-11 w-full lg:w-auto"
+                                >
+                                    {t('inventory.actions.new_material')}
+                                </Button>
+                            </>
+                        )}
                     </div>
                 </div>
             </section>
@@ -256,15 +263,17 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                         <p className="mt-0.5 truncate text-xs font-medium text-text-muted" dir="auto">{categoryLabel}</p>
                                     )}
                                 </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setExpandedActionsId(actionsExpanded ? null : item.material_id)}
-                                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
-                                    aria-expanded={actionsExpanded}
-                                    aria-label={t('inventory.actions.more', 'More material actions')}
-                                >
-                                    <MoreHorizontal size={20} aria-hidden="true" />
-                                </button>
+                                {canEditInventory && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setExpandedActionsId(actionsExpanded ? null : item.material_id)}
+                                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
+                                        aria-expanded={actionsExpanded}
+                                        aria-label={t('inventory.actions.more', 'More material actions')}
+                                    >
+                                        <MoreHorizontal size={20} aria-hidden="true" />
+                                    </button>
+                                )}
                             </div>
 
                             <div className="mt-3 grid grid-cols-2 gap-2">
@@ -296,8 +305,8 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                 )}
                             </div>
 
-                            <div className="mt-3 grid grid-cols-[minmax(0,1fr)_2.75rem] gap-2">
-                                {hasActiveSession ? (
+                            <div className={`mt-3 grid gap-2 ${canEditInventory ? 'grid-cols-[minmax(0,1fr)_2.75rem]' : 'grid-cols-1'}`}>
+                                {canEditInventory && (hasActiveSession ? (
                                     <button
                                         type="button"
                                         onClick={() => handleCloseSession(sessions[0])}
@@ -315,7 +324,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                         <Play size={17} className="shrink-0" aria-hidden="true" />
                                         <span className="truncate">{t('inventory.actions.open_package')}</span>
                                     </button>
-                                )}
+                                ))}
                                 <button
                                     type="button"
                                     onClick={() => setSelectedMaterial(item)}
@@ -326,7 +335,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                 </button>
                             </div>
 
-                            {actionsExpanded && (
+                            {canEditInventory && actionsExpanded && (
                                 <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 min-[420px]:grid-cols-3">
                                     {item.material_type === 'DIVISIBLE' && (
                                         <button
@@ -409,7 +418,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                         <td className="px-5 py-4 font-mono font-medium tabular-nums text-text-primary">{renderQuantity(item)}</td>
                                         <td className="px-5 py-4"><StatusBadge status={item.alert_status} /></td>
                                         <td className="px-5 py-4">
-                                            {hasActiveSession ? (
+                                            {canEditInventory ? (hasActiveSession ? (
                                                 <button
                                                     type="button"
                                                     onClick={() => handleCloseSession(sessions[0])}
@@ -432,40 +441,48 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                                 >
                                                     <Play size={18} aria-hidden="true" />
                                                 </button>
+                                            )) : (
+                                                <span className="text-sm font-medium text-text-secondary tabular-nums">
+                                                    {hasActiveSession ? sessions.length : '—'}
+                                                </span>
                                             )}
                                         </td>
                                         <td className="px-5 py-4">
-                                            <div className="flex flex-wrap gap-1.5">
-                                                {item.material_type === 'DIVISIBLE' && (
+                                            {canEditInventory ? (
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {item.material_type === 'DIVISIBLE' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setSmartMaterial({ id: item.material_id, name: item.material_name, unit: item.unit })}
+                                                            title={t('inventory.actions.smart_settings')}
+                                                            aria-label={t('inventory.actions.smart_settings')}
+                                                            className="inline-flex h-11 w-11 items-center justify-center rounded-control bg-primary/10 text-primary transition-colors hover:bg-primary/15"
+                                                        >
+                                                            <Brain size={18} aria-hidden="true" />
+                                                        </button>
+                                                    )}
                                                     <button
                                                         type="button"
-                                                        onClick={() => setSmartMaterial({ id: item.material_id, name: item.material_name, unit: item.unit })}
-                                                        title={t('inventory.actions.smart_settings')}
-                                                        aria-label={t('inventory.actions.smart_settings')}
-                                                        className="inline-flex h-11 w-11 items-center justify-center rounded-control bg-primary/10 text-primary transition-colors hover:bg-primary/15"
+                                                        onClick={() => onEditMaterial?.(item)}
+                                                        className="inline-flex h-11 w-11 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
+                                                        title={t('inventory.actions.edit')}
+                                                        aria-label={t('inventory.actions.edit')}
                                                     >
-                                                        <Brain size={18} aria-hidden="true" />
+                                                        <Edit size={18} aria-hidden="true" />
                                                     </button>
-                                                )}
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onEditMaterial?.(item)}
-                                                    className="inline-flex h-11 w-11 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
-                                                    title={t('inventory.actions.edit')}
-                                                    aria-label={t('inventory.actions.edit')}
-                                                >
-                                                    <Edit size={18} aria-hidden="true" />
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleDelete(item)}
-                                                    className="inline-flex h-11 w-11 items-center justify-center rounded-control text-rose-600 transition-colors hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
-                                                    title={t('inventory.actions.delete')}
-                                                    aria-label={t('inventory.actions.delete')}
-                                                >
-                                                    <Trash2 size={18} aria-hidden="true" />
-                                                </button>
-                                            </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDelete(item)}
+                                                        className="inline-flex h-11 w-11 items-center justify-center rounded-control text-rose-600 transition-colors hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                                                        title={t('inventory.actions.delete')}
+                                                        aria-label={t('inventory.actions.delete')}
+                                                    >
+                                                        <Trash2 size={18} aria-hidden="true" />
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <span className="text-sm text-text-muted">—</span>
+                                            )}
                                         </td>
                                     </tr>
                                 );

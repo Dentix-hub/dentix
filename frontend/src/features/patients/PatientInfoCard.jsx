@@ -119,15 +119,21 @@ const PatientInfoCard = ({ patient, onEdit, onPrescription, onNewAppointment }) 
             </div>
 
             <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center lg:min-w-fit">
-                <Button type="button" variant="secondary" size="sm" icon={FileText} onClick={onPrescription} className="min-h-10">
-                    {t('patientDetails.info_card.prescription')}
-                </Button>
-                <Button type="button" variant="secondary" size="sm" icon={Edit2} onClick={onEdit} className="min-h-10">
-                    {t('patientDetails.info_card.edit_data')}
-                </Button>
-                <Button type="button" variant="primary" size="sm" icon={Plus} onClick={onNewAppointment} className="col-span-2 min-h-10 sm:col-span-1">
-                    {t('patientDetails.info_card.new_appointment')}
-                </Button>
+                {onPrescription && (
+                    <Button type="button" variant="secondary" size="sm" icon={FileText} onClick={onPrescription} className="min-h-10">
+                        {t('patientDetails.info_card.prescription')}
+                    </Button>
+                )}
+                {onEdit && (
+                    <Button type="button" variant="secondary" size="sm" icon={Edit2} onClick={onEdit} className="min-h-10">
+                        {t('patientDetails.info_card.edit_data')}
+                    </Button>
+                )}
+                {onNewAppointment && (
+                    <Button type="button" variant="primary" size="sm" icon={Plus} onClick={onNewAppointment} className="col-span-2 min-h-10 sm:col-span-1">
+                        {t('patientDetails.info_card.new_appointment')}
+                    </Button>
+                )}
             </div>
         </section>
     );

@@ -182,9 +182,11 @@ const PatientBilling = ({
                     ]}
                 />
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <Button type="button" variant="primary" size="sm" onClick={onAddPayment} className="min-h-10">
-                        {t('patientDetails.billing.add_payment')}
-                    </Button>
+                    {onAddPayment && (
+                        <Button type="button" variant="primary" size="sm" onClick={onAddPayment} className="min-h-10">
+                            {t('patientDetails.billing.add_payment')}
+                        </Button>
+                    )}
                     <Button type="button" variant="secondary" size="sm" onClick={onPrintInvoice} className="min-h-10 gap-1.5">
                         <Printer size={14} aria-hidden="true" /> {t('patientDetails.billing.print_invoice')}
                     </Button>
@@ -425,7 +427,9 @@ const PatientBilling = ({
                                         <td className="p-3.5 font-semibold text-emerald-700 dark:text-emerald-400 text-base tabular-nums">{item.amount}</td>
                                         <td className="p-3.5 text-sm text-text-secondary">{item.notes || '-'}</td>
                                         <td className="p-3.5">
-                                            <button type="button" onClick={() => onDeletePayment(item.id)} className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"><Trash2 size={15} /></button>
+                                            {onDeletePayment && (
+                                                <button type="button" onClick={() => onDeletePayment(item.id)} className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"><Trash2 size={15} /></button>
+                                            )}
                                         </td>
                                     </tr>
                                 ))}

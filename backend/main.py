@@ -508,11 +508,16 @@ async def get_session_direct_root(
 ):
     """Direct root endpoint to get current authenticated user's session details."""
     from backend.core.response import success_response
+    from backend.core.permissions import resolve_user_module_access, resolve_user_permissions
     return success_response(data={
         "id": current_user.id,
         "name": current_user.full_name or current_user.username,
         "role": current_user.role,
         "tenant_id": current_user.tenant_id,
+        "effective_permissions": sorted(
+            permission.value for permission in resolve_user_permissions(current_user)
+        ),
+        "module_access": resolve_user_module_access(current_user),
     })
 
 

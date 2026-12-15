@@ -1134,6 +1134,21 @@
     "empty": "No users found.",
     "add_new": "Add New User",
     "edit_user": "Edit User",
+    "access_levels": {
+      "none": "No access",
+      "read": "View only",
+      "write": "Full access"
+    },
+    "modules": {
+      "patients": "Patients",
+      "appointments": "Appointments",
+      "clinical": "Clinical",
+      "finance": "Finance",
+      "reports": "Reports",
+      "inventory": "Inventory",
+      "labs": "Labs",
+      "ai": "AI Assistant"
+    },
     "roles": {
       "admin": "System Admin",
       "doctor": "Doctor",
@@ -1157,7 +1172,9 @@
       "vis_all": "Assigned Patients Only",
       "vis_appt": "Patients with Appointments",
       "vis_mixed": "Assigned + Appointments",
-      "detailed_perms": "Detailed Permissions"
+      "detailed_perms": "Detailed Permissions",
+      "module_permissions": "Module Permissions",
+      "module_permissions_hint": "Choose what this user can do in each module: no access, view only, or full access."
     },
     "permissions": {
       "view_patients": "View Patients",
@@ -1199,6 +1216,7 @@
     "stale_title": "Showing previously loaded patient information",
     "stale_message": "The latest refresh failed. This information may be out of date.",
     "access_denied": "You no longer have access to this patient.",
+    "no_access_title": "You do not have permission to access this patient",
     "not_found": "This patient record is not available.",
     "identity_missing": "No patient was selected.",
     "tabs": {

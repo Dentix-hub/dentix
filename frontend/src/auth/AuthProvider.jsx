@@ -14,6 +14,15 @@ import AuthContext from './useAuth';
 import { useTenantStore } from '@/store/tenant.store';
 import { useAuthStore } from '@/store/auth.store';
 
+function pickPermissionFields(source) {
+    if (!source || typeof source !== 'object') return {};
+    const fields = {};
+    if (source.permissions !== undefined) fields.permissions = source.permissions;
+    if (source.effective_permissions !== undefined) fields.effective_permissions = source.effective_permissions;
+    if (source.module_access !== undefined) fields.module_access = source.module_access;
+    return fields;
+}
+
 export default function AuthProvider({ children }) {
     const user = useAuthStore((state) => state.user);
     const isAuthLoading = useAuthStore((state) => state.isAuthLoading);
@@ -60,7 +69,11 @@ export default function AuthProvider({ children }) {
                 // apiClient performs exactly one refresh and retries this request.
                 logger.log('[AUTH] Validating server session...');
                 const sessionRes = await getSessionSilent();
-                const userData = sessionRes.data;
+                const sessionPayload = sessionRes.data?.user ?? sessionRes.data;
+                const userData = {
+                    ...sessionPayload,
+                    ...pickPermissionFields(sessionPayload),
+                };
                 await finishAuthentication(userData);
 
                 logger.log(`[AUTH] Boot successful (${Math.round(performance.now() - startTime)}ms)`);
@@ -102,7 +115,8 @@ export default function AuthProvider({ children }) {
                 id: user.id,
                 username: user.name || user.email,
                 role: user.role,
-                tenant_id: user.tenant_id
+                tenant_id: user.tenant_id,
+                ...pickPermissionFields(user),
             };
             await finishAuthentication(userData);
 
@@ -129,7 +143,8 @@ export default function AuthProvider({ children }) {
                 id: user.id,
                 username: user.name || user.email,
                 role: user.role,
-                tenant_id: user.tenant_id
+                tenant_id: user.tenant_id,
+                ...pickPermissionFields(user),
             };
             await finishAuthentication(userData);
             return res.data;

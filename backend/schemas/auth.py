@@ -1,7 +1,7 @@
 """Authentication and user schemas."""
 
-from pydantic import BaseModel, ConfigDict
-from typing import Optional, TYPE_CHECKING
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from typing import Any, Dict, List, Optional, TYPE_CHECKING
 from datetime import datetime
 
 if TYPE_CHECKING:
@@ -49,8 +49,23 @@ class User(BaseModel):
     fcm_token: Optional[str] = None
     is_active: bool = True
     is_deleted: bool = False
+    effective_permissions: List[str] = Field(default_factory=list)
+    module_access: Dict[str, str] = Field(default_factory=dict)
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def _populate_effective_rbac(self):
+        from backend.core.permissions import (
+            resolve_user_module_access,
+            resolve_user_permissions,
+        )
+
+        self.effective_permissions = sorted(
+            permission.value for permission in resolve_user_permissions(self)
+        )
+        self.module_access = resolve_user_module_access(self)
+        return self
 
 
 class UserUpdate(BaseModel):
@@ -59,9 +74,16 @@ class UserUpdate(BaseModel):
     email: Optional[str] = None
     password: Optional[str] = None
     role: Optional[str] = None
-    permissions: Optional[str] = None
+    permissions: Any = None
     patient_visibility_mode: Optional[str] = None
     is_active: Optional[bool] = None
+
+    @field_validator("permissions", mode="before")
+    @classmethod
+    def _validate_permissions(cls, value: Any):
+        from backend.core.permissions import normalize_permissions_payload
+
+        return normalize_permissions_payload(value)
 
 
 class UserProfileUpdate(UserUpdate):
@@ -76,8 +98,15 @@ class UserRegisterRequest(BaseModel):
     email: Optional[str] = None
     full_name: Optional[str] = None
     role: Optional[str] = None
-    permissions: Optional[str] = None
+    permissions: Any = None
     patient_visibility_mode: Optional[str] = None
+
+    @field_validator("permissions", mode="before")
+    @classmethod
+    def _validate_permissions(cls, value: Any):
+        from backend.core.permissions import normalize_permissions_payload
+
+        return normalize_permissions_payload(value)
 
 
 class UserAdminView(BaseModel):

@@ -11,6 +11,10 @@ vi.mock('react-i18next', () => ({
     }),
 }));
 
+vi.mock('@/auth/useAuth', () => ({
+    useAuth: () => ({ user: { id: 1, role: 'doctor', tenant_id: 101 } }),
+}));
+
 vi.mock('react-router-dom', async (importOriginal) => {
     const actual = await importOriginal();
     return {

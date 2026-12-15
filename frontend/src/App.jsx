@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 // Auth
 import AuthProvider from '@/auth/AuthProvider';
 import { useAuth } from '@/auth/useAuth';
+import { usePermissions } from '@/auth/usePermissions';
 import ProtectedRoute from '@/auth/ProtectedRoute';
 import { resolvePostLoginPath } from '@/auth/postLoginRedirect';
 import ToastProvider from '@/shared/ui/ToastProvider';
@@ -83,6 +84,15 @@ import ImpersonationBar from '@/components/common/ImpersonationBar';
 import { InstallPrompt } from '@/components/InstallPrompt';
 import NetworkStatusBanner from '@/shared/ui/NetworkStatusBanner';
 import { BUILD_INFO } from '@/config/buildInfo';
+
+function ModuleRouteGuard({ modules, children }) {
+    const { canViewModule } = usePermissions();
+    const allowedModules = Array.isArray(modules) ? modules : [modules];
+    if (!allowedModules.some((moduleKey) => canViewModule(moduleKey))) {
+        return <Navigate to="/unauthorized" replace />;
+    }
+    return children;
+}
 
 function AppRoutes() {
     const { isAuthenticated, isBooting, user } = useAuth();
@@ -172,24 +182,26 @@ function AppRoutes() {
                                 exit and TenantsPage; it must resolve to the app home. */}
                             <Route path="/dashboard" element={<Navigate to="/" replace />} />
                             <Route path="/unauthorized" element={<Unauthorized />} />
-                            <Route path="/patients" element={<Patients />} />
-                            <Route path="/patients/:id" element={<PatientDetails />} />
-                            <Route path="/appointments" element={<Appointments />} />
+                            <Route path="/patients" element={<ModuleRouteGuard modules={['patients']}><Patients /></ModuleRouteGuard>} />
+                            <Route path="/patients/:id" element={<ModuleRouteGuard modules={['patients']}><PatientDetails /></ModuleRouteGuard>} />
+                            <Route path="/appointments" element={<ModuleRouteGuard modules={['appointments']}><Appointments /></ModuleRouteGuard>} />
                             <Route path="/appointments/follow-ups" element={<Navigate to="/appointments?view=follow-ups" replace />} />
                             <Route path="/follow-ups" element={<Navigate to="/appointments?view=follow-ups" replace />} />
-                            <Route path="/inventory" element={<Inventory />} />
+                            <Route path="/inventory" element={<ModuleRouteGuard modules={['inventory']}><Inventory /></ModuleRouteGuard>} />
 
                             {/* Legacy top-level Finance links remain compatibility-only. */}
-                            <Route path="/billing" element={<LegacyFinanceRedirect to="/finance/overview" />} />
-                            <Route path="/billing/*" element={<LegacyFinanceRedirect to="/finance/overview" />} />
-                            <Route path="/expenses" element={<LegacyFinanceRedirect to="/finance/cash-movements/expenses" />} />
-                            <Route path="/expenses/*" element={<LegacyFinanceRedirect to="/finance/cash-movements/expenses" />} />
+                            <Route path="/billing" element={<ModuleRouteGuard modules={['finance', 'reports']}><LegacyFinanceRedirect to="/finance/overview" /></ModuleRouteGuard>} />
+                            <Route path="/billing/*" element={<ModuleRouteGuard modules={['finance', 'reports']}><LegacyFinanceRedirect to="/finance/overview" /></ModuleRouteGuard>} />
+                            <Route path="/expenses" element={<ModuleRouteGuard modules={['finance']}><LegacyFinanceRedirect to="/finance/cash-movements/expenses" /></ModuleRouteGuard>} />
+                            <Route path="/expenses/*" element={<ModuleRouteGuard modules={['finance']}><LegacyFinanceRedirect to="/finance/cash-movements/expenses" /></ModuleRouteGuard>} />
 
                             <Route
                                 path="/finance"
                                 element={
                                     <ProtectedRoute allowedRoles={['admin', 'super_admin', 'manager', 'accountant', 'receptionist', 'doctor']}>
-                                        <FinanceLayout />
+                                        <ModuleRouteGuard modules={['finance', 'reports']}>
+                                            <FinanceLayout />
+                                        </ModuleRouteGuard>
                                     </ProtectedRoute>
                                 }
                             >
@@ -226,18 +238,22 @@ function AppRoutes() {
                             </Route>
 
                             <Route path="/labs" element={
-                                <ProtectedRoute allowedRoles={['admin', 'super_admin']}>
+                                <ModuleRouteGuard modules={['labs']}>
                                     <Labs />
-                                </ProtectedRoute>
+                                </ModuleRouteGuard>
                             } />
                             <Route path="/analytics" element={
                                 <ProtectedRoute allowedRoles={['admin', 'super_admin']}>
-                                    <LegacyFinanceRedirect to="/finance/reports" />
+                                    <ModuleRouteGuard modules={['reports', 'finance']}>
+                                        <LegacyFinanceRedirect to="/finance/reports" />
+                                    </ModuleRouteGuard>
                                 </ProtectedRoute>
                             } />
                             <Route path="/analytics/*" element={
                                 <ProtectedRoute allowedRoles={['admin', 'super_admin']}>
-                                    <LegacyFinanceRedirect to="/finance/reports" />
+                                    <ModuleRouteGuard modules={['reports', 'finance']}>
+                                        <LegacyFinanceRedirect to="/finance/reports" />
+                                    </ModuleRouteGuard>
                                 </ProtectedRoute>
                             } />
                             <Route path="/users" element={

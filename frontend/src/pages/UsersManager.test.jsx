@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import UsersManager from './UsersManager';
 import { getUsers } from '../api';
 
@@ -64,6 +64,29 @@ describe('UsersManager (PR-12)', () => {
         render(<UsersManager />);
 
         expect(await screen.findByText('users.empty')).toBeInTheDocument();
+    });
+
+    it('renders 3-state module permission controls in the user modal', async () => {
+        getUsers.mockResolvedValueOnce({
+            data: [{ id: 1, username: 'dr_ali', role: 'doctor' }],
+        });
+
+        render(<UsersManager />);
+        await screen.findByText('dr_ali');
+
+        fireEvent.click(screen.getByRole('button', { name: 'users.add_new' }));
+
+        const moduleGroups = screen.getAllByRole('radiogroup');
+        expect(moduleGroups).toHaveLength(8);
+
+        const clinicalGroup = screen.getByRole('radiogroup', { name: 'users.modules.clinical' });
+        expect(within(clinicalGroup).getByRole('radio', { name: 'users.access_levels.write' })).toHaveAttribute('aria-checked', 'true');
+
+        const financeGroup = screen.getByRole('radiogroup', { name: 'users.modules.finance' });
+        const financeWrite = within(financeGroup).getByRole('radio', { name: 'users.access_levels.write' });
+        expect(financeWrite).toHaveAttribute('aria-checked', 'false');
+        fireEvent.click(financeWrite);
+        expect(financeWrite).toHaveAttribute('aria-checked', 'true');
     });
 
     it('loads additional clinic users when initial page fills the 100-item bound', async () => {

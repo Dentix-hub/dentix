@@ -33,7 +33,7 @@ const INITIAL_LAB_ORDER = {
     notes: '',
 };
 
-const LabOrdersTab = ({ patientId, treatments = null }) => {
+const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
     const { t } = useTranslation();
     const queryClient = useContext(QueryClientContext);
     const treatmentsRef = useRef(treatments);
@@ -237,20 +237,22 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                         <FlaskConical size={18} className="text-primary" aria-hidden="true" />
                         {t('patientDetails.lab_orders.title')}
                     </h3>
-                    <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        icon={Plus}
-                        onClick={() => {
-                            setEditingLabOrder(null);
-                            setNewLabOrder(INITIAL_LAB_ORDER);
-                            setModalError('');
-                            setIsLabOrderModalOpen(true);
-                        }}
-                    >
-                        {t('patientDetails.lab_orders.add_order')}
-                    </Button>
+                    {!readOnly && (
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            icon={Plus}
+                            onClick={() => {
+                                setEditingLabOrder(null);
+                                setNewLabOrder(INITIAL_LAB_ORDER);
+                                setModalError('');
+                                setIsLabOrderModalOpen(true);
+                            }}
+                        >
+                            {t('patientDetails.lab_orders.add_order')}
+                        </Button>
+                    )}
                 </div>
                 <div className="overflow-x-auto">
                     <table className="w-full text-start">
@@ -299,36 +301,40 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                                     <td className="p-3.5 font-semibold text-text-secondary whitespace-nowrap tabular-nums">{order.paid_amount ?? 0}</td>
                                     <td className="p-3.5 font-semibold text-text-primary whitespace-nowrap tabular-nums">{order.price_to_patient}</td>
                                     <td className="p-3.5 flex gap-1.5 whitespace-nowrap">
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setEditingLabOrder(order);
-                                                setNewLabOrder({
-                                                    laboratory_id: order.laboratory_id,
-                                                    treatment_id: order.treatment_id || '',
-                                                    work_type: order.work_type,
-                                                    tooth_number: order.tooth_number || '',
-                                                    shade: order.shade || '',
-                                                    material: order.material || '',
-                                                    cost: order.cost,
-                                                    price_to_patient: order.price_to_patient,
-                                                    notes: order.notes || '',
-                                                    status: order.status
-                                                });
-                                                setModalError('');
-                                                setIsLabOrderModalOpen(true);
-                                            }}
-                                            className="p-2 text-text-muted hover:text-primary hover:bg-surface-hover rounded-control transition-colors"
-                                        >
-                                            <Edit2 size={15} />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleDeleteLabOrder(order.id)}
-                                            className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"
-                                        >
-                                            <Trash2 size={15} />
-                                        </button>
+                                        {!readOnly && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setEditingLabOrder(order);
+                                                        setNewLabOrder({
+                                                            laboratory_id: order.laboratory_id,
+                                                            treatment_id: order.treatment_id || '',
+                                                            work_type: order.work_type,
+                                                            tooth_number: order.tooth_number || '',
+                                                            shade: order.shade || '',
+                                                            material: order.material || '',
+                                                            cost: order.cost,
+                                                            price_to_patient: order.price_to_patient,
+                                                            notes: order.notes || '',
+                                                            status: order.status
+                                                        });
+                                                        setModalError('');
+                                                        setIsLabOrderModalOpen(true);
+                                                    }}
+                                                    className="p-2 text-text-muted hover:text-primary hover:bg-surface-hover rounded-control transition-colors"
+                                                >
+                                                    <Edit2 size={15} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteLabOrder(order.id)}
+                                                    className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"
+                                                >
+                                                    <Trash2 size={15} />
+                                                </button>
+                                            </>
+                                        )}
                                     </td>
                                 </tr>
                             ))}
@@ -339,18 +345,20 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                     <div className="p-10 text-center text-text-secondary">
                         <FlaskConical size={36} className="mx-auto mb-3 text-text-muted opacity-40" />
                         <p className="text-sm">{t('patientDetails.lab_orders.empty')}</p>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setEditingLabOrder(null);
-                                setNewLabOrder(INITIAL_LAB_ORDER);
-                                setModalError('');
-                                setIsLabOrderModalOpen(true);
-                            }}
-                            className="mt-3 text-sm text-primary font-semibold hover:underline"
-                        >
-                            {t('patientDetails.lab_orders.add_empty')}
-                        </button>
+                        {!readOnly && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setEditingLabOrder(null);
+                                    setNewLabOrder(INITIAL_LAB_ORDER);
+                                    setModalError('');
+                                    setIsLabOrderModalOpen(true);
+                                }}
+                                className="mt-3 text-sm text-primary font-semibold hover:underline"
+                            >
+                                {t('patientDetails.lab_orders.add_empty')}
+                            </button>
+                        )}
                     </div>
                 )}
             </div>

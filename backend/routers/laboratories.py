@@ -113,7 +113,7 @@ async def _get_cached_laboratories(db: AsyncSession, tenant_id: int):
 @router.get("/laboratories")
 async def get_laboratories(
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_READ)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
     labs = await _get_cached_laboratories(db, current_user.tenant_id)
     return success_response(labs)
@@ -123,7 +123,7 @@ async def get_laboratories(
 async def create_laboratory(
     lab: schemas.LaboratoryCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     db_lab = models.Laboratory(**lab.model_dump(), tenant_id=current_user.tenant_id)
     db.add(db_lab)
@@ -137,7 +137,7 @@ async def create_laboratory(
 async def get_laboratory(
     lab_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_READ)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
     lab = (
         await db.execute(
@@ -157,7 +157,7 @@ async def update_laboratory(
     lab_id: int,
     lab_update: schemas.LaboratoryUpdate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     lab = (
         await db.execute(
@@ -181,7 +181,7 @@ async def update_laboratory(
 async def delete_laboratory(
     lab_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     lab = (
         await db.execute(
@@ -204,7 +204,7 @@ async def get_lab_orders(
     laboratory_id: int = None,
     status: str = None,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_READ)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
     visible_ids = await visible_patient_ids_query(db, current_user)
     stmt = (
@@ -246,7 +246,7 @@ async def get_lab_orders(
 async def create_lab_order(
     order: schemas.LabOrderCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     if not order.patient_id:
         raise HTTPException(status_code=400, detail="Patient is required")
@@ -514,7 +514,7 @@ async def get_lab_orders_stats(
 async def get_lab_order(
     order_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_READ)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
     order = (
         await db.execute(
@@ -548,7 +548,7 @@ async def update_lab_order(
     order_id: int,
     order_update: schemas.LabOrderUpdate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     order_stmt = (
         select(models.LabOrder)
@@ -731,7 +731,7 @@ async def update_lab_order(
 async def delete_lab_order(
     order_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     order = (
         await db.execute(
@@ -766,7 +766,7 @@ async def delete_lab_order(
 async def get_patient_lab_orders(
     patient_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_READ)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
     await ensure_patient_visible(db, current_user, patient_id)
     patient = (
@@ -1106,7 +1106,7 @@ async def create_clinical_lab_handoff(
     work_item_id: int,
     payload: schemas.LabHandoffCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     """
     1-Tap Chairside Lab Handoff (Slice S28 / G12-M06).

@@ -24,9 +24,18 @@ router = APIRouter(prefix="/patients", tags=["Patients"])
 
 
 async def _ensure_patient_visible(db: AsyncSession, current_user: schemas.User, patient_id: int) -> None:
+    existing_patient_id = await db.scalar(
+        select(models.Patient.id).where(
+            models.Patient.id == patient_id,
+            models.Patient.tenant_id == current_user.tenant_id,
+            models.Patient.is_deleted == False,  # noqa: E712
+        )
+    )
+    if existing_patient_id is None:
+        raise HTTPException(status_code=404, detail="Patient not found")
     visibility = get_visibility_service(db, current_user, current_user.tenant_id)
     if not await visibility.can_view_patient(patient_id):
-        raise HTTPException(status_code=404, detail="Patient not found")
+        raise HTTPException(status_code=403, detail="Access denied for this patient")
 
 
 def _parse_recent_ids(raw_ids: str) -> list[int]:

@@ -20,6 +20,7 @@ import { getTodayPayments, getTodayDebtors } from '@/api';
 import { useDashboardStats } from '@/hooks/useDashboard';
 import { useAppointments } from '@/hooks/useAppointments';
 import { useAuth } from '@/auth/useAuth';
+import { usePermissions } from '@/auth/usePermissions';
 import { useTenantStore } from '@/store/tenant.store';
 import { Card, Button, Badge, Modal, PageHeader, toast, AdvancedTable } from '@/shared/ui';
 import DashboardQuickActions from '@/features/dashboard/DashboardQuickActions';
@@ -119,6 +120,8 @@ export default function Dashboard() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { user } = useAuth();
+    const { canViewModule } = usePermissions();
+    const canViewFinancialData = canViewModule('finance') || canViewModule('reports');
     const tenant = useTenantStore((state) => state.tenant);
     const { t, i18n } = useTranslation();
 
@@ -451,24 +454,28 @@ export default function Dashboard() {
                     </div>
                 ) : (
                     <>
-                        <KpiMetricCard
-                            hero
-                            tone="emerald"
-                            title={t('dashboard.daily_income')}
-                            value={formatCurrency(statsMetrics.revenue)}
-                            meta={t('dashboard.cash_collection')}
-                            icon={Wallet}
-                            onClick={handleRevenueClick}
-                        />
-                        <KpiMetricCard
-                            tone="amber"
-                            title={t('dashboard.outstanding_today')}
-                            value={formatCurrency(statsMetrics.outstanding)}
-                            meta={t('dashboard.to_collect')}
-                            icon={Activity}
-                            valueClassName={Number(statsMetrics.outstanding) > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-text-primary'}
-                            onClick={handleOutstandingClick}
-                        />
+                        {canViewFinancialData && (
+                            <>
+                                <KpiMetricCard
+                                    hero
+                                    tone="emerald"
+                                    title={t('dashboard.daily_income')}
+                                    value={formatCurrency(statsMetrics.revenue)}
+                                    meta={t('dashboard.cash_collection')}
+                                    icon={Wallet}
+                                    onClick={handleRevenueClick}
+                                />
+                                <KpiMetricCard
+                                    tone="amber"
+                                    title={t('dashboard.outstanding_today')}
+                                    value={formatCurrency(statsMetrics.outstanding)}
+                                    meta={t('dashboard.to_collect')}
+                                    icon={Activity}
+                                    valueClassName={Number(statsMetrics.outstanding) > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-text-primary'}
+                                    onClick={handleOutstandingClick}
+                                />
+                            </>
+                        )}
                         <KpiMetricCard
                             tone="primary"
                             title={t('dashboard.appointments_today')}
@@ -491,6 +498,7 @@ export default function Dashboard() {
 
             <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-3 lg:gap-6">
                 <div className="min-w-0 space-y-5 lg:col-span-2 lg:space-y-6">
+                    {canViewFinancialData && (
                     <Card className="min-w-0 sm:min-h-[380px] lg:min-h-[420px]">
                         <div className="mb-4 flex min-w-0 items-start justify-between gap-3 sm:mb-6">
                             <div className="min-w-0">
@@ -530,6 +538,7 @@ export default function Dashboard() {
                             )}
                         </div>
                     </Card>
+                    )}
 
                     <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 lg:gap-5">
                         <Card className="min-w-0">
