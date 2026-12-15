@@ -6,9 +6,11 @@ import { Package, Calendar, Truck, AlertCircle, Square, Settings } from 'lucide-
 import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 import { Badge, Button, Modal, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
+import { useTenantStore } from '@/store/tenant.store';
 
 const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }) => {
     const { t, i18n } = useTranslation();
+    const tenantTimezone = useTenantStore((state) => state.tenant?.timezone);
     const isArabic = String(i18n?.resolvedLanguage || i18n?.language || 'ar').toLowerCase().startsWith('ar');
     const dateLocale = isArabic ? 'ar-EG' : 'en-US';
     // Handle both 'id' (Active Session) and 'material_id' (Stock Summary) formats
@@ -288,7 +290,7 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                                                     <span>{t('inventory.material_details.usage_bar')}</span>
                                                 </span>
                                                 <span className="font-mono tabular-nums" dir="ltr">
-                                                    {t('inventory.material_details.started_at')} {new Date(activeSession.opened_at).toLocaleDateString(dateLocale)}
+                                                    {t('inventory.material_details.started_at')} {new Date(activeSession.opened_at).toLocaleDateString(dateLocale, { timeZone: tenantTimezone || 'Africa/Cairo' })}
                                                 </span>
                                             </div>
                                         )}

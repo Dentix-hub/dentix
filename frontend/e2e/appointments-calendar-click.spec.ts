@@ -59,7 +59,7 @@ function fixture() {
 
 type Fixture = ReturnType<typeof fixture>;
 
-test.use({ serviceWorkers: 'block', timezoneId: 'UTC' });
+test.use({ serviceWorkers: 'block', timezoneId: 'Africa/Cairo' });
 
 function responseHeaders() {
   return {
@@ -306,6 +306,7 @@ test.describe('Appointments calendar click/tap', () => {
 
     const savedDateTime = dateInCurrentMonth(targetDay, 14);
     expect(update.body.date_time).toBe(savedDateTime);
+    expect(update.body.date_time).not.toContain('Z');
     await expect(dayCell(page, targetDate).locator('.fc-event').filter({ hasText: 'Calendar Patient Two' })).toBeVisible();
     await expect(dayCell(page, originalDate).locator('.fc-event').filter({ hasText: 'Calendar Patient Two' })).toHaveCount(0);
 
@@ -318,7 +319,7 @@ test.describe('Appointments calendar click/tap', () => {
       day: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
-      timeZone: 'UTC',
+      timeZone: 'Africa/Cairo',
     });
     await expect(row).toContainText(expectedListDate);
     expect(state.mutations).toHaveLength(1);

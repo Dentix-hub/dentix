@@ -68,9 +68,48 @@ describe('DateTimePicker popup surface regression', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: /Confirm/i }));
 
         expect(onChange).toHaveBeenCalledWith({
-            target: { value: new Date(2026, 7, 20, 15, 30, 0, 0).toISOString() },
+            target: { value: '2026-08-20T15:30:00' },
         });
         expect(screen.queryByRole('dialog', { name: 'Appointment time' })).not.toBeInTheDocument();
+    });
+
+    it('emits local wall-clock ISO without a UTC suffix (5 PM stays 17:00)', async () => {
+        const onChange = vi.fn();
+        render(
+            <DateTimePicker
+                value="2026-08-18T09:00:00"
+                onChange={onChange}
+                label="Wall clock"
+            />,
+        );
+
+        fireEvent.click(screen.getByRole('button', { name: /2026-08-18 09:00 AM/i }));
+        const dialog = await screen.findByRole('dialog', { name: 'Wall clock' });
+        fireEvent.click(dialog.querySelector('[data-picker-option="hour"][aria-label$=" 5"]'));
+        fireEvent.click(within(dialog).getByRole('button', { name: 'PM' }));
+        fireEvent.click(within(dialog).getByRole('button', { name: /Confirm/i }));
+
+        const emitted = onChange.mock.calls.at(-1)[0].target.value;
+        expect(emitted).toBe('2026-08-18T17:00:00');
+        expect(emitted).not.toContain('Z');
+    });
+
+    it('does not overflow into the next month when selecting a shorter month from day 31', async () => {
+        render(
+            <DateTimePicker
+                value="2026-01-31T10:00:00"
+                onChange={vi.fn()}
+                label="Overflow guard"
+            />,
+        );
+
+        fireEvent.click(screen.getByRole('button', { name: /2026-01-31 10:00 AM/i }));
+        const dialog = await screen.findByRole('dialog', { name: 'Overflow guard' });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'January 2026' }));
+        fireEvent.click(within(dialog).getByRole('button', { name: '2026-02' }));
+
+        expect(within(dialog).getByRole('button', { name: 'February 2026' })).toBeVisible();
+        expect(within(dialog).queryByRole('button', { name: 'March 2026' })).not.toBeInTheDocument();
     });
 
     it('selects a different month and emits the canonical month value', async () => {
@@ -118,7 +157,7 @@ describe('Arabic calendar presentation and value compatibility', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: 'مساءً' }));
         fireEvent.click(within(dialog).getByRole('button', { name: 'تأكيد' }));
         expect(onChange).toHaveBeenCalledWith({
-            target: { value: new Date(2026, 9, 31, 15, 30, 0, 0).toISOString() },
+            target: { value: '2026-10-31T15:30:00' },
         });
     });
 

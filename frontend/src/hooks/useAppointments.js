@@ -49,6 +49,7 @@ export function useUpdateAppointmentStatus() {
     const queryClient = useQueryClient();
 
     return useMutation({
+        mutationKey: ['appointment-status'],
         mutationFn: ({ id, status }) => updateAppointmentStatus(id, status),
         onMutate: async ({ id, status }) => {
             await queryClient.cancelQueries({ queryKey: queryKeys.appointments });
@@ -67,8 +68,14 @@ export function useUpdateAppointmentStatus() {
             }
         },
         onSettled: () => {
-            queryClient.invalidateQueries({ queryKey: queryKeys.appointments });
-            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
+            // Rapid sequential status changes share the same mutation key. Only reconcile
+            // server state once the last in-flight status mutation settles so an earlier
+            // settle cannot clobber a later optimistic update.
+            if (queryClient.isMutating({ mutationKey: ['appointment-status'] }) <= 1) {
+                queryClient.invalidateQueries({ queryKey: queryKeys.appointments });
+                queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
+                queryClient.invalidateQueries({ queryKey: ['follow-up-dashboard'] });
+            }
         },
     });
 }

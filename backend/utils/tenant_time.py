@@ -205,6 +205,29 @@ def tenant_local_now(
     return _normalize_now_utc(now_utc).astimezone(tz)
 
 
+def to_clinic_local_naive(value: datetime | None, timezone_name: str | None) -> datetime | None:
+    """Normalize an incoming datetime to clinic-local wall clock (naive).
+
+    Aware datetimes (e.g. ISO strings ending in ``Z`` or ``+02:00``) are
+    converted into the clinic timezone *first*.  Naive values are already
+    clinic-local wall clock by contract and are returned unchanged.
+    """
+    if value is None:
+        return None
+    if value.tzinfo is not None:
+        return value.astimezone(resolve_timezone(timezone_name)).replace(tzinfo=None)
+    return value
+
+
+def clinic_local_now_naive(
+    timezone_name: str | None,
+    *,
+    now_utc: datetime | None = None,
+) -> datetime:
+    """Return the current clinic-local wall-clock time as a naive datetime."""
+    return _normalize_now_utc(now_utc).astimezone(resolve_timezone(timezone_name)).replace(tzinfo=None)
+
+
 def _format_utc_offset(delta: timedelta | None) -> str:
     if delta is None:
         return "+00:00"

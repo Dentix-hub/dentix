@@ -7,9 +7,11 @@ import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 import Modal from '@/shared/ui/Modal';
 import { toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
+import { useTenantStore } from '@/store/tenant.store';
 
 const TrackSessionModal = ({ isOpen, onClose, session, material, stockItem, mode = 'OPEN', onSuccess }) => {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+    const tenantTimezone = useTenantStore((state) => state.tenant?.timezone);
     const queryClient = useQueryClient();
     const [selectedStockId, setSelectedStockId] = useState(stockItem?.id || '');
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -33,8 +35,16 @@ const TrackSessionModal = ({ isOpen, onClose, session, material, stockItem, mode
         if (stockItem) setSelectedStockId(stockItem.id);
     }, [stockItem]);
 
-    const dedupedBatches = useMemo(() => {
-        const grouped = new Map();
+    const formatSessionTimestamp = (value) => {
+        if (!value) return '-';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return '-';
+        const locale = String(i18n.language || '').startsWith('ar') ? 'ar-EG' : 'en-US';
+        const timeZone = tenantTimezone || 'Africa/Cairo';
+        return `${date.toLocaleDateString(locale, { timeZone })} ${date.toLocaleTimeString(locale, { timeZone, hour: '2-digit', minute: '2-digit' })}`;
+    };
+
+    const dedupedBatches = useMemo(() => {        const grouped = new Map();
         for (const item of batches) {
             if (!item || Number(item.quantity) <= 0) continue;
             const whKey = item.warehouse_id ?? item.warehouse?.id ?? item.warehouse?.name ?? '';
@@ -186,7 +196,7 @@ const TrackSessionModal = ({ isOpen, onClose, session, material, stockItem, mode
                             <Clock size={16} aria-hidden="true" />
                             <span>{t('inventory.track_session.opened_since')} </span>
                             <span className="font-mono font-bold" dir="ltr">
-                                {session?.opened_at ? new Date(session.opened_at).toLocaleDateString() + ' ' + new Date(session.opened_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-'}
+                                {session?.opened_at ? formatSessionTimestamp(session.opened_at) : '-'}
                             </span>
                         </div>
                         <div className="flex items-start gap-3 rounded-control bg-amber-50 p-3 dark:bg-amber-900/10">

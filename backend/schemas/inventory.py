@@ -1,10 +1,11 @@
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_serializer
 from typing import Optional, List
 from datetime import date, datetime
 from enum import Enum
 from decimal import Decimal
 
 from backend.core.money import NonNegativeMoney, NonNegativeUnitMoney
+from backend.utils.tenant_time import serialize_utc_datetime
 
 
 class WarehouseType(str, Enum):
@@ -150,12 +151,17 @@ class MaterialSessionCreate(MaterialSessionBase):
 class MaterialSessionRead(MaterialSessionBase):
     id: int
     opened_at: datetime
+    closed_at: Optional[datetime] = None
     current_uses: int = 0
     doctor_id: Optional[int] = None
     stock_item: Optional[StockItemRead] = None
 
     class Config:
         from_attributes = True
+
+    @field_serializer("opened_at", "closed_at")
+    def _serialize_utc_timestamps(self, value: Optional[datetime]) -> Optional[str]:
+        return serialize_utc_datetime(value)
 
 
 # --- COMPOSITE READ MODELS (For Dashboard) ---

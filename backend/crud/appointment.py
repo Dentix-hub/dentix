@@ -12,12 +12,23 @@ from backend.services.cache_service import invalidate_dashboard_cache
 from backend.crud.billing import schedule_dashboard_precompute
 from backend.services.event_service import event_service
 from backend.utils.audit_logger import log_admin_action
+from backend.utils.tenant_time import (
+    clinic_local_now_naive,
+    resolve_timezone,
+    to_clinic_local_naive,
+)
+from backend.services.tenant_time_service import get_tenant_timezone
 
 NON_CONFLICTING_STATUSES = {"cancelled", "canceled", "no show", "no_show"}
+PAST_BOOKING_GRACE = timedelta(minutes=5)
 
 
 class AppointmentConflictError(ValueError):
     """Raised when a clinic appointment overlaps another active slot."""
+
+
+class PastAppointmentError(ValueError):
+    """Raised when an appointment is scheduled in the past without opt-in."""
 
 
 def _normalize_dt(dt: Optional[datetime]) -> Optional[datetime]:
@@ -26,6 +37,27 @@ def _normalize_dt(dt: Optional[datetime]) -> Optional[datetime]:
     if dt.tzinfo is not None:
         return dt.astimezone(timezone.utc).replace(tzinfo=None)
     return dt
+
+
+def _ensure_not_past(
+    start_time: Optional[datetime],
+    timezone_name: str,
+    *,
+    allow_past: bool,
+) -> None:
+    """Reject bookings more than the grace window in the clinic's past.
+
+    ``start_time`` is clinic-local wall clock. The comparison happens against
+    clinic-local ``now`` so tenants east/west of UTC are judged correctly.
+    """
+    if allow_past or start_time is None:
+        return
+    local_now = clinic_local_now_naive(timezone_name)
+    if start_time.replace(tzinfo=None) < local_now - PAST_BOOKING_GRACE:
+        raise PastAppointmentError(
+            "Cannot schedule an appointment in the past. "
+            "Set allow_past=true to record historical appointments."
+        )
 
 
 async def _acquire_appointment_lock(db: AsyncSession, tenant_id: int, doctor_id: Optional[int]) -> None:
@@ -53,11 +85,14 @@ async def check_appointment_conflict(
     start_time: datetime,
     duration_minutes: Optional[int],
     exclude_appointment_id: Optional[int] = None,
+    patient_id: Optional[int] = None,
 ) -> None:
     """
     Check if the doctor already has an overlapping appointment in the tenant.
     Overlap condition: start < other_end and end > other_start.
-    Cancelled and no-show statuses are ignored.
+    Cancelled and no-show statuses are ignored. When ``patient_id`` is given,
+    the same patient is also prevented from holding two overlapping active
+    appointments in the same clinic (regardless of doctor).
     """
     if start_time is None:
         return
@@ -139,6 +174,44 @@ async def check_appointment_conflict(
                 detail="Appointment conflict: Another appointment is already scheduled at this time",
             )
 
+    # Same patient cannot hold two overlapping active appointments in one clinic.
+    if patient_id is not None:
+        patient_stmt = select(models.Appointment).where(
+            or_(
+                models.Appointment.tenant_id == tenant_id,
+                and_(
+                    models.Appointment.tenant_id.is_(None),
+                    models.Appointment.patient_id.in_(
+                        select(models.Patient.id).where(models.Patient.tenant_id == tenant_id)
+                    ),
+                ),
+            ),
+            models.Appointment.patient_id == patient_id,
+            models.Appointment.is_deleted == False,  # noqa: E712
+            models.Appointment.date_time >= normalized_start - timedelta(days=1),
+            models.Appointment.date_time < normalized_end,
+            func.coalesce(func.lower(models.Appointment.status), "").notin_(NON_CONFLICTING_STATUSES),
+        )
+        if exclude_appointment_id is not None:
+            patient_stmt = patient_stmt.where(models.Appointment.id != exclude_appointment_id)
+
+        patient_candidates = (await db.execute(patient_stmt)).scalars().all()
+        for cand in patient_candidates:
+            raw_start = getattr(cand, "date_time", None)
+            if not isinstance(raw_start, datetime):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Appointment conflict: This patient already has an appointment at this time",
+                )
+            cand_start = _normalize_dt(raw_start)
+            cand_duration = getattr(cand, "duration_minutes", None) or 30
+            cand_end = cand_start + timedelta(minutes=cand_duration)
+            if normalized_start < cand_end and normalized_end > cand_start:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Appointment conflict: This patient already has an appointment at this time",
+                )
+
 
 async def get_appointments(
     db: AsyncSession, tenant_id: int, skip: int = 0, limit: int = 100, doctor_id: int = None, return_query: bool = False
@@ -156,7 +229,10 @@ async def get_appointments(
     if doctor_id:
         stmt = stmt.where(models.Appointment.doctor_id == doctor_id)
 
-    stmt = stmt.options(joinedload(models.Appointment.patient))
+    stmt = stmt.options(
+        joinedload(models.Appointment.patient),
+        joinedload(models.Appointment.doctor),
+    )
 
     if return_query:
         return stmt
@@ -176,7 +252,7 @@ async def create_appointment(
     tenant_id: int,
     *,
     commit: bool = True,
-    check_unassigned_conflict: bool = False,
+    check_unassigned_conflict: bool = True,
 ):
     # REGRESSION (2026-06-18): Fail-fast if tenant_id is missing.
     # Previously this dropped tenant_id=None into the INSERT, which caused
@@ -199,6 +275,12 @@ async def create_appointment(
         if patient is None:
             raise ValueError("Patient not found in tenant")
 
+    # Normalize to clinic-local wall clock before any conflict/past checks.
+    timezone_name = await get_tenant_timezone(db, tenant_id)
+    normalized_start = to_clinic_local_naive(appointment.date_time, timezone_name)
+    allow_past = bool(getattr(appointment, "allow_past", False))
+    _ensure_not_past(normalized_start, timezone_name, allow_past=allow_past)
+
     # Double Booking Prevention (rechecked under transaction-level PG advisory lock)
     if appointment.doctor_id or check_unassigned_conflict:
         try:
@@ -206,13 +288,15 @@ async def create_appointment(
                 db=db,
                 tenant_id=tenant_id,
                 doctor_id=appointment.doctor_id,
-                start_time=appointment.date_time,
+                start_time=normalized_start,
                 duration_minutes=getattr(appointment, "duration_minutes", 30),
+                patient_id=appointment.patient_id,
             )
         except HTTPException:
             raise AppointmentConflictError("Doctor is already booked at this time.")
 
-    data = appointment.model_dump()
+    data = appointment.model_dump(exclude={"allow_past"})
+    data["date_time"] = normalized_start
     data["tenant_id"] = tenant_id
     db_appointment = models.Appointment(**data)
     db.add(db_appointment)
@@ -245,7 +329,7 @@ async def create_appointment(
     # Pydantic walk has everything it needs.
     await db.refresh(
         db_appointment,
-        attribute_names=["patient"],
+        attribute_names=["patient", "doctor"],
     )
     # Also explicitly force the patient row's `name` column to load while we
     # still hold the greenlet (the patient_name property reads `self.patient.name`).
@@ -286,6 +370,11 @@ async def update_appointment_status(
         )
         .options(joinedload(models.Appointment.patient))
     )
+    # Row lock prevents concurrent status flips from producing StaleDataError 409s.
+    bind = getattr(db, "bind", None)
+    dialect_name = getattr(getattr(bind, "dialect", None), "name", None)
+    if dialect_name == "postgresql":
+        stmt = stmt.with_for_update(of=models.Appointment)
     result = await db.execute(stmt)
     db_appt = result.scalars().first()
     if not db_appt or not db_appt.patient or db_appt.patient.tenant_id != tenant_id:
@@ -416,7 +505,10 @@ async def update_appointment(
             models.Appointment.id == appointment_id,
             models.Appointment.is_deleted == False,  # noqa: E712
         )
-        .options(joinedload(models.Appointment.patient))
+        .options(
+            joinedload(models.Appointment.patient),
+            joinedload(models.Appointment.doctor),
+        )
     )
     result = await db.execute(stmt)
     db_appt = result.scalars().first()
@@ -425,6 +517,11 @@ async def update_appointment(
         return None
 
     update_data = appointment.model_dump(exclude_unset=True)
+    allow_past = bool(update_data.pop("allow_past", False))
+    timezone_name = await get_tenant_timezone(db, tenant_id)
+
+    if update_data.get("date_time") is not None:
+        update_data["date_time"] = to_clinic_local_naive(update_data["date_time"], timezone_name)
 
     # 1. Validate tenant ownership of related entities
     if "patient_id" in update_data and update_data["patient_id"] is not None:
@@ -474,6 +571,20 @@ async def update_appointment(
     target_doctor_id = update_data.get("doctor_id", db_appt.doctor_id)
     target_start = update_data.get("date_time", db_appt.date_time)
     target_duration = update_data.get("duration_minutes", db_appt.duration_minutes)
+    target_patient_id = update_data.get("patient_id", db_appt.patient_id)
+
+    if date_changed and target_start is not None:
+        # Historical appointments (already in the past) may be corrected
+        # without an explicit opt-in; moving a live/future appointment into
+        # the past still requires allow_past=true.
+        current_start = to_clinic_local_naive(db_appt.date_time, timezone_name)
+        local_now = clinic_local_now_naive(timezone_name)
+        is_historical = (
+            current_start is not None
+            and current_start < local_now - PAST_BOOKING_GRACE
+        )
+        if not is_historical:
+            _ensure_not_past(target_start, timezone_name, allow_past=allow_past)
 
     if date_changed or doc_changed or duration_changed:
         await check_appointment_conflict(
@@ -483,6 +594,7 @@ async def update_appointment(
             start_time=target_start,
             duration_minutes=target_duration,
             exclude_appointment_id=appointment_id,
+            patient_id=target_patient_id,
         )
 
         # 4. If date_time changes and current status is Postponed without explicit status payload, reset to Scheduled
@@ -530,7 +642,7 @@ async def update_appointment(
 
     try:
         await db.commit()
-        await db.refresh(db_appt)
+        await db.refresh(db_appt, attribute_names=["patient", "doctor"])
         invalidate_dashboard_cache(tenant_id)
         schedule_dashboard_precompute(tenant_id)
         return db_appt

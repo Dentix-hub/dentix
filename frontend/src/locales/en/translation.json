@@ -871,6 +871,7 @@
     },
     "table": {
       "patient": "Patient",
+      "doctor": "Doctor",
       "datetime": "Date & Time",
       "notes": "Notes",
       "status": "Status",

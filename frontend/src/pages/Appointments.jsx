@@ -34,7 +34,7 @@ import {
     Search,
     X
 } from 'lucide-react';
-import { createAppointment, deleteAppointment, updateAppointmentStatus } from '@/api';
+import { createAppointment, deleteAppointment } from '@/api';
 import { getDoctors } from '@/api/admin';
 import {
     useAppointments,
@@ -66,6 +66,7 @@ import FollowUpDashboard from '@/features/appointments/FollowUpDashboard';
 import { useAuth } from '@/auth/useAuth';
 import { useTenantStore } from '@/store/tenant.store';
 import AssistantLauncherButton from '@/features/ai/AssistantLauncherButton';
+import { formatApiError } from '@/utils/formatApiError';
 
 const STATUS_OPTIONS = [
     'Scheduled',
@@ -84,6 +85,22 @@ const normalizeViewParam = (param) => {
     if (VALID_APPOINTMENT_VIEWS.includes(param)) return param;
     return null;
 };
+
+const pad2 = (value) => String(value).padStart(2, '0');
+
+/**
+ * Formats a date as clinic-local wall clock (YYYY-MM-DDTHH:mm:ss) without a
+ * timezone suffix. Appointment date_time values are clinic wall clock, not UTC.
+ */
+function formatLocalWallClockIso(value) {
+    if (!value) return '';
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return `${value}T00:00:00`;
+    }
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
 
 const getInitialViewMode = () => {
     if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) return 'list';
@@ -115,6 +132,7 @@ export default function Appointments() {
         duration_minutes: 30
     });
     const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+    const [pendingStatusIds, setPendingStatusIds] = useState(() => new Set());
     const [quickPatient, setQuickPatient] = useState({ name: '', phone: '' });
 
     useEffect(() => {
@@ -159,6 +177,7 @@ export default function Appointments() {
     const { data: patients = [], isLoading: patientsLoading, refetch: refetchPatients } = usePatients();
     const { data: nextVisitRequests = [], isLoading: nvrLoading } = useNextVisitRequests({ status: 'all' });
     const updateMutation = useUpdateAppointment();
+    const updateStatusMutation = useUpdateAppointmentStatus();
     const createPatientMutation = useCreatePatient();
     const scheduleRequestMutation = useScheduleNextVisitRequest();
     const cancelRequestMutation = useCancelNextVisitRequest();
@@ -223,7 +242,7 @@ export default function Appointments() {
         if (!editModal.appt) return;
         const toastId = toast.loading(t('appointments.messages.updating'));
         try {
-            const formattedDate = editModal.date_time ? editModal.date_time.substring(0, 19) : undefined;
+            const formattedDate = editModal.date_time ? formatLocalWallClockIso(editModal.date_time) : undefined;
             const payload = {
                 date_time: formattedDate,
                 duration_minutes: editModal.duration_minutes ? parseInt(editModal.duration_minutes, 10) : 30,
@@ -235,8 +254,7 @@ export default function Appointments() {
             setEditModal({ open: false, appt: null, date_time: '', duration_minutes: 30, doctor_id: '', notes: '' });
             refetchAppointments();
         } catch (err) {
-            const errorMsg = err.response?.data?.detail || t('appointments.messages.update_error');
-            toast.error(errorMsg, { id: toastId });
+            toast.error(formatApiError(err, t('appointments.messages.update_error')), { id: toastId });
         }
     };
 
@@ -254,22 +272,21 @@ export default function Appointments() {
         try {
             const payload = {
                 status: 'Postponed',
-                ...(postponeModal.date_time ? { date_time: postponeModal.date_time.substring(0, 19) } : {})
+                ...(postponeModal.date_time ? { date_time: formatLocalWallClockIso(postponeModal.date_time) } : {})
             };
             await updateMutation.mutateAsync({ id: postponeModal.appt.id, data: payload });
             toast.success(t('appointments.messages.update_success'), { id: toastId });
             setPostponeModal({ open: false, appt: null, date_time: '' });
             refetchAppointments();
         } catch (err) {
-            const errorMsg = err.response?.data?.detail || t('appointments.messages.update_error');
-            toast.error(errorMsg, { id: toastId });
+            toast.error(formatApiError(err, t('appointments.messages.update_error')), { id: toastId });
         }
     };
 
     const handleScheduleRequest = useCallback((request) => {
         setActiveRequestId(request.id);
         const preferredDate = request.preferred_time_window_start
-            ? new Date(request.preferred_time_window_start).toISOString().substring(0, 16)
+            ? formatLocalWallClockIso(request.preferred_time_window_start)
             : getTodayDateTimeStr();
 
         setNewAppt({
@@ -333,21 +350,20 @@ export default function Appointments() {
             });
             refetchAppointments();
             toast.success(t('appointments.messages.booking_success'), { id: toastId });
-        } catch {
-            toast.error(t('appointments.messages.booking_error'), { id: toastId });
+        } catch (err) {
+            toast.error(formatApiError(err, t('appointments.messages.booking_error')), { id: toastId });
         }
     }, [activeRequestId, newAppt, refetchAppointments, scheduleRequestMutation, t, user]);
 
     const handleEventDrop = async (id, newDateTime) => {
         const toastId = toast.loading(t('appointments.messages.updating'));
         try {
-            const formattedDate = newDateTime.substring(0, 19);
+            const formattedDate = formatLocalWallClockIso(newDateTime);
             await updateMutation.mutateAsync({ id, data: { date_time: formattedDate } });
             toast.success(t('appointments.messages.update_success'), { id: toastId });
             refetchAppointments();
         } catch (err) {
-            const errorMsg = err.response?.data?.detail || t('appointments.messages.update_error');
-            toast.error(errorMsg, { id: toastId });
+            toast.error(formatApiError(err, t('appointments.messages.update_error')), { id: toastId });
             refetchAppointments();
         }
     };
@@ -383,14 +399,20 @@ export default function Appointments() {
 
     const handleStatus = useCallback(async (id, status) => {
         const toastId = toast.loading(t('appointments.messages.updating'));
+        setPendingStatusIds(prev => new Set(prev).add(id));
         try {
-            await updateAppointmentStatus(id, status);
-            refetchAppointments();
+            await updateStatusMutation.mutateAsync({ id, status });
             toast.success(t('appointments.messages.update_success'), { id: toastId });
-        } catch {
-            toast.error(t('appointments.messages.update_error'), { id: toastId });
+        } catch (err) {
+            toast.error(formatApiError(err, t('appointments.messages.update_error')), { id: toastId });
+        } finally {
+            setPendingStatusIds(prev => {
+                const next = new Set(prev);
+                next.delete(id);
+                return next;
+            });
         }
-    }, [refetchAppointments, t]);
+    }, [t, updateStatusMutation]);
 
     const handleDeleteConfirm = useCallback(async (id) => {
         const toastId = toast.loading(t('appointments.messages.deleting'));
@@ -412,9 +434,7 @@ export default function Appointments() {
         { id: 'Cancelled', title: t('appointments.status.cancelled_noshow'), dot: 'bg-slate-400' },
     ], [t]);
 
-    const updateStatusMutation = useUpdateAppointmentStatus();
-    const [activeId, setActiveId] = useState(null);
-    const sensors = useSensors(
+    const [activeId, setActiveId] = useState(null);    const sensors = useSensors(
         useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
         useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
     );
@@ -544,6 +564,7 @@ export default function Appointments() {
                     patients={patients}
                     t={t}
                     formatAppointmentDateTime={formatAppointmentDateTime}
+                    pendingStatusIds={pendingStatusIds}
                     onStatusChange={handleStatus}
                     onDelete={(id) => setConfirmDelete({ open: true, id })}
                     onEdit={handleOpenEdit}
@@ -573,6 +594,7 @@ export default function Appointments() {
                                         patients={patients}
                                         t={t}
                                         formatAppointmentDateTime={formatAppointmentDateTime}
+                                        pendingStatusIds={pendingStatusIds}
                                         onStatusChange={handleStatus}
                                         onDelete={(id) => setConfirmDelete({ open: true, id })}
                                         onEdit={handleOpenEdit}
@@ -590,6 +612,7 @@ export default function Appointments() {
                                 patient={patients.find(p => p.id === appointments.find(a => a.id === activeId)?.patient_id)}
                                 t={t}
                                 formatAppointmentDateTime={formatAppointmentDateTime}
+                                pendingStatusIds={pendingStatusIds}
                                 onStatusChange={handleStatus}
                                 onDelete={(id) => setConfirmDelete({ open: true, id })}
                                 onEdit={handleOpenEdit}
@@ -637,7 +660,7 @@ export default function Appointments() {
                                     onChange={event => setNewAppt({ ...newAppt, duration_minutes: event.target.value })}
                                 />
                             </div>
-                            {doctors && doctors.length > 0 && (
+                            {doctors && doctors.length >= 1 && (
                                 <div>
                                     <label className="mb-2 block text-sm font-bold text-text-primary">{t('appointments.edit_form.doctor')}</label>
                                     <select
@@ -860,7 +883,7 @@ const STATUS_DOT_CLASS = {
     Cancelled: 'bg-slate-400',
 };
 
-function StatusSelect({ appt, t, onStatusChange, className = '' }) {
+function StatusSelect({ appt, t, onStatusChange, disabled = false, className = '' }) {
     const dotClass = STATUS_DOT_CLASS[appt.status] || 'bg-slate-400';
     return (
         <div className={`relative flex items-center ${className}`}>
@@ -869,8 +892,9 @@ function StatusSelect({ appt, t, onStatusChange, className = '' }) {
                 aria-hidden="true"
             />
             <select
-                className="min-h-10 w-full rounded-control border border-border bg-surface py-1.5 ps-7 pe-3 text-xs font-semibold text-text-primary outline-none transition-colors hover:border-border-strong focus:border-primary focus:ring-2 focus:ring-primary/20"
+                className="min-h-10 w-full rounded-control border border-border bg-surface py-1.5 ps-7 pe-3 text-xs font-semibold text-text-primary outline-none transition-colors hover:border-border-strong focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60"
                 value={appt.status}
+                disabled={disabled}
                 onChange={(event) => onStatusChange(appt.id, event.target.value)}
                 onPointerDown={(event) => event.stopPropagation()}
                 aria-label={t('appointments.table.change_status')}
@@ -895,6 +919,7 @@ function AppointmentList({
     patients,
     t,
     formatAppointmentDateTime,
+    pendingStatusIds,
     onStatusChange,
     onDelete,
     onEdit,
@@ -1009,6 +1034,10 @@ function AppointmentList({
                                                 <Clock size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
                                                 <span dir="ltr" className="min-w-0 truncate">{formatAppointmentDateTime(appt.date_time)}</span>
                                             </p>
+                                            <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary">
+                                                <User size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
+                                                <span className="min-w-0 truncate">{appt.doctor_name || '-'}</span>
+                                            </p>
                                         </div>
                                         <div className="flex items-center gap-2">
                                             <button
@@ -1049,7 +1078,7 @@ function AppointmentList({
                                     )}
 
                                     <div className="mt-3 border-t border-border pt-3">
-                                        <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} />
+                                        <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} disabled={pendingStatusIds?.has(appt.id)} />
                                     </div>
                                 </article>
                             );
@@ -1062,6 +1091,7 @@ function AppointmentList({
                                 <thead className="border-b border-border bg-surface-subtle text-xs font-semibold text-text-secondary">
                                     <tr>
                                         <th scope="col" className="px-4 py-3 text-start">{t('appointments.table.patient')}</th>
+                                        <th scope="col" className="px-4 py-3 text-start">{t('appointments.table.doctor')}</th>
                                         <th scope="col" className="px-4 py-3 text-start">{t('appointments.table.datetime')}</th>
                                         <th scope="col" className="px-4 py-3 text-start">{t('appointments.table.notes')}</th>
                                         <th scope="col" className="px-4 py-3 text-start">{t('appointments.table.status')}</th>
@@ -1081,6 +1111,7 @@ function AppointmentList({
                                                         <span className="max-w-48 truncate font-semibold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</span>
                                                     </div>
                                                 </td>
+                                                <td className="px-4 py-3.5 text-sm text-text-secondary">{appt.doctor_name || '-'}</td>
                                                 <td className="px-4 py-3.5">
                                                     <div className="flex items-center gap-1.5 text-sm text-text-secondary tabular-nums">
                                                         <Calendar size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
@@ -1089,7 +1120,7 @@ function AppointmentList({
                                                 </td>
                                                 <td className="max-w-xs truncate px-4 py-3.5 text-sm text-text-secondary">{appt.notes || '-'}</td>
                                                 <td className="px-4 py-3.5">
-                                                    <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} className="min-w-40 max-w-48" />
+                                                    <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} disabled={pendingStatusIds?.has(appt.id)} className="min-w-40 max-w-48" />
                                                 </td>
                                                 <td className="px-4 py-3.5">
                                                     <div className="flex justify-center gap-2">
@@ -1141,6 +1172,7 @@ const KanbanColumn = ({
     patients,
     t,
     formatAppointmentDateTime,
+    pendingStatusIds,
     onStatusChange,
     onDelete,
     onEdit,
@@ -1169,6 +1201,7 @@ const KanbanColumn = ({
                         patient={patients.find(p => p.id === appt.patient_id)}
                         t={t}
                         formatAppointmentDateTime={formatAppointmentDateTime}
+                        pendingStatusIds={pendingStatusIds}
                         onStatusChange={onStatusChange}
                         onDelete={onDelete}
                         onEdit={onEdit}
@@ -1190,6 +1223,7 @@ const AppointmentCard = ({
     patient,
     t,
     formatAppointmentDateTime,
+    pendingStatusIds,
     onStatusChange,
     onDelete,
     onEdit,
@@ -1281,6 +1315,11 @@ const AppointmentCard = ({
                 <span dir="ltr" className="min-w-0 truncate">{formatAppointmentDateTime(appt.date_time)}</span>
             </div>
 
+            <div className="mb-2.5 flex min-w-0 items-center gap-1.5 text-xs font-medium text-text-secondary">
+                <User size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
+                <span className="min-w-0 truncate">{appt.doctor_name || '-'}</span>
+            </div>
+
             {appt.notes && (
                 <p className="mb-3 line-clamp-2 break-words text-xs text-text-secondary">
                     {appt.notes}
@@ -1289,7 +1328,7 @@ const AppointmentCard = ({
 
             {!isOverlay && (
                 <div className="border-t border-border pt-2.5">
-                    <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} />
+                    <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} disabled={pendingStatusIds?.has(appt.id)} />
                 </div>
             )}
         </article>

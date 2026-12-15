@@ -313,7 +313,8 @@ async def test_update_appointment_two_doctors_same_time_allowed(async_db_session
     await async_db_session.flush()
 
     p1 = make_patient(t1.id, "Patient 1")
-    async_db_session.add(p1)
+    p2 = make_patient(t1.id, "Patient 2")
+    async_db_session.add_all([p1, p2])
     await async_db_session.flush()
 
     slot = datetime(2026, 11, 10, 10, 0)
@@ -328,7 +329,7 @@ async def test_update_appointment_two_doctors_same_time_allowed(async_db_session
         status="Scheduled",
     )
     appt_doc2 = models.Appointment(
-        patient_id=p1.id,
+        patient_id=p2.id,
         tenant_id=t1.id,
         doctor_id=doc2.id,
         date_time=later_slot,

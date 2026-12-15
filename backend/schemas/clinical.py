@@ -54,6 +54,8 @@ class AppointmentUpdate(BaseModel):
     notes: Optional[str] = None
     doctor_id: Optional[int] = None
     price_list_id: Optional[int] = None
+    # Explicit opt-in for rescheduling/backfilling historical appointments.
+    allow_past: bool = False
 
     @field_validator("status")
     @classmethod
@@ -66,6 +68,8 @@ class AppointmentUpdate(BaseModel):
 class AppointmentCreate(AppointmentBase):
     duration_minutes: int = Field(30, gt=0, le=1440)
     status: str = "Scheduled"
+    # Explicit opt-in for recording historical appointments.
+    allow_past: bool = False
 
     @field_validator("status")
     @classmethod
@@ -92,6 +96,7 @@ class Appointment(AppointmentBase):
     date_time: Optional[datetime] = None  # Safe retrieval
     patient: Optional[PatientSummary] = None
     patient_name: Optional[str] = None
+    doctor_name: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -23,6 +23,7 @@ from ..utils.audit_logger import log_admin_action
 import traceback
 from backend.models.system import SystemError, ErrorLevel, ErrorSource
 from backend.core.logging_sanitizer import sanitize_text, sanitize_stack_trace
+from backend.crud.appointment import AppointmentConflictError, PastAppointmentError
 
 logger = logging.getLogger("smart_clinic")
 
@@ -64,6 +65,12 @@ async def create_appointment(
         return success_response(data=data, message="Appointment created successfully")
     except HTTPException:
         raise
+    except AppointmentConflictError as e:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except PastAppointmentError as e:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         await db.rollback()
         error_log = SystemError(
@@ -191,6 +198,12 @@ async def update_appointment(
         return success_response(data=updated, message="Appointment updated successfully")
     except HTTPException:
         raise
+    except AppointmentConflictError as e:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except PastAppointmentError as e:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except StaleDataError:
         await db.rollback()
         raise HTTPException(
