@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     Percent,
     DollarSign,
+    CalendarDays,
     Loader2,
     Save,
     ShieldAlert,
@@ -27,12 +28,17 @@ export default function DoctorSettingsDrawer({
 
     const [commissionPercent, setCommissionPercent] = useState('');
     const [fixedSalary, setFixedSalary] = useState('');
+    const [hireDate, setHireDate] = useState('');
     const [formError, setFormError] = useState('');
+    const initialHireDateRef = useRef('');
 
     useEffect(() => {
         if (doctor) {
+            const nextHireDate = doctor.hire_date ? String(doctor.hire_date).slice(0, 10) : '';
             setCommissionPercent(String(doctor.commission_percent || 0));
             setFixedSalary(String(doctor.fixed_salary || 0));
+            setHireDate(nextHireDate);
+            initialHireDateRef.current = nextHireDate;
             setFormError('');
         }
     }, [doctor]);
@@ -53,11 +59,18 @@ export default function DoctorSettingsDrawer({
             return;
         }
 
+        const payload = {
+            commission_percent: commission,
+            fixed_salary: salary,
+        };
+        // Only send hire_date when the user set it or changed it from the
+        // loaded value; otherwise keep the payload a minimal partial update.
+        if (hireDate || hireDate !== initialHireDateRef.current) {
+            payload.hire_date = hireDate || null;
+        }
+
         try {
-            await onSave({
-                commission_percent: commission,
-                fixed_salary: salary,
-            });
+            await onSave(payload);
             onClose();
         } catch (err) {
             setFormError(formatApiError(err, err.message || t('common.error_occurred', 'حدث خطأ أثناء حفظ الإعدادات')));
@@ -165,6 +178,32 @@ export default function DoctorSettingsDrawer({
                             <p className="text-[11px] text-text-secondary">
                                 {t('finance.compensation.salary_desc', 'مبلغ ثابت يضاف لمستحقات الطبيب شهرياً')}
                             </p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <label htmlFor="doctor-hire-date" className="flex items-center gap-1.5 text-xs font-bold text-text-primary">
+                                <CalendarDays className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                <span>{t('finance.compensation.hire_date', 'تاريخ التعيين')}</span>
+                            </label>
+                            <input
+                                id="doctor-hire-date"
+                                type="date"
+                                dir="ltr"
+                                value={hireDate}
+                                onChange={(e) => setHireDate(e.target.value)}
+                                className="w-full rounded-control border border-border bg-background px-3 py-2 text-xs font-mono tabular-nums text-text-primary transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
+                            />
+                            <div className="space-y-1 rounded-control border border-primary/15 bg-primary/5 px-3 py-2">
+                                <p className="text-xs font-semibold text-text-primary">
+                                    {t('finance.compensation.proration_hint', 'عند التعيين خلال الشهر يُحتسب الراتب الثابت بالتناسب:')}
+                                </p>
+                                <p className="font-mono text-xs tabular-nums text-primary-700 dark:text-primary-400" dir="ltr">
+                                    {t('finance.compensation.proration_formula', 'Salary × Period Days ÷ Month Days')}
+                                </p>
+                                <p className="text-xs text-text-secondary">
+                                    {t('finance.compensation.hire_date_hint', 'تُستبعد الأيام السابقة لتاريخ التعيين من استحقاق الراتب.')}
+                                </p>
+                            </div>
                         </div>
                     </form>
 

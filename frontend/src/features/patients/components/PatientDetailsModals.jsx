@@ -131,6 +131,7 @@ const PatientDetailsModals = ({
             isOpen={isPaymentModalOpen}
             onClose={() => setIsPaymentModalOpen(false)}
             onAdd={handleSavePayment}
+            remainingBalance={patient?.all_time_outstanding ?? patient?.outstanding_balance ?? null}
         />
 
         {isToothSelectModalOpen && (

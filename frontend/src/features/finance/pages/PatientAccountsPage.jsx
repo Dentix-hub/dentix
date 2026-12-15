@@ -62,6 +62,11 @@ export default function PatientAccountsPage() {
         setSortDirection(direction);
     };
 
+    const hasCreditBalances = useMemo(
+        () => (Array.isArray(items) ? items : []).some((row) => Number(row.credit_balance) > 0),
+        [items],
+    );
+
     const sortedItems = useMemo(() => {
         if (!sortBy || !Array.isArray(items) || items.length === 0) return items;
         const dir = sortDirection === 'asc' ? 1 : -1;
@@ -186,6 +191,21 @@ export default function PatientAccountsPage() {
                 />
             ),
         },
+        ...(hasCreditBalances ? [{
+            id: 'credit_balance',
+            header: t('finance.receivables.credit_balance', 'رصيد دائن للمريض'),
+            align: 'end',
+            sortable: true,
+            cell: (row) => (
+                Number(row.credit_balance) > 0 ? (
+                    <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
+                        <Money amount={row.credit_balance} tone="positive" size="xs" />
+                    </span>
+                ) : (
+                    <span className="text-text-muted">—</span>
+                )
+            ),
+        }] : []),
         {
             id: 'actions',
             header: t('common.actions', 'إجراءات'),
@@ -261,6 +281,13 @@ export default function PatientAccountsPage() {
                     <Money amount={row.total_paid} tone="positive" size="xs" />
                 </div>
             </div>
+
+            {Number(row.credit_balance) > 0 && (
+                <div className="flex items-center justify-between rounded-control border border-emerald-200 bg-emerald-50/60 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
+                    <span>{t('finance.receivables.credit_balance', 'رصيد دائن للمريض')}</span>
+                    <Money amount={row.credit_balance} tone="positive" size="xs" />
+                </div>
+            )}
         </article>
     );
 
@@ -374,6 +401,7 @@ export default function PatientAccountsPage() {
             <RecordPaymentModal
                 isOpen={isRecordModalOpen}
                 initialPatientId={recordPaymentForPatient?.patient_id || recordPaymentForPatient?.id || ''}
+                remainingBalance={recordPaymentForPatient?.all_time_outstanding ?? null}
                 onClose={() => {
                     setIsRecordModalOpen(false);
                     setRecordPaymentForPatient(null);

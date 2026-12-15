@@ -27,6 +27,7 @@ export default function OverviewPage() {
         totalDeductions,
         netResult,
         allTimeOutstanding,
+        totalCreditBalance,
         doctorDuesTotal,
         staffDuesTotal,
         labDebtTotal,
@@ -90,6 +91,7 @@ export default function OverviewPage() {
                 collected={collected}
                 totalDeductions={totalDeductions}
                 netResult={netResult}
+                totalCreditBalance={totalCreditBalance}
                 isLoading={isLoading}
             />
 

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from datetime import date, timezone
+from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import func, select
 
 from backend import models, schemas
+from backend.core.money import as_decimal, quantize_money
 from backend.core.permissions import DOCTOR_ROLES
 from backend.crud import billing as billing_crud
 from backend.crud import reporting as reporting_crud
@@ -263,3 +265,46 @@ class BillingService(LegacyBillingService):
         revenue = (await self._scalar(revenue_stmt)) - float(adj["general_discounts"])
         payments = (await self._scalar(payment_stmt)) + float(adj["cash_delta"])
         return max(0.0, revenue - payments)
+
+    async def get_credit_balance(
+        self,
+        patient_id: Optional[int] = None,
+    ) -> Decimal:
+        """Overpayment held on account: ``max(0, total_paid - net_charges)``."""
+        revenue_stmt = (
+            select(func.sum(models.Treatment.cost - models.Treatment.discount))
+            .join(models.Patient)
+            .where(
+                models.Patient.tenant_id == self.tenant_id,
+                models.Patient.is_deleted == False,  # noqa: E712
+                models.Treatment.is_deleted == False,  # noqa: E712
+            )
+        )
+        payment_stmt = (
+            select(func.sum(models.Payment.amount))
+            .join(models.Patient)
+            .where(
+                models.Patient.tenant_id == self.tenant_id,
+                models.Patient.is_deleted == False,  # noqa: E712
+            )
+        )
+        revenue_stmt = self._apply_patient_scope(revenue_stmt)
+        payment_stmt = self._apply_patient_scope(payment_stmt)
+        if patient_id:
+            revenue_stmt = revenue_stmt.where(
+                models.Treatment.patient_id == patient_id
+            )
+            payment_stmt = payment_stmt.where(models.Payment.patient_id == patient_id)
+        adj = await query_adjustment_summary_totals(
+            self.db,
+            self.tenant_id,
+            patient_id=patient_id,
+            patient_assigned_doctor_id=self.doctor_patient_scope_id,
+        )
+        net_charges = as_decimal(await self._scalar(revenue_stmt)) - as_decimal(
+            adj["general_discounts"]
+        )
+        total_paid = as_decimal(await self._scalar(payment_stmt)) + as_decimal(
+            adj["cash_delta"]
+        )
+        return quantize_money(max(Decimal("0.00"), total_paid - net_charges))

@@ -55,4 +55,46 @@ describe('PaymentModal design-system migration', () => {
         render(<PaymentModal isOpen onClose={() => {}} onAdd={() => {}} />);
         expect(screen.getByRole('dialog', { name: 'إضافة دفعة مالية' })).toHaveAttribute('data-dentix-overlay', 'dialog');
     });
+
+    it('warns before overpayment and requires explicit confirmation', () => {
+        const onAdd = vi.fn();
+        render(
+            <PaymentModal
+                isOpen
+                onClose={() => {}}
+                onAdd={onAdd}
+                remainingBalance={100}
+            />
+        );
+
+        const amountInput = screen.getByRole('spinbutton', { name: 'المبلغ المدفوع' });
+        const submit = () => screen.getByRole('button', { name: 'إضافة' });
+
+        // Amount within the remaining balance: no warning, submit allowed.
+        fireEvent.change(amountInput, { target: { value: '80' } });
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(submit()).toBeEnabled();
+
+        // Amount above the remaining balance: explicit warning + blocked submit.
+        fireEvent.change(amountInput, { target: { value: '150' } });
+        expect(screen.getByRole('alert')).toBeInTheDocument();
+        expect(screen.getByText(/credit_balance/)).toBeInTheDocument();
+        expect(submit()).toBeDisabled();
+        fireEvent.click(submit());
+        expect(onAdd).not.toHaveBeenCalled();
+
+        // Confirming unlocks submission.
+        fireEvent.click(screen.getByRole('checkbox'));
+        expect(submit()).toBeEnabled();
+
+        // Changing the amount resets the confirmation.
+        fireEvent.change(amountInput, { target: { value: '120' } });
+        expect(screen.getByRole('checkbox')).not.toBeChecked();
+        expect(submit()).toBeDisabled();
+
+        // Confirming again submits the payment.
+        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(submit());
+        expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ amount: '120' }));
+    });
 });

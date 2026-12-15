@@ -2,7 +2,7 @@ import { passwordPolicyError, PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from '@
 import { useCallback, useState, useEffect, useRef } from 'react';
 import logger from '@/utils/logger';
 import { getUsers, registerUser, updateUser, deleteUser } from '../api';
-import { UserPlus, Trash2, Shield, User, Users, Edit } from 'lucide-react';
+import { UserPlus, Trash2, Shield, User, Users, Edit, Wallet } from 'lucide-react';
 import { ConfirmDialog, EmptyState, Modal, PageHeader, Button, Badge, SkeletonBox, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 import { MODULE_KEYS, ROLE_DEFAULT_MODULE_ACCESS, parsePermissionsModules } from '@/auth/usePermissions';
@@ -250,6 +250,42 @@ export default function UsersManager() {
                     </Button>
                 }
             />
+            <div className="rounded-card border border-border bg-surface-subtle/40 p-4 sm:p-5">
+                <div className="flex items-start gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary-700 dark:text-primary-400">
+                        <Wallet size={18} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 space-y-2">
+                        <div className="space-y-0.5">
+                            <p className="text-sm font-bold text-text-primary">
+                                {t('users.finance_links.title', 'الروابط المالية للمستخدمين')}
+                            </p>
+                            <p className="text-xs text-text-secondary">
+                                {t(
+                                    'users.finance_links.description',
+                                    'الأطباء: إعداد نسب العمولة والرواتب من صفحة أتعاب الأطباء. الموظفون والمديرون: إدارة الرواتب من صفحة رواتب الموظفين.',
+                                )}
+                            </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                            <a
+                                href="/finance/team/doctors"
+                                className="inline-flex min-h-10 items-center gap-1.5 rounded-control border border-border bg-surface px-3 py-2 text-xs font-bold text-text-primary transition-colors hover:border-primary-300 hover:text-primary-700 dark:hover:text-primary-400"
+                            >
+                                <Wallet size={14} aria-hidden="true" />
+                                {t('users.finance_links.doctors', 'أتعاب الأطباء')}
+                            </a>
+                            <a
+                                href="/finance/team/payroll"
+                                className="inline-flex min-h-10 items-center gap-1.5 rounded-control border border-border bg-surface px-3 py-2 text-xs font-bold text-text-primary transition-colors hover:border-primary-300 hover:text-primary-700 dark:hover:text-primary-400"
+                            >
+                                <Users size={14} aria-hidden="true" />
+                                {t('users.finance_links.payroll', 'رواتب الموظفين')}
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
             {loading && users.length === 0 ? (
                 <div className="space-y-3 rounded-card border border-border bg-surface p-5" role="status">
                     <p className="text-sm font-medium text-text-secondary">{t('users.loading')}</p>

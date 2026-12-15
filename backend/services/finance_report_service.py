@@ -65,6 +65,13 @@ class FinanceReportService:
         "net_operational_result": ("net_operational_result",),
     }
 
+    # Explanatory values that must not change the contract-defined metric list.
+    EXPLANATORY_METRIC_PATHS = {
+        "salaries_paid": ("deductions", "salaries_paid"),
+        "accrued_salaries": ("deductions", "accrued_salaries"),
+        "total_credit_balance": ("income", "total_credit_balance"),
+    }
+
     def __init__(self, db: AsyncSession, tenant_id: int) -> None:
         self.summary = FinanceSummaryService(db, tenant_id)
 
@@ -141,11 +148,21 @@ class FinanceReportService:
                 }
             )
 
+        explanatory_metrics = [
+            {
+                "metric": metric_id,
+                "current": round(self._value(current, path), 2),
+                "comparison": round(self._value(comparison, path), 2),
+            }
+            for metric_id, path in self.EXPLANATORY_METRIC_PATHS.items()
+        ]
+
         return {
             "definition_version": current.get("definition_version"),
             "currency": current.get("currency", "EGP"),
             "current_period": current_period.metadata(),
             "comparison_period": comparison_period.metadata(),
             "metrics": metrics,
+            "explanatory_metrics": explanatory_metrics,
             "metric_definitions": current.get("metric_definitions", {}),
         }

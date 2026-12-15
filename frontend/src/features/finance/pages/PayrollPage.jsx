@@ -108,6 +108,79 @@ export default function PayrollPage() {
         };
     };
 
+    // Individual salary disbursements: every recorded payment is cancellable,
+    // not just the latest one attached to the employee row.
+    const renderPaymentHistory = (row) => {
+        const payments = Array.isArray(row.payments) ? row.payments : [];
+        if (payments.length === 0) return null;
+        return (
+            <ul data-testid={`payroll-payment-history-${row.id}`} className="mt-1.5 space-y-1">
+                {payments.map((payment) => (
+                    <li
+                        key={payment.id}
+                        className="flex flex-wrap items-center gap-1.5 text-xs text-text-secondary"
+                    >
+                        <Money amount={payment.amount} size="xs" tone="positive" />
+                        {payment.payment_date && (
+                            <bdi dir="ltr" className="font-mono tabular-nums">
+                                {String(payment.payment_date).slice(0, 10)}
+                            </bdi>
+                        )}
+                        {payment.is_partial && (
+                            <span className="rounded-full border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-semibold">
+                                {t('finance.payroll.payment_partial_badge', 'جزئية')}
+                            </span>
+                        )}
+                        {canWriteFinance && payment.id != null && (
+                            <button
+                                type="button"
+                                onClick={() => setPendingDeletePaymentId(payment.id)}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-control text-destructive transition-colors hover:bg-destructive/10"
+                                title={t('finance.payroll.cancel_this_payment', 'إلغاء هذه الدفعة')}
+                                aria-label={`${t('finance.payroll.cancel_this_payment', 'إلغاء هذه الدفعة')} ${payment.amount}`}
+                            >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        );
+    };
+
+    // Future hires already exist in the roster but are not due yet. Surface the
+    // entitlement accrued to date next to the month-end entitlement.
+    const renderFutureHire = (row, { mobile = false } = {}) => {
+        if (!row.starts_in_future) return null;
+        return (
+            <div
+                data-testid={mobile ? 'mobile-payroll-future-hire' : 'payroll-future-hire'}
+                className="mt-1 space-y-1 rounded-control border border-amber-200 bg-amber-50/70 px-2 py-1.5 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-300"
+            >
+                <span className="flex flex-wrap items-center gap-1 font-bold">
+                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t('finance.payroll.starts_in_future', 'يبدأ لاحقاً')}</span>
+                    {row.hire_date && (
+                        <span className="font-normal">
+                            · {t('finance.payroll.hired_on', 'تعيين:')}{' '}
+                            <bdi dir="ltr" className="font-mono tabular-nums">{row.hire_date}</bdi>
+                        </span>
+                    )}
+                </span>
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                    <span>
+                        {t('finance.payroll.accrued_to_date', 'المستحق حتى اليوم')}:{' '}
+                        <Money amount={row.accrued_to_date} size="xs" />
+                    </span>
+                    <span>
+                        {t('finance.payroll.month_end_entitlement', 'استحقاق نهاية الشهر')}:{' '}
+                        <Money amount={row.month_end_entitlement} size="xs" />
+                    </span>
+                </div>
+            </div>
+        );
+    };
+
     // Columns Definition for DataTable
     const columns = [
         {
@@ -122,6 +195,7 @@ export default function PayrollPage() {
                             {getPayrollRoleLabel(row.role, t)}
                         </span>
                     )}
+                    {renderPaymentHistory(row)}
                 </div>
             ),
         },
@@ -141,6 +215,7 @@ export default function PayrollPage() {
             width: '150px',
             cell: (row) => (
                 <div className="text-xs text-text-secondary tabular-nums">
+                    {renderFutureHire(row)}
                     {row.is_new_this_month ? (
                         <div className="space-y-0.5">
                             <span className="text-primary-700 dark:text-primary-400 font-semibold block">

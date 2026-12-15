@@ -7,7 +7,7 @@ Extracted from routers/accounting.py to follow service layer pattern.
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, case
-from datetime import datetime
+from datetime import date, datetime
 from typing import List, Dict, Any, Optional
 
 from backend import models
@@ -645,7 +645,7 @@ class AccountingService:
             payments_by_user[p.user_id].append(p)
 
         # Explicitly approved payroll-eligible roles only
-        eligible_roles = ["receptionist", "nurse", "assistant", "accountant"]
+        eligible_roles = ["receptionist", "nurse", "assistant", "accountant", "manager"]
         emp_filters = [
             models.User.tenant_id == self.tenant_id,
             models.User.role.in_(eligible_roles),
@@ -664,26 +664,59 @@ class AccountingService:
         employees = (await self.db.execute(stmt)).scalars().all()
 
         result = []
+        today = date.today()
+        month_start = date(year, mon, 1)
+        month_end = date(year, mon, days_in_month)
         for emp in employees:
             base_salary = float(emp.fixed_salary or 0.0)
 
-            # Prorated calculation
-            is_new_this_month = False
-            days_worked = days_in_month
-            prorated_salary = base_salary
+            hire_date = emp.hire_date
+            if isinstance(hire_date, str):
+                hire_date = datetime.strptime(hire_date, "%Y-%m-%d").date()
 
-            if emp.hire_date:
-                hire_date = emp.hire_date
-                if isinstance(hire_date, str):
-                    hire_date = datetime.strptime(hire_date, "%Y-%m-%d").date()
-                if hire_date.year == year and hire_date.month == mon:
-                    is_new_this_month = True
-                    days_worked = max(1, days_in_month - hire_date.day + 1)
-                    prorated_salary = base_salary * (days_worked / days_in_month)
+            is_new_this_month = bool(
+                hire_date and hire_date.year == year and hire_date.month == mon
+            )
+            starts_in_future = bool(hire_date and hire_date > today)
+
+            # Month-end entitlement is the full prorated salary for the month.
+            entitlement_start = (
+                max(month_start, hire_date) if hire_date else month_start
+            )
+            days_worked = (
+                (month_end - entitlement_start).days + 1
+                if entitlement_start <= month_end
+                else 0
+            )
+            month_end_entitlement = (
+                base_salary * (days_worked / days_in_month)
+                if days_worked > 0
+                else 0.0
+            )
+
+            # Accrued-to-date counts only days actually worked up to today.
+            accrued_end = min(today, month_end)
+            accrued_start = max(month_start, hire_date) if hire_date else month_start
+            accrued_days = (
+                (accrued_end - accrued_start).days + 1
+                if accrued_start <= accrued_end
+                else 0
+            )
+            accrued_to_date = (
+                base_salary * (accrued_days / days_in_month)
+                if accrued_days > 0
+                else 0.0
+            )
+            if month_end < today:
+                # Closed month: everything earned in it is already accrued.
+                accrued_to_date = month_end_entitlement
+
+            prorated_salary = round(month_end_entitlement, 2)
 
             emp_payments = payments_by_user.get(emp.id, [])
             total_paid_for_emp = sum(float(p.amount or 0.0) for p in emp_payments)
-            payable_amount = round(prorated_salary, 2)
+            # A future hire is not due yet even inside the current month.
+            payable_amount = 0.0 if starts_in_future else round(prorated_salary, 2)
             paid_amount = round(total_paid_for_emp, 2)
             remaining_amount = max(0.0, round(payable_amount - paid_amount, 2))
 
@@ -722,7 +755,10 @@ class AccountingService:
                     "paid_amount": paid_amount,
                     "remaining_amount": remaining_amount,
                     "status": status,
-                    "hire_date": str(emp.hire_date) if emp.hire_date else None,
+                    "month_end_entitlement": round(month_end_entitlement, 2),
+                    "accrued_to_date": round(accrued_to_date, 2),
+                    "starts_in_future": starts_in_future,
+                    "hire_date": hire_date.isoformat() if hire_date else None,
                     "payments": payments_history,
                     "payment": latest_payment,
                     "is_paid": status == "paid",
@@ -1123,6 +1159,10 @@ class AccountingService:
                 func.sum(case((all_time_balance > 0, all_time_balance), else_=0.0)),
                 0.0,
             ),
+            func.coalesce(
+                func.sum(case((all_time_balance < 0, -all_time_balance), else_=0.0)),
+                0.0,
+            ),
         ).select_from(report_subquery)
         summary_row = (await self.db.execute(summary_stmt)).one()
 
@@ -1166,6 +1206,7 @@ class AccountingService:
                 "total_paid": float(summary_row[1]),
                 "period_balance": float(summary_row[2]),
                 "total_outstanding": float(summary_row[3]),
+                "total_credit_balance": float(summary_row[4]),
             },
             "patients": patients_data,
         }

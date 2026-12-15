@@ -1206,6 +1206,12 @@
     "messages": {
       "save_error": "فشل حفظ بيانات المستخدم",
       "delete_error": "فشل حذف المستخدم"
+    },
+    "finance_links": {
+      "title": "الروابط المالية للمستخدمين",
+      "description": "الأطباء: إعداد نسب العمولة والرواتب من صفحة أتعاب الأطباء. الموظفون والمديرون: إدارة الرواتب من صفحة رواتب الموظفين.",
+      "doctors": "أتعاب الأطباء",
+      "payroll": "رواتب الموظفين"
     }
   },
   "language": {
@@ -3730,7 +3736,9 @@
       "net_invoiced": "الصافي",
       "deductions": "إجمالي الخصومات والالتزامات",
       "all_time_debt": "إجمالي الدين المتراكم",
-      "net_profit": "صافي الدخل التشغيلي للعيادة (Net Operating Profit)"
+      "net_profit": "صافي الدخل التشغيلي للعيادة (Net Operating Profit)",
+      "total_credit_balance": "إجمالي الأرصدة الدائنة للمرضى",
+      "total_credit_balance_sub": "مبالغ مسجلة كرصيد دائن للمرضى"
     },
     "overview": {
       "title": "نظرة عامة على المالية",
@@ -3779,7 +3787,11 @@
       "filter_patient_prefix": "مريض",
       "filter_file_prefix": "ملف",
       "filter_receipt_prefix": "سند",
-      "filter_doctor_prefix": "طبيب"
+      "filter_doctor_prefix": "طبيب",
+      "overpayment_confirm": "أؤكد تسجيل المبلغ الزائد كرصيد دائن للمريض",
+      "overpayment_explainer": "المتبقي: {{balance}} · الزيادة: {{excess}} ستُسجل كرصيد دائن للمريض (credit_balance).",
+      "overpayment_title": "المبلغ أكبر من المتبقي على المريض",
+      "remaining_balance": "المتبقي على المريض"
     },
     "expenses": {
       "title": "المصروفات والتشغيل",
@@ -3827,7 +3839,8 @@
         "laboratory": "معامل",
         "salaries": "رواتب وأجور",
         "other": "أخرى"
-      }
+      },
+      "lab_order_costs": "تكلفة طلبات المعمل"
     },
     "compensation": {
       "doctors": "مستحقات الأطباء",
@@ -3858,7 +3871,11 @@
       "doctor_details": "تفاصيل حساب الطبيب",
       "doctor_details_sub": "كشف حساب الحالات العلاجية ومطالبات المعامل",
       "treatments_tab": "الحالات العلاجية المنفذة",
-      "lab_orders_tab": "مطالبات المعامل"
+      "lab_orders_tab": "مطالبات المعامل",
+      "hire_date": "تاريخ التعيين",
+      "hire_date_hint": "تُستبعد الأيام السابقة لتاريخ التعيين من استحقاق الراتب.",
+      "proration_formula": "الراتب × أيام الفترة ÷ أيام الشهر",
+      "proration_hint": "عند التعيين خلال الشهر يُحتسب الراتب الثابت بالتناسب:"
     },
     "doctors": {
       "title": "مستحقات ونسب الأطباء",
@@ -3923,7 +3940,12 @@
         "accountant": "محاسب",
         "doctor": "طبيب",
         "admin": "مدير"
-      }
+      },
+      "accrued_to_date": "المستحق حتى اليوم",
+      "cancel_this_payment": "إلغاء هذه الدفعة",
+      "month_end_entitlement": "استحقاق نهاية الشهر",
+      "payment_partial_badge": "جزئية",
+      "starts_in_future": "يبدأ لاحقاً"
     },
     "activity": {
       "title": "سجل الحركات المالية",
@@ -4049,7 +4071,11 @@
       "col_metric": "المؤشر",
       "col_current_period": "الفترة الحالية",
       "col_previous_period": "الفترة السابقة",
-      "col_change": "التغير %"
+      "col_change": "التغير %",
+      "accrued_memo_badge": "مستحق غير مصروف",
+      "cash_basis_note": "ملاحظة: تُحتسب مشتريات المخزون عند الدفع النقدي (الأساس النقدي)، لذلك قد يختلف صافي النتيجة التشغيلية عن الربح الاستحقاقي.",
+      "metric_salaries_paid": "الرواتب المصروفة فعلياً",
+      "metric_accrued_salaries": "الرواتب المستحقة (غير مصروفة)"
     },
     "permissions": {
       "access_denied": "غير مصرح بالوصول إلى هذا القسم",

@@ -260,6 +260,15 @@ class AccountingService(PeriodAccountingService):
                 direct.get(doctor_id, 0.0) + allocated.get(doctor_id, 0.0),
                 2,
             )
+            production_cap = round(
+                sum(
+                    max(0.0, value)
+                    for value in doctor_patient_net.get(doctor_id, {}).values()
+                ),
+                2,
+            )
+            # Patient overpayment is credit, never commissionable production.
+            commissionable_collection = min(collected, production_cap)
             commission_percent = float(user.commission_percent or 0.0)
             monthly_fixed = float(user.fixed_salary or 0.0)
             fixed_period = await self._period_fixed_amount(
@@ -267,7 +276,7 @@ class AccountingService(PeriodAccountingService):
                 original_start,
                 original_end,
             )
-            commission_base = max(0.0, collected - lab_cost)
+            commission_base = max(0.0, commissionable_collection - lab_cost)
             commission_amount = round(
                 commission_base * (commission_percent / 100.0),
                 2,
@@ -286,6 +295,11 @@ class AccountingService(PeriodAccountingService):
                     "commission_base": commission_base,
                     "commission_percent": commission_percent,
                     "commission_amount": commission_amount,
+                    "production_cap": production_cap,
+                    "overpayment_credit": round(
+                        max(0.0, collected - commissionable_collection),
+                        2,
+                    ),
                     "fixed_salary": monthly_fixed,
                     "fixed_salary_period": fixed_period,
                     "total_due": round(commission_amount + fixed_period, 2),

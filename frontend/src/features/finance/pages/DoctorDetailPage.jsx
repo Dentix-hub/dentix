@@ -124,7 +124,7 @@ export default function DoctorDetailPage() {
         },
         {
             id: 'cost',
-            header: t('finance.expenses.lab_total', 'تكلفة المعمل'),
+            header: t('finance.expenses.lab_order_costs', 'تكلفة طلبات المعمل'),
             align: 'end',
             sortable: false,
             cell: (row) => (
@@ -243,7 +243,7 @@ export default function DoctorDetailPage() {
 
             {/* Doctor Settings Drawer */}
             <DoctorSettingsDrawer
-                doctor={data ? { doctor_id: doctorId, doctor_name: data.doctor_name, commission_percent: data.commission_percent, fixed_salary: data.fixed_salary } : null}
+                doctor={data ? { doctor_id: doctorId, doctor_name: data.doctor_name, commission_percent: data.commission_percent, fixed_salary: data.fixed_salary, hire_date: data.hire_date } : null}
                 isOpen={isSettingsOpen}
                 onClose={() => setIsSettingsOpen(false)}
                 onSave={async (formData) => {

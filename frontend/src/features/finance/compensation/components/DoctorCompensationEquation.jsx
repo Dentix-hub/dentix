@@ -44,7 +44,7 @@ export default function DoctorCompensationEquation({
                 <div className="p-3.5 space-y-1 text-center">
                     <span className="text-[11px] font-semibold text-text-secondary block">
                         <span className="me-1 text-text-muted" aria-hidden="true">−</span>
-                        {t('finance.expenses.lab_total', 'تكاليف المعمل')}
+                        {t('finance.expenses.lab_order_costs', 'تكلفة طلبات المعمل')}
                     </span>
                     <Money amount={labCost} size="sm" />
                 </div>

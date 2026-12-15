@@ -1206,6 +1206,12 @@
     "messages": {
       "save_error": "Failed to save user",
       "delete_error": "Failed to delete user"
+    },
+    "finance_links": {
+      "title": "User finance links",
+      "description": "Doctors: configure commission rates and salaries from Doctor Compensation. Staff and managers: manage salaries from Staff Payroll.",
+      "doctors": "Doctor Compensation",
+      "payroll": "Staff Payroll"
     }
   },
   "language": {
@@ -3752,7 +3758,9 @@
       "net_invoiced": "Net",
       "deductions": "Total Deductions & Obligations",
       "all_time_debt": "All-Time Accumulated Debt",
-      "net_profit": "Net Operating Profit"
+      "net_profit": "Net Operating Profit",
+      "total_credit_balance": "Total patient credit balance",
+      "total_credit_balance_sub": "Amounts recorded as patient credit"
     },
     "overview": {
       "title": "Finance Overview",
@@ -3801,7 +3809,11 @@
       "filter_patient_prefix": "Patient",
       "filter_file_prefix": "File",
       "filter_receipt_prefix": "Receipt",
-      "filter_doctor_prefix": "Doctor"
+      "filter_doctor_prefix": "Doctor",
+      "overpayment_confirm": "I confirm the excess will be recorded as patient credit balance",
+      "overpayment_explainer": "Remaining: {{balance}} · Excess: {{excess}} will be recorded as patient credit balance (credit_balance).",
+      "overpayment_title": "Amount exceeds the remaining patient balance",
+      "remaining_balance": "Remaining patient balance"
     },
     "expenses": {
       "title": "Expenses & Operations",
@@ -3849,7 +3861,8 @@
         "laboratory": "Laboratory",
         "salaries": "Salaries",
         "other": "Other"
-      }
+      },
+      "lab_order_costs": "Lab order costs"
     },
     "compensation": {
       "doctors": "Doctor Compensation",
@@ -3880,7 +3893,11 @@
       "doctor_details": "Doctor Account Breakdown",
       "doctor_details_sub": "Detailed statement of treatments and lab deductions",
       "treatments_tab": "Performed Treatments",
-      "lab_orders_tab": "Lab Orders"
+      "lab_orders_tab": "Lab Orders",
+      "hire_date": "Hire date",
+      "hire_date_hint": "Days before the hire date are excluded from the salary entitlement.",
+      "proration_formula": "Salary × Period Days ÷ Month Days",
+      "proration_hint": "When hired mid-month, the fixed salary is prorated:"
     },
     "doctors": {
       "title": "Doctor Earnings & Rates",
@@ -3945,7 +3962,12 @@
         "accountant": "Accountant",
         "doctor": "Doctor",
         "admin": "Admin"
-      }
+      },
+      "accrued_to_date": "Accrued to date",
+      "cancel_this_payment": "Cancel this payment",
+      "month_end_entitlement": "Month-end entitlement",
+      "payment_partial_badge": "Partial",
+      "starts_in_future": "Starts later"
     },
     "activity": {
       "title": "Financial Activity Feed",
@@ -4071,7 +4093,11 @@
       "col_metric": "Metric",
       "col_current_period": "Current Period",
       "col_previous_period": "Previous Period",
-      "col_change": "Change %"
+      "col_change": "Change %",
+      "accrued_memo_badge": "Accrued, not disbursed",
+      "cash_basis_note": "Note: inventory purchases are counted when paid in cash (cash basis), so net operating result may differ from accrual profit.",
+      "metric_salaries_paid": "Salaries Disbursed",
+      "metric_accrued_salaries": "Accrued Salaries (not disbursed)"
     },
     "permissions": {
       "access_denied": "Access Restricted",

@@ -191,13 +191,14 @@ class FinanceSummaryService:
             utc_end_exclusive=utc_end_exclusive,
         )
 
-    async def get_current_patient_debt(
+    async def _patient_balance_total(
         self,
         *,
         patient_id: Optional[int] = None,
         search: Optional[str] = None,
+        credit: bool = False,
     ) -> Decimal:
-        """Return current all-time positive receivables independent of activity.
+        """Return current all-time receivables (or patient credit) independent of activity.
 
         Historical DENTIX financial rows may have a NULL event-level tenant_id.
         Tenant ownership for those rows is established through the Patient
@@ -256,10 +257,14 @@ class FinanceSummaryService:
             adjustments.c.cash_delta, 0
         )
         balance = invoiced - paid
-        positive_balance = case((balance > 0, balance), else_=0)
+        selected_balance = (
+            case((balance < 0, -balance), else_=0)
+            if credit
+            else case((balance > 0, balance), else_=0)
+        )
 
         stmt = (
-            select(func.coalesce(func.sum(positive_balance), 0))
+            select(func.coalesce(func.sum(selected_balance), 0))
             .select_from(models.Patient)
             .outerjoin(treatments, treatments.c.patient_id == models.Patient.id)
             .outerjoin(payments, payments.c.patient_id == models.Patient.id)
@@ -281,6 +286,30 @@ class FinanceSummaryService:
             )
 
         return quantize_money(as_decimal((await self.db.execute(stmt)).scalar()))
+
+    async def get_current_patient_debt(
+        self,
+        *,
+        patient_id: Optional[int] = None,
+        search: Optional[str] = None,
+    ) -> Decimal:
+        return await self._patient_balance_total(
+            patient_id=patient_id,
+            search=search,
+        )
+
+    async def get_total_credit_balance(
+        self,
+        *,
+        patient_id: Optional[int] = None,
+        search: Optional[str] = None,
+    ) -> Decimal:
+        """Return overpayments held as patient credit (never negative debt)."""
+        return await self._patient_balance_total(
+            patient_id=patient_id,
+            search=search,
+            credit=True,
+        )
 
     async def get_all_time_lab_debt(self, *, patient_id: Optional[int] = None) -> Decimal:
         """Calculate total outstanding debt owed to laboratories across all non-cancelled orders less all payments."""
@@ -382,6 +411,18 @@ class FinanceSummaryService:
         )
         return quantize_money(as_decimal((await self.db.execute(stmt)).scalar()) + adj["cash_delta"])
 
+    async def _salaries_paid_total(
+        self,
+        period: ResolvedFinancePeriod,
+    ) -> Decimal:
+        """Actual salary cash outflow in the period, not the theoretical accrual."""
+        stmt = select(func.coalesce(func.sum(models.SalaryPayment.amount), 0)).where(
+            models.SalaryPayment.tenant_id == self.tenant_id,
+            models.SalaryPayment.payment_date >= period.utc_start,
+            models.SalaryPayment.payment_date < period.utc_end_exclusive,
+        )
+        return quantize_money(as_decimal((await self.db.execute(stmt)).scalar()))
+
     async def _valid_appointment_count(
         self,
         period: ResolvedFinancePeriod,
@@ -439,6 +480,7 @@ class FinanceSummaryService:
         )
         doctor_due = quantize_money(as_decimal(doctor_due_raw))
         staff_due = quantize_money(as_decimal(staff_due_raw))
+        salaries_paid = await self._salaries_paid_total(period)
 
         if patient_id is None:
             expenses = quantize_money(
@@ -460,6 +502,9 @@ class FinanceSummaryService:
             )
         )
         current_debt = await self.get_current_patient_debt(patient_id=patient_id)
+        total_credit_balance = await self.get_total_credit_balance(
+            patient_id=patient_id
+        )
         lab_debt = await self.get_all_time_lab_debt(patient_id=patient_id)
         period_balance = quantize_money(net_invoiced - collected)
         total_deductions = quantize_money(
@@ -489,6 +534,7 @@ class FinanceSummaryService:
                 "total_collected": money(collected),
                 "outstanding": money(current_debt),
                 "all_time_outstanding": money(current_debt),
+                "total_credit_balance": money(total_credit_balance),
                 "period_balance": money(period_balance),
                 "total_appointments": valid_appointments,
                 "treatment_count": treatment_count,
@@ -503,6 +549,10 @@ class FinanceSummaryService:
                     "total": money(staff_due),
                     "details": staff_details,
                 },
+                # Cash actually disbursed in the period vs. theoretical accrual.
+                "salaries_paid": money(salaries_paid),
+                "total_salaries": money(salaries_paid),
+                "accrued_salaries": money(staff_due),
                 "lab_costs": money(lab_costs),
                 "expenses": money(expenses),
                 "total_deductions": money(total_deductions),

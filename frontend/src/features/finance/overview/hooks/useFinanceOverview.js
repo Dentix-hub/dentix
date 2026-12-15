@@ -131,6 +131,11 @@ export function useFinanceOverview() {
     const allTimeOutstanding = Number(
         income.all_time_outstanding ?? income.outstanding ?? 0,
     );
+    const totalCreditBalance = Number(
+        statsData?.receivables?.total_credit_balance
+        ?? statsData?.total_credit_balance
+        ?? 0,
+    );
     const periodBalance = Number(income.period_balance ?? 0);
     const doctorDuesTotal = Number(deductions.doctor_dues?.total ?? 0);
     const staffDuesTotal = Number(deductions.staff_dues?.total ?? 0);
@@ -148,6 +153,7 @@ export function useFinanceOverview() {
         totalDeductions,
         netResult,
         allTimeOutstanding,
+        totalCreditBalance,
         periodBalance,
         doctorDuesTotal,
         staffDuesTotal,
