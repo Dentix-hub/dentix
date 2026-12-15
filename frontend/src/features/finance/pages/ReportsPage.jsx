@@ -21,6 +21,7 @@ import {
     exportPeriodComparisonReport,
 } from '@/api/financials';
 import { recordOnboardingEvent } from '@/api/onboarding';
+import { toast } from '@/shared/ui';
 import Money from '../components/Money';
 import { useFinancePermissions } from '../useFinancePermissions';
 import { useReportInsights } from '../reports/hooks/useReportInsights';
@@ -203,6 +204,7 @@ export default function ReportsPage() {
                 locale,
             });
             saveBlob(response, 'finance-period-comparison.csv');
+            toast.success(t('finance.reports.export_success', 'تم تصدير الملف بنجاح'));
         } catch {
             setExportError(t('finance.reports.export_failed', 'تعذر تصدير التقرير. حاول مرة أخرى.'));
         } finally {
@@ -220,6 +222,7 @@ export default function ReportsPage() {
                 locale,
             });
             saveBlob(response, 'finance-material-margin.csv');
+            toast.success(t('finance.reports.export_success', 'تم تصدير الملف بنجاح'));
         } catch {
             setExportError(t('finance.reports.export_failed', 'تعذر تصدير التقرير. حاول مرة أخرى.'));
         } finally {

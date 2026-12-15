@@ -113,4 +113,38 @@ describe('EditPatientModal', () => {
         expect(payload.default_price_list_id).toBe(10);
         expect(payload.assigned_doctor_id).toBe(2);
     });
+
+    it('shows an inline validation error and does not submit when the name is blank', () => {
+        const onSave = vi.fn();
+
+        renderModal({
+            isOpen: true,
+            onClose: vi.fn(),
+            onSave,
+            initialData: { id: 329, name: '   ', age: null },
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'patient_details.edit_modal.save_changes' }));
+
+        expect(screen.getByRole('alert')).toHaveTextContent('Patient name is required');
+        expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it('surfaces save failures inline through formatApiError instead of swallowing them', async () => {
+        const onSave = vi.fn().mockRejectedValue(new Error('Server exploded'));
+
+        renderModal({
+            isOpen: true,
+            onClose: vi.fn(),
+            onSave,
+            initialData: { id: 329, name: 'John Doe', age: null },
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'patient_details.edit_modal.save_changes' }));
+
+        await waitFor(() => {
+            expect(screen.getByRole('alert')).toHaveTextContent('Server exploded');
+        });
+        expect(onSave).toHaveBeenCalledTimes(1);
+    });
 });

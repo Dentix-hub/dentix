@@ -57,7 +57,7 @@ export default function PrintInvoice() {
     const { totals } = invoice;
 
     return (
-        <div className="min-h-screen bg-white p-8 font-cairo text-slate-900" dir={isRtl ? 'rtl' : 'ltr'}>
+        <div className="print-light-surface min-h-screen bg-white p-8 font-cairo text-slate-900 dark:text-slate-900" dir={isRtl ? 'rtl' : 'ltr'}>
             {/* Header */}
             <div className="mb-8 flex items-end justify-between border-b-2 border-slate-800 pb-4">
                 <div>

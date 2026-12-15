@@ -190,6 +190,8 @@ const ProceduresSettings = ({ setMessage }) => {
     const [isProcModalOpen, setIsProcModalOpen] = useState(false);
     const [editingProc, setEditingProc] = useState(null);
     const [newProc, setNewProc] = useState({ name: '', price: '', requires_lab: false });
+    const [procFormError, setProcFormError] = useState('');
+    const [isSavingProc, setIsSavingProc] = useState(false);
     const [newProcStyle, setNewProcStyle] = useState({
         template: NEW_PROCEDURE_DEFAULT_CHART_STYLE.template,
         color_key: NEW_PROCEDURE_DEFAULT_CHART_STYLE.color_key,
@@ -305,11 +307,22 @@ const ProceduresSettings = ({ setMessage }) => {
 
     const handleSaveProcedure = async (e) => {
         e.preventDefault();
+        setProcFormError('');
+        const cleanName = String(newProc.name || '').trim();
+        if (!cleanName) {
+            setProcFormError(t('procedures_settings.name_required', 'اسم الخدمة مطلوب'));
+            return;
+        }
+        const parsedPrice = Number.parseFloat(newProc.price);
+        if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
+            setProcFormError(t('procedures_settings.price_invalid', 'السعر يجب أن يكون رقماً صفراً أو أكبر'));
+            return;
+        }
+        setIsSavingProc(true);
         try {
-            const cleanName = String(newProc.name || '').trim();
             const payload = {
                 name: cleanName,
-                price: parseFloat(newProc.price) || 0,
+                price: parsedPrice,
             };
             if (newProc.requires_lab) {
                 payload.category = 'prosthodontic';
@@ -337,10 +350,14 @@ const ProceduresSettings = ({ setMessage }) => {
                 color_key: NEW_PROCEDURE_DEFAULT_CHART_STYLE.color_key,
             });
             setEditingProc(null);
+            setProcFormError('');
             await refreshProcedures();
             notify({ type: 'success', text: editingProc ? t('procedures_settings.proc_updated') : t('procedures_settings.proc_added') });
         } catch (err) {
+            setProcFormError(t('procedures_settings.proc_save_fail', 'تعذر حفظ الخدمة. حاول مرة أخرى.'));
             notify({ type: 'error', text: t('procedures_settings.proc_save_fail') });
+        } finally {
+            setIsSavingProc(false);
         }
     };
     const handleDeleteProcedure = (id) => {
@@ -505,7 +522,12 @@ const ProceduresSettings = ({ setMessage }) => {
                 title={editingProc ? t('procedures_settings.edit_modal_title') : t('procedures_settings.add_modal_title')}
                 size="md"
             >
-                <form onSubmit={handleSaveProcedure} className="space-y-4">
+                <form onSubmit={handleSaveProcedure} noValidate className="space-y-4">
+                    {procFormError && (
+                        <p role="alert" className="rounded-control border border-rose-500/20 bg-rose-500/10 p-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
+                            {procFormError}
+                        </p>
+                    )}
                     <div>
                         <label htmlFor="procedure-modal-name" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('procedures_settings.service_name')}</label>
                         <input
@@ -523,8 +545,14 @@ const ProceduresSettings = ({ setMessage }) => {
                             id="procedure-modal-price"
                             data-testid="procedure-modal-price-input"
                             value={newProc.price}
-                            onChange={e => setNewProc({ ...newProc, price: e.target.value })}
+                            onChange={e => {
+                                setNewProc({ ...newProc, price: e.target.value });
+                                if (procFormError) setProcFormError('');
+                            }}
                             type="number"
+                            min="0"
+                            step="0.01"
+                            aria-invalid={Boolean(procFormError)}
                             className="w-full rounded-control border border-border bg-surface px-4 py-3 font-bold tabular-nums text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             required
                         />
@@ -573,7 +601,7 @@ const ProceduresSettings = ({ setMessage }) => {
                         <Button type="button" variant="secondary" onClick={() => setIsProcModalOpen(false)} className="flex-1 py-2.5">
                             {t('procedures_settings.cancel')}
                         </Button>
-                        <Button data-testid="procedure-modal-submit-button" type="submit" variant="primary" className="flex-1 py-2.5">
+                        <Button data-testid="procedure-modal-submit-button" type="submit" variant="primary" className="flex-1 py-2.5" isLoading={isSavingProc} disabled={isSavingProc}>
                             {t('procedures_settings.save')}
                         </Button>
                     </div>

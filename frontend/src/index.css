@@ -50,6 +50,23 @@
 
   th { @apply text-slate-600 dark:text-slate-300; }
   td { @apply text-slate-700 dark:text-slate-300; }
+
+  /*
+   * Print documents are rendered on white paper. In dark mode the global
+   * heading/table rules above would otherwise paint white text on white paper.
+   */
+  .print-light-surface {
+    background-color: #ffffff;
+    color: #0f172a;
+  }
+
+  .dark .print-light-surface h1,
+  .dark .print-light-surface h2,
+  .dark .print-light-surface h3,
+  .dark .print-light-surface th,
+  .dark .print-light-surface td {
+    color: #0f172a;
+  }
 }
 
 :root {

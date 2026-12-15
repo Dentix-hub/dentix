@@ -90,7 +90,7 @@ export default function AddExpenseDrawer({
             closeLabel={t('common.close', 'إغلاق')}
         >
             <div className="space-y-4">
-                <form id="add-expense-form" onSubmit={handleSubmit} className="space-y-4">
+                <form id="add-expense-form" onSubmit={handleSubmit} noValidate className="space-y-4">
                     {formError && (
                         <div
                             className="rounded-control border border-red-500/20 bg-red-500/10 p-3 text-xs font-semibold text-red-600 dark:text-red-400"
@@ -109,8 +109,12 @@ export default function AddExpenseDrawer({
                             id={itemNameId}
                             type="text"
                             required
+                            aria-invalid={Boolean(formError) && !itemName.trim()}
                             value={itemName}
-                            onChange={(e) => setItemName(e.target.value)}
+                            onChange={(e) => {
+                                setItemName(e.target.value);
+                                if (formError) setFormError('');
+                            }}
                             placeholder={t('finance.expenses.item_placeholder', 'مثال: شراء مواد تخدير، صيانة كرسي...')}
                             className="w-full rounded-control border border-border bg-input px-3 py-2 text-xs text-text-primary transition-colors placeholder:text-text-secondary/60 focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
                         />
@@ -129,8 +133,12 @@ export default function AddExpenseDrawer({
                             step="0.01"
                             inputMode="decimal"
                             dir="ltr"
+                            aria-invalid={Boolean(formError) && !(parseFloat(cost) > 0)}
                             value={cost}
-                            onChange={(e) => setCost(e.target.value)}
+                            onChange={(e) => {
+                                setCost(e.target.value);
+                                if (formError) setFormError('');
+                            }}
                             placeholder="0.00"
                             className="w-full rounded-control border border-border bg-input px-3 py-2 font-mono tabular-nums text-xs text-text-primary transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
                         />

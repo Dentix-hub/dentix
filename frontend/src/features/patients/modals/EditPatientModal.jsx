@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { getDoctors } from '@/api';
-import { Button, Input, Modal, Select, toast } from '@/shared/ui';
+import { Button, Input, Modal, Select } from '@/shared/ui';
 import PriceListSelector from '@/shared/ui/PriceListSelector';
+import { formatApiError } from '@/utils/formatApiError';
 
 const MEDICAL_CONDITION_KEYS = [
     'none',
@@ -23,6 +24,7 @@ export default function EditPatientModal({ isOpen, onClose, onSave, initialData 
     const [formData, setFormData] = useState({});
     const [hasExactDob, setHasExactDob] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [formError, setFormError] = useState('');
     const todayIso = new Date().toISOString().split('T')[0];
 
     const doctorsQuery = useQuery({
@@ -83,13 +85,14 @@ export default function EditPatientModal({ isOpen, onClose, onSave, initialData 
 
     const handleSubmit = async (event) => {
         event.preventDefault();
+        setFormError('');
         const trimmedName = formData.name?.trim() || '';
         if (!trimmedName) {
-            toast.error(t('patients.form.name_required', 'Patient name is required'));
+            setFormError(t('patients.form.name_required', 'Patient name is required'));
             return;
         }
         if (hasExactDob && formData.date_of_birth && formData.date_of_birth > todayIso) {
-            toast.error(t('patients.form.future_dob_error'));
+            setFormError(t('patients.form.future_dob_error'));
             return;
         }
         const payload = {
@@ -115,6 +118,13 @@ export default function EditPatientModal({ isOpen, onClose, onSave, initialData 
         setIsSubmitting(true);
         try {
             await Promise.resolve(onSave(payload));
+        } catch (error) {
+            setFormError(
+                formatApiError(
+                    error,
+                    error?.message || t('common.error_occurred', 'Something went wrong while saving'),
+                ),
+            );
         } finally {
             setIsSubmitting(false);
         }
@@ -132,11 +142,19 @@ export default function EditPatientModal({ isOpen, onClose, onSave, initialData 
             title={t('patient_details.edit_modal.title')}
             size="lg"
         >
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} noValidate className="space-y-4">
+                {formError && (
+                    <p role="alert" className="rounded-control border border-rose-500/20 bg-rose-500/10 p-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
+                        {formError}
+                    </p>
+                )}
                 <Input
                     label={t('patients.form.name_label')}
                     value={formData.name || ''}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    onChange={(e) => {
+                        setFormData({ ...formData, name: e.target.value });
+                        if (formError) setFormError('');
+                    }}
                     required
                     dir="auto"
                 />
