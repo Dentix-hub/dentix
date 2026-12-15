@@ -404,12 +404,19 @@ def upgrade() -> None:
     _install_material_category_policies(bind)
 
     if bind.dialect.name == "postgresql":
-        op.execute(f'DROP TRIGGER IF EXISTS clinic_write_gate ON "{TABLE_NAME}"')
-        op.execute(
-            f'''CREATE TRIGGER clinic_write_gate
-                BEFORE INSERT OR UPDATE OR DELETE ON "{TABLE_NAME}"
-                FOR EACH ROW EXECUTE FUNCTION dentix_clinic_write_gate()'''
+        has_write_gate = (
+            bind.execute(
+                sa.text("SELECT to_regprocedure('dentix_clinic_write_gate()')")
+            ).scalar()
+            is not None
         )
+        if has_write_gate:
+            op.execute(f'DROP TRIGGER IF EXISTS clinic_write_gate ON "{TABLE_NAME}"')
+            op.execute(
+                f'''CREATE TRIGGER clinic_write_gate
+                    BEFORE INSERT OR UPDATE OR DELETE ON "{TABLE_NAME}"
+                    FOR EACH ROW EXECUTE FUNCTION dentix_clinic_write_gate()'''
+            )
 
 
 def downgrade() -> None:
