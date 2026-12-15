@@ -1,6 +1,6 @@
 """Regression tests for demo clinic hotfix bugs."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import pytest
 
@@ -21,11 +21,14 @@ def test_appointment_accepts_in_chair_status_across_endpoints(
     client, test_patient, admin_headers, raw_status
 ):
     """Bug 2: Changing or creating appointments with In-Chair status must not 422 and normalizes to 'In-Chair'."""
+    future_slot = (datetime.now() + timedelta(days=7)).replace(
+        hour=10, minute=0, second=0, microsecond=0
+    ).isoformat()
     create_res = client.post(
         "/api/v1/appointments",
         json={
             "patient_id": test_patient.id,
-            "date_time": "2026-12-02T10:00:00",
+            "date_time": future_slot,
             "status": raw_status,
         },
         headers=admin_headers,

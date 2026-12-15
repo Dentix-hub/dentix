@@ -233,8 +233,8 @@ async def restore_patient(
         entity_id=patient_id, details=f"Restored patient {patient.name}",
     )
     await db.commit()
-    await db.refresh(patient)
     invalidate_dashboard_cache(tenant_id)
+    await db.refresh(patient)
     return success_response(data=patient, message="Patient restored successfully")
 
 

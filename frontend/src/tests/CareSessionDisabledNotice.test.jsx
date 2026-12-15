@@ -38,6 +38,10 @@ vi.mock('@/shared/ui', async (importOriginal) => {
     };
 });
 
+vi.mock('@/auth/useAuth', () => ({
+    useAuth: () => ({ user: { id: 1, role: 'doctor', tenant_id: 101 } }),
+}));
+
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key, fallback) => {

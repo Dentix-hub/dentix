@@ -540,6 +540,18 @@ def require_all_permissions(*permissions: Permission):
     from fastapi import Depends, HTTPException
 
     def _checker(current_user=Depends(_get_current_user_lazy())):
+        # Default role path (no custom per-user overrides): delegate to
+        # has_permission(role, perm) so role-matrix checks stay canonical.
+        if getattr(current_user, "permissions", None) is None:
+            role = getattr(current_user, "role", "")
+            for perm in permissions:
+                if not has_permission(role, perm):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Permission denied. Required: {perm.value}",
+                    )
+            return current_user
+
         user_permissions = resolve_user_permissions(current_user)
 
         # Check if user has ALL of the required permissions

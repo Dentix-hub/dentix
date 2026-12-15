@@ -47,6 +47,10 @@ const {
     mockTransitionMutateAsync: vi.fn(),
 }));
 
+vi.mock('@/auth/useAuth', () => ({
+    useAuth: () => ({ user: { id: 1, role: 'doctor', tenant_id: 101 } }),
+}));
+
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key, fallback, options) => {
@@ -90,6 +94,10 @@ vi.mock('@/hooks/usePatientDetails', () => ({
         data: [],
         isLoading: false,
         refetch: vi.fn(),
+    }),
+    usePatientClinicalAttachmentLinks: () => ({
+        data: [],
+        isLoading: false,
     }),
     usePatientLabOrders: () => ({
         data: [],

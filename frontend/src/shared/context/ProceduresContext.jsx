@@ -11,7 +11,7 @@ export function ProceduresProvider({ children }) {
     // every screen reflects the change immediately instead of waiting for the
     // old 5-minute in-memory cache to expire.
     const proceduresQuery = useQuery({
-        queryKey: queryKeys.procedures,
+        queryKey: [...queryKeys.procedures, tenantId ?? null],
         queryFn: async () => {
             const res = await getProcedures();
             return res.data || [];

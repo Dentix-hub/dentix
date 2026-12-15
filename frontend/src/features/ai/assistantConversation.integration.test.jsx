@@ -532,7 +532,7 @@ describe('T030 shared assistant panel through the Layout-wired path', () => {
         expect(screen.getByTestId('assistant-conversation-picker')).toHaveValue('conv-older');
 
         fireEvent.change(picker, { target: { value: '__new__' } });
-        await waitFor(() => expect(screen.getByText('ai_chat.welcome_message')).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByText(/^ai_chat\.welcome_message(_text_only)?$/)).toBeInTheDocument());
         await sendText('fresh turn');
         await waitFor(() => expect(screen.getByText('answer for fresh turn')).toBeInTheDocument());
         const creates = transport.callsFor('/api/v1/ai/conversations', 'POST')

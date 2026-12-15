@@ -225,7 +225,7 @@ describe('Appointments Page', () => {
         expect(mockUpdateMutateAsync).toHaveBeenCalledWith({
             id: 2,
             data: {
-                date_time: '2026-02-10T11:00',
+                date_time: '2026-02-10T11:00:00',
                 duration_minutes: 30,
                 doctor_id: null,
                 notes: 'Filling updated from calendar',

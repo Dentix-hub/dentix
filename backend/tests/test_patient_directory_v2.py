@@ -262,6 +262,6 @@ def test_doctor_cannot_update_hidden_patient(
         json={"name": "Should Not Change"},
         headers=auth_headers,
     )
-    assert response.status_code == 404
+    assert response.status_code == 403
     db_session.refresh(hidden)
     assert hidden.name == "Hidden Update Patient"
