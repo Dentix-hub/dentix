@@ -83,6 +83,21 @@ export function isRolloutControlError(error) {
     return Object.prototype.hasOwnProperty.call(ROLLOUT_ERROR_MAP, errorCode(error));
 }
 
+const ASSISTANT_ERROR_MAP = {
+    ai_egress_denied: [
+        'ai_chat.errors.ai_egress_denied',
+        'تم رفض إرسال البيانات للذكاء الاصطناعي لحماية الخصوصية. / AI request was blocked by the privacy egress policy.',
+    ],
+    provider_denied: [
+        'ai_chat.errors.provider_denied',
+        'رفض مزود الذكاء الاصطناعي الطلب. / The AI provider denied this request.',
+    ],
+    ASSISTANT_RESTORE_GATE_CLOSED: [
+        'ai_chat.errors.restore_gate_closed',
+        'استعادة جلسة المساعد متوقفة مؤقتاً. ابدأ محادثة جديدة. / Assistant session restore is temporarily unavailable. Please start a new chat.',
+    ],
+};
+
 export function isProviderCapacityError(error) {
     return errorCode(error) === 'provider_capacity_unavailable'
         || errorPayload(error)?.request_status === 'capacity_blocked';
@@ -106,8 +121,17 @@ export function visibleAssistantErrorMessage(error, t, fallbackKey = 'ai_chat.ch
     if (rolloutEntry) {
         return t(rolloutEntry[0], { defaultValue: rolloutEntry[1] });
     }
+    const assistantErrorEntry = ASSISTANT_ERROR_MAP[code];
+    if (assistantErrorEntry) {
+        return t(assistantErrorEntry[0], { defaultValue: assistantErrorEntry[1] });
+    }
     const payload = errorPayload(error);
     const status = payload?.data?.state ?? payload?.request_status ?? payload?.state;
+    if (status === 'denied' || payload?.data?.request_status === 'denied') {
+        return t('ai_chat.errors.request_denied', {
+            defaultValue: 'تم رفض الطلب. / This request was denied.',
+        });
+    }
 
     // Prefer a specific message for terminal outcomes when the server supplies
     // a stable code even if the response body contains untrusted prose.
@@ -120,6 +144,11 @@ export function visibleAssistantErrorMessage(error, t, fallbackKey = 'ai_chat.ch
     }
     if (['failed', 'uncertain', 'expired', 'cancelled', 'superseded', 'executing', 'execution_deferred'].includes(status)) {
         return t(`ai_chat.action_draft.states.${status}`);
+    }
+    if (error?.response?.status === 503) {
+        return t('ai_chat.errors.service_unavailable', {
+            defaultValue: 'خدمة الذكاء الاصطناعي غير متاحة مؤقتاً. حاول مرة أخرى بعد قليل. / AI service is temporarily unavailable. Please try again shortly.',
+        });
     }
     return t(fallbackKey);
 }

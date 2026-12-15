@@ -4,7 +4,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload
 from typing import Annotated, List
+from datetime import datetime, timezone
+from pathlib import Path
+import hashlib
+import json
 import os
+import re
 
 from backend import models, schemas
 from backend.database import get_async_db
@@ -54,6 +59,142 @@ def get_drive_client():
         from backend.main import drive_client
         _drive_client = drive_client
     return _drive_client
+
+
+_AI_READINESS_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_AI_READINESS_ALLOWED_PHI_MODES = frozenset({"deidentified", "contracted"})
+_AI_READINESS_KNOWN_PHI_MODES = frozenset({"deny", "deidentified", "contracted"})
+_AI_READINESS_MAX_PROFILE_BYTES = 1_000_000
+
+
+def _readiness_gate(ready: bool, reason: str) -> dict:
+    """Return a boolean gate plus a safe, secret-free reason code."""
+    return {"ready": bool(ready), "reason": reason}
+
+
+def _encryption_key_readiness_gate() -> dict:
+    from cryptography.fernet import Fernet
+
+    raw_key = os.getenv("ENCRYPTION_KEY", "").strip()
+    if not raw_key:
+        return _readiness_gate(False, "encryption_key_missing")
+    try:
+        Fernet(raw_key.encode("ascii"))
+    except Exception:
+        return _readiness_gate(False, "encryption_key_invalid")
+    return _readiness_gate(True, "encryption_key_valid")
+
+
+def _provider_key_readiness_gate() -> dict:
+    raw_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not raw_key:
+        return _readiness_gate(False, "provider_key_missing")
+    if any(sep in raw_key for sep in (",", ";", "\n", "\r")) or " " in raw_key:
+        return _readiness_gate(False, "provider_key_must_be_single")
+    return _readiness_gate(True, "provider_key_present")
+
+
+def _phi_mode_readiness_gate() -> dict:
+    raw_mode = os.getenv("EXTERNAL_AI_PHI_MODE", "deny").strip().lower()
+    if raw_mode not in _AI_READINESS_KNOWN_PHI_MODES:
+        return _readiness_gate(False, "phi_mode_invalid")
+    if raw_mode not in _AI_READINESS_ALLOWED_PHI_MODES:
+        return _readiness_gate(False, "phi_mode_denied")
+    return _readiness_gate(True, "phi_mode_external_ai_allowed")
+
+
+def _profile_path_readiness_gate() -> dict:
+    from backend.core.config import get_ai_provider_profile_path
+
+    path_str = get_ai_provider_profile_path()
+    if not path_str:
+        return _readiness_gate(False, "provider_profile_path_missing")
+    if not Path(path_str).is_file():
+        return _readiness_gate(False, "provider_profile_not_found")
+    return _readiness_gate(True, "provider_profile_path_configured")
+
+
+def _profile_integrity_readiness_gate() -> dict:
+    from backend.ai.provider_gateway import ALLOWED_PROFILE_SCHEMAS
+    from backend.core.config import (
+        get_ai_provider_profile_path,
+        get_ai_provider_profile_sha256,
+    )
+
+    path_str = get_ai_provider_profile_path()
+    expected_sha = (get_ai_provider_profile_sha256() or "").lower()
+    if not path_str:
+        return _readiness_gate(False, "provider_profile_path_missing")
+    if not expected_sha or not _AI_READINESS_HEX64.match(expected_sha):
+        return _readiness_gate(False, "provider_profile_sha256_missing_or_invalid")
+
+    profile_path = Path(path_str)
+    if not profile_path.is_file():
+        return _readiness_gate(False, "provider_profile_not_found")
+    try:
+        raw_bytes = profile_path.read_bytes()
+    except OSError:
+        return _readiness_gate(False, "provider_profile_unreadable")
+    if len(raw_bytes) > _AI_READINESS_MAX_PROFILE_BYTES:
+        return _readiness_gate(False, "provider_profile_too_large")
+    if hashlib.sha256(raw_bytes).hexdigest().lower() != expected_sha:
+        return _readiness_gate(False, "provider_profile_sha256_mismatch")
+
+    try:
+        data = json.loads(raw_bytes.decode("utf-8"))
+    except Exception:
+        return _readiness_gate(False, "provider_profile_invalid_json")
+    if not isinstance(data, dict):
+        return _readiness_gate(False, "provider_profile_invalid_structure")
+    if data.get("schema") not in ALLOWED_PROFILE_SCHEMAS:
+        return _readiness_gate(False, "provider_profile_invalid_schema")
+    if data.get("provider") != "groq":
+        return _readiness_gate(False, "provider_profile_invalid_provider")
+    if data.get("tier") != "free":
+        return _readiness_gate(False, "provider_profile_non_free_tier")
+    if data.get("inference_apis_zdr") is not True:
+        return _readiness_gate(False, "provider_profile_zdr_unverified")
+
+    allowlist = data.get("allowlist")
+    if (
+        not isinstance(allowlist, list)
+        or not allowlist
+        or not all(isinstance(model, str) and model.strip() for model in allowlist)
+    ):
+        return _readiness_gate(False, "provider_profile_invalid_allowlist")
+
+    profile_key_sha = data.get("key_sha256")
+    if not isinstance(profile_key_sha, str) or not _AI_READINESS_HEX64.match(profile_key_sha.lower()):
+        return _readiness_gate(False, "provider_profile_invalid_key_sha256")
+    provider_key = os.getenv("GROQ_API_KEY", "").strip()
+    if provider_key:
+        actual_key_sha = hashlib.sha256(provider_key.encode("utf-8")).hexdigest().lower()
+        if actual_key_sha != profile_key_sha.lower():
+            return _readiness_gate(False, "provider_profile_key_fingerprint_mismatch")
+
+    try:
+        verified_at = datetime.fromisoformat(str(data.get("verified_at_utc", "")).replace("Z", "+00:00"))
+        valid_until = datetime.fromisoformat(str(data.get("valid_until_utc", "")).replace("Z", "+00:00"))
+    except ValueError:
+        return _readiness_gate(False, "provider_profile_invalid_timestamp")
+    if verified_at.tzinfo is None or valid_until.tzinfo is None or valid_until <= verified_at:
+        return _readiness_gate(False, "provider_profile_invalid_validity_window")
+    now_utc = datetime.now(timezone.utc)
+    if now_utc < verified_at:
+        return _readiness_gate(False, "provider_profile_not_yet_valid")
+    if now_utc >= valid_until:
+        return _readiness_gate(False, "provider_profile_expired")
+    return _readiness_gate(True, "provider_profile_verified")
+
+
+def _rollout_readiness_gate() -> dict:
+    from backend.core.config import is_ai_disabled, is_ai_read_only
+
+    if is_ai_disabled():
+        return _readiness_gate(False, "ai_globally_disabled")
+    if is_ai_read_only():
+        return _readiness_gate(False, "ai_read_only_mode")
+    return _readiness_gate(True, "ai_rollout_open")
 
 
 @router.get("/users", response_model=List[schemas.UserAdminView])
@@ -403,3 +544,28 @@ async def get_clinical_drift(
         after_patient_id=after_patient_id,
     )
 
+
+
+@router.get("/system/ai-readiness")
+async def get_ai_gateway_readiness(
+    current_user: models.User = Depends(require_super_admin),
+):
+    """Read-only SuperAdmin AI gateway readiness diagnostic.
+
+    Inspects configuration gates only. It never returns API keys, encryption
+    keys, provider account references, or profile contents.
+    """
+    gates = {
+        "encryption_key": _encryption_key_readiness_gate(),
+        "provider_key": _provider_key_readiness_gate(),
+        "phi_mode": _phi_mode_readiness_gate(),
+        "provider_profile_path": _profile_path_readiness_gate(),
+        "provider_profile_integrity": _profile_integrity_readiness_gate(),
+        "rollout": _rollout_readiness_gate(),
+    }
+    return success_response(
+        data={
+            "ready": all(gate["ready"] for gate in gates.values()),
+            "gates": gates,
+        }
+    )

@@ -1,34 +1,94 @@
-import { useEffect, useState } from 'react';
-import { Shield, CreditCard, Calendar, Info, CheckCircle2, Users, Sparkles, Lock } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Shield, CreditCard, Calendar, Info, CheckCircle2, Users, Sparkles, Lock, Building2, Save } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { getTenantEntitlements } from '@/api/settings';
+import { getTenantEntitlements, updateTenantSettings } from '@/api/settings';
+import { useTenantStore } from '@/store/tenant.store';
 
 const SubscriptionSettings = ({ currentUser }) => {
     const { t, i18n } = useTranslation();
     const [entitlements, setEntitlements] = useState(null);
+    const [clinicForm, setClinicForm] = useState({ name: '', phone: '', address: '', logo: '' });
+    const [clinicSaveState, setClinicSaveState] = useState('idle');
+    const [clinicError, setClinicError] = useState('');
     const tenant = currentUser?.tenant;
     const isAr = i18n.language?.startsWith('ar');
+    const canEditClinic = Boolean(currentUser && ['admin', 'super_admin'].includes(currentUser.role));
+
+    const loadEntitlements = useCallback(async () => {
+        try {
+            const res = await getTenantEntitlements();
+            const payload = res?.data?.data ?? res?.data ?? null;
+            if (payload && typeof payload === 'object') {
+                setEntitlements(payload);
+            }
+        } catch {
+            // Keep basic tenant metadata when diagnostics fail.
+        }
+    }, []);
 
     useEffect(() => {
         if (!tenant) return undefined;
-        let cancelled = false;
-        getTenantEntitlements()
-            .then((res) => {
-                if (cancelled) return;
-                const payload = res?.data?.data ?? res?.data ?? null;
-                if (payload && typeof payload === 'object') {
-                    setEntitlements(payload);
-                }
-            })
-            .catch(() => {
-                // Keep basic tenant metadata when diagnostics fail.
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [tenant]);
+        loadEntitlements();
+        return undefined;
+    }, [tenant, loadEntitlements]);
+
+    useEffect(() => {
+        if (!tenant) return;
+        setClinicForm({
+            name: tenant.name || '',
+            phone: tenant.clinic_phone || tenant.contact_phone || '',
+            address: tenant.clinic_address || '',
+            logo: tenant.logo || '',
+        });
+        // Sync only when the persisted clinic fields change, never on every
+        // keystroke or unrelated parent render.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+        tenant?.id,
+        tenant?.name,
+        tenant?.clinic_phone,
+        tenant?.contact_phone,
+        tenant?.clinic_address,
+        tenant?.logo,
+    ]);
 
     if (!tenant) return null;
+
+    const handleClinicField = (field) => (event) => {
+        const value = event.target.value;
+        setClinicForm((previous) => ({ ...previous, [field]: value }));
+        if (clinicSaveState !== 'idle') setClinicSaveState('idle');
+        if (clinicError) setClinicError('');
+    };
+
+    const handleClinicSave = async (event) => {
+        event.preventDefault();
+        if (!canEditClinic || clinicSaveState === 'saving') return;
+        const name = clinicForm.name.trim();
+        if (!name) {
+            setClinicSaveState('error');
+            setClinicError(t('settings.subscription.clinic_profile.name_required'));
+            return;
+        }
+        setClinicSaveState('saving');
+        setClinicError('');
+        try {
+            await updateTenantSettings({
+                name,
+                clinic_phone: clinicForm.phone.trim() || null,
+                clinic_address: clinicForm.address.trim() || null,
+                logo: clinicForm.logo.trim() || null,
+            });
+            await Promise.allSettled([
+                useTenantStore.getState().fetchTenant(),
+                loadEntitlements(),
+            ]);
+            setClinicSaveState('success');
+        } catch (err) {
+            setClinicSaveState('error');
+            setClinicError(err?.response?.data?.detail || t('settings.subscription.clinic_profile.save_error'));
+        }
+    };
 
     const clinicName = entitlements?.tenant_name || tenant.name;
     const planLabel = entitlements
@@ -46,6 +106,94 @@ const SubscriptionSettings = ({ currentUser }) => {
 
     return (
         <div className="space-y-6">
+            {canEditClinic && (
+                <form
+                    onSubmit={handleClinicSave}
+                    className="space-y-4 rounded-card border border-border bg-surface-subtle/40 p-5"
+                >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h3 className="flex items-center gap-2 text-sm font-bold text-text-primary">
+                            <Building2 size={18} aria-hidden="true" />
+                            {t('settings.subscription.clinic_profile.title')}
+                        </h3>
+                        {clinicSaveState === 'success' && (
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                                <CheckCircle2 size={14} aria-hidden="true" />
+                                {t('settings.subscription.clinic_profile.saved')}
+                            </span>
+                        )}
+                    </div>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <label className="space-y-1.5 text-sm font-bold text-text-secondary">
+                            <span>{t('settings.subscription.clinic_profile.name')}</span>
+                            <input
+                                type="text"
+                                value={clinicForm.name}
+                                onChange={handleClinicField('name')}
+                                maxLength={200}
+                                required
+                                className="w-full rounded-control border border-border bg-surface px-4 py-2.5 text-sm font-medium text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            />
+                        </label>
+                        <label className="space-y-1.5 text-sm font-bold text-text-secondary">
+                            <span>{t('settings.subscription.clinic_profile.phone')}</span>
+                            <input
+                                type="tel"
+                                value={clinicForm.phone}
+                                onChange={handleClinicField('phone')}
+                                maxLength={50}
+                                dir="ltr"
+                                className="w-full rounded-control border border-border bg-surface px-4 py-2.5 text-sm font-medium text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            />
+                        </label>
+                        <label className="space-y-1.5 text-sm font-bold text-text-secondary md:col-span-2">
+                            <span>{t('settings.subscription.clinic_profile.address')}</span>
+                            <input
+                                type="text"
+                                value={clinicForm.address}
+                                onChange={handleClinicField('address')}
+                                maxLength={500}
+                                className="w-full rounded-control border border-border bg-surface px-4 py-2.5 text-sm font-medium text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            />
+                        </label>
+                        <label className="space-y-1.5 text-sm font-bold text-text-secondary md:col-span-2">
+                            <span>{t('settings.subscription.clinic_profile.logo')}</span>
+                            <input
+                                type="url"
+                                value={clinicForm.logo}
+                                onChange={handleClinicField('logo')}
+                                maxLength={2048}
+                                placeholder="https://..."
+                                dir="ltr"
+                                className="w-full rounded-control border border-border bg-surface px-4 py-2.5 text-sm font-medium text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                            />
+                            <span className="block text-xs font-normal text-text-muted">
+                                {t('settings.subscription.clinic_profile.logo_hint')}
+                            </span>
+                        </label>
+                    </div>
+                    {clinicForm.logo.trim() && (
+                        <img
+                            src={clinicForm.logo.trim()}
+                            alt={t('settings.subscription.clinic_profile.logo_preview')}
+                            className="h-16 w-16 rounded-control border border-border bg-surface object-contain p-1"
+                        />
+                    )}
+                    {clinicSaveState === 'error' && clinicError && (
+                        <p role="alert" className="text-sm font-bold text-danger">{clinicError}</p>
+                    )}
+                    <button
+                        type="submit"
+                        disabled={clinicSaveState === 'saving'}
+                        className="inline-flex items-center gap-2 rounded-control bg-primary-700 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-primary-800 disabled:opacity-50"
+                    >
+                        <Save size={16} aria-hidden="true" />
+                        {clinicSaveState === 'saving'
+                            ? t('settings.subscription.clinic_profile.saving')
+                            : t('settings.subscription.clinic_profile.save')}
+                    </button>
+                </form>
+            )}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="rounded-card border border-border bg-surface-subtle/40 p-5">
                     <div className="mb-1.5 flex items-center gap-2 text-sm text-text-secondary">

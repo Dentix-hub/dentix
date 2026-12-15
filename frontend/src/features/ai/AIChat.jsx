@@ -191,10 +191,10 @@ function messagesFromDetail(detail) {
     }));
 }
 
-function greetingMessage(t) {
+function greetingMessage(t, { speechSupported = true } = {}) {
     return [{
         role: 'assistant',
-        content: t('ai_chat.welcome_message'),
+        content: t(speechSupported ? 'ai_chat.welcome_message' : 'ai_chat.welcome_message_text_only'),
         type: 'greeting',
     }];
 }
@@ -674,6 +674,12 @@ export default function AIChat() {
     } = useVoiceInput(undefined, `${epoch}:${selectedConversationId ?? ''}:${isOpen}:${Boolean(revokedScopes[scopeKey])}`);
     const { ttsEnabled, setTtsEnabled, speakText, cancelSpeech } = useTextToSpeech(false);
 
+    // Medical dictation is only meaningful when the browser exposes speech
+    // recognition. Never keep a stale active mode on an unsupported device.
+    useEffect(() => {
+        if (!speechSupported && scribeMode) setScribeMode(false);
+    }, [scribeMode, speechSupported]);
+
     useLayoutEffect(() => {
         cancelSpeech?.();
     }, [cancelSpeech, epoch, isOpen, selectedConversationId, revokedScopes, scopeKey]);
@@ -743,7 +749,7 @@ export default function AIChat() {
                         setSelectedConversationId(detail.id);
                         selectConversation(scopeKey, detail.id);
                         const restored = messagesFromDetail(detail);
-                        setMessages(restored.length > 0 ? restored : greetingMessage(tRef.current));
+                        setMessages(restored.length > 0 ? restored : greetingMessage(tRef.current, { speechSupported }));
                         setReady(true);
                         return;
                     }
@@ -756,7 +762,7 @@ export default function AIChat() {
                 conversationIdRef.current = null;
                 creationAllowedRef.current = true;
                 setSelectedConversationId(null);
-                setMessages(greetingMessage(tRef.current));
+                setMessages(greetingMessage(tRef.current, { speechSupported }));
                 setReady(true);
             } catch (err) {
                 if (cancelled || !isCurrentRef.current(guard)) return;
@@ -793,7 +799,7 @@ export default function AIChat() {
             if (!cancelled && isCurrentRef.current(guard)) setPatients([]);
         });
         return () => { cancelled = true; };
-    }, [isOpen, ownerKey, contextKey, epoch, scopeKey, context, selectConversation, setReady, revokeScope]);
+    }, [isOpen, ownerKey, contextKey, epoch, scopeKey, context, selectConversation, setReady, revokeScope, speechSupported]);
 
     const handleSend = useCallback(async (overrideInput) => {
         const messageText = typeof overrideInput === 'string' ? overrideInput.trim() : input.trim();
@@ -1331,7 +1337,7 @@ export default function AIChat() {
         setEditedParams({});
         setIsActionLoading(false);
         setSelectedConversationId(null);
-        setMessages(isNew ? greetingMessage(tRef.current) : []);
+        setMessages(isNew ? greetingMessage(tRef.current, { speechSupported }) : []);
         setReady(isNew);
         setIsLoading(!isNew);
         if (isNew) {
@@ -1358,7 +1364,7 @@ export default function AIChat() {
             setIsEditingDraft(false);
             setEditedParams({});
             const restored = messagesFromDetail(detail);
-            setMessages(restored.length > 0 ? restored : greetingMessage(tRef.current));
+            setMessages(restored.length > 0 ? restored : greetingMessage(tRef.current, { speechSupported }));
             setReady(true);
         } catch (err) {
             if (seq !== loadSeqRef.current || !isCurrentRef.current(guard)) return;
@@ -1376,7 +1382,7 @@ export default function AIChat() {
         } finally {
             if (seq === loadSeqRef.current) setIsLoading(false);
         }
-    }, [context, conversationList, isScopeBlocked, revokeScope, scopeKey, selectConversation, setReady, stopListening]);
+    }, [context, conversationList, isScopeBlocked, revokeScope, scopeKey, selectConversation, setReady, stopListening, speechSupported]);
 
     // Sync transcript to input only while the current scope is ready and
     // authorized. Late voice results never leak into a rebound/revoked scope.
@@ -1752,21 +1758,23 @@ export default function AIChat() {
                             <Building2 size={12} aria-hidden="true" />
                             <span>{t('ai_chat.quick_actions.clinic')}</span>
                         </button>
-                        {/* Medical Scribe Mode Toggle */}
-                        <button
-                            type="button"
-                            onClick={() => setScribeMode(!scribeMode)}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-control border text-xs font-medium whitespace-nowrap transition-colors duration-fast ${scribeMode
-                                ? 'border-red-700 bg-red-700 text-white'
-                                : 'border-border bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary'
-                                }`}
-                            aria-label={t('ai_chat.scribe_mode.tooltip')}
-                            aria-pressed={scribeMode ? 'true' : 'false'}
-                            title={t('ai_chat.scribe_mode.tooltip')}
-                        >
-                            <FileEdit size={12} aria-hidden="true" />
-                            <span>{scribeMode ? t('ai_chat.scribe_mode.button_active') : t('ai_chat.scribe_mode.button_inactive')}</span>
-                        </button>
+                        {/* Medical Scribe Mode Toggle (requires browser speech recognition) */}
+                        {speechSupported && (
+                            <button
+                                type="button"
+                                onClick={() => setScribeMode(!scribeMode)}
+                                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-control border text-xs font-medium whitespace-nowrap transition-colors duration-fast ${scribeMode
+                                    ? 'border-red-700 bg-red-700 text-white'
+                                    : 'border-border bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+                                    }`}
+                                aria-label={t('ai_chat.scribe_mode.tooltip')}
+                                aria-pressed={scribeMode ? 'true' : 'false'}
+                                title={t('ai_chat.scribe_mode.tooltip')}
+                            >
+                                <FileEdit size={12} aria-hidden="true" />
+                                <span>{scribeMode ? t('ai_chat.scribe_mode.button_active') : t('ai_chat.scribe_mode.button_inactive')}</span>
+                            </button>
+                        )}
                     </div>
                     {/* Scribe Mode Banner */}
                     {scribeMode && (

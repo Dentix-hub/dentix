@@ -91,6 +91,7 @@ async def register_clinic(
                 subscription_end_date=trial_end_utc,
                 grace_period_until=None,  # No grace period for trial
                 billing_day_anchor=now_utc.day,
+                clinic_phone=contact_phone,
                 contact_phone=contact_phone,
             )
             registration_db.add(new_tenant)

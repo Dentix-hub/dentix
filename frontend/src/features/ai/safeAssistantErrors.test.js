@@ -7,6 +7,7 @@ import {
 } from './safeAssistantErrors';
 
 const t = (key, options) => options?.defaultValue || key;
+const tKey = (key) => key;
 const err = (status, detail, extra = {}) => ({
     response: { status, data: { detail, ...extra } },
 });
@@ -54,8 +55,21 @@ describe('quota vs provider capacity', () => {
         expect(visibleAssistantErrorMessage(err(503, 'Nadia Clinic payment for 125 EGP', {
             data: { state: 'uncertain' },
         }), t)).toBe('ai_chat.action_draft.states.uncertain');
-        expect(visibleAssistantErrorMessage(err(503, 'temporarily unavailable'), t))
-            .toBe('ai_chat.chat.connection_error');
+        expect(visibleAssistantErrorMessage(err(503, 'temporarily unavailable'), tKey))
+            .toBe('ai_chat.errors.service_unavailable');
+    });
+
+    it('translates privacy, provider, restore and denied outcomes explicitly', () => {
+        expect(visibleAssistantErrorMessage(err(403, 'private', { error: 'ai_egress_denied' }), tKey))
+            .toBe('ai_chat.errors.ai_egress_denied');
+        expect(visibleAssistantErrorMessage(err(403, 'private', { error_code: 'provider_denied' }), tKey))
+            .toBe('ai_chat.errors.provider_denied');
+        expect(visibleAssistantErrorMessage(err(409, 'private', { error: 'ASSISTANT_RESTORE_GATE_CLOSED' }), tKey))
+            .toBe('ai_chat.errors.restore_gate_closed');
+        expect(visibleAssistantErrorMessage(err(403, 'private', { request_status: 'denied' }), tKey))
+            .toBe('ai_chat.errors.request_denied');
+        expect(visibleAssistantErrorMessage(err(503, 'Connection closed'), tKey))
+            .toBe('ai_chat.errors.service_unavailable');
     });
 
     it('uses an injected translator without leaking technical text', () => {

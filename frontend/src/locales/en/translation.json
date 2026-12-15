@@ -1036,7 +1036,10 @@
       "password_hint": "Leave empty if unchanged",
       "save": "Save Changes",
       "success": "Profile updated successfully",
-      "error": "Update failed"
+      "error": "Update failed",
+      "loading": "Loading your account details...",
+      "load_error": "Could not load your account details.",
+      "retry": "Retry"
     },
     "security": {
       "loading": "Loading security settings...",
@@ -1078,7 +1081,21 @@
       "capability_locked": "Locked",
       "policy_title": "Subscription & Medical Data Policy:",
       "policy_read_access": "Patient records, treatments, and medical files remain permanently available for viewing.",
-      "policy_renewal": "Subscriptions are renewed exclusively by contacting platform administration and support."
+      "policy_renewal": "Subscriptions are renewed exclusively by contacting platform administration and support.",
+      "clinic_profile": {
+        "title": "Clinic Profile",
+        "name": "Clinic Name",
+        "phone": "Clinic Phone",
+        "address": "Clinic Address",
+        "logo": "Clinic Logo URL",
+        "logo_hint": "Paste a public image URL. The logo appears on printed prescriptions and headers.",
+        "logo_preview": "Clinic logo preview",
+        "save": "Save Clinic Profile",
+        "saving": "Saving...",
+        "saved": "Clinic profile saved",
+        "name_required": "Clinic name is required.",
+        "save_error": "Failed to save the clinic profile."
+      }
     },
     "services": {
       "tabs": {
@@ -2017,6 +2034,7 @@
     "title": "Smart Assistant",
     "subtitle": "Dentix AI Assistant — Text & Voice",
     "welcome_message": "Hello! I am your smart assistant. I can help you with:\n• Searching patient files\n• Checking accounts\n• Viewing appointments\n• **Medical Scribe Mode** — Speak during treatment to record details\n\nType a message or press the microphone button to speak.",
+    "welcome_message_text_only": "Hello! I am your smart assistant. I can help you with:\n• Searching patient files\n• Checking accounts\n• Viewing appointments\n\nType a message to start. Voice dictation is not available in this browser.",
     "listening": "Listening...",
     "processing": "Processing...",
     "cancel_request": "Cancel request",
@@ -2051,6 +2069,13 @@
       "powered_by": "Powered by Smart Dent AI",
       "voice_enabled": "Voice Recognition Enabled",
       "voice_unsupported": "Voice Recognition Not Supported"
+    },
+    "errors": {
+      "ai_egress_denied": "AI request was blocked by the privacy egress policy.",
+      "provider_denied": "The AI provider denied this request.",
+      "restore_gate_closed": "Assistant session restore is temporarily unavailable. Please start a new chat.",
+      "request_denied": "This request was denied.",
+      "service_unavailable": "AI service is temporarily unavailable. Please try again shortly."
     },
     "quota_status": "Daily remaining: {{remaining}} of {{total}}",
     "quota_exhausted": "Daily quota fully consumed. Resets automatically at midnight ({{timezone}})",

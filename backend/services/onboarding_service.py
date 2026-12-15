@@ -291,7 +291,7 @@ class OnboardingService:
                 "key": "M1",
                 "title": "بيانات العيادة",
                 "description": "أدخل عنوان العيادة أو رقم الهاتف للتواصل",
-                "link": "/settings?tab=general",
+                "link": "/settings?tab=subscription",
                 "done": m1_done,
                 "highlight": False,
             },

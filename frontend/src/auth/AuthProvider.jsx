@@ -23,6 +23,11 @@ function pickPermissionFields(source) {
     return fields;
 }
 
+function displayNameOf(source) {
+    if (!source || typeof source !== 'object') return '';
+    return source.full_name || source.name || source.username || '';
+}
+
 export default function AuthProvider({ children }) {
     const user = useAuthStore((state) => state.user);
     const isAuthLoading = useAuthStore((state) => state.isAuthLoading);
@@ -72,6 +77,7 @@ export default function AuthProvider({ children }) {
                 const sessionPayload = sessionRes.data?.user ?? sessionRes.data;
                 const userData = {
                     ...sessionPayload,
+                    name: displayNameOf(sessionPayload),
                     ...pickPermissionFields(sessionPayload),
                 };
                 await finishAuthentication(userData);
@@ -113,6 +119,7 @@ export default function AuthProvider({ children }) {
 
             const userData = {
                 id: user.id,
+                name: displayNameOf(user),
                 username: user.name || user.email,
                 role: user.role,
                 tenant_id: user.tenant_id,
@@ -141,6 +148,7 @@ export default function AuthProvider({ children }) {
 
             const userData = {
                 id: user.id,
+                name: displayNameOf(user),
                 username: user.name || user.email,
                 role: user.role,
                 tenant_id: user.tenant_id,

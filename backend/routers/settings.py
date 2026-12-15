@@ -520,14 +520,32 @@ async def update_tenant_settings(
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
 
+    if config.name is not None:
+        clinic_name = config.name.strip()
+        if not clinic_name:
+            raise HTTPException(status_code=422, detail="Clinic name cannot be empty")
+        if len(clinic_name) > 200:
+            raise HTTPException(status_code=422, detail="Clinic name is too long")
+        tenant.name = clinic_name
+    if config.logo is not None:
+        logo = config.logo.strip()
+        if len(logo) > 2048:
+            raise HTTPException(status_code=422, detail="Clinic logo is too long")
+        tenant.logo = logo or None
     if config.doctor_name is not None:
         tenant.doctor_name = config.doctor_name
     if config.doctor_title is not None:
         tenant.doctor_title = config.doctor_title
     if config.clinic_address is not None:
-        tenant.clinic_address = config.clinic_address
+        clinic_address = config.clinic_address.strip()
+        if len(clinic_address) > 500:
+            raise HTTPException(status_code=422, detail="Clinic address is too long")
+        tenant.clinic_address = clinic_address or None
     if config.clinic_phone is not None:
-        tenant.clinic_phone = config.clinic_phone
+        clinic_phone = config.clinic_phone.strip()
+        if len(clinic_phone) > 50:
+            raise HTTPException(status_code=422, detail="Clinic phone is too long")
+        tenant.clinic_phone = clinic_phone or None
     if config.print_header_image is not None:
         tenant.print_header_image = config.print_header_image
     if config.print_footer_image is not None:
