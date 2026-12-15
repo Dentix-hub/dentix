@@ -729,7 +729,7 @@ export default function Appointments() {
                 isOpen={confirmDelete.open}
                 onClose={() => setConfirmDelete({ open: false, id: null })}
                 onConfirm={() => handleDeleteConfirm(confirmDelete.id)}
-                title={t('appointments.confirm_delete')}
+                title={t('appointments.confirm_delete_title', 'حذف الموعد')}
                 message={t('appointments.confirm_delete_desc', 'هل أنت متأكد من حذف هذا الموعد؟ هذه العملية لا يمكن التراجع عنها.')}
             />
 
@@ -991,14 +991,15 @@ function AppointmentList({
                         </option>
                     ))}
                 </select>
-                <input
-                    type="date"
-                    value={dateFilter}
-                    onChange={(e) => setDateFilter(e.target.value)}
-                    aria-label={t('appointments.list.date_filter', 'Filter by date')}
-                    title={t('appointments.list.date_filter', 'Filter by date')}
-                    className="min-h-10 rounded-control border border-border bg-input px-3 py-2 text-xs text-text-primary tabular-nums outline-none focus:border-focus focus:ring-1 focus:ring-focus"
-                />
+                <div className="min-w-[150px] flex-1 sm:max-w-[190px]">
+                    <DateTimePicker
+                        value={dateFilter}
+                        onChange={(e) => setDateFilter(e.target.value)}
+                        mode="date"
+                        compact
+                        placeholder={t('appointments.list.date_filter', 'Filter by date')}
+                    />
+                </div>
                 {hasListFilters && (
                     <Button type="button" variant="ghost" size="sm" onClick={clearListFilters} icon={X}>
                         {t('appointments.list.clear_filters', 'Clear Filters')}

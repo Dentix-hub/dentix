@@ -79,9 +79,18 @@ def _get_upload_root() -> Path:
     return project_root / "uploads"
 
 
-def validate_file(file: UploadFile) -> tuple[str, str]:
+def _localized(language: str | None, arabic: str, english: str) -> str:
+    """Pick the validation message for the request language."""
+    return english if (language or "").lower().startswith("en") else arabic
+
+
+def validate_file(file: UploadFile, language: str | None = None) -> tuple[str, str]:
     """
     Validate an uploaded file for security.
+
+    Args:
+        file: The uploaded file.
+        language: Optional Accept-Language value used to localize errors.
 
     Returns:
         Tuple of (safe_filename, validated_content_type)
@@ -90,7 +99,10 @@ def validate_file(file: UploadFile) -> tuple[str, str]:
         HTTPException 400 if validation fails
     """
     if not file.filename:
-        raise HTTPException(status_code=400, detail="اسم الملف مطلوب")
+        raise HTTPException(
+            status_code=400,
+            detail=_localized(language, "اسم الملف مطلوب", "File name is required"),
+        )
 
     # 1. Check extension
     original_ext = os.path.splitext(file.filename)[1].lower()
@@ -102,13 +114,22 @@ def validate_file(file: UploadFile) -> tuple[str, str]:
         )
         raise HTTPException(
             status_code=400,
-            detail=f"نوع الملف '{original_ext}' غير مسموح به لأسباب أمنية"
+            detail=_localized(
+                language,
+                f"نوع الملف '{original_ext}' غير مسموح به لأسباب أمنية",
+                f"File type '{original_ext}' is not allowed for security reasons",
+            ),
         )
 
     if original_ext not in ALLOWED_EXTENSIONS:
+        allowed = ", ".join(sorted(ALLOWED_EXTENSIONS))
         raise HTTPException(
             status_code=400,
-            detail=f"نوع الملف '{original_ext}' غير مدعوم. الأنواع المسموحة: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
+            detail=_localized(
+                language,
+                f"نوع الملف '{original_ext}' غير مدعوم. الأنواع المسموحة: {allowed}",
+                f"File type '{original_ext}' is not supported. Allowed types: {allowed}",
+            ),
         )
 
     # 2. Check MIME type
@@ -128,7 +149,11 @@ def validate_file(file: UploadFile) -> tuple[str, str]:
             )
             raise HTTPException(
                 status_code=400,
-                detail=f"نوع المحتوى '{content_type}' غير مسموح به"
+                detail=_localized(
+                    language,
+                    f"نوع المحتوى '{content_type}' غير مسموح به",
+                    f"Content type '{content_type}' is not allowed",
+                ),
             )
 
     # 3. Check file size (read first chunk to verify)
@@ -137,13 +162,21 @@ def validate_file(file: UploadFile) -> tuple[str, str]:
     file.file.seek(0)  # Reset to beginning
 
     if file_size > MAX_FILE_SIZE_BYTES:
+        size_mb = file_size // (1024 * 1024)
         raise HTTPException(
             status_code=400,
-            detail=f"حجم الملف ({file_size // (1024*1024)} MB) يتجاوز الحد الأقصى ({MAX_FILE_SIZE_MB} MB)"
+            detail=_localized(
+                language,
+                f"حجم الملف ({size_mb} MB) يتجاوز الحد الأقصى ({MAX_FILE_SIZE_MB} MB)",
+                f"File size ({size_mb} MB) exceeds the maximum limit ({MAX_FILE_SIZE_MB} MB)",
+            ),
         )
 
     if file_size == 0:
-        raise HTTPException(status_code=400, detail="الملف فارغ")
+        raise HTTPException(
+            status_code=400,
+            detail=_localized(language, "الملف فارغ", "The file is empty"),
+        )
 
     # 4. Verify magic bytes & image payload decodability
     header = file.file.read(16)

@@ -585,7 +585,8 @@
         "received": "تم الاستلام",
         "sent": "تم الإرسال"
       }
-    }
+    },
+    "stats_showing": "المعروض: {{shown}} من {{total}}"
   },
   "patientDetails": {
     "treatment_history": {
@@ -959,7 +960,8 @@
       "swipe_hint": "اسحب أفقيًا للتنقل بين المراحل، أو غيّر الحالة من البطاقة مباشرة."
     },
     "confirm_delete_desc": "هل أنت متأكد من حذف هذا الموعد؟ هذه العملية لا يمكن التراجع عنها.",
-    "drag_handle": "سحب الموعد"
+    "drag_handle": "سحب الموعد",
+    "confirm_delete_title": "حذف الموعد"
   },
   "settings": {
     "title": "الإعدادات",
@@ -4571,6 +4573,11 @@
       "save_failed": "فشل حفظ الإجراء",
       "negative_values": "لا يمكن أن تكون التكلفة أو الخصم قيمة سالبة",
       "discount_exceeds_cost": "الخصم لا يمكن أن يتجاوز التكلفة"
+    },
+    "tooth_picker_no_tooth": "لا يوجد سن محدد",
+    "target_kind": {
+      "surface": "الأسطح",
+      "tooth": "السن بالكامل"
     }
   },
   "insurance": {
@@ -4784,7 +4791,55 @@
     "tooltip_activate": "اضغط للتفعيل",
     "tooltip_default": "قالب افتراضي",
     "edit_version": "تعديل الإصدار",
-    "customize": "تخصيص"
+    "customize": "تخصيص",
+    "editor": {
+      "validation": {
+        "min_one_step": "يجب أن يحتوي القالب على خطوة واحدة على الأقل.",
+        "title_required": "عنوان القالب مطلوب.",
+        "code_required": "رمز القالب مطلوب.",
+        "at_least_one_step": "مطلوب خطوة واحدة على الأقل.",
+        "step_code_required": "يجب أن تحتوي كل الخطوات على رمز.",
+        "step_title_required": "يجب أن تحتوي كل الخطوات على عنوان.",
+        "duplicate_step_code": "رمز خطوة مكرر: {{code}}",
+        "field_id_required": "يجب أن يحتوي كل حقل مخصص على معرف.",
+        "field_label_required": "يجب أن يحتوي كل حقل مخصص على تسمية.",
+        "duplicate_field_id": "معرف حقل مخصص مكرر: {{id}}",
+        "choice_option_required": "الحقل الاختياري '{{label}}' يجب أن يحتوي على خيار واحد على الأقل.",
+        "save_failed": "فشل حفظ القالب"
+      },
+      "code_placeholder": "مثال: REST_COMPOSITE",
+      "title_placeholder": "مثال: سير عمل توثيق الحشو التجميلي",
+      "description_placeholder": "نظرة موجزة على النطاق السريري الذي يغطيه هذا القالب",
+      "code_slug_placeholder": "رمز_الخطوة",
+      "step_title_placeholder": "عنوان الخطوة",
+      "required": "مطلوب",
+      "repeatable": "قابل للتكرار",
+      "move_step_up": "تحريك الخطوة لأعلى",
+      "move_step_down": "تحريك الخطوة لأسفل",
+      "delete_step": "حذف الخطوة",
+      "field_identifier": "المعرف (slug)",
+      "field_identifier_placeholder": "مثال: tooth_shade",
+      "field_type": "نوع الحقل",
+      "display_label": "التسمية المعروضة",
+      "display_label_placeholder": "مثال: درجة لون السن",
+      "remove_field": "حذف الحقل",
+      "unit": "الوحدة:",
+      "unit_placeholder": "مثال: مم، Ncm، دقيقة",
+      "choices_label": "الخيارات (مفصولة بفاصلة):",
+      "choices_placeholder": "خيار 1، خيار 2، خيار 3",
+      "required_at_finalization": "مطلوب عند إنهاء الزيارة",
+      "live_preview": "معاينة مباشرة بجانب الكرسي",
+      "template_title_placeholder": "عنوان القالب",
+      "steps_simulation": "محاكاة الخطوات ({{count}})",
+      "field_types": {
+        "text": "نص قصير",
+        "multiline": "نص متعدد الأسطر",
+        "number": "رقم",
+        "choice": "اختيار واحد",
+        "boolean": "نعم / لا",
+        "date": "تاريخ"
+      }
+    }
   },
   "print_invoice": {
     "error_forbidden": "لا تملك صلاحية عرض الفاتورة المالية",

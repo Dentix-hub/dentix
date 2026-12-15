@@ -585,7 +585,8 @@
         "received": "Received",
         "sent": "Sent"
       }
-    }
+    },
+    "stats_showing": "Showing {{shown}} of {{total}}"
   },
   "patientDetails": {
     "treatment_history": {
@@ -959,7 +960,8 @@
       "swipe_hint": "Swipe horizontally to view stages, or update status directly from each card."
     },
     "confirm_delete_desc": "Are you sure you want to delete this appointment? This action cannot be undone.",
-    "drag_handle": "Drag appointment"
+    "drag_handle": "Drag appointment",
+    "confirm_delete_title": "Delete appointment"
   },
   "settings": {
     "title": "Settings",
@@ -4596,6 +4598,11 @@
       "save_failed": "Failed to save procedure",
       "negative_values": "Cost and discount cannot be negative",
       "discount_exceeds_cost": "Discount cannot exceed cost"
+    },
+    "tooth_picker_no_tooth": "No tooth selected",
+    "target_kind": {
+      "surface": "Surface",
+      "tooth": "Whole tooth"
     }
   },
   "notifications": {
@@ -4784,7 +4791,55 @@
     "tooltip_activate": "Click to activate",
     "tooltip_default": "Default template",
     "edit_version": "Edit Version",
-    "customize": "Customize"
+    "customize": "Customize",
+    "editor": {
+      "validation": {
+        "min_one_step": "A template must have at least one step.",
+        "title_required": "Template title is required.",
+        "code_required": "Template code is required.",
+        "at_least_one_step": "At least one step is required.",
+        "step_code_required": "All steps must have a step code.",
+        "step_title_required": "All steps must have a title.",
+        "duplicate_step_code": "Duplicate step code: {{code}}",
+        "field_id_required": "All custom fields must have an identifier.",
+        "field_label_required": "All custom fields must have a label.",
+        "duplicate_field_id": "Duplicate custom field identifier: {{id}}",
+        "choice_option_required": "Choice field '{{label}}' must have at least one option.",
+        "save_failed": "Failed to save template"
+      },
+      "code_placeholder": "e.g. REST_COMPOSITE",
+      "title_placeholder": "e.g. Composite Restoration Documentation Workflow",
+      "description_placeholder": "Brief overview of clinical scope covered by this template",
+      "code_slug_placeholder": "code_slug",
+      "step_title_placeholder": "Step Title",
+      "required": "Required",
+      "repeatable": "Repeatable",
+      "move_step_up": "Move step up",
+      "move_step_down": "Move step down",
+      "delete_step": "Delete step",
+      "field_identifier": "Identifier (slug)",
+      "field_identifier_placeholder": "e.g. tooth_shade",
+      "field_type": "Field Type",
+      "display_label": "Display Label",
+      "display_label_placeholder": "e.g. Tooth Shade",
+      "remove_field": "Remove field",
+      "unit": "Unit:",
+      "unit_placeholder": "e.g. mm, Ncm, min",
+      "choices_label": "Choices (comma-separated):",
+      "choices_placeholder": "Option 1, Option 2, Option 3",
+      "required_at_finalization": "Required at Visit Finalization",
+      "live_preview": "Live Chairside Preview",
+      "template_title_placeholder": "Template Title",
+      "steps_simulation": "Steps Simulation ({{count}})",
+      "field_types": {
+        "text": "Short Text",
+        "multiline": "Multiline Text",
+        "number": "Number",
+        "choice": "Single Choice",
+        "boolean": "Yes / No Toggle",
+        "date": "Date"
+      }
+    }
   },
   "print_invoice": {
     "error_forbidden": "You do not have permission to view this financial invoice",

@@ -145,6 +145,7 @@ export default function Patients() {
             <PatientQuickActions
                 onAddClick={() => setIsModalOpen(true)}
                 patientCount={totalCount}
+                shownCount={patients.length}
             />
 
             <section className="overflow-hidden rounded-card border border-border bg-surface">

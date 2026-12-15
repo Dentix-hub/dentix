@@ -293,6 +293,12 @@
     const studioSection = document.querySelector('.section-studio');
     const showcaseFrame = document.querySelector('.showcase-frame');
     const closingCard = document.querySelector('.closing-card');
+    const footer = document.querySelector('.site-footer');
+    if (footer && 'IntersectionObserver' in window) {
+      new IntersectionObserver((entries) => {
+        document.body.classList.toggle('is-footer-visible', entries[0].isIntersecting);
+      }, { rootMargin: '0px 0px -96px 0px' }).observe(footer);
+    }
     const dock = document.querySelector('[data-chapter-dock]');
     const dockLinks = dock ? dock.querySelectorAll('.chapter-link[data-chapter-target]') : [];
     const chapters = [];

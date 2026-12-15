@@ -848,7 +848,10 @@ export default function QuickTreatmentSheet({
 
     const dialogTitle = isEditing
         ? t('quick_treatment_sheet.edit_title', 'تعديل بيانات العلاج')
-        : (treatment.tooth_number ? `تفاصيل السن رقم #${treatment.tooth_number}` : t('quick_treatment_sheet.create_title', 'تسجيل علاج جديد'));
+        : t('quick_treatment_sheet.create_title', 'تسجيل علاج جديد');
+    const targetKindLabel = treatment.target_kind === 'surface'
+        ? t('quick_treatment_sheet.target_kind.surface', 'الأسطح')
+        : t('quick_treatment_sheet.target_kind.tooth', 'السن بالكامل');
 
     const headerTitle = (
         <span className="inline-flex items-center gap-2" data-testid="quick-treatment-sheet-header">
@@ -900,7 +903,7 @@ export default function QuickTreatmentSheet({
                         <span data-testid="treatment-modal-procedure">{treatment.procedure}</span>
                         <span data-testid="treatment-modal-surface">{treatment.surface}</span>
                         <span data-testid="treatment-modal-surfaces">{(treatment.surfaces || []).join(',')}</span>
-                        <span data-testid="treatment-modal-target-kind">{treatment.target_kind}</span>
+                        <span data-testid="treatment-modal-target-kind" data-target-kind={treatment.target_kind}>{targetKindLabel}</span>
                     </div>
 
                     {/* Clinical link error banner */}

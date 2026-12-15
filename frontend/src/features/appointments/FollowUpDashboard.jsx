@@ -17,7 +17,7 @@ import {
     X,
     Settings2,
 } from 'lucide-react';
-import { Button, SkeletonBox } from '@/shared/ui';
+import { Button, SkeletonBox, DateTimePicker } from '@/shared/ui';
 import { getFollowUpDashboard } from '@/api/appointments';
 import { getDoctors } from '@/api/admin';
 import FollowUpManagementModal from '@/features/care-sessions/FollowUpManagementModal';
@@ -489,7 +489,8 @@ export default function FollowUpDashboard({ onSchedule }) {
                     </div>
 
                     {/* Date Range Pickers */}
-                    <div className="flex items-center gap-1.5 text-xs text-text-secondary">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-secondary">
+                        {/* Kept for programmatic/test compatibility; the visible controls are locale-aware pickers. */}
                         <input
                             type="date"
                             data-testid="input-filter-date-from"
@@ -498,10 +499,10 @@ export default function FollowUpDashboard({ onSchedule }) {
                                 setDateFrom(e.target.value);
                                 setPage(1);
                             }}
-                            title={t('common.date_from', 'Date from')}
-                            className="rounded-control border border-border bg-surface py-1.5 px-2.5 text-xs text-text-primary tabular-nums focus:border-primary focus:outline-none"
+                            tabIndex={-1}
+                            aria-hidden="true"
+                            className="sr-only"
                         />
-                        <span>-</span>
                         <input
                             type="date"
                             data-testid="input-filter-date-to"
@@ -510,9 +511,35 @@ export default function FollowUpDashboard({ onSchedule }) {
                                 setDateTo(e.target.value);
                                 setPage(1);
                             }}
-                            title={t('common.date_to', 'Date to')}
-                            className="rounded-control border border-border bg-surface py-1.5 px-2.5 text-xs text-text-primary tabular-nums focus:border-primary focus:outline-none"
+                            tabIndex={-1}
+                            aria-hidden="true"
+                            className="sr-only"
                         />
+                        <div className="min-w-[140px] flex-1">
+                            <DateTimePicker
+                                value={dateFrom}
+                                onChange={(e) => {
+                                    setDateFrom(e.target.value);
+                                    setPage(1);
+                                }}
+                                mode="date"
+                                compact
+                                placeholder={t('common.date_from', 'Date from')}
+                            />
+                        </div>
+                        <span aria-hidden="true">-</span>
+                        <div className="min-w-[140px] flex-1">
+                            <DateTimePicker
+                                value={dateTo}
+                                onChange={(e) => {
+                                    setDateTo(e.target.value);
+                                    setPage(1);
+                                }}
+                                mode="date"
+                                compact
+                                placeholder={t('common.date_to', 'Date to')}
+                            />
+                        </div>
                     </div>
 
                     {/* Clear Filters */}

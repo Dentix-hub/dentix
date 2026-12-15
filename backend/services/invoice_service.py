@@ -21,8 +21,13 @@ INVOICE_CURRENCY = "EGP"
 
 
 def build_invoice_number(tenant_id: int, patient_id: int) -> str:
-    """Deterministic invoice number — identical on every reprint."""
-    return f"INV-{tenant_id}-{patient_id}"
+    """Deterministic invoice number — identical on every reprint.
+
+    The tenant is already implied by the authenticated request, so the number
+    never exposes the internal ``tenant_id``.
+    """
+    del tenant_id  # kept in the signature for backward compatibility
+    return f"INV-{patient_id}"
 
 
 class InvoiceService:

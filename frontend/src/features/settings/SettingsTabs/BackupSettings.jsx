@@ -90,14 +90,26 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
             let filename = '';
             const disposition = response.headers?.['content-disposition'];
             if (disposition) {
-                const match = disposition.match(/filename="?([^"]+)"?/);
-                if (match && match[1]) filename = match[1];
+                // Prefer the RFC 5987 encoded name, then the plain quoted form.
+                const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+                if (utf8Match && utf8Match[1]) {
+                    try {
+                        filename = decodeURIComponent(utf8Match[1].trim());
+                    } catch {
+                        filename = utf8Match[1].trim();
+                    }
+                }
+                if (!filename) {
+                    const match = disposition.match(/filename="([^"]+)"|filename=([^;]+)/i);
+                    const candidate = match && (match[1] || match[2]);
+                    if (candidate) filename = candidate.trim();
+                }
             }
             if (!filename) {
-                const tenantName = currentUser?.tenant?.name || `tenant_${currentUser?.tenant_id || 'backup'}`;
-                const slug = tenantName.toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'backup';
+                const clinicName = currentUser?.tenant?.name || 'clinic';
+                const slug = clinicName.toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'clinic';
                 const today = new Date().toISOString().split('T')[0];
-                filename = `dentix-backup-${slug}-${today}.xlsx`;
+                filename = `dentix-clinic-backup-${slug}-${today}.xlsx`;
             }
 
             link.setAttribute('download', filename);

@@ -335,6 +335,7 @@ const Layout = () => {
                             <div className="flex w-full min-w-0 flex-col items-center">
                                 <p
                                     id="sidebar-clinic-name"
+                                    dir="auto"
                                     className="max-w-full break-words text-center text-sm font-semibold tracking-tight text-text-primary sm:text-base"
                                 >
                                     {isSuperAdmin ? t('sidebar.system_admin') : (tenant?.name || t('common.default_clinic_name'))}

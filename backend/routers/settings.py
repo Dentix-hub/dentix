@@ -367,13 +367,13 @@ async def export_tenant_backup(
 
     tenant_id = current_user.tenant.id
     try:
-        tenant_name = current_user.tenant.name or f"tenant_{tenant_id}"
+        tenant_name = current_user.tenant.name or "clinic"
         json_content = await export_tenant_to_json(db, tenant_id)
         # Release DB connection immediately before formatting response
         await db.close()
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", tenant_name.strip()).lower().strip("_") or f"tenant_{tenant_id}"
+        slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", tenant_name.strip()).lower().strip("_") or "clinic"
         ascii_filename = f"{slug}_backup_{timestamp}.json"
         utf8_filename = f"{tenant_name}_backup_{timestamp}.json"
         content_disposition = build_content_disposition(ascii_filename, utf8_filename)
@@ -409,9 +409,9 @@ async def export_tenant_backup_xlsx(
             if tenant and tenant.name:
                 tenant_name = tenant.name
             else:
-                tenant_name = f"tenant_{tenant_id}"
+                tenant_name = "clinic"
 
-        slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", tenant_name.strip()).lower().strip("_") or f"tenant_{tenant_id}"
+        slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", tenant_name.strip()).lower().strip("_") or "clinic"
         today = datetime.now().strftime("%Y-%m-%d")
         ascii_filename = f"dentix-backup-{slug}-{today}.xlsx"
         utf8_filename = f"dentix-backup-{tenant_name}-{today}.xlsx"
