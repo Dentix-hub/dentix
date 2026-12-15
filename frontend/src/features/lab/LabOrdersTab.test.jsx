@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import LabOrdersTab from './LabOrdersTab';
 import * as api from '@/api';
@@ -41,6 +42,13 @@ const mockTreatments = [
     { id: 43, procedure: 'Composite Filling', tooth_number: 14 },
 ];
 
+const renderWithQuery = (ui) => {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+    });
+    return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+};
+
 describe('LabOrdersTab (D2, D3, Step 6)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -51,7 +59,7 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
     });
 
     it('displays treatment link dropdown in new lab order modal and auto-fills tooth and work_type', async () => {
-        render(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
 
         // Click Add Lab Order
         const addBtn = await screen.findByRole('button', { name: /add_empty|إضافة/i });
@@ -92,7 +100,7 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
     });
 
     it('allows unlinked lab orders when treatment link is left empty', async () => {
-        render(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
 
         const addBtn = await screen.findByRole('button', { name: /add_empty|إضافة/i });
         fireEvent.click(addBtn);
@@ -126,7 +134,7 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
 
     it('shows paid_now input only when cost > 0, validates paid_now <= cost, and sends paid_now in payload', async () => {
         const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
-        render(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
 
         const addBtn = await screen.findByRole('button', { name: /add_empty|إضافة/i });
         fireEvent.click(addBtn);
@@ -191,7 +199,7 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
             },
         });
 
-        render(<LabOrdersTab patientId={12} treatments={arabicTreatments} />);
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={arabicTreatments} />);
 
         const addBtn = await screen.findByRole('button', { name: /add_empty|إضافة/i });
         fireEvent.click(addBtn);
@@ -282,7 +290,7 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
         ];
 
         api.getPatientLabOrders.mockResolvedValueOnce({ data: mockOrders });
-        render(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
 
         expect(await screen.findByText('غير مدفوع')).toBeInTheDocument();
         expect(screen.getByText('جزئي')).toBeInTheDocument();
@@ -299,10 +307,33 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
         expect(screen.getAllByText('400').length).toBeGreaterThanOrEqual(1);
     });
 
+    it('renders delivery date column and delivered status via React Query', async () => {
+        const deliveredOrder = {
+            id: 201,
+            order_date: '2026-11-01',
+            delivery_date: '2026-11-10',
+            laboratory_name: 'Dental Art Lab',
+            work_type: 'Crown',
+            tooth_number: '16',
+            status: 'delivered',
+            payment_status: 'paid',
+            cost: 500,
+            paid_amount: 500,
+            price_to_patient: 0,
+        };
+        api.getPatientLabOrders.mockResolvedValueOnce({ data: [deliveredOrder] });
+
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
+
+        expect(await screen.findByText('تم التسليم')).toBeInTheDocument();
+        expect(api.getPatientLabOrders).toHaveBeenCalledWith(12);
+        expect(screen.getByText(new Date('2026-11-10').toLocaleDateString())).toBeInTheDocument();
+    });
+
     it('renders localized error card and retries loading when getPatientLabOrders fails', async () => {
         api.getPatientLabOrders.mockRejectedValueOnce(new Error('Network error'));
 
-        render(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
 
         expect(await screen.findByText('patientDetails.lab_orders.load_error')).toBeInTheDocument();
         const retryBtn = screen.getByRole('button', { name: 'common.retry' });

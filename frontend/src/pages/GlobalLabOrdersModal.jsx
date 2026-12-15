@@ -8,8 +8,10 @@ import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 
 const LAB_ORDER_STATUS_VARIANTS = {
     completed: 'success',
+    delivered: 'success',
     pending: 'warning',
     in_progress: 'info',
+    try_in: 'info',
     cancelled: 'danger',
 };
 
@@ -111,7 +113,9 @@ const GlobalLabOrdersModal = ({ isOpen, onClose, initialStatus = '', title = '' 
                             <option value="">{t('labs.global_modal.all_statuses', 'كل الحالات')}</option>
                             <option value="pending">{t('labs.global_modal.status.pending', 'معلق')}</option>
                             <option value="in_progress">{t('labs.global_modal.status.in_progress', 'جاري التنفيذ')}</option>
+                            <option value="try_in">{t('labs.global_modal.status.try_in', 'تجربة')}</option>
                             <option value="completed">{t('labs.global_modal.status.completed', 'مكتمل')}</option>
+                            <option value="delivered">{t('labs.global_modal.status.delivered', 'تم التسليم')}</option>
                             <option value="cancelled">{t('labs.global_modal.status.cancelled', 'ملغي')}</option>
                         </select>
                     </div>

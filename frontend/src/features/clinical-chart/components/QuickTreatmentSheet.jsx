@@ -12,7 +12,7 @@ import { formatTreatmentNotesForDisplay, isInternalLabLinkNote } from '@/utils/f
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
 import { getMaterials, getStockSummary } from '@/api/inventory';
-import { getLaboratories, getPatientLabOrders, createLabPayment } from '@/api';
+import { getLaboratories, getPatientLabOrders, createLabPayment, updateLabOrder } from '@/api';
 import TrackSessionModal from '@/features/inventory/components/TrackSessionModal';
 import { EnhancedMaterialConsumption } from '@/features/inventory/components/EnhancedMaterialConsumption';
 import { resolveProcedureSelection } from '@/features/patients/utils/resolveProcedureSelection';
@@ -109,6 +109,7 @@ export default function QuickTreatmentSheet({
         notes: '',
         cost: '',
         paid_now: '',
+        status: 'pending',
     });
     const [isRecordingPayment, setIsRecordingPayment] = useState(false);
     const [paymentAmount, setPaymentAmount] = useState('');
@@ -267,6 +268,7 @@ export default function QuickTreatmentSheet({
             notes: '',
             cost: '',
             paid_now: '',
+            status: 'pending',
         });
         setIsRecordingPayment(false);
         setPaymentAmount('');
@@ -329,11 +331,44 @@ export default function QuickTreatmentSheet({
         };
     }, [isOpen, initialData]);
 
-    // Find linked lab order for this treatment if editing
+    // Find linked lab order for this treatment if editing.
+    // Match by treatment link, native work item, or the legacy Link:LabOrder:<id> note token.
     const linkedLabOrder = useMemo(() => {
-        if (!treatment?.id) return null;
-        return patientLabOrdersList.find((o) => o.treatment_id === treatment.id && o.status !== 'cancelled') || null;
-    }, [treatment?.id, patientLabOrdersList]);
+        const activeOrders = patientLabOrdersList.filter((o) => o.status !== 'cancelled');
+        const treatmentId = treatment?.id;
+        const workItemId = treatment?.work_item_id || treatment?.clinical_work_item_id;
+        const noteMatch = String(treatment?.notes || '').match(/Link:LabOrder:(\d+)/);
+        const noteOrderId = noteMatch ? noteMatch[1] : null;
+        return activeOrders.find((o) => (
+            (treatmentId != null && String(o.treatment_id) === String(treatmentId))
+            || (workItemId != null && String(o.work_item_id) === String(workItemId))
+            || (noteOrderId != null && String(o.id) === noteOrderId)
+        )) || null;
+    }, [
+        treatment?.id,
+        treatment?.work_item_id,
+        treatment?.clinical_work_item_id,
+        treatment?.notes,
+        patientLabOrdersList,
+    ]);
+
+    // Hydrate the editable lab fields from the linked order once it is known so
+    // delivery_date/status/cost can be edited without losing the association.
+    useEffect(() => {
+        if (!isOpen || !linkedLabOrder) return;
+        setLabData((prev) => ({
+            ...prev,
+            laboratory_id: linkedLabOrder.laboratory_id ?? prev.laboratory_id,
+            shade: linkedLabOrder.shade ?? prev.shade,
+            material: linkedLabOrder.material ?? prev.material,
+            delivery_date: linkedLabOrder.delivery_date
+                ? String(linkedLabOrder.delivery_date).slice(0, 10)
+                : prev.delivery_date,
+            notes: linkedLabOrder.notes ?? prev.notes,
+            cost: linkedLabOrder.cost != null ? String(linkedLabOrder.cost) : prev.cost,
+            status: linkedLabOrder.status || prev.status || 'pending',
+        }));
+    }, [isOpen, linkedLabOrder]);
 
     if (!isOpen || !treatment) return null;
 
@@ -675,7 +710,29 @@ export default function QuickTreatmentSheet({
             if (explicitToothCondition) {
                 cleanTreatment.explicit_tooth_condition = explicitToothCondition;
             }
-            if (isProsthetic && labData.laboratory_id) {
+            if (linkedLabOrder) {
+                // Preserve the existing laboratory association while editing it in place.
+                cleanTreatment.lab_choice = cleanTreatment.lab_choice
+                    || (linkedLabOrder.laboratory_id ? 'external_lab' : 'in_clinic');
+                cleanTreatment.work_item_id = cleanTreatment.work_item_id || linkedLabOrder.work_item_id || undefined;
+                const labUpdates = {};
+                const nextCost = parseFloat(labData.cost);
+                if (!Number.isNaN(nextCost) && nextCost !== Number(linkedLabOrder.cost)) {
+                    labUpdates.cost = nextCost;
+                }
+                const currentDelivery = linkedLabOrder.delivery_date
+                    ? String(linkedLabOrder.delivery_date).slice(0, 10)
+                    : '';
+                if ((labData.delivery_date || '') !== currentDelivery) {
+                    labUpdates.delivery_date = labData.delivery_date ? `${labData.delivery_date}T00:00:00` : null;
+                }
+                if (labData.status && labData.status !== linkedLabOrder.status) {
+                    labUpdates.status = labData.status;
+                }
+                if (Object.keys(labUpdates).length > 0) {
+                    await updateLabOrder(linkedLabOrder.id, labUpdates);
+                }
+            } else if (isProsthetic && labData.laboratory_id) {
                 if (isNativeWritesEnabled) cleanTreatment.lab_choice = labData.laboratory_id === 'in_clinic' ? 'in_clinic' : 'external_lab';
                 if (labData.laboratory_id !== 'in_clinic') cleanTreatment.lab_order = labData;
             }

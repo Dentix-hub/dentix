@@ -12,7 +12,7 @@ import logging
 from decimal import Decimal
 from typing import List, Optional, Dict, Any, Sequence
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 from backend import models, schemas
 from backend.core.money import as_decimal, quantize_money
@@ -450,8 +450,9 @@ class LabService:
                 if conflict:
                     raise ValueError("An active lab order already exists for this treatment")
 
-        if update_data.get("status") == "completed" and order.status != "completed":
-            update_data["received_date"] = utc_now_naive()
+        if update_data.get("status") in {"completed", "delivered"} and order.status != update_data["status"]:
+            if order.received_date is None:
+                update_data["received_date"] = utc_now_naive()
 
         if "cost" in update_data and update_data["cost"] is not None:
             total_paid = await self.db.scalar(
@@ -648,8 +649,25 @@ class LabService:
         )
         total_cost = (await self.db.execute(stmt_cost)).scalar() or 0
 
-        stmt_rev = select(func.coalesce(func.sum(models.LabOrder.price_to_patient), 0)).where(
-            models.LabOrder.tenant_id == self.tenant_id
+        patient_revenue = func.coalesce(
+            func.nullif(models.LabOrder.price_to_patient, 0),
+            models.Treatment.cost,
+            0,
+        )
+        stmt_rev = (
+            select(func.coalesce(func.sum(patient_revenue), 0))
+            .select_from(models.LabOrder)
+            .outerjoin(
+                models.Treatment,
+                and_(
+                    models.LabOrder.treatment_id == models.Treatment.id,
+                    models.Treatment.tenant_id == self.tenant_id,
+                ),
+            )
+            .where(
+                models.LabOrder.tenant_id == self.tenant_id,
+                models.LabOrder.status != "cancelled",
+            )
         )
         total_revenue = (await self.db.execute(stmt_rev)).scalar() or 0
 
@@ -691,6 +709,13 @@ class LabService:
         )
         pending = (await self.db.execute(stmt_pending)).scalar() or 0
 
+        stmt_in_progress = select(func.count()).select_from(models.LabOrder).where(
+            models.LabOrder.laboratory_id == lab_id,
+            models.LabOrder.tenant_id == self.tenant_id,
+            models.LabOrder.status == "in_progress",
+        )
+        in_progress = (await self.db.execute(stmt_in_progress)).scalar() or 0
+
         stmt_completed = select(func.count()).select_from(models.LabOrder).where(
             models.LabOrder.laboratory_id == lab_id,
             models.LabOrder.tenant_id == self.tenant_id,
@@ -705,9 +730,26 @@ class LabService:
         )
         total_cost = (await self.db.execute(stmt_cost)).scalar() or 0.0
 
-        stmt_rev = select(func.coalesce(func.sum(models.LabOrder.price_to_patient), 0)).where(
-            models.LabOrder.laboratory_id == lab_id,
-            models.LabOrder.tenant_id == self.tenant_id,
+        patient_revenue = func.coalesce(
+            func.nullif(models.LabOrder.price_to_patient, 0),
+            models.Treatment.cost,
+            0,
+        )
+        stmt_rev = (
+            select(func.coalesce(func.sum(patient_revenue), 0))
+            .select_from(models.LabOrder)
+            .outerjoin(
+                models.Treatment,
+                and_(
+                    models.LabOrder.treatment_id == models.Treatment.id,
+                    models.Treatment.tenant_id == self.tenant_id,
+                ),
+            )
+            .where(
+                models.LabOrder.laboratory_id == lab_id,
+                models.LabOrder.tenant_id == self.tenant_id,
+                models.LabOrder.status != "cancelled",
+            )
         )
         total_revenue = (await self.db.execute(stmt_rev)).scalar() or 0.0
 
@@ -727,6 +769,7 @@ class LabService:
             "lab_name": lab.name,
             "total_orders": total_orders,
             "pending_orders": pending,
+            "in_progress_orders": in_progress,
             "completed_orders": completed,
             "total_cost": float(total_cost),
             "total_revenue": float(total_revenue),

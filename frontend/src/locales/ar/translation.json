@@ -636,6 +636,7 @@
       "add_order": "طلب تركيبة جديد",
       "table": {
         "date": "التاريخ",
+        "delivery_date": "موعد الاستلام",
         "lab": "المعمل",
         "work_type": "نوع العمل",
         "tooth": "السن",
@@ -652,6 +653,7 @@
         "in_progress": "جاري",
         "try_in": "تجربة",
         "pending": "معلق",
+        "delivered": "تم التسليم",
         "cancelled": "ملغي"
       },
       "status_cancelled": "ملغي",
@@ -700,6 +702,7 @@
         "paid_now_label": "دفعت الآن للمعمل",
         "accounting_hint": "التكلفة بتتسجل مديونية على المعمل، والمبلغ المدفوع بيتسجل كمصروف",
         "price_label": "السعر للمريض",
+        "delivery_date_label": "موعد الاستلام المتوقع",
         "status_label": "الحالة",
         "notes_label": "ملاحظات",
         "notes_placeholder": "ملاحظات إضافية للمعمل...",
@@ -1831,7 +1834,9 @@
       "status": {
         "pending": "معلق",
         "in_progress": "جاري التنفيذ",
+        "try_in": "تجربة",
         "completed": "مكتمل",
+        "delivered": "تم التسليم",
         "cancelled": "ملغي"
       },
       "table": {
@@ -1853,6 +1858,7 @@
     "stats": {
       "total_labs": "إجمالي المعامل",
       "pending_orders": "طلبات معلقة",
+      "in_progress_orders": "طلبات قيد التنفيذ",
       "completed_orders": "طلبات مكتملة",
       "profit": "الربح"
     },
@@ -1911,7 +1917,10 @@
         "filter_all": "كل الحالات",
         "filter_pending": "معلق",
         "filter_in_progress": "جاري التنفيذ",
+        "filter_try_in": "تجربة",
         "filter_completed": "مكتمل",
+        "filter_delivered": "تم التسليم",
+        "filter_cancelled": "ملغي",
         "filter_payment_all": "كل حالات السداد",
         "filter_payment_unpaid": "غير مدفوع",
         "filter_payment_partial": "جزئي",
@@ -4492,6 +4501,8 @@
     "order_status_in_progress": "قيد التنفيذ",
     "order_status_cancelled": "ملغي",
     "order_status_pending": "معلق",
+    "order_status_try_in": "تجربة",
+    "order_status_delivered": "تم التسليم",
     "paid_now_label": "دفعت الآن",
     "paid_now_exceeds_cost": "المبلغ المدفوع الآن لا يمكن أن يتجاوز تكلفة الطلب",
     "lab_accounting_hint": "التكلفة بتتسجل مديونية على المعمل، والمبلغ المدفوع بيتسجل كمصروف",

@@ -31,7 +31,10 @@ const LabOrdersSubTab = ({
                     <option value="">{t('labs.details.orders.filter_all', 'كل الحالات')}</option>
                     <option value="pending">{t('labs.details.orders.filter_pending', 'معلق')}</option>
                     <option value="in_progress">{t('labs.details.orders.filter_in_progress', 'جاري التنفيذ')}</option>
+                    <option value="try_in">{t('labs.details.orders.filter_try_in', 'تجربة')}</option>
                     <option value="completed">{t('labs.details.orders.filter_completed', 'مكتمل')}</option>
+                    <option value="delivered">{t('labs.details.orders.filter_delivered', 'تم التسليم')}</option>
+                    <option value="cancelled">{t('labs.details.orders.filter_cancelled', 'ملغي')}</option>
                 </select>
 
                 <select

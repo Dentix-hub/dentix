@@ -636,6 +636,7 @@
       "add_order": "New Lab Order",
       "table": {
         "date": "Date",
+        "delivery_date": "Delivery Date",
         "lab": "Lab",
         "work_type": "Work Type",
         "tooth": "Tooth",
@@ -652,6 +653,7 @@
         "in_progress": "In Progress",
         "try_in": "Try-In",
         "pending": "Pending",
+        "delivered": "Delivered",
         "cancelled": "Cancelled"
       },
       "status_cancelled": "Cancelled",
@@ -700,6 +702,7 @@
         "paid_now_label": "Paid Now to Lab",
         "accounting_hint": "Cost is recorded as lab debt, and paid amount is recorded as an expense",
         "price_label": "Patient Price",
+        "delivery_date_label": "Expected Delivery Date",
         "status_label": "Status",
         "notes_label": "Notes",
         "notes_placeholder": "Additional notes for the lab...",
@@ -1831,7 +1834,9 @@
       "status": {
         "pending": "Pending",
         "in_progress": "In Progress",
+        "try_in": "Try-In",
         "completed": "Completed",
+        "delivered": "Delivered",
         "cancelled": "Cancelled"
       },
       "table": {
@@ -1853,6 +1858,7 @@
     "stats": {
       "total_labs": "Total Labs",
       "pending_orders": "Pending Orders",
+      "in_progress_orders": "In-Progress Orders",
       "completed_orders": "Completed Orders",
       "profit": "Profit"
     },
@@ -1911,7 +1917,10 @@
         "filter_all": "All Statuses",
         "filter_pending": "Pending",
         "filter_in_progress": "In Progress",
+        "filter_try_in": "Try-In",
         "filter_completed": "Completed",
+        "filter_delivered": "Delivered",
+        "filter_cancelled": "Cancelled",
         "filter_payment_all": "All Payment Statuses",
         "filter_payment_unpaid": "Unpaid",
         "filter_payment_partial": "Partial",
@@ -4517,6 +4526,8 @@
     "order_status_in_progress": "In Progress",
     "order_status_cancelled": "Cancelled",
     "order_status_pending": "Pending",
+    "order_status_try_in": "Try-In",
+    "order_status_delivered": "Delivered",
     "paid_now_label": "Paid Now",
     "paid_now_exceeds_cost": "Paid amount cannot exceed order cost",
     "lab_accounting_hint": "Cost is recorded as lab debt, and paid amount is recorded as an expense",

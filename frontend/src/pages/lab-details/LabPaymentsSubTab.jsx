@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/shared/ui';
@@ -36,6 +37,29 @@ const LabPaymentsSubTab = ({
 }) => {
     const { i18n } = useTranslation();
     const dateLocale = i18n.language?.startsWith('ar') ? 'ar-EG' : 'en-US';
+
+    // Auto-preselect the only unpaid order once per opened form; the user can
+    // still switch back to "On Account" afterwards.
+    const autoPreselectDoneRef = useRef(false);
+    useEffect(() => {
+        if (!showPaymentForm) {
+            autoPreselectDoneRef.current = false;
+            return;
+        }
+        if (autoPreselectDoneRef.current) return;
+        const unpaidOrders = (orders || []).filter((o) => o.status !== 'cancelled' && getOrderRemaining(o) > 0);
+        if (unpaidOrders.length === 1 && !paymentData.lab_order_id) {
+            const onlyOrder = unpaidOrders[0];
+            const remaining = getOrderRemaining(onlyOrder);
+            setPaymentData((prev) => ({
+                ...prev,
+                lab_order_id: onlyOrder.id,
+                amount: prev.amount || (remaining > 0 ? String(remaining) : ''),
+            }));
+            setSelectedOrderForPayment(onlyOrder);
+        }
+        autoPreselectDoneRef.current = true;
+    }, [showPaymentForm, orders, paymentData.lab_order_id, getOrderRemaining, setPaymentData, setSelectedOrderForPayment]);
 
     return (
         <div className="space-y-4">

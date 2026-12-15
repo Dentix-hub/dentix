@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -485,12 +485,29 @@ async def get_lab_orders_stats(
             models.LabOrder.status != "cancelled",
         )
     ) or 0
+    # Revenue per order: prefer the patient price; fall back to the linked
+    # treatment cost when price_to_patient is 0/NULL so bogus negative profit
+    # (e.g. -701) cannot appear. Cancelled orders never count.
+    patient_revenue = func.coalesce(
+        func.nullif(models.LabOrder.price_to_patient, 0),
+        models.Treatment.cost,
+        0,
+    )
     total_revenue = await db.scalar(
-        select(func.sum(models.LabOrder.price_to_patient))
+        select(func.coalesce(func.sum(patient_revenue), 0))
+        .select_from(models.LabOrder)
         .join(models.Patient, models.LabOrder.patient_id == models.Patient.id)
+        .outerjoin(
+            models.Treatment,
+            and_(
+                models.LabOrder.treatment_id == models.Treatment.id,
+                models.Treatment.tenant_id == current_user.tenant_id,
+            ),
+        )
         .where(
             models.LabOrder.tenant_id == current_user.tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
+            models.LabOrder.status != "cancelled",
         )
     ) or 0
     total_labs = await db.scalar(
@@ -647,8 +664,9 @@ async def update_lab_order(
                     detail="An active lab order already exists for this treatment",
                 )
 
-    if update_data.get("status") == "completed" and order.status != "completed":
-        update_data["received_date"] = utc_now_naive()
+    if update_data.get("status") in {"completed", "delivered"} and order.status != update_data["status"]:
+        if order.received_date is None:
+            update_data["received_date"] = utc_now_naive()
 
     if "cost" in update_data and update_data["cost"] is not None:
         total_paid = await db.scalar(
