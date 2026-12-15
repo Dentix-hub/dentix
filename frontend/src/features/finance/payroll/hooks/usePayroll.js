@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
     getSalariesStatus,
     recordSalaryPayment,
+    reverseSalaryPayment,
     deleteSalaryPayment,
     patchStaffCompensation,
 } from '@/api/financials';
@@ -93,8 +94,23 @@ export function usePayroll() {
     };
 
     const recordPaymentMutation = useMutation({
-        mutationFn: ({ userId, amount, isPartial, daysWorked, notes }) =>
-            recordSalaryPayment(userId, month, amount, isPartial, daysWorked, notes),
+        mutationFn: ({ userId, amount, isPartial, daysWorked, notes, allowances, bonuses, deductions, overtime }) => {
+            const hasAdjustments = allowances !== undefined || bonuses !== undefined || deductions !== undefined || overtime !== undefined;
+            return recordSalaryPayment(
+                userId,
+                month,
+                amount,
+                isPartial,
+                daysWorked,
+                notes,
+                hasAdjustments ? { allowances, bonuses, deductions, overtime } : null,
+            );
+        },
+        onSuccess: invalidateFinancialTruth,
+    });
+
+    const reversePaymentMutation = useMutation({
+        mutationFn: ({ paymentId, reason }) => reverseSalaryPayment(paymentId, reason),
         onSuccess: invalidateFinancialTruth,
     });
 
@@ -129,6 +145,8 @@ export function usePayroll() {
         updateSearch,
         recordPayment: recordPaymentMutation.mutateAsync,
         isRecording: recordPaymentMutation.isPending,
+        reversePayment: reversePaymentMutation.mutateAsync,
+        isReversing: reversePaymentMutation.isPending,
         deletePayment: deletePaymentMutation.mutateAsync,
         isDeleting: deletePaymentMutation.isPending,
         updateStaffRules: updateStaffRulesMutation.mutateAsync,

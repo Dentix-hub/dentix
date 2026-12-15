@@ -4,7 +4,7 @@ import hashlib
 from typing import List, Optional
 
 from fastapi import HTTPException
-from sqlalchemy import desc, or_, select, text
+from sqlalchemy import desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -57,6 +57,27 @@ def _is_postgresql_session(db: object) -> bool:
         bind = getattr(sync_sess, "bind", None) if sync_sess is not None else None
     dialect = getattr(bind, "dialect", None) if bind is not None else None
     return getattr(dialect, "name", None) == "postgresql"
+
+
+async def _next_clinic_file_number(db: AsyncSession, tenant_id: int) -> int:
+    """Allocate the next per-tenant clinic file number.
+
+    PostgreSQL locks the tenant row to serialize concurrent registrations;
+    SQLite already serializes writers, so a plain aggregate is sufficient.
+    """
+    if _is_postgresql_session(db):
+        await db.execute(
+            text("SELECT id FROM tenants WHERE id = :tenant_id FOR UPDATE"),
+            {"tenant_id": tenant_id},
+        )
+    current_max = (
+        await db.execute(
+            select(func.coalesce(func.max(models.Patient.clinic_file_number), 0)).where(
+                models.Patient.tenant_id == tenant_id
+            )
+        )
+    ).scalar()
+    return int(current_max or 0) + 1
 
 
 class PatientService:
@@ -311,6 +332,11 @@ class PatientService:
 
         new_patient = models.Patient(
             tenant_id=_tid,
+            clinic_file_number=(
+                await _next_clinic_file_number(_db, int(_tid))
+                if _is_real_async_session(_db)
+                else None
+            ),
             name=clean_name,
             name_search_normalized=normalized_name,
             phone=patient_data.phone or "",

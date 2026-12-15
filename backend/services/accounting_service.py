@@ -335,6 +335,10 @@ class AccountingService(PreviousAccountingService):
         is_partial: bool,
         days_worked: Optional[int],
         notes: Optional[str],
+        allowances: float = 0.0,
+        bonuses: float = 0.0,
+        deductions: float = 0.0,
+        overtime: float = 0.0,
     ) -> Dict[str, Any]:
         """Reject salary payments for months before the employee was hired."""
         try:
@@ -349,6 +353,10 @@ class AccountingService(PreviousAccountingService):
                 is_partial,
                 days_worked,
                 notes,
+                allowances=allowances,
+                bonuses=bonuses,
+                deductions=deductions,
+                overtime=overtime,
             )
 
         hire_date = (
@@ -377,6 +385,10 @@ class AccountingService(PreviousAccountingService):
             is_partial,
             days_worked,
             notes,
+            allowances=allowances,
+            bonuses=bonuses,
+            deductions=deductions,
+            overtime=overtime,
         )
 
     async def get_doctor_details_data(

@@ -3,12 +3,14 @@ import Button from '../Button';
 import Input from '../Input';
 import Modal from '../Modal';
 import DateTimePicker from '../DateTimePicker';
+import { PAYMENT_METHODS } from '@/features/finance/utils/paymentMethods';
 
 export default function PaymentModal({ isOpen, onClose, onAdd, remainingBalance = null }) {
     const [payment, setPayment] = useState({
         amount: '',
         notes: '',
         date: new Date().toISOString().split('T')[0],
+        payment_method: 'cash',
     });
     const [error, setError] = useState('');
     const [overpaymentConfirmed, setOverpaymentConfirmed] = useState(false);
@@ -35,14 +37,19 @@ export default function PaymentModal({ isOpen, onClose, onAdd, remainingBalance 
         setError('');
         // Preserve the existing backend contract: date-only UI becomes local midnight.
         const submissionData = {
-            ...payment,
+            amount: payment.amount,
+            notes: payment.notes,
             date: payment.date ? `${payment.date}T00:00:00` : new Date().toISOString(),
+            ...(payment.payment_method && payment.payment_method !== 'cash'
+                ? { payment_method: payment.payment_method }
+                : {}),
         };
         onAdd(submissionData);
         setPayment({
             amount: '',
             notes: '',
             date: new Date().toISOString().split('T')[0],
+            payment_method: 'cash',
         });
         setOverpaymentConfirmed(false);
     };
@@ -106,6 +113,25 @@ export default function PaymentModal({ isOpen, onClose, onAdd, remainingBalance 
                         {error}
                     </p>
                 )}
+
+                <div className="space-y-1.5">
+                    <label htmlFor="payment-method-select" className="block text-type-label text-text-secondary">
+                        طريقة الدفع
+                    </label>
+                    <select
+                        id="payment-method-select"
+                        aria-label="طريقة الدفع"
+                        value={payment.payment_method}
+                        onChange={(event) => setPayment({ ...payment, payment_method: event.target.value })}
+                        className="w-full rounded-control border border-border bg-input px-3 py-2 text-sm text-text-primary outline-none transition-colors duration-fast focus:border-focus focus:ring-1 focus:ring-focus"
+                    >
+                        {PAYMENT_METHODS.map((method) => (
+                            <option key={method.value} value={method.value}>
+                                {method.fallbackAr}
+                            </option>
+                        ))}
+                    </select>
+                </div>
 
                 <DateTimePicker
                     value={payment.date}

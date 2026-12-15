@@ -65,6 +65,16 @@ def adapt_legacy_json(source, *, tenant_id):
             if name == 'attachments':
                 converted_row['storage_provider'] = 'legacy'
                 converted_row['storage_status'] = 'ready'
+            if name == 'payments' and converted_row.get('payment_method') is None:
+                converted_row['payment_method'] = 'cash'
+            if name == 'salary_payments':
+                for key in ('allowances', 'bonuses', 'deductions', 'overtime'):
+                    if converted_row.get(key) is None:
+                        converted_row[key] = '0.00'
+                if converted_row.get('net_amount') is None:
+                    converted_row['net_amount'] = converted_row.get('amount') or '0.00'
+                if converted_row.get('is_reversed') is None:
+                    converted_row['is_reversed'] = False
             converted.append(converted_row)
         sections[name] = converted
     if staff is None:

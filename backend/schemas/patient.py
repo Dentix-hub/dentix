@@ -112,6 +112,7 @@ class MedicalAlert(BaseModel):
 
 class Patient(PatientBase):
     id: int
+    clinic_file_number: Optional[int] = None
     created_at: Optional[datetime] = None
     date_of_birth_precision: Optional[str] = None
     age_recorded_at: Optional[datetime] = None
@@ -132,6 +133,7 @@ class Patient(PatientBase):
 
 class PatientSummary(BaseModel):
     id: int
+    clinic_file_number: Optional[int] = None
     name: str
     age: Optional[int] = None
     phone: Optional[str] = None
@@ -158,6 +160,7 @@ class PatientSummary(BaseModel):
 class PatientDirectoryItem(BaseModel):
     id: int
     file_number: int
+    clinic_file_number: Optional[int] = None
     name: str
     age: Optional[int] = None
     phone: Optional[str] = None

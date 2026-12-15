@@ -81,6 +81,11 @@ export default function PrintInvoice() {
                     <p>
                         <span className="text-slate-500">{t('print_invoice.patient_name')}</span>{' '}
                         <span className="font-bold text-slate-900">{invoice.patient_name}</span>
+                        {(invoice.clinic_file_number ?? invoice.patient_file_number) != null && (
+                            <span className="ms-2 font-mono text-xs tabular-nums text-slate-600">
+                                (#{invoice.clinic_file_number ?? invoice.patient_file_number})
+                            </span>
+                        )}
                     </p>
                     <p>
                         <span className="text-slate-500">{t('print_invoice.patient_phone')}</span>{' '}

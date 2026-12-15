@@ -7,6 +7,7 @@ PRE_DRIVE_IMAGE_REVISIONS = {'d42a71e9bc83', 'e82c19f5a406', 'f17a93c60e24', 'ab
 PRE_MATERIAL_CATEGORY_REVISIONS = PRE_DRIVE_IMAGE_REVISIONS | {
     'bc78a10d932e', 'e2b3c4d5e6f7', '8a9b0c1d2e3f',
 }
+PRE_FINANCE_NUMBERING_REVISIONS = PRE_MATERIAL_CATEGORY_REVISIONS | {'9f1a2b3c4d5e'}
 NEW_ATTACHMENT_DEFAULTS = {
     'storage_provider': 'legacy', 'storage_uuid': None, 'drive_original_id': None,
     'drive_thumbnail_id': None, 'original_size': None, 'original_sha256': None,
@@ -18,13 +19,34 @@ NEW_ATTACHMENT_DEFAULTS = {
 def adapt_archive_version(payload, revision):
     adapt_attachments = revision in PRE_DRIVE_IMAGE_REVISIONS
     adapt_categories = revision in PRE_MATERIAL_CATEGORY_REVISIONS
-    if not adapt_attachments and not adapt_categories:
+    adapt_finance = revision in PRE_FINANCE_NUMBERING_REVISIONS
+    if not adapt_attachments and not adapt_categories and not adapt_finance:
         return payload
     adapted = deepcopy(payload)
     data = adapted.get('data', {})
     if adapt_categories and isinstance(data, dict) and 'material_categories' not in data:
         data['material_categories'] = []
-    if adapt_attachments:
+    if adapt_finance and isinstance(data, dict):
+        for row in data.get('patients', []):
+            if isinstance(row, dict):
+                row.setdefault('clinic_file_number', None)
+        for row in data.get('payments', []):
+            if isinstance(row, dict):
+                row.setdefault('payment_method', 'cash')
+                row.setdefault('receipt_number', None)
+        for row in data.get('salary_payments', []):
+            if isinstance(row, dict):
+                row.setdefault('allowances', '0.00')
+                row.setdefault('bonuses', '0.00')
+                row.setdefault('deductions', '0.00')
+                row.setdefault('overtime', '0.00')
+                row.setdefault(
+                    'net_amount',
+                    row.get('amount') if row.get('amount') is not None else '0.00',
+                )
+                row.setdefault('is_reversed', False)
+                row.setdefault('reversed_at', None)
+                row.setdefault('reversal_reason', None)
         for row in data.get('attachments', []):
             if not isinstance(row, dict) or set(row) & NEW_ATTACHMENT_DEFAULTS.keys():
                 raise ArchiveError('تنسيق المرفقات القديم غير صالح')

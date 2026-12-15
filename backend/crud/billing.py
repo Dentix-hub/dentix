@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from datetime import datetime, date, timezone, timedelta
-from sqlalchemy import func, select, cast, case, Date as SADate
+from sqlalchemy import func, select, cast, case, text, Date as SADate
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend import models, schemas
@@ -339,6 +339,33 @@ async def update_treatment(
 
 
 # --- Payment CRUD ---
+async def _next_receipt_number(db: AsyncSession, tenant_id: int) -> int:
+    """Allocate the next per-tenant receipt number.
+
+    PostgreSQL locks the tenant row so concurrent payments cannot compute the
+    same maximum. SQLite serializes writers at the database level, so a plain
+    aggregate is sufficient there.
+    """
+    bind = getattr(db, "bind", None)
+    if bind is None and hasattr(db, "get_bind"):
+        try:
+            bind = db.get_bind()
+        except Exception:  # pragma: no cover - defensive for mock sessions
+            bind = None
+    dialect = getattr(getattr(bind, "dialect", None), "name", None)
+    if dialect == "postgresql":
+        await db.execute(
+            text("SELECT id FROM tenants WHERE id = :tenant_id FOR UPDATE"),
+            {"tenant_id": tenant_id},
+        )
+    current_max = await db.scalar(
+        select(func.coalesce(func.max(models.Payment.receipt_number), 0)).where(
+            models.Payment.tenant_id == tenant_id
+        )
+    )
+    return int(current_max or 0) + 1
+
+
 async def create_payment(
     db: AsyncSession,
     payment: schemas.PaymentCreate,
@@ -388,6 +415,9 @@ async def create_payment(
     # Ensure tenant_id is set
     if not payment_dict.get("tenant_id"):
         payment_dict["tenant_id"] = tenant_id
+
+    # Sequential per-tenant receipt number (unique with tenant_id).
+    payment_dict["receipt_number"] = await _next_receipt_number(db, tenant_id)
 
     db_payment = models.Payment(**payment_dict)
     db.add(db_payment)

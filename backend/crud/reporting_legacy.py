@@ -163,6 +163,8 @@ async def get_today_payments(
             "date": serialize_utc_datetime(payment.date),
             "patient_name": patient_name,
             "notes": payment.notes,
+            "payment_method": payment.payment_method or "cash",
+            "receipt_number": payment.receipt_number,
         }
         for payment, patient_name in rows
     ]

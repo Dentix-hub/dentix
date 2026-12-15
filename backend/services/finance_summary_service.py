@@ -416,10 +416,11 @@ class FinanceSummaryService:
         period: ResolvedFinancePeriod,
     ) -> Decimal:
         """Actual salary cash outflow in the period, not the theoretical accrual."""
-        stmt = select(func.coalesce(func.sum(models.SalaryPayment.amount), 0)).where(
+        stmt = select(func.coalesce(func.sum(models.SalaryPayment.net_amount), 0)).where(
             models.SalaryPayment.tenant_id == self.tenant_id,
             models.SalaryPayment.payment_date >= period.utc_start,
             models.SalaryPayment.payment_date < period.utc_end_exclusive,
+            models.SalaryPayment.is_reversed.is_(False),
         )
         return quantize_money(as_decimal((await self.db.execute(stmt)).scalar()))
 

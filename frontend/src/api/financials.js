@@ -59,8 +59,33 @@ export const getPatientReportDetails = (patientId, params) => api.get(`/api/v1/a
 
 // Salary Payments
 export const getSalariesStatus = (month) => api.get('/api/v1/accounting/salaries', { params: { month } });
-export const recordSalaryPayment = (userId, month, amount, isPartial = false, daysWorked = null, notes = null) =>
-    api.post('/api/v1/accounting/salaries', null, { params: { user_id: userId, month, amount, is_partial: isPartial, days_worked: daysWorked, notes } });
+export const recordSalaryPayment = (
+    userId,
+    month,
+    amount,
+    isPartial = false,
+    daysWorked = null,
+    notes = null,
+    adjustments = null,
+) => {
+    const params = {
+        user_id: userId,
+        month,
+        amount,
+        is_partial: isPartial,
+        days_worked: daysWorked,
+        notes,
+    };
+    if (adjustments && typeof adjustments === 'object') {
+        if (adjustments.allowances !== undefined) params.allowances = adjustments.allowances;
+        if (adjustments.bonuses !== undefined) params.bonuses = adjustments.bonuses;
+        if (adjustments.deductions !== undefined) params.deductions = adjustments.deductions;
+        if (adjustments.overtime !== undefined) params.overtime = adjustments.overtime;
+    }
+    return api.post('/api/v1/accounting/salaries', null, { params });
+};
+export const reverseSalaryPayment = (paymentId, reason = null) =>
+    api.post(`/api/v1/accounting/salaries/${paymentId}/reverse`, reason ? { reason } : {});
 export const deleteSalaryPayment = (paymentId) => api.delete(`/api/v1/accounting/salaries/${paymentId}`);
 export const updateHireDate = (userId, hireDate) =>
     patchStaffCompensation(userId, { hire_date: hireDate });

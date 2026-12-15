@@ -11,6 +11,7 @@ import {
 import { getPatientClinicalCharges, invoiceClinicalCharge, voidClinicalCharge } from '@/api/clinicalCharges';
 import { useFinancePermissions } from '@/features/finance/useFinancePermissions';
 import { formatMoney } from '@/features/finance/utils/currencyFormatter';
+import { getPaymentMethodLabel } from '@/features/finance/utils/paymentMethods';
 import { Button, DentixMenu, DentixMenuItem, EmptyState, Input, Modal, TabGroup, toast } from '@/shared/ui';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 import { formatApiError } from '@/utils/formatApiError';
@@ -433,8 +434,10 @@ const PatientBilling = ({
                         <table className="w-full text-start">
                             <thead className="bg-surface-subtle text-text-secondary text-xs font-semibold">
                                 <tr>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('finance.payments.receipt_num', 'رقم السند')}</th>
                                     <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.date')}</th>
                                     <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.amount')}</th>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('finance.payments.payment_method', 'طريقة الدفع')}</th>
                                     <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.notes')}</th>
                                     <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.actions')}</th>
                                 </tr>
@@ -442,8 +445,16 @@ const PatientBilling = ({
                             <tbody className="divide-y divide-border">
                                 {payments.map(item => (
                                     <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
+                                        <td className="p-3.5 whitespace-nowrap font-mono text-xs font-semibold text-text-secondary tabular-nums">
+                                            #{item.receipt_number ?? item.id}
+                                        </td>
                                         <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{new Date(item.date).toLocaleDateString()}</td>
                                         <td className="p-3.5 font-semibold text-emerald-700 dark:text-emerald-400 text-base tabular-nums"><MoneyAmount value={item.amount} /></td>
+                                        <td className="p-3.5 whitespace-nowrap text-xs font-medium text-text-secondary">
+                                            <span className="inline-flex rounded-control border border-border bg-surface-subtle px-2 py-0.5">
+                                                {getPaymentMethodLabel(item.payment_method, t)}
+                                            </span>
+                                        </td>
                                         <td className="p-3.5 text-sm text-text-secondary">{item.notes || '-'}</td>
                                         <td className="p-3.5">
                                             {onDeletePayment && (

@@ -371,13 +371,35 @@ async def record_salary_payment(
     is_partial: bool = False,
     days_worked: int = None,
     notes: str = None,
+    allowances: float = 0.0,
+    bonuses: float = 0.0,
+    deductions: float = 0.0,
+    overtime: float = 0.0,
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.FINANCIAL_WRITE)),
 ):
     """Record a salary payment for an employee."""
+    if any(value < 0 for value in (allowances, bonuses, deductions, overtime)):
+        raise HTTPException(
+            status_code=422,
+            detail="قيم البدلات والمكافآت والخصومات والإضافي يجب أن تكون صفراً أو أكثر",
+        )
+    if amount + allowances + bonuses + overtime - deductions < 0:
+        raise HTTPException(status_code=422, detail="صافي الراتب لا يمكن أن يكون سالباً")
+
     service = AccountingService(db, current_user.tenant_id)
     result = await service.process_salary_payment(
-        user_id, current_user, month, amount, is_partial, days_worked, notes
+        user_id,
+        current_user,
+        month,
+        amount,
+        is_partial,
+        days_worked,
+        notes,
+        allowances=allowances,
+        bonuses=bonuses,
+        deductions=deductions,
+        overtime=overtime,
     )
     if "error" in result:
         return error_response(message=result["error"], status_code=400)

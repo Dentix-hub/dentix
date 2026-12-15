@@ -222,7 +222,7 @@ def test_postgres_deletion_records_migration_and_drift_parity(
         with engine_empty.connect() as conn:
             assert (
                 conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                == "9f1a2b3c4d5e"
+                == "b2c3d4e5f6a7"
             )
     finally:
         engine_empty.dispose()
@@ -238,7 +238,7 @@ def test_postgres_deletion_records_migration_and_drift_parity(
     engine_existing = create_engine(existing_db_url)
     try:
         assert "assistant_deletion_records" not in set(inspect(engine_existing).get_table_names())
-        command.upgrade(cfg, "9f1a2b3c4d5e")
+        command.upgrade(cfg, "b2c3d4e5f6a7")
         assert "assistant_deletion_records" in set(inspect(engine_existing).get_table_names())
         _assert_zero_migration_drift(existing_db_url)
         assert preflight_migrations.run_migration_health_check() is True

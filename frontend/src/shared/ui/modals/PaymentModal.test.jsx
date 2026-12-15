@@ -97,4 +97,24 @@ describe('PaymentModal design-system migration', () => {
         fireEvent.click(submit());
         expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ amount: '120' }));
     });
+
+    it('submits selected non-cash payment_method', () => {
+        const onAdd = vi.fn();
+        render(<PaymentModal isOpen onClose={() => {}} onAdd={onAdd} />);
+
+        fireEvent.change(screen.getByRole('spinbutton', { name: 'المبلغ المدفوع' }), {
+            target: { value: '600' },
+        });
+        fireEvent.change(screen.getByLabelText('طريقة الدفع'), {
+            target: { value: 'instapay' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'إضافة' }));
+
+        expect(onAdd).toHaveBeenCalledWith(
+            expect.objectContaining({
+                amount: '600',
+                payment_method: 'instapay',
+            }),
+        );
+    });
 });

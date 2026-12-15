@@ -11,6 +11,7 @@ import {
 import { getPatients } from '@/api/patients';
 import DentixDialog from '@/shared/ui/DentixDialog';
 import { formatApiError } from '@/utils/formatApiError';
+import { PAYMENT_METHODS } from '../../utils/paymentMethods';
 
 /**
  * Record Payment Modal.
@@ -28,6 +29,7 @@ export default function RecordPaymentModal({
 
     const [patientId, setPatientId] = useState('');
     const [amount, setAmount] = useState('');
+    const [paymentMethod, setPaymentMethod] = useState('cash');
     const [notes, setNotes] = useState('');
     const [error, setError] = useState(null);
     const [overpaymentConfirmed, setOverpaymentConfirmed] = useState(false);
@@ -58,6 +60,7 @@ export default function RecordPaymentModal({
         if (isOpen) {
             setPatientId(initialPatientId ? String(initialPatientId) : '');
             setAmount('');
+            setPaymentMethod('cash');
             setNotes('');
             setError(null);
             setOverpaymentConfirmed(false);
@@ -90,6 +93,7 @@ export default function RecordPaymentModal({
                 patient_id: parseInt(patientId, 10),
                 amount: numAmount,
                 notes: notes.trim() || undefined,
+                ...(paymentMethod && paymentMethod !== 'cash' ? { payment_method: paymentMethod } : {}),
             });
             onClose();
         } catch (err) {
@@ -203,6 +207,38 @@ export default function RecordPaymentModal({
                             </label>
                         </div>
                     )}
+
+                    <div className="space-y-1.5">
+                        <span className="block text-xs font-semibold text-text-secondary">
+                            {t('finance.payments.payment_method', 'طريقة الدفع')}
+                        </span>
+                        <div
+                            role="radiogroup"
+                            aria-label={t('finance.payments.payment_method', 'طريقة الدفع')}
+                            className="flex flex-wrap gap-1.5"
+                        >
+                            {PAYMENT_METHODS.map((method) => {
+                                const selected = paymentMethod === method.value;
+                                return (
+                                    <button
+                                        key={method.value}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={selected}
+                                        disabled={isSubmitting}
+                                        onClick={() => setPaymentMethod(method.value)}
+                                        className={`rounded-control border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                                            selected
+                                                ? 'border-primary-700 bg-primary-700 text-white'
+                                                : 'border-border bg-surface text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+                                        }`}
+                                    >
+                                        {t(method.labelKey, method.fallbackAr)}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
 
                     <div className="space-y-1.5">
                         <label htmlFor="finance-payment-notes" className="flex items-center gap-1 text-xs font-semibold text-text-secondary">
