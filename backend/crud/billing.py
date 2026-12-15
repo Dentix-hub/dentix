@@ -86,6 +86,7 @@ async def create_treatment(
     db.add(db_treatment)
     if commit:
         await db.commit()
+        invalidate_dashboard_cache(tenant_id)
         # REGRESSION (2026-06-19): Eager-load treatment_sessions before
         # returning the ORM object, otherwise Pydantic's response
         # serialization of schemas.Treatment.treatment_sessions
@@ -288,6 +289,7 @@ async def delete_treatment(db: AsyncSession, treatment_id: int, tenant_id: int):
     if db_obj:
         await db.delete(db_obj)
         await db.commit()
+        invalidate_dashboard_cache(tenant_id)
     return db_obj
 
 
@@ -328,6 +330,7 @@ async def update_treatment(
 
         if commit:
             await db.commit()
+            invalidate_dashboard_cache(tenant_id)
             await db.refresh(db_treatment)
         else:
             await db.flush()
@@ -464,6 +467,7 @@ async def delete_payment(db: AsyncSession, payment_id: int, tenant_id: int):
     if db_obj:
         await db.delete(db_obj)
         await db.commit()
+        invalidate_dashboard_cache(tenant_id)
     return db_obj
 
 
@@ -479,6 +483,7 @@ async def create_expense(
     db.add(db_expense)
     if commit:
         await db.commit()
+        invalidate_dashboard_cache(tenant_id)
         await db.refresh(db_expense)
     else:
         await db.flush()
@@ -568,6 +573,7 @@ async def delete_expense(db: AsyncSession, expense_id: int, tenant_id: int):
     if expense:
         await db.delete(expense)
     await db.commit()
+    invalidate_dashboard_cache(tenant_id)
     return expense
 
 

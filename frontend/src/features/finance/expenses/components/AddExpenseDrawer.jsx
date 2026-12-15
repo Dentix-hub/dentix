@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import DentixDrawer from '@/shared/ui/DentixDrawer';
 import { useFinancePermissions } from '../../useFinancePermissions';
+import { formatApiError } from '@/utils/formatApiError';
 
 export default function AddExpenseDrawer({
     isOpen,
@@ -74,7 +75,7 @@ export default function AddExpenseDrawer({
             setNotes('');
             onClose();
         } catch (err) {
-            setFormError(err.response?.data?.detail || err.message || t('common.error_occurred', 'حدث خطأ أثناء الحفظ'));
+            setFormError(formatApiError(err, err.message || t('common.error_occurred', 'حدث خطأ أثناء الحفظ')));
         }
     };
 

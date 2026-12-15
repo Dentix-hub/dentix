@@ -7,6 +7,7 @@ import {
     patchStaffCompensation,
 } from '@/api/financials';
 import { financeKeys } from '../../queryKeys';
+import { queryKeys } from '@/lib/queryClient';
 
 /**
  * Helper to get current month in YYYY-MM format.
@@ -77,10 +78,18 @@ export function usePayroll() {
         setSearchParams(params);
     };
 
-    const invalidateFinancialTruth = () => {
-        queryClient.invalidateQueries({ queryKey: financeKeys.summaryRoot() });
-        queryClient.invalidateQueries({ queryKey: financeKeys.compensationRoot() });
-        queryClient.invalidateQueries({ queryKey: financeKeys.activityRoot() });
+    const invalidateFinancialTruth = async () => {
+        await Promise.all([
+            queryClient.invalidateQueries({ queryKey: financeKeys.summaryRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.compensationRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.activityRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.reportsRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.overviewTrends() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.receivablesRoot() }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.todayPayments }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.todayDebtors }),
+        ]);
     };
 
     const recordPaymentMutation = useMutation({

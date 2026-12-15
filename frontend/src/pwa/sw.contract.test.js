@@ -196,7 +196,7 @@ describe('custom service worker contract (plan §11)', () => {
         expect(appNavEvent.respondWith).toHaveBeenCalled();
     });
 
-    it('serves the precached shell for SPA navigations and cached assets cache-first', async () => {
+    it('serves fresh network HTML for SPA navigations and falls back to the precached shell offline', async () => {
         const shell = new Response('<html>shell</html>');
         // The worker passes either a Request or a URL to caches.match.
         stubs.cachesStub.match.mockImplementation(async (request) => (
@@ -211,7 +211,18 @@ describe('custom service worker contract (plan §11)', () => {
         };
         stubs.listeners.fetch(navEvent);
         expect(navEvent.respondWith).toHaveBeenCalled();
-        await expect(navEvent.respondWith.mock.calls[0][0]).resolves.toBe(shell);
+        // NetworkFirst: online navigations get the fresh HTML, never stale shell.
+        const onlineResponse = await navEvent.respondWith.mock.calls[0][0];
+        expect(onlineResponse).toBeInstanceOf(Response);
+        expect(await onlineResponse.text()).toBe('network');
+
+        stubs.fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+        const offlineEvent = {
+            request: { url: 'https://www.dentixs.app/patients', mode: 'navigate', method: 'GET' },
+            respondWith: vi.fn(),
+        };
+        stubs.listeners.fetch(offlineEvent);
+        await expect(offlineEvent.respondWith.mock.calls[0][0]).resolves.toBe(shell);
 
         const assetEvent = {
             request: new Request('https://www.dentixs.app/assets/app-abc.js'),
@@ -262,7 +273,8 @@ describe('custom service worker contract (plan §11)', () => {
     it('isolates navigation shell and precache lookups to the current generation PRECACHE_CACHE', async () => {
         const expectedCachePattern = /^dentix-precache-[0-9a-f]{8}$/;
         stubs.cachesStub.match.mockResolvedValue(undefined);
-        stubs.fetchMock.mockResolvedValue(new Response('ok'));
+        // Offline navigation exercises the shell/precache lookup path.
+        stubs.fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
 
         const navEvent = {
             request: { url: 'https://www.dentixs.app/patients', mode: 'navigate', method: 'GET' },
@@ -274,7 +286,8 @@ describe('custom service worker contract (plan §11)', () => {
         const navMatchCalls = stubs.cachesStub.match.mock.calls;
         expect(navMatchCalls.length).toBeGreaterThanOrEqual(2);
         for (const [, options] of navMatchCalls) {
-            expect(options).toEqual({ cacheName: expect.stringMatching(expectedCachePattern) });
+            // Every navigation lookup stays inside the current precache generation.
+            expect(options?.cacheName).toEqual(expect.stringMatching(expectedCachePattern));
         }
 
         stubs.cachesStub.match.mockClear();

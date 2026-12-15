@@ -23,6 +23,7 @@ from backend.services.patient_access_service import (
     ensure_treatment_visible,
 )
 from backend.core.response import StandardResponse, success_response
+from backend.services.cache_service import invalidate_dashboard_cache
 
 logger = logging.getLogger("smart_clinic")
 
@@ -144,6 +145,7 @@ async def update_tooth_status(
         )
 
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(result)
     return success_response(data=result, message="Tooth status updated")
 
@@ -311,6 +313,7 @@ async def save_treatment_materials(
         results.append(usage)
 
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     for usage in results:
         await db.refresh(usage)
     return success_response(data=results, message="Materials saved successfully")

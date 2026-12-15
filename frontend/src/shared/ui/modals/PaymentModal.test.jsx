@@ -35,6 +35,22 @@ describe('PaymentModal design-system migration', () => {
         });
     });
 
+    it('rejects non-positive amounts without calling onSubmit', () => {
+        for (const value of ['0', '-50']) {
+            const onAdd = vi.fn();
+            const { unmount } = render(<PaymentModal isOpen onClose={() => {}} onAdd={onAdd} />);
+
+            fireEvent.change(screen.getByRole('spinbutton', { name: 'المبلغ المدفوع' }), {
+                target: { value },
+            });
+            fireEvent.click(screen.getByRole('button', { name: 'إضافة' }));
+
+            expect(onAdd, `amount ${value} must not submit`).not.toHaveBeenCalled();
+            expect(screen.getByRole('alert')).toBeInTheDocument();
+            unmount();
+        }
+    });
+
     it('uses the canonical Dentix dialog surface', () => {
         render(<PaymentModal isOpen onClose={() => {}} onAdd={() => {}} />);
         expect(screen.getByRole('dialog', { name: 'إضافة دفعة مالية' })).toHaveAttribute('data-dentix-overlay', 'dialog');

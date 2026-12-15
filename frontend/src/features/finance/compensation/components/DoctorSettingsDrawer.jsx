@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import DentixDrawer from '@/shared/ui/DentixDrawer';
 import { useFinancePermissions } from '../../useFinancePermissions';
+import { formatApiError } from '@/utils/formatApiError';
 
 /**
  * Slide-over drawer for configuring a doctor's compensation rules.
@@ -59,7 +60,7 @@ export default function DoctorSettingsDrawer({
             });
             onClose();
         } catch (err) {
-            setFormError(err.response?.data?.detail || err.message || t('common.error_occurred', 'حدث خطأ أثناء حفظ الإعدادات'));
+            setFormError(formatApiError(err, err.message || t('common.error_occurred', 'حدث خطأ أثناء حفظ الإعدادات')));
         }
     };
 

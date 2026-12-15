@@ -27,6 +27,7 @@ from backend.services.patient_access_service import (
 )
 from backend.utils.audit_logger import log_admin_action
 from backend.utils.tenant_time import utc_now_naive
+from backend.services.cache_service import invalidate_dashboard_cache
 
 router = APIRouter()
 TREATMENT_LINK_PREFIX = "Link:LabOrder:"
@@ -128,6 +129,7 @@ async def create_laboratory(
     db_lab = models.Laboratory(**lab.model_dump(), tenant_id=current_user.tenant_id)
     db.add(db_lab)
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(db_lab)
     invalidate_cache("_get_cached_laboratories")
     return success_response(db_lab)
@@ -172,6 +174,7 @@ async def update_laboratory(
     for key, value in lab_update.model_dump(exclude_unset=True).items():
         setattr(lab, key, value)
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(lab)
     invalidate_cache("_get_cached_laboratories")
     return success_response(lab)
@@ -195,6 +198,7 @@ async def delete_laboratory(
         raise HTTPException(status_code=404, detail="Laboratory not found")
     await db.delete(lab)
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     invalidate_cache("_get_cached_laboratories")
     return success_response(message="Laboratory deleted successfully")
 
@@ -429,6 +433,7 @@ async def create_lab_order(
         )
 
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(db_order)
 
     result = format_lab_order_dict(
@@ -715,6 +720,7 @@ async def update_lab_order(
         )
 
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(order)
 
     payment_map = await get_order_payment_map(db, current_user.tenant_id, [order.id])
@@ -936,6 +942,7 @@ async def create_lab_payment(
     db_payment = models.LabPayment(**payload, tenant_id=current_user.tenant_id)
     db.add(db_payment)
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(db_payment)
     return success_response(db_payment)
 
@@ -1040,6 +1047,7 @@ async def allocate_lab_payment(
     )
 
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(payment)
     return success_response(payment)
 
@@ -1093,6 +1101,7 @@ async def deallocate_lab_payment(
     )
 
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(payment)
     return success_response(payment)
 
@@ -1230,6 +1239,7 @@ async def create_clinical_lab_handoff(
 
     # G12-M08 & G12-M09 / R06: ZERO synthetic Treatment rows created!
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(db_order)
 
     result = format_lab_order_dict(

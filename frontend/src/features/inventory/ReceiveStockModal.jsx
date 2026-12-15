@@ -5,6 +5,7 @@ import { getMaterials, getWarehouses, receiveStock } from '@/api/inventory';
 import { Button, Modal, toast, DateTimePicker } from '@/shared/ui';
 import AddWarehouseModal from './components/AddWarehouseModal';
 import { useTranslation } from 'react-i18next';
+import { inventoryKeys } from './queryKeys';
 
 const ReceiveStockModal = ({ isOpen, onClose }) => {
     const { t, i18n } = useTranslation();
@@ -21,7 +22,7 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
     });
 
     const { data: materials = [] } = useQuery({
-        queryKey: ['inventory-materials'],
+        queryKey: inventoryKeys.materials,
         queryFn: async () => {
             const res = await getMaterials();
             return Array.isArray(res.data?.data) ? res.data.data : (Array.isArray(res.data) ? res.data : []);
@@ -29,7 +30,7 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
     });
 
     const { data: warehouses = [] } = useQuery({
-        queryKey: ['inventory-warehouses'],
+        queryKey: inventoryKeys.warehouses,
         queryFn: async () => {
             const res = await getWarehouses();
             return Array.isArray(res.data?.data) ? res.data.data : (Array.isArray(res.data) ? res.data : []);
@@ -59,10 +60,12 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
                 }
             });
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['inventory-stock'] });
-            queryClient.invalidateQueries({ queryKey: ['inventory-materials'] });
-            queryClient.invalidateQueries({ queryKey: ['material-stock'] });
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: inventoryKeys.stockRoot() }),
+                queryClient.invalidateQueries({ queryKey: inventoryKeys.materials }),
+                queryClient.invalidateQueries({ queryKey: inventoryKeys.warehouses }),
+            ]);
             toast.success(t('inventory.receive.success'));
             onClose();
             setFormData(prev => ({ ...prev, batch_number: '', quantity: 1 }));

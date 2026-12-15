@@ -8,6 +8,7 @@ import AddWarehouseModal from './components/AddWarehouseModal';
 import WarehouseDetailsModal from './components/WarehouseDetailsModal';
 import { useTranslation } from 'react-i18next';
 import { usePermissions } from '@/auth/usePermissions';
+import { inventoryKeys } from './queryKeys';
 const WarehouseList = () => {
     const { t } = useTranslation();
     const { canEditModule } = usePermissions();
@@ -17,7 +18,7 @@ const WarehouseList = () => {
     const [selectedWarehouse, setSelectedWarehouse] = useState(null);
     const [deleteTarget, setDeleteTarget] = useState(null);
     const { data: warehouses, isLoading, isError, refetch } = useQuery({
-        queryKey: ['warehouses'],
+        queryKey: inventoryKeys.warehouses,
         queryFn: async () => {
             const res = await getWarehouses();
             return Array.isArray(res.data) ? res.data : [];
@@ -25,8 +26,8 @@ const WarehouseList = () => {
     });
     const deleteMutation = useMutation({
         mutationFn: deleteWarehouse,
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['warehouses'] });
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: inventoryKeys.warehouses });
             toast.success(t('inventory.warehouses.delete_success'));
         },
         onError: (err) => {

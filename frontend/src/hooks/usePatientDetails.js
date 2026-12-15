@@ -167,6 +167,12 @@ export function useCreatePayment() {
         mutationFn: createPayment,
         onMutate: async (newPayment) => {
             const patientId = newPayment.patient_id;
+            const amount = Number(newPayment.amount);
+            // Never insert a non-positive optimistic payment: the backend rejects
+            // it with a 422 and the UI would briefly show an invalid row.
+            if (!Number.isFinite(amount) || amount <= 0) {
+                return { previousByKey: [], patientId };
+            }
             const keys = getNormalizedPatientKeys(patientId);
             const previousByKey = [];
 

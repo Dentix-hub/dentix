@@ -37,4 +37,36 @@ describe('installPreloadRecovery', () => {
         window.dispatchEvent(afterCleanup);
         expect(afterCleanup.defaultPrevented).toBe(false);
     });
+
+    it('recovers from dynamic import unhandledrejection with the same cooldown', () => {
+        let now = 5_000;
+        const reload = vi.fn();
+        const cleanup = installPreloadRecovery(window, {
+            now: () => now,
+            reload,
+            storage: window.sessionStorage,
+            cooldownMs: 30_000,
+        });
+
+        const chunkFailure = new Event('unhandledrejection', { cancelable: true });
+        chunkFailure.reason = new Error('Failed to fetch dynamically imported module: https://app/assets/old.js');
+        window.dispatchEvent(chunkFailure);
+        expect(chunkFailure.defaultPrevented).toBe(true);
+        expect(reload).toHaveBeenCalledTimes(1);
+
+        const ignored = new Event('unhandledrejection', { cancelable: true });
+        ignored.reason = new Error('ordinary runtime failure');
+        window.dispatchEvent(ignored);
+        expect(ignored.defaultPrevented).toBe(false);
+        expect(reload).toHaveBeenCalledTimes(1);
+
+        now += 30_001;
+        const chunkLoadError = new Event('unhandledrejection', { cancelable: true });
+        chunkLoadError.reason = Object.assign(new Error('loading chunk 12 failed'), { name: 'ChunkLoadError' });
+        window.dispatchEvent(chunkLoadError);
+        expect(chunkLoadError.defaultPrevented).toBe(true);
+        expect(reload).toHaveBeenCalledTimes(2);
+
+        cleanup();
+    });
 });

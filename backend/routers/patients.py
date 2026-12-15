@@ -18,6 +18,7 @@ from backend.core.permissions import Permission, require_permission
 from backend.core.response import CursorPaginatedResponse, StandardResponse, cursor_paginated_response, success_response
 from backend.database import get_async_db
 from backend.utils.audit_logger import log_admin_action
+from backend.services.cache_service import invalidate_dashboard_cache
 
 logger = logging.getLogger("smart_clinic")
 router = APIRouter(prefix="/patients", tags=["Patients"])
@@ -197,6 +198,7 @@ async def delete_patient(
         entity_id=patient_id, details=f"Archived patient {patient_name}",
     )
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(data=result, message="Patient archived successfully")
 
 
@@ -223,6 +225,7 @@ async def delete_patient_permanently(
         entity_id=patient_id, details=f"PERMANENTLY deleted patient {patient_name} and all data",
     )
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(data=patient_data, message="Patient hard-deleted successfully")
 
 

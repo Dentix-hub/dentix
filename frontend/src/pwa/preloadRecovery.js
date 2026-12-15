@@ -62,6 +62,25 @@ export function installPreloadRecovery(target = window, options = {}) {
         reload();
     };
 
+    const DYNAMIC_IMPORT_ERROR = /ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed/i;
+
+    const isDynamicImportFailure = (reason) => {
+        if (!reason) return false;
+        const name = typeof reason === 'object' ? reason.name : '';
+        if (name === 'ChunkLoadError') return true;
+        const message = typeof reason === 'object' ? reason.message : reason;
+        return DYNAMIC_IMPORT_ERROR.test(String(message || ''));
+    };
+
+    const handleUnhandledRejection = (event) => {
+        if (!isDynamicImportFailure(event?.reason)) return;
+        handlePreloadError(event);
+    };
+
     target.addEventListener('vite:preloadError', handlePreloadError);
-    return () => target.removeEventListener('vite:preloadError', handlePreloadError);
+    target.addEventListener('unhandledrejection', handleUnhandledRejection);
+    return () => {
+        target.removeEventListener('vite:preloadError', handlePreloadError);
+        target.removeEventListener('unhandledrejection', handleUnhandledRejection);
+    };
 }

@@ -35,9 +35,12 @@ export function useCreateAppointment() {
 
     return useMutation({
         mutationFn: createAppointment,
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: queryKeys.appointments });
-            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.appointments }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats }),
+                queryClient.invalidateQueries({ queryKey: ['follow-up-dashboard'] }),
+            ]);
         },
     });
 }
@@ -67,14 +70,16 @@ export function useUpdateAppointmentStatus() {
                 queryClient.setQueryData(queryKeys.appointments, context.previousAppointments);
             }
         },
-        onSettled: () => {
+        onSettled: async () => {
             // Rapid sequential status changes share the same mutation key. Only reconcile
             // server state once the last in-flight status mutation settles so an earlier
             // settle cannot clobber a later optimistic update.
             if (queryClient.isMutating({ mutationKey: ['appointment-status'] }) <= 1) {
-                queryClient.invalidateQueries({ queryKey: queryKeys.appointments });
-                queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
-                queryClient.invalidateQueries({ queryKey: ['follow-up-dashboard'] });
+                await Promise.all([
+                    queryClient.invalidateQueries({ queryKey: queryKeys.appointments }),
+                    queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats }),
+                    queryClient.invalidateQueries({ queryKey: ['follow-up-dashboard'] }),
+                ]);
             }
         },
     });
@@ -88,9 +93,12 @@ export function useUpdateAppointment() {
 
     return useMutation({
         mutationFn: ({ id, data }) => updateAppointment(id, data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: queryKeys.appointments });
-            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.appointments }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats }),
+                queryClient.invalidateQueries({ queryKey: ['follow-up-dashboard'] }),
+            ]);
         },
     });
 }
@@ -103,9 +111,12 @@ export function useDeleteAppointment() {
 
     return useMutation({
         mutationFn: deleteAppointment,
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: queryKeys.appointments });
-            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.appointments }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats }),
+                queryClient.invalidateQueries({ queryKey: ['follow-up-dashboard'] }),
+            ]);
         },
     });
 }
@@ -171,8 +182,11 @@ export function useCancelNextVisitRequest() {
 
     return useMutation({
         mutationFn: ({ requestId, data }) => cancelNextVisitRequest(requestId, data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['next-visit-requests'] });
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ['next-visit-requests'] }),
+                queryClient.invalidateQueries({ queryKey: ['follow-up-dashboard'] }),
+            ]);
         },
     });
 }

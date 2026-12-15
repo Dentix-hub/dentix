@@ -349,7 +349,7 @@ syncQueryClientOwner();
 export default function App() {
     const queryClient = useSyncExternalStore(subscribeToSessionQueryClient, getSessionQueryClient);
     return (
-        <RootErrorBoundary>
+        <RootErrorBoundary resetKey={location.pathname}>
             <QueryClientProvider client={queryClient}>
                 <AuthProvider>
                     <MotionProvider key={sessionQueryClientVersion}>

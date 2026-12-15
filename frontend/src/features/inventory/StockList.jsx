@@ -24,6 +24,7 @@ import TrackSessionModal from './components/TrackSessionModal';
 import MaterialDetailsModal from './components/MaterialDetailsModal';
 import { Button, ConfirmDialog, toast } from '@/shared/ui';
 import { usePermissions } from '@/auth/usePermissions';
+import { inventoryKeys } from './queryKeys';
 
 const ITEMS_PER_PAGE = 25;
 
@@ -42,7 +43,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
     const [deleteTarget, setDeleteTarget] = useState(null);
 
     const { data: stockItems, isLoading, error } = useQuery({
-        queryKey: ['inventory-stock'],
+        queryKey: inventoryKeys.stock(),
         queryFn: async () => {
             const res = await getStockSummary();
             return Array.isArray(res.data) ? res.data : [];
@@ -52,7 +53,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
     });
 
     const { data: activeSessions } = useQuery({
-        queryKey: ['active-sessions'],
+        queryKey: inventoryKeys.activeSessions,
         queryFn: async () => {
             const res = await getActiveSessions();
             return Array.isArray(res.data) ? res.data : [];
@@ -64,8 +65,11 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
 
     const deleteMutation = useMutation({
         mutationFn: deleteMaterial,
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['inventory-stock'] });
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: inventoryKeys.stockRoot() }),
+                queryClient.invalidateQueries({ queryKey: inventoryKeys.activeSessions }),
+            ]);
             toast.success(t('inventory.messages.delete_success'));
         },
         onError: (err) => {

@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createWarehouse } from '@/api/inventory';
 import { Button, Input, Modal, Select, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
+import { inventoryKeys } from '../queryKeys';
 
 const AddWarehouseModal = ({ isOpen, onClose, onSuccess }) => {
     const { t } = useTranslation();
@@ -19,9 +20,9 @@ const AddWarehouseModal = ({ isOpen, onClose, onSuccess }) => {
 
     const mutation = useMutation({
         mutationFn: createWarehouse,
-        onSuccess: (res) => {
-            queryClient.invalidateQueries({ queryKey: ['inventory-warehouses'] });
-            queryClient.invalidateQueries({ queryKey: ['warehouses'] });
+        onSuccess: async (res) => {
+            await queryClient.invalidateQueries({ queryKey: inventoryKeys.warehouses });
+            
             toast.success(t('inventory.warehouses.add_success', 'تم إضافة المخزن بنجاح'));
             if (onSuccess) onSuccess(res.data);
             handleClose();

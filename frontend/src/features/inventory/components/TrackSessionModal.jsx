@@ -8,6 +8,7 @@ import Modal from '@/shared/ui/Modal';
 import { toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
+import { inventoryKeys } from '../queryKeys';
 
 const TrackSessionModal = ({ isOpen, onClose, session, material, stockItem, mode = 'OPEN', onSuccess }) => {
     const { t, i18n } = useTranslation();
@@ -68,10 +69,10 @@ const TrackSessionModal = ({ isOpen, onClose, session, material, stockItem, mode
 
     const openMutation = useMutation({
         mutationFn: openSession,
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['active-sessions'] });
-            queryClient.invalidateQueries({ queryKey: ['inventory-stock'] });
-            queryClient.invalidateQueries({ queryKey: ['material-stock'] });
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: inventoryKeys.activeSessions });
+            await queryClient.invalidateQueries({ queryKey: inventoryKeys.stockRoot() });
+            await queryClient.invalidateQueries({ queryKey: inventoryKeys.materials });
             if (onSuccess) onSuccess();
             onClose();
         }
@@ -79,11 +80,11 @@ const TrackSessionModal = ({ isOpen, onClose, session, material, stockItem, mode
 
     const closeMutation = useMutation({
         mutationFn: (data) => closeSession(session.id, data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['active-sessions'] });
-            queryClient.invalidateQueries({ queryKey: ['procedure-weights'] });
-            queryClient.invalidateQueries({ queryKey: ['inventory-stock'] });
-            queryClient.invalidateQueries({ queryKey: ['material-stock'] });
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: inventoryKeys.activeSessions });
+            await queryClient.invalidateQueries({ queryKey: ['procedure-weights'] });
+            await queryClient.invalidateQueries({ queryKey: inventoryKeys.stockRoot() });
+            await queryClient.invalidateQueries({ queryKey: inventoryKeys.materials });
             if (onSuccess) onSuccess();
             onClose();
         }

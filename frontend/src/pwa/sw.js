@@ -81,30 +81,45 @@ function isMarketingOrCrawlUrl(url) {
     );
 }
 
-async function handleRequest(request) {
-    if (request.mode === 'navigate') {
-        // SPA navigation fallback: serve the precached app shell from this generation only.
+function offlineShellResponse() {
+    return new Response(
+        '<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>DENTIX — غير متصل</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#0f172a;color:#f8fafc;text-align:center;padding:1rem;"><div><h1 style="font-size:1.5rem;margin-bottom:0.5rem;">تعذر الاتصال بالخادم</h1><p style="color:#94a3b8;margin-bottom:1.5rem;">يرجى التحقق من اتصال الإنترنت أو الانتظار ريثما يستيقظ الخادم.</p><button onclick="location.reload()" style="background:#0ea5e9;color:white;border:none;padding:0.75rem 1.5rem;border-radius:0.5rem;font-weight:bold;cursor:pointer;">إعادة المحاولة</button></div></body></html>',
+        {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        }
+    );
+}
+
+async function handleNavigation(request) {
+    // NetworkFirst: a fresh deployment must never serve stale HTML that points
+    // at purged hashed chunks. The precached shell is only the offline fallback.
+    try {
+        const response = await fetch(request);
+        if (response && response.ok) {
+            const cache = await caches.open(PRECACHE_CACHE);
+            cache
+                .put(new URL('/index.html', self.location.origin), response.clone())
+                .catch(() => {});
+        }
+        return response;
+    } catch {
+        // Offline / server restarting: fall back to the precached app shell.
         const shell = await caches.match(
             new URL('/index.html', self.location.origin),
             { cacheName: PRECACHE_CACHE },
         ) || await caches.match('/index.html', { cacheName: PRECACHE_CACHE });
         if (shell) return shell;
-        try {
-            return await fetch(request);
-        } catch {
-            // Network failed and shell wasn't in precache (e.g. initial install in flight, offline, or server restarting)
-            const fallback = await caches.match('/index.html', { cacheName: PRECACHE_CACHE, ignoreSearch: true })
-                || await caches.match(request, { cacheName: PRECACHE_CACHE });
-            if (fallback) return fallback;
-            return new Response(
-                '<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>DENTIX — غير متصل</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#0f172a;color:#f8fafc;text-align:center;padding:1rem;"><div><h1 style="font-size:1.5rem;margin-bottom:0.5rem;">تعذر الاتصال بالخادم</h1><p style="color:#94a3b8;margin-bottom:1.5rem;">يرجى التحقق من اتصال الإنترنت أو الانتظار ريثما يستيقظ الخادم.</p><button onclick="location.reload()" style="background:#0ea5e9;color:white;border:none;padding:0.75rem 1.5rem;border-radius:0.5rem;font-weight:bold;cursor:pointer;">إعادة المحاولة</button></div></body></html>',
-                {
-                    status: 503,
-                    statusText: 'Service Unavailable',
-                    headers: { 'Content-Type': 'text/html; charset=utf-8' },
-                }
-            );
-        }
+        const fallback = await caches.match('/index.html', { cacheName: PRECACHE_CACHE, ignoreSearch: true })
+            || await caches.match(request, { cacheName: PRECACHE_CACHE });
+        return fallback || offlineShellResponse();
+    }
+}
+
+async function handleRequest(request) {
+    if (request.mode === 'navigate') {
+        return handleNavigation(request);
     }
     const cached = await caches.match(request, { cacheName: PRECACHE_CACHE });
     if (cached) return cached;

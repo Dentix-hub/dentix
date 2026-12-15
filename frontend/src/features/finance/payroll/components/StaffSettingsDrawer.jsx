@@ -10,6 +10,7 @@ import {
 import DentixDrawer from '@/shared/ui/DentixDrawer';
 import { useFinancePermissions } from '../../useFinancePermissions';
 import { getPayrollRoleLabel } from '../../utils/financeLabels';
+import { formatApiError } from '@/utils/formatApiError';
 
 /**
  * Drawer for managing employee base compensation rules and hire date (§16 MASTER_SPEC, `FIN-PRL-005`).
@@ -55,9 +56,7 @@ export default function StaffSettingsDrawer({
             onClose();
         } catch (err) {
             setFormError(
-                err.response?.data?.detail ||
-                err.message ||
-                t('common.error_occurred', 'حدث خطأ أثناء حفظ التعديلات')
+                formatApiError(err, err.message || t('common.error_occurred', 'حدث خطأ أثناء حفظ التعديلات'))
             );
         }
     };

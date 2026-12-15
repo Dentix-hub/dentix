@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { getPatients } from '@/api/patients';
 import DentixDialog from '@/shared/ui/DentixDialog';
+import { formatApiError } from '@/utils/formatApiError';
 
 /**
  * Record Payment Modal.
@@ -71,7 +72,7 @@ export default function RecordPaymentModal({
             });
             onClose();
         } catch (err) {
-            setError(err.response?.data?.detail || err.message || t('common.error_occurred', 'حدث خطأ أثناء حفظ الدفعة'));
+            setError(formatApiError(err, err.message || t('common.error_occurred', 'حدث خطأ أثناء حفظ الدفعة')));
         }
     };
 

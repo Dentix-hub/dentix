@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { getDoctorRevenue, getMyDoctorRevenue, updateDoctorCompensation } from '@/api/financials';
 import { financeKeys } from '../../queryKeys';
+import { queryKeys } from '@/lib/queryClient';
 import { getPresetDates } from '../../utils/datePresets';
 import { useFinancePermissions } from '../../useFinancePermissions';
 
@@ -59,9 +60,17 @@ export function useDoctorCompensation() {
 
     const updateMutation = useMutation({
         mutationFn: ({ doctorId, data }) => updateDoctorCompensation(doctorId, data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: financeKeys.compensationRoot() });
-            queryClient.invalidateQueries({ queryKey: financeKeys.summaryRoot() });
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: financeKeys.compensationRoot() }),
+                queryClient.invalidateQueries({ queryKey: financeKeys.summaryRoot() }),
+                queryClient.invalidateQueries({ queryKey: financeKeys.reportsRoot() }),
+                queryClient.invalidateQueries({ queryKey: financeKeys.overviewTrends() }),
+                queryClient.invalidateQueries({ queryKey: financeKeys.receivablesRoot() }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.todayPayments }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.todayDebtors }),
+            ]);
         },
     });
 

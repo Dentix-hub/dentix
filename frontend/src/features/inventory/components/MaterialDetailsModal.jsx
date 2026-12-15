@@ -7,6 +7,7 @@ import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 import { Badge, Button, Modal, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
+import { inventoryKeys } from '../queryKeys';
 
 const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }) => {
     const { t, i18n } = useTranslation();
@@ -58,8 +59,8 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
         try {
             await updateMaterial(materialId, formData);
             setIsEditing(false);
-            queryClient.invalidateQueries({ queryKey: ['inventory-stock'] });
-            queryClient.invalidateQueries({ queryKey: ['materials'] });
+            await queryClient.invalidateQueries({ queryKey: inventoryKeys.stockRoot() });
+            await queryClient.invalidateQueries({ queryKey: inventoryKeys.materials });
             toast.success(t('inventory.material_details.messages.update_success'));
             onClose();
         } catch (error) {

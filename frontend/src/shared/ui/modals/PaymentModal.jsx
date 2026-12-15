@@ -10,8 +10,15 @@ export default function PaymentModal({ isOpen, onClose, onAdd }) {
         notes: '',
         date: new Date().toISOString().split('T')[0],
     });
+    const [error, setError] = useState('');
 
     const handleSave = () => {
+        const numericAmount = Number(payment.amount);
+        if (payment.amount === '' || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+            setError('يرجى إدخال مبلغ أكبر من صفر');
+            return;
+        }
+        setError('');
         // Preserve the existing backend contract: date-only UI becomes local midnight.
         const submissionData = {
             ...payment,
@@ -36,12 +43,22 @@ export default function PaymentModal({ isOpen, onClose, onAdd }) {
                 <Input
                     label="المبلغ المدفوع"
                     value={payment.amount}
-                    onChange={(event) => setPayment({ ...payment, amount: event.target.value })}
+                    onChange={(event) => {
+                        setPayment({ ...payment, amount: event.target.value });
+                        if (error) setError('');
+                    }}
                     placeholder="المبلغ المدفوع"
                     type="number"
                     inputMode="decimal"
+                    min="0.01"
+                    step="0.01"
                     className="text-lg font-bold text-emerald-600"
                 />
+                {error && (
+                    <p role="alert" className="text-sm font-semibold text-red-600 dark:text-red-400">
+                        {error}
+                    </p>
+                )}
 
                 <DateTimePicker
                     value={payment.date}

@@ -1,4 +1,5 @@
 import os
+import time
 import redis
 import json
 import logging
@@ -50,10 +51,14 @@ class CacheManager:
                     return json.loads(val)
                 return None
             else:
-                val = self.local_cache.get(key)
-                if val:
-                    return json.loads(val)
-                return None
+                entry = self.local_cache.get(key)
+                if entry is None:
+                    return None
+                expires_at, val_str = entry
+                if expires_at is not None and time.monotonic() >= expires_at:
+                    self.local_cache.pop(key, None)
+                    return None
+                return json.loads(val_str)
         except Exception as e:
             logger.error(f"Cache GET Error: {e}")
             return None
@@ -64,7 +69,10 @@ class CacheManager:
             if self.use_redis and self.redis_client:
                 self.redis_client.setex(key, expire, val_str)
             else:
-                self.local_cache[key] = val_str
+                expires_at = None
+                if expire is not None and expire > 0:
+                    expires_at = time.monotonic() + expire
+                self.local_cache[key] = (expires_at, val_str)
         except Exception as e:
             logger.error(f"Cache SET Error: {e}")
 
@@ -73,8 +81,7 @@ class CacheManager:
             if self.use_redis and self.redis_client:
                 self.redis_client.delete(key)
             else:
-                if key in self.local_cache:
-                    del self.local_cache[key]
+                self.local_cache.pop(key, None)
         except Exception as e:
             logger.error(f"Cache DELETE Error: {e}")
 

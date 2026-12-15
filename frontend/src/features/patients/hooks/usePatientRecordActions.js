@@ -3,6 +3,7 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { invalidatePatientClinicalQueries } from '../utils/invalidatePatientClinicalQueries';
 import { toast } from '@/shared/ui';
 import { fdiToPalmer, getTodayStr } from '@/utils/toothUtils';
+import { formatApiError } from '@/utils/formatApiError';
 import {
     updatePatient,
     deleteTreatment,
@@ -105,7 +106,7 @@ export function usePatientRecordActions({
             setIsPaymentModalOpen(false);
             toast.success(t('finance.pay_success', 'تم الدفع بنجاح'));
         } catch (error) {
-            toast.error(error.response?.data?.detail || t('patient_details.alerts.payment_save_fail'));
+            toast.error(formatApiError(error, t('patient_details.alerts.payment_save_fail')));
         }
     }, [id, createPaymentMutate, setIsPaymentModalOpen, t]);
 
@@ -174,7 +175,7 @@ export function usePatientRecordActions({
                     invalidatePatientClinicalQueries(queryClient, id);
                     toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
                 } catch (error) {
-                    toast.error(error.response?.data?.detail || t('patient_details.alerts.delete_treatment_fail'));
+                    toast.error(formatApiError(error, t('patient_details.alerts.delete_treatment_fail')));
                 }
             },
         });
@@ -197,7 +198,7 @@ export function usePatientRecordActions({
                 toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
             }
         } catch (error) {
-            toast.error(error.response?.data?.detail || t('patient_details.alerts.delete_treatment_fail', 'Failed to remove item'));
+            toast.error(formatApiError(error, t('patient_details.alerts.delete_treatment_fail', 'Failed to remove item')));
         }
     }, [id, refetchHistory, refetchWorkspace, t, queryClient]);
 
@@ -210,7 +211,7 @@ export function usePatientRecordActions({
                     await deletePaymentMutate({ paymentId, patientId: parseInt(id, 10) });
                     toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
                 } catch (error) {
-                    toast.error(error.response?.data?.detail || t('patient_details.alerts.delete_payment_fail'));
+                    toast.error(formatApiError(error, t('patient_details.alerts.delete_payment_fail')));
                 }
             },
         });
@@ -232,7 +233,7 @@ export function usePatientRecordActions({
             setIsRxModalOpen(false);
             window.open(`/print/rx/${res.data?.id}`, '_blank');
         } catch (error) {
-            toast.error(error.response?.data?.detail || t('patient_details.alerts.rx_fail'));
+            toast.error(formatApiError(error, t('patient_details.alerts.rx_fail')));
         }
     }, [id, setIsRxModalOpen, t]);
 

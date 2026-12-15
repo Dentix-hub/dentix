@@ -9,6 +9,7 @@ import {
 import DentixDrawer from '@/shared/ui/DentixDrawer';
 import Money from '../../components/Money';
 import { getPayrollRoleLabel } from '../../utils/financeLabels';
+import { formatApiError } from '@/utils/formatApiError';
 
 /**
  * Slide-over drawer for recording full or partial salary payments (§16 MASTER_SPEC, `FIN-PRL-004`).
@@ -72,9 +73,7 @@ export default function SalaryPaymentDrawer({
             onClose();
         } catch (err) {
             setFormError(
-                err.response?.data?.detail ||
-                err.message ||
-                t('common.error_occurred', 'حدث خطأ أثناء تسجيل الدفع')
+                formatApiError(err, err.message || t('common.error_occurred', 'حدث خطأ أثناء تسجيل الدفع'))
             );
         }
     };

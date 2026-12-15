@@ -12,6 +12,7 @@ from backend.core.response import success_response
 from backend.core.tenant_context import require_tenant_id
 from backend.database import get_async_db
 from backend.services.expense_service import ExpenseService
+from backend.services.cache_service import invalidate_dashboard_cache
 
 router = APIRouter(prefix="/expenses", tags=["Expenses"])
 
@@ -121,6 +122,7 @@ async def create_expense(
         details=f"Expense: {expense.item_name} - {expense.cost}",
     )
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(result)
     return success_response(_manual_expense_payload(result))
 

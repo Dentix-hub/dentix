@@ -4,6 +4,7 @@ import { createMaterial, updateMaterial, getCategories, createCategory } from '@
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import { Modal, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
+import { inventoryKeys } from './queryKeys';
 
 const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
     const { t } = useTranslation();
@@ -21,7 +22,7 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
     });
 
     const { data: categories = [] } = useQuery({
-        queryKey: ['material-categories'],
+        queryKey: inventoryKeys.categories,
         queryFn: async () => {
             const res = await getCategories();
             return Array.isArray(res.data) ? res.data : [];
@@ -54,7 +55,7 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
         onSuccess: (res) => {
             const category = res.data;
             if (category?.id) {
-                queryClient.setQueryData(['material-categories'], (current = []) => {
+                queryClient.setQueryData(inventoryKeys.categories, (current = []) => {
                     const withoutDuplicate = current.filter(item => item.id !== category.id);
                     return [...withoutDuplicate, category];
                 });
@@ -62,7 +63,7 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
                 // the response directly so the material form is immediately valid.
                 applyCategory(category);
             }
-            queryClient.invalidateQueries({ queryKey: ['material-categories'] });
+            queryClient.invalidateQueries({ queryKey: inventoryKeys.categories });
             setShowNewCategoryForm(false);
             setNewCategoryData({ name_ar: '', name_en: '' });
             toast.success(t('inventory.categories.success_add') || 'Category added');
@@ -100,8 +101,11 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
 
     const mutation = useMutation({
         mutationFn: (data) => initialData ? updateMaterial(initialData.material_id, data) : createMaterial(data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['inventory-stock'] });
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: inventoryKeys.stockRoot() }),
+                queryClient.invalidateQueries({ queryKey: inventoryKeys.materials }),
+            ]);
             toast.success(initialData ? t('inventory.materials.success_edit') : t('inventory.materials.success_add'));
             onClose();
         },

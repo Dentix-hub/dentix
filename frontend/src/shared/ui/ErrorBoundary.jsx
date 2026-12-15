@@ -15,6 +15,16 @@ class ErrorBoundary extends Component {
             logger.error(error, errorInfo.componentStack);
         });
     }
+    componentDidUpdate(prevProps) {
+        // A route change is a fresh render context: clear the error so a
+        // transient crash on one page cannot blank the whole app forever.
+        if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+            this.setState({ hasError: false, error: null, errorInfo: null });
+        }
+    }
+    handleRetry = () => {
+        this.setState({ hasError: false, error: null, errorInfo: null });
+    };
     handleReload = () => {
         window.location.reload();
     };
@@ -48,7 +58,7 @@ class ErrorBoundary extends Component {
                         )}
                         <div className="flex items-center justify-center gap-4">
                             <button
-                                onClick={this.handleReload}
+                                onClick={this.handleRetry}
                                 className="flex items-center gap-2 px-6 py-3 bg-primary text-white font-bold rounded-xl hover:bg-sky-600 transition-all shadow-lg shadow-primary/20"
                             >
                                 <RefreshCw size={18} />
