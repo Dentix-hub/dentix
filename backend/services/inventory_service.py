@@ -130,21 +130,48 @@ class InventoryService:
         return True
 
     # --- MATERIAL ---
+    async def _validate_material_category(
+        self, category_id: Optional[int], tenant_id: int, db: AsyncSession
+    ) -> None:
+        if category_id is None:
+            return
+        allowed = (
+            await db.execute(
+                select(MaterialCategory.id).where(
+                    MaterialCategory.id == category_id,
+                    or_(
+                        MaterialCategory.tenant_id == tenant_id,
+                        MaterialCategory.tenant_id.is_(None),
+                    ),
+                )
+            )
+        ).scalar_one_or_none()
+        if allowed is None:
+            raise ValueError("Material category not found")
+
     async def create_material_category(
-        self, data: schemas.inventory.MaterialCategoryCreate, db: AsyncSession = None
+        self,
+        data: schemas.inventory.MaterialCategoryCreate,
+        tenant_id: int,
+        db: AsyncSession = None,
     ) -> MaterialCategory:
+        await self.ensure_commercial_writes_enabled(tenant_id, db)
         db = self._get_db(db)
         existing = (
             await db.execute(
                 select(MaterialCategory).where(
-                    func.lower(MaterialCategory.name_en) == data.name_en.strip().lower()
+                    func.lower(MaterialCategory.name_en) == data.name_en.strip().lower(),
+                    or_(
+                        MaterialCategory.tenant_id == tenant_id,
+                        MaterialCategory.tenant_id.is_(None),
+                    ),
                 )
             )
         ).scalars().first()
         if existing:
             return existing
 
-        category = MaterialCategory(**data.model_dump())
+        category = MaterialCategory(**data.model_dump(), tenant_id=tenant_id)
         db.add(category)
         await db.commit()
         await db.refresh(category)
@@ -155,6 +182,7 @@ class InventoryService:
     ) -> Material:
         await self.ensure_commercial_writes_enabled(tenant_id, db)
         db = self._get_db(db)
+        await self._validate_material_category(data.category_id, tenant_id, db)
         mat = Material(**data.model_dump(), tenant_id=tenant_id)
         db.add(mat)
         await db.commit()
@@ -193,7 +221,10 @@ class InventoryService:
         if not mat:
             raise ValueError("Material not found")
 
-        for key, value in data.model_dump(exclude_unset=True).items():
+        updates = data.model_dump(exclude_unset=True)
+        if "category_id" in updates:
+            await self._validate_material_category(updates["category_id"], tenant_id, db)
+        for key, value in updates.items():
             setattr(mat, key, value)
 
         await db.commit()

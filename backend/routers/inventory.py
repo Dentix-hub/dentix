@@ -102,9 +102,9 @@ async def create_material_category(
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.INVENTORY_MANAGE)),
 ):
-    """Create a new material category"""
-    require_tenant_id(current_user)
-    result = await inventory_service.create_material_category(category, db)
+    """Create a new material category for the current clinic"""
+    tenant_id = require_tenant_id(current_user)
+    result = await inventory_service.create_material_category(category, tenant_id, db)
     return success_response(data=result, message="Category ready")
 
 
@@ -113,9 +113,14 @@ async def get_material_categories(
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.INVENTORY_READ)),
 ):
-    """Get all material categories (global list)"""
-    require_tenant_id(current_user)
-    stmt = select(inv_models.MaterialCategory)
+    """Get the current clinic's material categories plus shared global categories"""
+    tenant_id = require_tenant_id(current_user)
+    stmt = select(inv_models.MaterialCategory).where(
+        or_(
+            inv_models.MaterialCategory.tenant_id == tenant_id,
+            inv_models.MaterialCategory.tenant_id.is_(None),
+        )
+    ).order_by(inv_models.MaterialCategory.id)
     categories = (await db.execute(stmt)).scalars().all()
     return success_response(data=categories)
 
@@ -149,8 +154,11 @@ async def create_material(
     current_user: schemas.User = Depends(require_permission(Permission.INVENTORY_MANAGE)),
 ):
     tenant_id = require_tenant_id(current_user)
-    res = await inventory_service.create_material(material, tenant_id, db)
-    return success_response(data=res, message="Material created")
+    try:
+        res = await inventory_service.create_material(material, tenant_id, db)
+        return success_response(data=res, message="Material created")
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.get("/materials", response_model=StandardResponse[List[schemas.inventory.MaterialRead]])

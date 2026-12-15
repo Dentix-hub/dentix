@@ -240,6 +240,17 @@ async def export_tenant_data(db: AsyncSession, tenant_id: int) -> Dict:
     materials = res.scalars().all()
     export_data["data"]["materials"] = [model_to_dict(m) for m in materials]
 
+    # 20b. MaterialCategories (tenant-owned only; global categories are shared)
+    res = await db.execute(
+        select(models.MaterialCategory).filter(
+            models.MaterialCategory.tenant_id == tenant_id
+        )
+    )
+    material_categories = res.scalars().all()
+    export_data["data"]["material_categories"] = [
+        model_to_dict(category) for category in material_categories
+    ]
+
     # 21. Batches
     res = await db.execute(
         select(models.Batch).filter(models.Batch.tenant_id == tenant_id)

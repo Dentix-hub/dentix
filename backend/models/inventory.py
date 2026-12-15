@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, CheckConstraint, Column, Integer, String, ForeignKey, Date, Float, Numeric, DateTime, Text, Index, column, text
+from sqlalchemy import Boolean, CheckConstraint, Column, Integer, String, ForeignKey, Date, Float, Numeric, DateTime, Text, Index, column, func, text
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from .base import Base
@@ -29,10 +29,43 @@ class MaterialCategory(Base):
     __tablename__ = "material_categories"
 
     id = Column(Integer, primary_key=True, index=True)
-    name_en = Column(String, nullable=False, unique=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=True, index=True)
+    name_en = Column(String, nullable=False)
     name_ar = Column(String, nullable=False)
     default_type = Column(String, default="DIVISIBLE")  # DIVISIBLE / NON_DIVISIBLE
     default_unit = Column(String, default="g")
+
+    __table_args__ = (
+        Index(
+            "uq_material_categories_global_name_en",
+            func.lower(name_en),
+            unique=True,
+            postgresql_where=text("tenant_id IS NULL"),
+            sqlite_where=text("tenant_id IS NULL"),
+        ),
+        Index(
+            "uq_material_categories_tenant_name_en",
+            "tenant_id",
+            func.lower(name_en),
+            unique=True,
+            postgresql_where=text("tenant_id IS NOT NULL"),
+            sqlite_where=text("tenant_id IS NOT NULL"),
+        ),
+    )
+
+    __rls_policies__ = [
+        Permissive(
+            condition_args=[ConditionArg(comparator_name="tenant_id", type=Integer)],
+            cmd=[Command.select],
+            custom_expr=lambda x: (column("tenant_id") == x)
+            | column("tenant_id").is_(None),
+        ),
+        Permissive(
+            condition_args=[ConditionArg(comparator_name="tenant_id", type=Integer)],
+            cmd=[Command.insert, Command.update, Command.delete],
+            custom_expr=lambda x: column("tenant_id") == x,
+        ),
+    ]
 
     materials = relationship("Material", back_populates="category")
 

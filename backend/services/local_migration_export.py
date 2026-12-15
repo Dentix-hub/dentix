@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 import uuid
 
 import httpx
-from sqlalchemy import select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
@@ -299,7 +299,8 @@ async def export_tenant_for_local(
                 exported_rows.append(row_dict)
             raw_tables[table_name] = exported_rows
 
-        # Export only material_categories referenced by this clinic's materials or weights
+        # Export every tenant-owned category plus only the shared global
+        # categories referenced by this clinic's materials or weights.
         cat_ids: set[int] = set()
         for src_table in ("materials", "procedure_material_weights"):
             for row in raw_tables.get(src_table, ()):
@@ -308,20 +309,25 @@ async def export_tenant_for_local(
                     cat_ids.add(cid)
 
         mc_table = mappers["material_categories"].__table__
+        category_conditions = [mc_table.c.tenant_id == tenant_id]
         if cat_ids:
-            mc_rows = (
-                await db.execute(
-                    select(*mc_table.columns)
-                    .where(mc_table.c.id.in_(sorted(cat_ids)))
-                    .order_by(mc_table.c.id.asc())
+            category_conditions.append(
+                and_(
+                    mc_table.c.tenant_id.is_(None),
+                    mc_table.c.id.in_(sorted(cat_ids)),
                 )
-            ).mappings().all()
-            raw_tables["material_categories"] = [
-                {col: serialize_row_value(r[col]) for col in mc_table.columns.keys()}
-                for r in mc_rows
-            ]
-        else:
-            raw_tables["material_categories"] = []
+            )
+        mc_rows = (
+            await db.execute(
+                select(*mc_table.columns)
+                .where(or_(*category_conditions))
+                .order_by(mc_table.c.id.asc())
+            )
+        ).mappings().all()
+        raw_tables["material_categories"] = [
+            {col: serialize_row_value(r[col]) for col in mc_table.columns.keys()}
+            for r in mc_rows
+        ]
 
         ordered_tables = {name: raw_tables[name] for name in MIGRATION_TABLES}
         counts = {name: len(rows) for name, rows in ordered_tables.items()}

@@ -11,7 +11,10 @@ from sqlalchemy import select
 from backend import models
 from backend.services.tenant_archive import ArchiveError, decode_archive
 from backend.services.tenant_archive_adapters import adapt_archive_version
-from backend.services.tenant_archive_registry import validate_archive_compatibility
+from backend.services.tenant_archive_registry import (
+    archive_counts_match,
+    validate_archive_compatibility,
+)
 
 
 def _digest(value):
@@ -31,7 +34,7 @@ async def create_restore_preview(db, *, tenant_id, actor_id, archive, installati
         db, payload, tenant_id=tenant_id, external_ids=external_ids,
     )
     counts = {name: len(rows) for name, rows in data.items()}
-    if header.get('counts') != counts:
+    if not archive_counts_match(header.get('counts'), data):
         raise ArchiveError('أعداد سجلات النسخة الاحتياطية غير متطابقة')
     # The envelope itself is authenticated ciphertext, never plaintext JSON.
     confirmation = secrets.token_urlsafe(32)

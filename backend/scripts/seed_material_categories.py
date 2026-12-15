@@ -50,7 +50,10 @@ async def seed_material_categories():
             print("Seeding material categories...")
             for name_en, name_ar, default_type, default_unit in MATERIAL_CATEGORIES:
                 res = await db.execute(
-                    select(MaterialCategory).filter(MaterialCategory.name_en == name_en)
+                    select(MaterialCategory).filter(
+                        MaterialCategory.tenant_id.is_(None),
+                        MaterialCategory.name_en == name_en,
+                    )
                 )
                 exists = res.scalars().first()
                 if exists:
@@ -58,6 +61,7 @@ async def seed_material_categories():
                     continue
 
                 cat = MaterialCategory(
+                    tenant_id=None,
                     name_en=name_en,
                     name_ar=name_ar,
                     default_type=default_type,

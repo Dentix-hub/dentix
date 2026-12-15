@@ -47,8 +47,8 @@ def _add_tenant_filter(execute_state):
             cls = mapper.class_
             # Safely check if the mapped class actually has a 'tenant_id' column
             if "tenant_id" in mapper.columns:
-                if cls.__name__ == "Procedure":
-                    # Global procedure templates have tenant_id IS NULL and are readable by all tenants
+                if cls.__name__ in {"Procedure", "MaterialCategory"}:
+                    # Global catalogue rows have tenant_id IS NULL and are readable by all tenants
                     execute_state.statement = execute_state.statement.options(
                         with_loader_criteria(
                             cls,
