@@ -3055,12 +3055,29 @@ class CareSessionService:
         duration = data.duration_minutes or req.suggested_duration_minutes or 30
         appt_notes = data.notes.strip() if data.notes and data.notes.strip() else req.reason
 
+        # Reuse the same clinic-local normalization and overlap guards as the
+        # appointment CRUD so follow-ups cannot double-book a doctor or patient.
+        from backend.crud.appointment import check_appointment_conflict
+        from backend.services.tenant_time_service import get_tenant_timezone
+        from backend.utils.tenant_time import to_clinic_local_naive
+
+        timezone_name = await get_tenant_timezone(self.db, self.tenant_id)
+        local_start = to_clinic_local_naive(data.date_time, timezone_name)
+        await check_appointment_conflict(
+            db=self.db,
+            tenant_id=self.tenant_id,
+            doctor_id=data.doctor_id,
+            start_time=local_start,
+            duration_minutes=duration,
+            patient_id=req.patient_id,
+        )
+
         appointment = models.Appointment(
             tenant_id=self.tenant_id,
             patient_id=req.patient_id,
             doctor_id=data.doctor_id,
             price_list_id=data.price_list_id,
-            date_time=data.date_time,
+            date_time=local_start,
             duration_minutes=duration,
             status="Scheduled",
             notes=appt_notes,

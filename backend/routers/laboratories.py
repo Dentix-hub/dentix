@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -27,6 +27,7 @@ from backend.services.patient_access_service import (
 )
 from backend.utils.audit_logger import log_admin_action
 from backend.utils.tenant_time import utc_now_naive
+from backend.services.cache_service import invalidate_dashboard_cache
 
 router = APIRouter()
 TREATMENT_LINK_PREFIX = "Link:LabOrder:"
@@ -113,7 +114,7 @@ async def _get_cached_laboratories(db: AsyncSession, tenant_id: int):
 @router.get("/laboratories")
 async def get_laboratories(
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_READ)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
     labs = await _get_cached_laboratories(db, current_user.tenant_id)
     return success_response(labs)
@@ -123,11 +124,12 @@ async def get_laboratories(
 async def create_laboratory(
     lab: schemas.LaboratoryCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     db_lab = models.Laboratory(**lab.model_dump(), tenant_id=current_user.tenant_id)
     db.add(db_lab)
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(db_lab)
     invalidate_cache("_get_cached_laboratories")
     return success_response(db_lab)
@@ -137,7 +139,7 @@ async def create_laboratory(
 async def get_laboratory(
     lab_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_READ)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
     lab = (
         await db.execute(
@@ -157,7 +159,7 @@ async def update_laboratory(
     lab_id: int,
     lab_update: schemas.LaboratoryUpdate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     lab = (
         await db.execute(
@@ -172,6 +174,7 @@ async def update_laboratory(
     for key, value in lab_update.model_dump(exclude_unset=True).items():
         setattr(lab, key, value)
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(lab)
     invalidate_cache("_get_cached_laboratories")
     return success_response(lab)
@@ -181,7 +184,7 @@ async def update_laboratory(
 async def delete_laboratory(
     lab_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     lab = (
         await db.execute(
@@ -195,6 +198,7 @@ async def delete_laboratory(
         raise HTTPException(status_code=404, detail="Laboratory not found")
     await db.delete(lab)
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     invalidate_cache("_get_cached_laboratories")
     return success_response(message="Laboratory deleted successfully")
 
@@ -204,7 +208,7 @@ async def get_lab_orders(
     laboratory_id: int = None,
     status: str = None,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_READ)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
     visible_ids = await visible_patient_ids_query(db, current_user)
     stmt = (
@@ -246,7 +250,7 @@ async def get_lab_orders(
 async def create_lab_order(
     order: schemas.LabOrderCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     if not order.patient_id:
         raise HTTPException(status_code=400, detail="Patient is required")
@@ -429,6 +433,7 @@ async def create_lab_order(
         )
 
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(db_order)
 
     result = format_lab_order_dict(
@@ -480,12 +485,29 @@ async def get_lab_orders_stats(
             models.LabOrder.status != "cancelled",
         )
     ) or 0
+    # Revenue per order: prefer the patient price; fall back to the linked
+    # treatment cost when price_to_patient is 0/NULL so bogus negative profit
+    # (e.g. -701) cannot appear. Cancelled orders never count.
+    patient_revenue = func.coalesce(
+        func.nullif(models.LabOrder.price_to_patient, 0),
+        models.Treatment.cost,
+        0,
+    )
     total_revenue = await db.scalar(
-        select(func.sum(models.LabOrder.price_to_patient))
+        select(func.coalesce(func.sum(patient_revenue), 0))
+        .select_from(models.LabOrder)
         .join(models.Patient, models.LabOrder.patient_id == models.Patient.id)
+        .outerjoin(
+            models.Treatment,
+            and_(
+                models.LabOrder.treatment_id == models.Treatment.id,
+                models.Treatment.tenant_id == current_user.tenant_id,
+            ),
+        )
         .where(
             models.LabOrder.tenant_id == current_user.tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
+            models.LabOrder.status != "cancelled",
         )
     ) or 0
     total_labs = await db.scalar(
@@ -514,7 +536,7 @@ async def get_lab_orders_stats(
 async def get_lab_order(
     order_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_READ)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
     order = (
         await db.execute(
@@ -548,7 +570,7 @@ async def update_lab_order(
     order_id: int,
     order_update: schemas.LabOrderUpdate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     order_stmt = (
         select(models.LabOrder)
@@ -642,8 +664,9 @@ async def update_lab_order(
                     detail="An active lab order already exists for this treatment",
                 )
 
-    if update_data.get("status") == "completed" and order.status != "completed":
-        update_data["received_date"] = utc_now_naive()
+    if update_data.get("status") in {"completed", "delivered"} and order.status != update_data["status"]:
+        if order.received_date is None:
+            update_data["received_date"] = utc_now_naive()
 
     if "cost" in update_data and update_data["cost"] is not None:
         total_paid = await db.scalar(
@@ -715,6 +738,7 @@ async def update_lab_order(
         )
 
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(order)
 
     payment_map = await get_order_payment_map(db, current_user.tenant_id, [order.id])
@@ -731,7 +755,7 @@ async def update_lab_order(
 async def delete_lab_order(
     order_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     order = (
         await db.execute(
@@ -766,7 +790,7 @@ async def delete_lab_order(
 async def get_patient_lab_orders(
     patient_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_READ)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
     await ensure_patient_visible(db, current_user, patient_id)
     patient = (
@@ -936,6 +960,7 @@ async def create_lab_payment(
     db_payment = models.LabPayment(**payload, tenant_id=current_user.tenant_id)
     db.add(db_payment)
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(db_payment)
     return success_response(db_payment)
 
@@ -1040,6 +1065,7 @@ async def allocate_lab_payment(
     )
 
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(payment)
     return success_response(payment)
 
@@ -1093,6 +1119,7 @@ async def deallocate_lab_payment(
     )
 
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(payment)
     return success_response(payment)
 
@@ -1106,7 +1133,7 @@ async def create_clinical_lab_handoff(
     work_item_id: int,
     payload: schemas.LabHandoffCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: models.User = Depends(require_permission(Permission.CLINICAL_WRITE)),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
     """
     1-Tap Chairside Lab Handoff (Slice S28 / G12-M06).
@@ -1230,6 +1257,7 @@ async def create_clinical_lab_handoff(
 
     # G12-M08 & G12-M09 / R06: ZERO synthetic Treatment rows created!
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     await db.refresh(db_order)
 
     result = format_lab_order_dict(

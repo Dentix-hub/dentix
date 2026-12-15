@@ -7,14 +7,18 @@ import { Button, ConfirmDialog, toast } from '@/shared/ui';
 import AddWarehouseModal from './components/AddWarehouseModal';
 import WarehouseDetailsModal from './components/WarehouseDetailsModal';
 import { useTranslation } from 'react-i18next';
+import { usePermissions } from '@/auth/usePermissions';
+import { inventoryKeys } from './queryKeys';
 const WarehouseList = () => {
     const { t } = useTranslation();
+    const { canEditModule } = usePermissions();
+    const canEditInventory = canEditModule('inventory');
     const queryClient = useQueryClient();
     const [isAddOpen, setIsAddOpen] = useState(false);
     const [selectedWarehouse, setSelectedWarehouse] = useState(null);
     const [deleteTarget, setDeleteTarget] = useState(null);
     const { data: warehouses, isLoading, isError, refetch } = useQuery({
-        queryKey: ['warehouses'],
+        queryKey: inventoryKeys.warehouses,
         queryFn: async () => {
             const res = await getWarehouses();
             return Array.isArray(res.data) ? res.data : [];
@@ -22,8 +26,8 @@ const WarehouseList = () => {
     });
     const deleteMutation = useMutation({
         mutationFn: deleteWarehouse,
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['warehouses'] });
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: inventoryKeys.warehouses });
             toast.success(t('inventory.warehouses.delete_success'));
         },
         onError: (err) => {
@@ -54,16 +58,18 @@ const WarehouseList = () => {
     return (
         <div className="space-y-6">
             {/* Header Actions */}
-            <div className="flex justify-end">
-                <Button
-                    type="button"
-                    variant="primary"
-                    icon={Plus}
-                    onClick={() => setIsAddOpen(true)}
-                >
-                    {t('inventory.warehouses.add_button')}
-                </Button>
-            </div>
+            {canEditInventory && (
+                <div className="flex justify-end">
+                    <Button
+                        type="button"
+                        variant="primary"
+                        icon={Plus}
+                        onClick={() => setIsAddOpen(true)}
+                    >
+                        {t('inventory.warehouses.add_button')}
+                    </Button>
+                </div>
+            )}
             {/* Grid */}
             {!warehouses || warehouses.length === 0 ? (
                 <div className="rounded-card border border-dashed border-border bg-surface-subtle/40 py-12 text-center text-text-secondary">
@@ -91,15 +97,17 @@ const WarehouseList = () => {
                                         )}
                                     </div>
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={(e) => handleDelete(e, wh.id, wh.name)}
-                                    className="rounded-control p-2 text-text-muted opacity-100 transition-colors hover:bg-rose-50 hover:text-rose-600 focus:opacity-100 md:opacity-0 md:group-hover:opacity-100 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
-                                    title={t('inventory.warehouses.delete_tooltip', 'حذف المخزن')}
-                                    aria-label={t('inventory.warehouses.delete_tooltip', 'حذف المخزن')}
-                                >
-                                    <Trash2 size={18} aria-hidden="true" />
-                                </button>
+                                {canEditInventory && (
+                                    <button
+                                        type="button"
+                                        onClick={(e) => handleDelete(e, wh.id, wh.name)}
+                                        className="rounded-control p-2 text-text-muted opacity-100 transition-colors hover:bg-rose-50 hover:text-rose-600 focus:opacity-100 md:opacity-0 md:group-hover:opacity-100 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
+                                        title={t('inventory.warehouses.delete_tooltip', 'حذف المخزن')}
+                                        aria-label={t('inventory.warehouses.delete_tooltip', 'حذف المخزن')}
+                                    >
+                                        <Trash2 size={18} aria-hidden="true" />
+                                    </button>
+                                )}
                             </div>
                             {wh.description && (
                                 <p className="mt-4 line-clamp-2 text-sm text-text-secondary">

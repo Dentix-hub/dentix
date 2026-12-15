@@ -1,11 +1,12 @@
 import { memo } from 'react';
-import { CalendarDays, Clock3, UserRound, Users } from 'lucide-react';
+import { Archive, CalendarDays, Clock3, UserRound, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 const BASE_FILTERS = [
     { id: 'all', labelKey: 'patients.scope_all', icon: Users },
     { id: 'today', labelKey: 'patients.scope_today', icon: CalendarDays },
     { id: 'recent', labelKey: 'patients.scope_recent', icon: Clock3 },
+    { id: 'archived', labelKey: 'patients.scope_archived', icon: Archive },
 ];
 
 export default memo(function PatientQuickFilters({ scope, onScopeChange, isDoctor }) {

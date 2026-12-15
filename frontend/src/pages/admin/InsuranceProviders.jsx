@@ -7,13 +7,15 @@ import {
     deactivateInsuranceProvider
 } from '../../api';
 import { Building2, Plus, Edit2, Trash2, Phone, Mail } from 'lucide-react';
-import { Button, Modal, toast, ConfirmDialog } from '@/shared/ui';
+import { Button, Modal, toast, ConfirmDialog, EmptyState } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 export default function InsuranceProviders() {
     const { t } = useTranslation();
     const [providers, setProviders] = useState([]);
     const [loading, setLoading] = useState(true);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
+    const [formError, setFormError] = useState('');
     const [editingProvider, setEditingProvider] = useState(null);
     // Form State
     const [formData, setFormData] = useState({
@@ -64,17 +66,30 @@ export default function InsuranceProviders() {
     };
     const handleSubmit = async (e) => {
         e.preventDefault();
+        setFormError('');
+        if (!String(formData.name || '').trim()) {
+            setFormError(t('insurance.name_required', 'اسم شركة التأمين مطلوب'));
+            return;
+        }
+        setIsSaving(true);
         try {
+            const payload = { ...formData, name: String(formData.name).trim() };
             if (editingProvider) {
-                await updateInsuranceProvider(editingProvider.id, formData);
+                await updateInsuranceProvider(editingProvider.id, payload);
             } else {
-                await createInsuranceProvider(formData);
+                await createInsuranceProvider(payload);
             }
             setIsModalOpen(false);
             fetchProviders();
         } catch (error) {
             logger.error("Error saving provider:", error);
+            setFormError(
+                error?.response?.data?.detail
+                || t('insurance.save_fail', 'حدث خطأ أثناء حفظ شركة التأمين. يرجى مراجعة البيانات.'),
+            );
             toast.error(t('insurance.save_fail', 'حدث خطأ أثناء حفظ شركة التأمين. يرجى مراجعة البيانات.'));
+        } finally {
+            setIsSaving(false);
         }
     };
     const [confirmDeactivateId, setConfirmDeactivateId] = useState(null);
@@ -116,6 +131,18 @@ export default function InsuranceProviders() {
                     {t('insurance.add_btn')}
                 </Button>
             </div>
+            {providers.length === 0 ? (
+                <EmptyState
+                    icon={Building2}
+                    title={t('insurance.empty_title', 'لا توجد شركات تأمين بعد')}
+                    description={t('insurance.empty_description', 'أضف أول شركة تأمين لربط قوائم الأسعار وخطط التغطية.')}
+                    action={(
+                        <Button type="button" variant="primary" icon={Plus} onClick={() => handleOpenModal()}>
+                            {t('insurance.add_btn')}
+                        </Button>
+                    )}
+                />
+            ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {providers.map((provider) => (
                     <div key={provider.id} className="rounded-card border border-border bg-surface-subtle/40 p-5 transition-colors hover:border-border-strong">
@@ -169,6 +196,7 @@ export default function InsuranceProviders() {
                     </div>
                 ))}
             </div>
+            )}
             {/* Modal */}
             <Modal
                 isOpen={isModalOpen}
@@ -176,16 +204,25 @@ export default function InsuranceProviders() {
                 title={editingProvider ? t('insurance.edit_title') : t('insurance.add_title')}
                 size="lg"
             >
-                <form onSubmit={handleSubmit} className="space-y-4">
+                <form onSubmit={handleSubmit} noValidate className="space-y-4">
+                    {formError && (
+                        <p role="alert" className="rounded-control border border-rose-500/20 bg-rose-500/10 p-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
+                            {formError}
+                        </p>
+                    )}
                     <div>
                         <label htmlFor="ins-company-name" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('insurance.company_name')}</label>
                         <input
                             id="ins-company-name"
                             type="text"
                             required
+                            aria-invalid={Boolean(formError)}
                             className="w-full rounded-control border border-border bg-surface px-3 py-2 text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             value={formData.name}
-                            onChange={e => setFormData({ ...formData, name: e.target.value })}
+                            onChange={e => {
+                                setFormData({ ...formData, name: e.target.value });
+                                if (formError) setFormError('');
+                            }}
                         />
                     </div>
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -246,6 +283,8 @@ export default function InsuranceProviders() {
                             type="submit"
                             variant="primary"
                             className="flex-1"
+                            isLoading={isSaving}
+                            disabled={isSaving}
                         >
                             {t('insurance.save')}
                         </Button>

@@ -15,7 +15,7 @@ from .base import (
 )
 from backend.core.security import EncryptedString
 from rls.schemas import Permissive, ConditionArg, Command
-from sqlalchemy import column, Index
+from sqlalchemy import column, Index, UniqueConstraint
 from typing import TYPE_CHECKING
 from datetime import date
 
@@ -25,6 +25,13 @@ if TYPE_CHECKING:
 
 class Patient(Base):
     __tablename__ = "patients"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "clinic_file_number",
+            name="uq_patients_tenant_clinic_file_number",
+        ),
+    )
 
     __rls_policies__ = [
         Permissive(
@@ -55,6 +62,7 @@ class Patient(Base):
 
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    clinic_file_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     tenant_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("tenants.id"), nullable=True, index=True
@@ -71,8 +79,12 @@ class Patient(Base):
 
     @property
     def file_number(self) -> int:
-        """Stable display identifier used by Finance V2 without adding a DB column."""
-        return self.id
+        """Stable display identifier: clinic file number, else primary key."""
+        return (
+            self.clinic_file_number
+            if self.clinic_file_number is not None
+            else self.id
+        )
 
     @property
     def medical_alert(self) -> dict:

@@ -100,7 +100,9 @@ export default function DateTimePicker({
         if (tempTime.ampm === 'PM') hour += 12;
         const finalDate = new Date(date);
         finalDate.setHours(hour, tempTime.minutes, 0, 0);
-        onChange({ target: { value: finalDate.toISOString() } });
+        // Emit clinic-local wall clock (no timezone suffix) so the backend does not
+        // shift the appointment when converting from UTC.
+        onChange({ target: { value: format(finalDate, "yyyy-MM-dd'T'HH:mm:ss") } });
     };
 
     const handleConfirm = () => {
@@ -127,8 +129,9 @@ export default function DateTimePicker({
     };
 
     const handleMonthSelect = (month) => {
-        const newDate = new Date(viewDate);
-        newDate.setMonth(month);
+        // Anchor on day 1 so selecting a month from a day-31 date cannot overflow
+        // into the following month (e.g. Jan 31 -> Feb would become Mar 3).
+        const newDate = new Date(viewDate.getFullYear(), month, 1);
         setViewDate(newDate);
         if (isMonthOnly) {
             setSelectedDate(newDate);

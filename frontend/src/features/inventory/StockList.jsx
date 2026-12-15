@@ -23,11 +23,15 @@ import SmartLearningModal from './components/SmartLearningModal';
 import TrackSessionModal from './components/TrackSessionModal';
 import MaterialDetailsModal from './components/MaterialDetailsModal';
 import { Button, ConfirmDialog, toast } from '@/shared/ui';
+import { usePermissions } from '@/auth/usePermissions';
+import { inventoryKeys } from './queryKeys';
 
 const ITEMS_PER_PAGE = 25;
 
 const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
     const { t, i18n } = useTranslation();
+    const { canEditModule } = usePermissions();
+    const canEditInventory = canEditModule('inventory');
     const queryClient = useQueryClient();
     const [searchQuery, setSearchQuery] = useState('');
     const [filter, setFilter] = useState('ALL');
@@ -39,7 +43,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
     const [deleteTarget, setDeleteTarget] = useState(null);
 
     const { data: stockItems, isLoading, error } = useQuery({
-        queryKey: ['inventory-stock'],
+        queryKey: inventoryKeys.stock(),
         queryFn: async () => {
             const res = await getStockSummary();
             return Array.isArray(res.data) ? res.data : [];
@@ -49,7 +53,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
     });
 
     const { data: activeSessions } = useQuery({
-        queryKey: ['active-sessions'],
+        queryKey: inventoryKeys.activeSessions,
         queryFn: async () => {
             const res = await getActiveSessions();
             return Array.isArray(res.data) ? res.data : [];
@@ -61,8 +65,11 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
 
     const deleteMutation = useMutation({
         mutationFn: deleteMaterial,
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['inventory-stock'] });
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: inventoryKeys.stockRoot() }),
+                queryClient.invalidateQueries({ queryKey: inventoryKeys.activeSessions }),
+            ]);
             toast.success(t('inventory.messages.delete_success'));
         },
         onError: (err) => {
@@ -133,9 +140,11 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
     };
 
     const getCategoryLabel = (item) => i18n.language?.startsWith('ar') ? item.category_name_ar : item.category_name_en;
-    const getMaterialTypeLabel = (item) => item.material_type === 'DIVISIBLE'
-        ? t('inventory.types.divisible')
-        : t('inventory.types.indivisible');
+    const getMaterialTypeLabel = (item) => {
+        if (item.material_type === 'DIVISIBLE') return t('inventory.types.divisible');
+        if (item.material_type === 'REUSABLE') return t('inventory.types.reusable');
+        return t('inventory.types.indivisible');
+    };
 
     const renderQuantity = (item, compact = false) => {
         if (item.packaging_ratio > 1) {
@@ -154,15 +163,27 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
         );
     };
 
-    const StatusBadge = ({ status }) => status === 'OK' ? (
-        <span className="inline-flex min-h-7 items-center rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-            {t('inventory.status.available')}
-        </span>
-    ) : (
-        <span className="inline-flex min-h-7 items-center rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-            {t('inventory.status.low')}
-        </span>
-    );
+    const StatusBadge = ({ status }) => {
+        if (status === 'OK') {
+            return (
+                <span className="inline-flex min-h-7 items-center rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                    {t('inventory.status.available')}
+                </span>
+            );
+        }
+        if (status === 'CRITICAL') {
+            return (
+                <span className="inline-flex min-h-7 items-center rounded-full bg-rose-100 px-2.5 py-1 text-xs font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                    {t('inventory.status.out_of_stock')}
+                </span>
+            );
+        }
+        return (
+            <span className="inline-flex min-h-7 items-center rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                {t('inventory.status.low')}
+            </span>
+        );
+    };
 
     if (isLoading) return <LoadingSpinner />;
     if (error) return <div className="rounded-card border border-rose-200 bg-rose-50/70 p-4 text-center text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/20 dark:text-rose-300">{t('inventory.messages.load_error', 'حدث خطأ في تحميل البيانات')}</div>;
@@ -199,24 +220,28 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                             <option value="LOW">{t('inventory.filters.low')}</option>
                             <option value="CRITICAL">{t('inventory.filters.critical')}</option>
                         </select>
-                        <Button
-                            type="button"
-                            variant="secondary"
-                            icon={ArrowDownLeft}
-                            onClick={onReceiveStock}
-                            className="min-h-11 w-full lg:w-auto"
-                        >
-                            {t('inventory.actions.receive_stock')}
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="primary"
-                            icon={Plus}
-                            onClick={onAddMaterial}
-                            className="min-h-11 w-full lg:w-auto"
-                        >
-                            {t('inventory.actions.new_material')}
-                        </Button>
+                        {canEditInventory && (
+                            <>
+                                <Button
+                                    type="button"
+                                    variant="secondary"
+                                    icon={ArrowDownLeft}
+                                    onClick={onReceiveStock}
+                                    className="min-h-11 w-full lg:w-auto"
+                                >
+                                    {t('inventory.actions.receive_stock')}
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="primary"
+                                    icon={Plus}
+                                    onClick={onAddMaterial}
+                                    className="min-h-11 w-full lg:w-auto"
+                                >
+                                    {t('inventory.actions.new_material')}
+                                </Button>
+                            </>
+                        )}
                     </div>
                 </div>
             </section>
@@ -230,6 +255,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                 ) : paginatedItems.map((item) => {
                     const sessions = activeSessionsMap[item.material_id] || [];
                     const hasActiveSession = sessions.length > 0;
+                    const deleteBlocked = (Number(item.total_quantity) || 0) > 0 || hasActiveSession;
                     const categoryLabel = getCategoryLabel(item);
                     const actionsExpanded = expandedActionsId === item.material_id;
 
@@ -256,15 +282,17 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                         <p className="mt-0.5 truncate text-xs font-medium text-text-muted" dir="auto">{categoryLabel}</p>
                                     )}
                                 </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setExpandedActionsId(actionsExpanded ? null : item.material_id)}
-                                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
-                                    aria-expanded={actionsExpanded}
-                                    aria-label={t('inventory.actions.more', 'More material actions')}
-                                >
-                                    <MoreHorizontal size={20} aria-hidden="true" />
-                                </button>
+                                {canEditInventory && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setExpandedActionsId(actionsExpanded ? null : item.material_id)}
+                                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
+                                        aria-expanded={actionsExpanded}
+                                        aria-label={t('inventory.actions.more', 'More material actions')}
+                                    >
+                                        <MoreHorizontal size={20} aria-hidden="true" />
+                                    </button>
+                                )}
                             </div>
 
                             <div className="mt-3 grid grid-cols-2 gap-2">
@@ -296,8 +324,8 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                 )}
                             </div>
 
-                            <div className="mt-3 grid grid-cols-[minmax(0,1fr)_2.75rem] gap-2">
-                                {hasActiveSession ? (
+                            <div className={`mt-3 grid gap-2 ${canEditInventory ? 'grid-cols-[minmax(0,1fr)_2.75rem]' : 'grid-cols-1'}`}>
+                                {canEditInventory && (hasActiveSession ? (
                                     <button
                                         type="button"
                                         onClick={() => handleCloseSession(sessions[0])}
@@ -315,7 +343,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                         <Play size={17} className="shrink-0" aria-hidden="true" />
                                         <span className="truncate">{t('inventory.actions.open_package')}</span>
                                     </button>
-                                )}
+                                ))}
                                 <button
                                     type="button"
                                     onClick={() => setSelectedMaterial(item)}
@@ -326,7 +354,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                 </button>
                             </div>
 
-                            {actionsExpanded && (
+                            {canEditInventory && actionsExpanded && (
                                 <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 min-[420px]:grid-cols-3">
                                     {item.material_type === 'DIVISIBLE' && (
                                         <button
@@ -349,7 +377,9 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                     <button
                                         type="button"
                                         onClick={() => handleDelete(item)}
-                                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-control bg-rose-50 px-3 py-2 text-xs font-bold text-rose-600 transition-colors hover:bg-rose-100 dark:bg-rose-950/30 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                                        disabled={deleteBlocked}
+                                        title={deleteBlocked ? t('inventory.messages.delete_requires_empty') : t('inventory.actions.delete')}
+                                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-control bg-rose-50 px-3 py-2 text-xs font-bold text-rose-600 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-rose-50 dark:bg-rose-950/30 dark:text-rose-400 dark:hover:bg-rose-950/50 dark:disabled:hover:bg-rose-950/30"
                                     >
                                         <Trash2 size={17} aria-hidden="true" />
                                         {t('inventory.actions.delete')}
@@ -386,6 +416,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                             ) : paginatedItems.map((item) => {
                                 const sessions = activeSessionsMap[item.material_id] || [];
                                 const hasActiveSession = sessions.length > 0;
+                                const deleteBlocked = (Number(item.total_quantity) || 0) > 0 || hasActiveSession;
                                 const categoryLabel = getCategoryLabel(item);
                                 return (
                                     <tr key={item.material_id} className="transition-colors hover:bg-surface-hover/50">
@@ -409,7 +440,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                         <td className="px-5 py-4 font-mono font-medium tabular-nums text-text-primary">{renderQuantity(item)}</td>
                                         <td className="px-5 py-4"><StatusBadge status={item.alert_status} /></td>
                                         <td className="px-5 py-4">
-                                            {hasActiveSession ? (
+                                            {canEditInventory ? (hasActiveSession ? (
                                                 <button
                                                     type="button"
                                                     onClick={() => handleCloseSession(sessions[0])}
@@ -432,40 +463,49 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                                 >
                                                     <Play size={18} aria-hidden="true" />
                                                 </button>
+                                            )) : (
+                                                <span className="text-sm font-medium text-text-secondary tabular-nums">
+                                                    {hasActiveSession ? sessions.length : '—'}
+                                                </span>
                                             )}
                                         </td>
                                         <td className="px-5 py-4">
-                                            <div className="flex flex-wrap gap-1.5">
-                                                {item.material_type === 'DIVISIBLE' && (
+                                            {canEditInventory ? (
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {item.material_type === 'DIVISIBLE' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setSmartMaterial({ id: item.material_id, name: item.material_name, unit: item.unit })}
+                                                            title={t('inventory.actions.smart_settings')}
+                                                            aria-label={t('inventory.actions.smart_settings')}
+                                                            className="inline-flex h-11 w-11 items-center justify-center rounded-control bg-primary/10 text-primary transition-colors hover:bg-primary/15"
+                                                        >
+                                                            <Brain size={18} aria-hidden="true" />
+                                                        </button>
+                                                    )}
                                                     <button
                                                         type="button"
-                                                        onClick={() => setSmartMaterial({ id: item.material_id, name: item.material_name, unit: item.unit })}
-                                                        title={t('inventory.actions.smart_settings')}
-                                                        aria-label={t('inventory.actions.smart_settings')}
-                                                        className="inline-flex h-11 w-11 items-center justify-center rounded-control bg-primary/10 text-primary transition-colors hover:bg-primary/15"
+                                                        onClick={() => onEditMaterial?.(item)}
+                                                        className="inline-flex h-11 w-11 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
+                                                        title={t('inventory.actions.edit')}
+                                                        aria-label={t('inventory.actions.edit')}
                                                     >
-                                                        <Brain size={18} aria-hidden="true" />
+                                                        <Edit size={18} aria-hidden="true" />
                                                     </button>
-                                                )}
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onEditMaterial?.(item)}
-                                                    className="inline-flex h-11 w-11 items-center justify-center rounded-control text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
-                                                    title={t('inventory.actions.edit')}
-                                                    aria-label={t('inventory.actions.edit')}
-                                                >
-                                                    <Edit size={18} aria-hidden="true" />
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleDelete(item)}
-                                                    className="inline-flex h-11 w-11 items-center justify-center rounded-control text-rose-600 transition-colors hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
-                                                    title={t('inventory.actions.delete')}
-                                                    aria-label={t('inventory.actions.delete')}
-                                                >
-                                                    <Trash2 size={18} aria-hidden="true" />
-                                                </button>
-                                            </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDelete(item)}
+                                                        disabled={deleteBlocked}
+                                                        className="inline-flex h-11 w-11 items-center justify-center rounded-control text-rose-600 transition-colors hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent dark:text-rose-400 dark:hover:bg-rose-950/30 dark:disabled:hover:bg-transparent"
+                                                        title={deleteBlocked ? t('inventory.messages.delete_requires_empty') : t('inventory.actions.delete')}
+                                                        aria-label={deleteBlocked ? t('inventory.messages.delete_requires_empty') : t('inventory.actions.delete')}
+                                                    >
+                                                        <Trash2 size={18} aria-hidden="true" />
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <span className="text-sm text-text-muted">—</span>
+                                            )}
                                         </td>
                                     </tr>
                                 );

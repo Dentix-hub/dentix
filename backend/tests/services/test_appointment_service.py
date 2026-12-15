@@ -11,7 +11,7 @@ Tests appointment logic:
 """
 
 import pytest
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock, AsyncMock, patch
 
 from backend import models, schemas
@@ -50,10 +50,11 @@ def mock_db():
 @pytest.fixture
 def sample_appointment():
     """Basic appointment creation data."""
+    future_dt = (datetime.now() + timedelta(days=30)).replace(hour=10, minute=0, second=0, microsecond=0)
     return schemas.AppointmentCreate(
         patient_id=1,
         doctor_id=10,
-        date_time=datetime(2026, 6, 15, 10, 0),
+        date_time=future_dt,
         status="Scheduled",
         notes="Routine checkup",
     )
@@ -62,9 +63,10 @@ def sample_appointment():
 @pytest.fixture
 def appointment_no_doctor():
     """Appointment without doctor assignment."""
+    future_dt = (datetime.now() + timedelta(days=30)).replace(hour=14, minute=0, second=0, microsecond=0)
     return schemas.AppointmentCreate(
         patient_id=1,
-        date_time=datetime(2026, 6, 15, 14, 0),
+        date_time=future_dt,
         status="Scheduled",
     )
 
@@ -81,6 +83,7 @@ class TestAppointmentCreation:
         """Standard appointment creation stores and returns the record."""
         # No existing appointment at that time
         mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = "Africa/Cairo"
         mock_result.scalars.return_value.first.return_value = None
         mock_db.execute.return_value = mock_result
 
@@ -101,6 +104,7 @@ class TestAppointmentCreation:
         existing.id = 99
 
         mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = "Africa/Cairo"
         mock_result.scalars.return_value.first.return_value = existing
         mock_db.execute.return_value = mock_result
 
@@ -110,7 +114,12 @@ class TestAppointmentCreation:
     async def test_create_appointment_no_doctor_skips_booking_check(
         self, mock_db, appointment_no_doctor
     ):
-        """Appointments without a doctor should skip double-booking check."""
+        """Unassigned appointments succeed when the slot is free."""
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = "Africa/Cairo"
+        mock_result.scalars.return_value.first.return_value = None
+        mock_db.execute.return_value = mock_result
+
         await create_appointment(mock_db, appointment_no_doctor, tenant_id=1)
 
         mock_db.add.assert_called_once()
@@ -121,13 +130,14 @@ class TestAppointmentCreation:
     async def test_create_appointment_cancelled_slot_available(self, mock_db):
         """Cancelled appointments should NOT block the time slot."""
         mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = "Africa/Cairo"
         mock_result.scalars.return_value.first.return_value = None
         mock_db.execute.return_value = mock_result
 
         data = schemas.AppointmentCreate(
             patient_id=1,
             doctor_id=10,
-            date_time=datetime(2026, 6, 15, 10, 0),
+            date_time=(datetime.now() + timedelta(days=30)).replace(hour=10, minute=0, second=0, microsecond=0),
         )
 
         await create_appointment(mock_db, data, tenant_id=1)

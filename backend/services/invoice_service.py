@@ -20,9 +20,19 @@ from .patient_account_adjustment_service import PatientAccountAdjustmentService
 INVOICE_CURRENCY = "EGP"
 
 
-def build_invoice_number(tenant_id: int, patient_id: int) -> str:
-    """Deterministic invoice number — identical on every reprint."""
-    return f"INV-{tenant_id}-{patient_id}"
+def build_invoice_number(
+    tenant_id: int,
+    patient_id: int,
+    clinic_file_number: int | None = None,
+) -> str:
+    """Deterministic invoice number — identical on every reprint.
+
+    The tenant is already implied by the authenticated request, so the number
+    never exposes the internal ``tenant_id``. ``patient_id`` remains the
+    backward-compatible fallback when no clinic file number is available.
+    """
+    del tenant_id  # kept in the signature for backward compatibility
+    return f"INV-{clinic_file_number if clinic_file_number is not None else patient_id}"
 
 
 class InvoiceService:
@@ -149,7 +159,9 @@ class InvoiceService:
         remaining_total = quantize_money(net_total - paid_total)
 
         return {
-            "invoice_number": build_invoice_number(self.tenant_id, patient_id),
+            "invoice_number": build_invoice_number(
+                self.tenant_id, patient_id, patient.clinic_file_number
+            ),
             "currency": INVOICE_CURRENCY,
             "clinic_name": (tenant.name if tenant else "") or "",
             "clinic_tagline": getattr(tenant, "doctor_name", None),

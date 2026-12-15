@@ -4,6 +4,7 @@ import {
     CreditCard,
     Receipt,
     PiggyBank,
+    Wallet,
 } from 'lucide-react';
 import MetricCard from '../../components/MetricCard';
 
@@ -17,10 +18,12 @@ export default function HeadlineMetrics({
     collected = 0,
     totalDeductions = 0,
     netResult = 0,
+    totalCreditBalance = 0,
     isLoading = false,
     currency = 'EGP',
 }) {
     const { t } = useTranslation();
+    const showCreditBalance = Number(totalCreditBalance) > 0;
 
     return (
         <section aria-label={t('finance.overview.headline_metrics', 'المؤشرات المالية الرئيسية')}>
@@ -63,7 +66,7 @@ export default function HeadlineMetrics({
                 />
 
                 {/* 4. Net Operational Result — Hero KPI */}
-                <div className="sm:col-span-2 lg:col-span-2">
+                <div className={showCreditBalance ? 'sm:col-span-2 lg:col-span-1' : 'sm:col-span-2 lg:col-span-2'}>
                     <MetricCard
                         title={t('finance.metrics.net_result', 'صافي النتيجة التشغيلية')}
                         amount={netResult}
@@ -78,6 +81,22 @@ export default function HeadlineMetrics({
                         className="h-full"
                     />
                 </div>
+
+                {/* 5. Patient Credit Balance — only when patients hold credit */}
+                {showCreditBalance && (
+                    <MetricCard
+                        title={t('finance.metrics.total_credit_balance', 'إجمالي الأرصدة الدائنة للمرضى')}
+                        amount={totalCreditBalance}
+                        currency={currency}
+                        subtitle={t('finance.metrics.total_credit_balance_sub', 'مبالغ مسجلة كرصيد دائن للمرضى')}
+                        icon={Wallet}
+                        to="/finance/patient-accounts"
+                        tone="positive"
+                        isLoading={isLoading}
+                        maximumFractionDigits={0}
+                        className="h-full"
+                    />
+                )}
             </div>
         </section>
     );

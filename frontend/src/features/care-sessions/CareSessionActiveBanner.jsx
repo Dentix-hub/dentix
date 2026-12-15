@@ -1,6 +1,8 @@
 import ProtectedImage from '@/features/clinical-attachments/components/ProtectedImage';
 import PropTypes from 'prop-types';
 import { Activity, Clock, Flag, CheckCircle2, Calendar, Camera } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useTenantStore } from '@/store/tenant.store';
 
 export default function CareSessionActiveBanner({
     session,
@@ -10,6 +12,8 @@ export default function CareSessionActiveBanner({
     autosaveIndicator = null,
     t = (key, fallback) => fallback || key,
 }) {
+    const { i18n } = useTranslation();
+    const tenantTimezone = useTenantStore((state) => state.tenant?.timezone);
     if (!session || session.status !== 'in_progress') return null;
     const sessionImages = (attachmentLinks || []).filter(
         (link) =>
@@ -46,7 +50,7 @@ export default function CareSessionActiveBanner({
                             <span className="inline-flex items-center gap-1">
                                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                                 <bdi dir="ltr">
-                                    {start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                    {start.toLocaleTimeString(String(i18n.language || '').startsWith('ar') ? 'ar-EG' : 'en-US', { hour: '2-digit', minute: '2-digit', timeZone: tenantTimezone || 'Africa/Cairo' })}
                                 </bdi>
                             </span>
                         )}

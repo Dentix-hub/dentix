@@ -207,6 +207,14 @@ export default function Labs() {
                         onClick={() => openGlobalOrders('pending', t('labs.stats.pending_orders'))}
                     />
                     <StatCard
+                        label={t('labs.stats.in_progress_orders', 'قيد التنفيذ')}
+                        value={stats.in_progress_orders ?? 0}
+                        icon={Clock}
+                        iconClass="bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                        valueClass="text-blue-700 dark:text-blue-300"
+                        onClick={() => openGlobalOrders('in_progress', t('labs.stats.in_progress_orders', 'قيد التنفيذ'))}
+                    />
+                    <StatCard
                         label={t('labs.stats.completed_orders')}
                         value={stats.completed_orders}
                         icon={CheckCircle2}

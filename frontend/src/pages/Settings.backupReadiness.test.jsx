@@ -24,6 +24,10 @@ vi.mock('../api', () => ({
     getInsuranceProviders: vi.fn().mockResolvedValue({ data: [] }),
 }));
 
+vi.mock('@/auth/useAuth', () => ({
+    useAuth: () => ({ user: { id: 1, role: 'admin', tenant_id: 1, full_name: 'Admin' } }),
+}));
+
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key, fallback) => fallback || key,

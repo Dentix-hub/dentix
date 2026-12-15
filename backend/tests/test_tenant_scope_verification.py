@@ -33,6 +33,7 @@ EXPECTED_TENANT_MODELS = {
     "InsuranceProvider",
     "PriceList",
     "Warehouse",
+    "MaterialCategory",
     "Material",
     "Batch",
     "StockItem",

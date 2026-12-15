@@ -53,6 +53,11 @@ def _assert_zero_migration_drift(db_url: str) -> None:
     assert result.returncode == 0, f"Drift check failed:\nSTDOUT:{result.stdout}\nSTDERR:{result.stderr}"
 
 
+def _insert_patient(session: Session, **values) -> None:
+    """Insert a patient without binding to model columns absent at the target revision."""
+    session.execute(models.Patient.__table__.insert().values(**values))
+
+
 def _seed_synthetic_clinic_data(
     conn,
     *,
@@ -104,14 +109,13 @@ def _seed_synthetic_clinic_data(
             )
         )
     session.flush()
-    session.add(
-        models.Patient(
-            id=501,
-            tenant_id=1,
-            name="Synthetic Patient 1",
-            phone="01011111111",
-            assigned_doctor_id=101,
-        )
+    _insert_patient(
+        session,
+        id=501,
+        tenant_id=1,
+        name="Synthetic Patient 1",
+        phone="01011111111",
+        assigned_doctor_id=101,
     )
     session.add(
         models.AILog(
@@ -140,14 +144,13 @@ def _seed_synthetic_clinic_data(
             )
         )
         session.flush()
-        session.add(
-            models.Patient(
-                id=502,
-                tenant_id=2,
-                name="Synthetic Patient 2",
-                phone="01022222222",
-                assigned_doctor_id=201,
-            )
+        _insert_patient(
+            session,
+            id=502,
+            tenant_id=2,
+            name="Synthetic Patient 2",
+            phone="01022222222",
+            assigned_doctor_id=201,
         )
         session.flush()
 
@@ -380,7 +383,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
 
         with engine_empty.connect() as conn:
             rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert rev == "8a9b0c1d2e3f"
+            assert rev == "b2c3d4e5f6a7"
     finally:
         engine_empty.dispose()
 
@@ -407,7 +410,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
 
         with engine_existing.connect() as conn:
             rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert rev == "8a9b0c1d2e3f"
+            assert rev == "b2c3d4e5f6a7"
             assert conn.execute(text("SELECT COUNT(*) FROM patients WHERE id = 501")).scalar_one() == 1
             assert conn.execute(text("SELECT COUNT(*) FROM ai_logs WHERE id = 901")).scalar_one() == 1
             # Zero automatic backfill from ai_logs
@@ -421,7 +424,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
             assert "assistant_conversations" not in inspect(conn).get_table_names()
             assert conn.execute(text("SELECT COUNT(*) FROM ai_logs WHERE id = 901")).scalar_one() == 1
 
-        command.upgrade(cfg, "8a9b0c1d2e3f")
+        command.upgrade(cfg, "b2c3d4e5f6a7")
         assert preflight_migrations.run_migration_health_check() is True
         _assert_zero_migration_drift(existing_db_url)
     finally:

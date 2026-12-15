@@ -159,4 +159,47 @@ describe('AuthProvider login lifecycle', () => {
         expect(await screen.findByText('Dashboard ready')).toBeInTheDocument();
         expect(useAuthStore.getState().user).toMatchObject({ id: 7, tenant_id: 44 });
     });
+
+    it('stores the real display name from full_name for the sidebar', async () => {
+        useTenantStore.setState({ fetchTenant: vi.fn().mockResolvedValue(undefined) });
+        apiLoginMock.mockResolvedValue({
+            data: {
+                role: 'admin',
+                user_status: 'active',
+                user: { id: 9, full_name: 'Dr. Nadia Hassan', name: 'Nadia', username: 'nadia', role: 'admin', tenant_id: 3 },
+            },
+        });
+
+        render(
+            <AuthProvider>
+                <LoginHarness />
+            </AuthProvider>
+        );
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Log in' }));
+
+        await waitFor(() => expect(useAuthStore.getState().user?.name).toBe('Dr. Nadia Hassan'));
+    });
+
+    it('falls back to the username instead of a generic User label', async () => {
+        useTenantStore.setState({ fetchTenant: vi.fn().mockResolvedValue(undefined) });
+        apiLoginMock.mockResolvedValue({
+            data: {
+                role: 'admin',
+                user_status: 'active',
+                user: { id: 10, username: 'dr_hassan', role: 'admin', tenant_id: 3 },
+            },
+        });
+
+        render(
+            <AuthProvider>
+                <LoginHarness />
+            </AuthProvider>
+        );
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Log in' }));
+
+        await waitFor(() => expect(useAuthStore.getState().user?.name).toBe('dr_hassan'));
+        expect(useAuthStore.getState().user?.name).not.toBe('User');
+    });
 });

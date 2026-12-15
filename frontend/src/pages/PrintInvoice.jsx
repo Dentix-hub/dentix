@@ -57,7 +57,7 @@ export default function PrintInvoice() {
     const { totals } = invoice;
 
     return (
-        <div className="min-h-screen bg-white p-8 font-cairo text-slate-900" dir={isRtl ? 'rtl' : 'ltr'}>
+        <div className="print-light-surface min-h-screen bg-white p-8 font-cairo text-slate-900 dark:text-slate-900" dir={isRtl ? 'rtl' : 'ltr'}>
             {/* Header */}
             <div className="mb-8 flex items-end justify-between border-b-2 border-slate-800 pb-4">
                 <div>
@@ -81,6 +81,11 @@ export default function PrintInvoice() {
                     <p>
                         <span className="text-slate-500">{t('print_invoice.patient_name')}</span>{' '}
                         <span className="font-bold text-slate-900">{invoice.patient_name}</span>
+                        {(invoice.clinic_file_number ?? invoice.patient_file_number) != null && (
+                            <span className="ms-2 font-mono text-xs tabular-nums text-slate-600">
+                                (#{invoice.clinic_file_number ?? invoice.patient_file_number})
+                            </span>
+                        )}
                     </p>
                     <p>
                         <span className="text-slate-500">{t('print_invoice.patient_phone')}</span>{' '}

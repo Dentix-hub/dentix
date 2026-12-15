@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Download } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { toast } from '@/shared/ui';
 
 function saveBlobResponse(response, fallbackName) {
     const blob = response?.data;
@@ -35,6 +36,7 @@ export default function ExportCsvButton({
         try {
             const response = await onExport();
             saveBlobResponse(response, filename);
+            toast.success(t('finance.reports.export_success', 'تم تصدير الملف بنجاح'));
         } catch {
             setError(t('finance.reports.export_failed', 'تعذر تصدير الملف. حاول مرة أخرى.'));
         } finally {

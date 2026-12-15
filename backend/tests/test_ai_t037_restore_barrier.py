@@ -145,6 +145,7 @@ def test_clinic_archive_revisions_and_routes_stay_compatible():
     assert set(supported_archive_revisions("head")) == {
         "head", "d42a71e9bc83", "e82c19f5a406", "f17a93c60e24",
         "ab52d9c807a1", "bc78a10d932e", "e2b3c4d5e6f7",
+        "8a9b0c1d2e3f", "9f1a2b3c4d5e",
     }
     from backend.main import app
 

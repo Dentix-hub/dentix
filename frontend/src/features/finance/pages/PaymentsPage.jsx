@@ -14,6 +14,7 @@ import DataTable from '../components/DataTable';
 import Money from '../components/Money';
 import PaymentDetailDrawer from '../payments/components/PaymentDetailDrawer';
 import RecordPaymentModal from '../payments/components/RecordPaymentModal';
+import { getPaymentMethodLabel } from '../utils/paymentMethods';
 
 /**
  * Payments V2 Page (§12 MASTER_SPEC).
@@ -77,7 +78,9 @@ export default function PaymentsPage() {
             sortable: false,
             width: '100px',
             cell: (row) => (
-                <span className="font-mono tabular-nums font-bold text-text-primary">#{row.id}</span>
+                <span className="font-mono tabular-nums font-bold text-text-primary">
+                    #{row.receipt_number ?? row.id}
+                </span>
             ),
         },
         {
@@ -104,7 +107,16 @@ export default function PaymentsPage() {
             header: t('finance.payments.amount', 'المبلغ المحصل'),
             align: 'end',
             sortable: false,
-            cell: (row) => <Money amount={row.amount} tone="positive" size="sm" />,
+            cell: (row) => (
+                <div className="flex flex-col items-end gap-1">
+                    <Money amount={row.amount} tone="positive" size="sm" />
+                    {row.payment_method && (
+                        <span className="rounded-control border border-border bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-text-secondary">
+                            {getPaymentMethodLabel(row.payment_method, t)}
+                        </span>
+                    )}
+                </div>
+            ),
         },
         {
             id: 'date',
@@ -177,8 +189,17 @@ export default function PaymentsPage() {
             className="cursor-pointer space-y-2.5 rounded-card border border-border bg-card p-4 transition-colors hover:border-primary/30"
         >
             <div className="flex items-center justify-between">
-                <span className="font-mono tabular-nums text-xs font-bold text-text-secondary">#{row.id}</span>
-                <Money amount={row.amount} tone="positive" size="sm" />
+                <span className="font-mono tabular-nums text-xs font-bold text-text-secondary">
+                    #{row.receipt_number ?? row.id}
+                </span>
+                <div className="flex items-center gap-2">
+                    {row.payment_method && (
+                        <span className="rounded-control border border-border bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-text-secondary">
+                            {getPaymentMethodLabel(row.payment_method, t)}
+                        </span>
+                    )}
+                    <Money amount={row.amount} tone="positive" size="sm" />
+                </div>
             </div>
 
             <div className="space-y-1">

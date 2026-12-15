@@ -275,4 +275,31 @@ describe('PatientDetails patient identity loading', () => {
         expect(screen.queryByRole('tab')).not.toBeInTheDocument();
         expect(screen.getByTestId('patient-identity-error')).toBeInTheDocument();
     });
+
+    it('shows the permission heading when identity resolution is forbidden', () => {
+        mockUsePatient.mockReturnValue(errorResult(deniedError));
+
+        renderPage();
+
+        expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
+            'You do not have permission to access this patient',
+        );
+    });
+
+    it('hides clinical, billing and lab tabs when their modules are not viewable', () => {
+        mockAuthState.user = {
+            id: 1,
+            role: 'doctor',
+            tenant_id: 101,
+            module_access: { clinical: 'none', finance: 'none', labs: 'none' },
+        };
+
+        renderPage();
+
+        expect(screen.queryByRole('tab', { name: 'patients.tabs.chart' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('tab', { name: 'patients.tabs.history' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('tab', { name: 'patients.tabs.billing' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('tab', { name: 'patients.tabs.labs' })).not.toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: 'patients.tabs.files' })).toBeInTheDocument();
+    });
 });

@@ -1,5 +1,49 @@
 import { FlaskConical } from 'lucide-react';
 
+const LAB_STATUS_CONFIG = {
+    pending: {
+        labelKey: 'quick_treatment_sheet.order_status_pending',
+        fallback: 'معلق',
+        className: 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200',
+    },
+    in_progress: {
+        labelKey: 'quick_treatment_sheet.order_status_in_progress',
+        fallback: 'قيد التنفيذ',
+        className: 'bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200',
+    },
+    try_in: {
+        labelKey: 'quick_treatment_sheet.order_status_try_in',
+        fallback: 'تجربة',
+        className: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200',
+    },
+    completed: {
+        labelKey: 'quick_treatment_sheet.order_status_completed',
+        fallback: 'مكتمل',
+        className: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200',
+    },
+    delivered: {
+        labelKey: 'quick_treatment_sheet.order_status_delivered',
+        fallback: 'تم التسليم',
+        className: 'bg-teal-100 text-teal-800 dark:bg-teal-900/60 dark:text-teal-200',
+    },
+    cancelled: {
+        labelKey: 'quick_treatment_sheet.order_status_cancelled',
+        fallback: 'ملغي',
+        className: 'bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200',
+    },
+};
+
+const LAB_STATUS_OPTIONS = ['pending', 'in_progress', 'try_in', 'completed', 'delivered', 'cancelled'];
+
+const resolveLabStatus = (status) => {
+    const key = String(status || 'pending').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    return LAB_STATUS_CONFIG[key] || {
+        labelKey: `quick_treatment_sheet.order_status_${key}`,
+        fallback: status || '',
+        className: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+    };
+};
+
 /** Prosthodontic lab order linkage, financials, payment recording, and creation fields in QuickTreatmentSheet. */
 const QuickTreatmentLabSection = ({
     linkedLabOrder,
@@ -28,18 +72,11 @@ const QuickTreatmentLabSection = ({
             </h4>
             {linkedLabOrder && (
                 <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${
-                        linkedLabOrder.status === 'completed'
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
-                            : linkedLabOrder.status === 'cancelled'
-                                ? 'bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200'
-                                : 'bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200'
-                    }`}>
-                        {linkedLabOrder.status === 'completed'
-                            ? t('quick_treatment_sheet.order_status_completed', 'مكتمل')
-                            : linkedLabOrder.status === 'cancelled'
-                                ? t('quick_treatment_sheet.order_status_cancelled', 'ملغي')
-                                : t('quick_treatment_sheet.order_status_in_progress', 'قيد التنفيذ')}
+                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${resolveLabStatus(linkedLabOrder.status).className}`}>
+                        {(() => {
+                            const statusInfo = resolveLabStatus(linkedLabOrder.status);
+                            return t(statusInfo.labelKey, statusInfo.fallback);
+                        })()}
                     </span>
                     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${
                         linkedLabOrder.status === 'cancelled'
@@ -96,6 +133,56 @@ const QuickTreatmentLabSection = ({
                                 ? Number(linkedLabOrder.remaining_amount)
                                 : Math.max(0, (Number(linkedLabOrder.cost) || 0) - (Number(linkedLabOrder.paid_amount) || 0))}
                         </div>
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 border-t border-slate-100 pt-2 dark:border-slate-800 sm:grid-cols-3">
+                    <div>
+                        <label htmlFor="quick-linked-lab-cost" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {t('quick_treatment_sheet.lab_cost_label', 'تكلفة المعمل')}
+                        </label>
+                        <input
+                            id="quick-linked-lab-cost"
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={labData.cost ?? ''}
+                            onChange={(e) => {
+                                setValidationError(null);
+                                setLabData((prev) => ({ ...prev, cost: e.target.value }));
+                            }}
+                            className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                    </div>
+                    <div>
+                        <label htmlFor="quick-linked-lab-delivery-date" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {t('quick_treatment_sheet.delivery_date_label', 'موعد الاستلام المتوقع')}
+                        </label>
+                        <input
+                            id="quick-linked-lab-delivery-date"
+                            type="date"
+                            value={labData.delivery_date || ''}
+                            onChange={(e) => setLabData((prev) => ({ ...prev, delivery_date: e.target.value }))}
+                            className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                    </div>
+                    <div>
+                        <label htmlFor="quick-linked-lab-status" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {t('patientDetails.lab_orders.table.status', 'الحالة')}
+                        </label>
+                        <select
+                            id="quick-linked-lab-status"
+                            value={labData.status || 'pending'}
+                            onChange={(e) => setLabData((prev) => ({ ...prev, status: e.target.value }))}
+                            className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                            {LAB_STATUS_OPTIONS.map((status) => {
+                                const info = resolveLabStatus(status);
+                                return (
+                                    <option key={status} value={status}>{t(info.labelKey, info.fallback)}</option>
+                                );
+                            })}
+                        </select>
                     </div>
                 </div>
 

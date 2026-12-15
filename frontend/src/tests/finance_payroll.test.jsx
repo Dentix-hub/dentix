@@ -32,9 +32,11 @@ vi.mock('../features/finance/useFinancePermissions', () => ({
 vi.mock('../api/financials', () => ({
     getSalariesStatus: vi.fn(),
     recordSalaryPayment: vi.fn(),
+    reverseSalaryPayment: vi.fn(),
     deleteSalaryPayment: vi.fn(),
     updateStaffCompensation: vi.fn(),
     updateHireDate: vi.fn(),
+    patchStaffCompensation: vi.fn(),
 }));
 
 function createTestQueryClient() {
@@ -309,6 +311,104 @@ describe('Finance Payroll V2', () => {
 
             expect(screen.getByTestId('salary-drawer-proration-breakdown')).toHaveTextContent('2026-08-07');
             expect(screen.getByTestId('salary-drawer-proration-breakdown')).toHaveTextContent('2,000 × 24 / 30');
+        });
+    });
+
+    describe('PR-4C salary adjustments and non-destructive reversal', () => {
+        it('computes net_amount live and submits adjustments from SalaryPaymentDrawer', async () => {
+            const onSave = vi.fn().mockResolvedValue({});
+            const employee = {
+                id: 14,
+                username: 'أحمد فني',
+                role: 'assistant',
+                prorated_salary: 3000,
+                days_worked: 30,
+                payment: null,
+            };
+
+            render(
+                <SalaryPaymentDrawer
+                    employee={employee}
+                    month="2026-08"
+                    isOpen={true}
+                    onClose={vi.fn()}
+                    onSave={onSave}
+                    isSaving={false}
+                />
+            );
+
+            fireEvent.change(screen.getByLabelText('بدلات'), { target: { value: '300' } });
+            fireEvent.change(screen.getByLabelText('مكافآت'), { target: { value: '200' } });
+            fireEvent.change(screen.getByLabelText('إضافي'), { target: { value: '100' } });
+            fireEvent.change(screen.getByLabelText('خصومات'), { target: { value: '150' } });
+
+            expect(screen.getByTestId('salary-drawer-net-preview')).toBeInTheDocument();
+            fireEvent.click(screen.getByText('تأكيد تسجيل الصرف'));
+
+            await waitFor(() => {
+                expect(onSave).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        userId: 14,
+                        amount: 3000,
+                        allowances: 300,
+                        bonuses: 200,
+                        overtime: 100,
+                        deductions: 150,
+                    }),
+                );
+            });
+        });
+
+        it('triggers non-destructive reversal modal and renders reversed badge', async () => {
+            financialsApi.reverseSalaryPayment.mockResolvedValue({ data: { success: true } });
+            financialsApi.getSalariesStatus.mockResolvedValue({
+                data: {
+                    data: {
+                        month: '2026-08',
+                        employees: [
+                            {
+                                id: 15,
+                                username: 'ندى حسن',
+                                role: 'nurse',
+                                base_salary: 4000,
+                                days_in_month: 30,
+                                days_worked: 30,
+                                prorated_salary: 4000,
+                                payable_amount: 4000,
+                                paid_amount: 2000,
+                                remaining_amount: 2000,
+                                status: 'partial',
+                                payment: { id: 77, amount: 2000, net_amount: 2000, is_partial: true },
+                                payments: [
+                                    { id: 77, amount: 2000, net_amount: 2000, is_partial: true, is_reversed: false, payment_date: '2026-08-10' },
+                                    { id: 76, amount: 1000, net_amount: 1000, is_partial: true, is_reversed: true, reversal_reason: 'خطأ إدخال', payment_date: '2026-08-05' },
+                                ],
+                            },
+                        ],
+                    },
+                },
+            });
+
+            render(
+                <QueryClientProvider client={createTestQueryClient()}>
+                    <MemoryRouter initialEntries={['/finance/compensation/payroll?month=2026-08']}>
+                        <PayrollPage />
+                    </MemoryRouter>
+                </QueryClientProvider>
+            );
+
+            await waitFor(() => expect(screen.getByTestId('payroll-reversed-badge-76')).toHaveTextContent('خطأ إدخال'));
+
+            fireEvent.click(screen.getByTestId('reverse-salary-payment-77'));
+            expect(screen.getByText('عكس صرف الراتب')).toBeInTheDocument();
+            fireEvent.change(screen.getByPlaceholderText('مثال: خطأ في المبلغ المصروف'), {
+                target: { value: 'تصحيح صرف' },
+            });
+            fireEvent.click(screen.getByText('تأكيد عكس الصرف'));
+
+            await waitFor(() => {
+                expect(financialsApi.reverseSalaryPayment).toHaveBeenCalledWith(77, 'تصحيح صرف');
+            });
         });
     });
 });

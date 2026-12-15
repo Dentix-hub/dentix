@@ -10,7 +10,7 @@ import {
     addPriceListItem
 } from '../../api';
 import { DollarSign, Plus, Edit2, Trash2, List, ShieldCheck } from 'lucide-react';
-import { Button, Modal, toast, ConfirmDialog } from '@/shared/ui';
+import { Button, Modal, toast, ConfirmDialog, EmptyState } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 import { useProcedures } from '@/shared/context/ProceduresContext';
 const PriceListEditor = ({ priceListId, onClose }) => {
@@ -139,6 +139,8 @@ export default function PriceLists() {
     const [insuranceProviders, setInsuranceProviders] = useState([]);
     const [loading, setLoading] = useState(true);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
+    const [formError, setFormError] = useState('');
     const [editingList, setEditingList] = useState(null); // For metadata editing
     const [editingItemsListId, setEditingItemsListId] = useState(null); // For items editing (full screen)
     const [formData, setFormData] = useState({
@@ -214,8 +216,15 @@ export default function PriceLists() {
     };
     const handleSubmit = async (e) => {
         e.preventDefault();
+        setFormError('');
+        if (!String(formData.name || '').trim()) {
+            setFormError(t('settings.price_lists.name_required', 'اسم قائمة الأسعار مطلوب'));
+            return;
+        }
+        setIsSaving(true);
         try {
             const payload = { ...formData };
+            payload.name = String(payload.name).trim();
             if (payload.type === 'cash') {
                 payload.insurance_provider_id = null;
             }
@@ -236,7 +245,13 @@ export default function PriceLists() {
             fetchData();
         } catch (error) {
             logger.error(error);
+            setFormError(
+                error?.response?.data?.detail
+                || t('settings.price_lists.save_fail', 'حدث خطأ أثناء حفظ قائمة الأسعار'),
+            );
             toast.error(t('settings.price_lists.save_fail', 'حدث خطأ أثناء حفظ قائمة الأسعار'));
+        } finally {
+            setIsSaving(false);
         }
     };
     const [confirmDeactivate, setConfirmDeactivate] = useState({ isOpen: false, list: null });
@@ -285,6 +300,18 @@ export default function PriceLists() {
                     {t('settings.price_lists.add_btn')}
                 </Button>
             </div>
+            {priceLists.length === 0 ? (
+                <EmptyState
+                    icon={List}
+                    title={t('settings.price_lists.empty_title', 'لا توجد قوائم أسعار بعد')}
+                    description={t('settings.price_lists.empty_description', 'أضف أول قائمة أسعار لتحديد أسعار الخدمات النقدية والتأمين.')}
+                    action={(
+                        <Button type="button" variant="primary" icon={Plus} onClick={() => handleOpenModal()}>
+                            {t('settings.price_lists.add_btn')}
+                        </Button>
+                    )}
+                />
+            ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {priceLists.map((list) => (
                     <div key={list.id} className={`rounded-card border p-5 transition-colors ${list.is_default ? 'border-primary/35 bg-primary/5' : 'border-border bg-surface-subtle/40 hover:border-border-strong'}`}>
@@ -342,6 +369,7 @@ export default function PriceLists() {
                     </div>
                 ))}
             </div>
+            )}
             {/* Modal for Metadata */}
             <Modal
                 isOpen={isModalOpen}
@@ -349,16 +377,25 @@ export default function PriceLists() {
                 title={editingList ? t('settings.price_lists.edit_modal_title') : t('settings.price_lists.add_modal_title')}
                 size="lg"
             >
-                <form onSubmit={handleSubmit} className="space-y-4">
+                <form onSubmit={handleSubmit} noValidate className="space-y-4">
+                    {formError && (
+                        <p role="alert" className="rounded-control border border-rose-500/20 bg-rose-500/10 p-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
+                            {formError}
+                        </p>
+                    )}
                     <div>
                         <label htmlFor="price-list-name" className="mb-1.5 block text-sm font-bold text-text-secondary">{t('settings.price_lists.list_name')}</label>
                         <input
                             id="price-list-name"
                             type="text"
                             required
+                            aria-invalid={Boolean(formError)}
                             className="w-full rounded-control border border-border bg-surface px-3 py-2 text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                             value={formData.name}
-                            onChange={e => setFormData({ ...formData, name: e.target.value })}
+                            onChange={e => {
+                                setFormData({ ...formData, name: e.target.value });
+                                if (formError) setFormError('');
+                            }}
                             placeholder={t('settings.price_lists.list_name_placeholder')}
                         />
                     </div>
@@ -441,6 +478,8 @@ export default function PriceLists() {
                             type="submit"
                             variant="primary"
                             className="flex-1"
+                            isLoading={isSaving}
+                            disabled={isSaving}
                         >
                             {t('settings.price_lists.save')}
                         </Button>

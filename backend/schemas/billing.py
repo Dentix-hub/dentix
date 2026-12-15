@@ -8,6 +8,16 @@ from backend.core.money import Money, NonNegativeMoney, PositiveMoney
 
 FORBIDDEN_EXPENSE_CATEGORY = "laboratory"
 FORBIDDEN_EXPENSE_CATEGORY_MESSAGE = "مدفوعات المعامل تتسجل من صفحة المعامل، مش من المصروفات"
+ALLOWED_PAYMENT_METHODS = (
+    "cash",
+    "card",
+    "bank_transfer",
+    "instapay",
+    "vodafone_cash",
+    "insurance",
+    "cheque",
+    "other",
+)
 
 
 def validate_not_laboratory_category(category: Optional[str]) -> Optional[str]:
@@ -22,6 +32,18 @@ class PaymentBase(BaseModel):
     amount: PositiveMoney
     date: Optional[datetime] = None
     notes: Optional[str] = None
+    payment_method: str = "cash"
+
+    @field_validator("payment_method")
+    @classmethod
+    def validate_payment_method(cls, value: str) -> str:
+        normalized = (value or "").strip().lower()
+        if normalized not in ALLOWED_PAYMENT_METHODS:
+            raise ValueError(
+                "Unsupported payment method. Allowed: "
+                + ", ".join(ALLOWED_PAYMENT_METHODS)
+            )
+        return normalized
 
 
 class PaymentCreate(PaymentBase):
@@ -43,6 +65,7 @@ class Payment(PaymentBase):
     date: datetime
     patient_name: Optional[str] = None
     patient_file_number: Optional[int] = None
+    receipt_number: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
 

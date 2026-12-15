@@ -3,6 +3,7 @@ import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
 import { Database, List, User, Settings as SettingsIcon, CreditCard, Printer, Home, Info } from 'lucide-react';
 import { getMe, getBackupStatus } from '../api';
+import { useAuth } from '@/auth/useAuth';
 import { TabGroup, PageHeader, toast } from '@/shared/ui';
 // Import newly created components
 import GeneralSettings from '@/features/settings/SettingsTabs/GeneralSettings';
@@ -16,8 +17,10 @@ import PwaPushSection from '@/features/settings/SettingsTabs/PwaPushSection';
 // Legacy imports removed (PriceLists, InsuranceProviders now inside ServicesSettings)
 export default function Settings() {
     const { t } = useTranslation();
+    const { user: authUser } = useAuth();
     const [activeTab, setActiveTab] = useState('general');
-    const [currentUser, setCurrentUser] = useState(null);
+    const [currentUser, setCurrentUser] = useState(authUser ?? null);
+    const [userLoadState, setUserLoadState] = useState(authUser ? 'ready' : 'loading');
     // Backup State
     const [backupStatus, setBackupStatus] = useState({ connected: false, loading: true });
 
@@ -81,11 +84,14 @@ export default function Settings() {
         }
     };
     const loadUserInfo = async () => {
+        setUserLoadState((previous) => (previous === 'ready' ? previous : 'loading'));
         try {
             const res = await getMe();
             setCurrentUser(res.data);
+            setUserLoadState('ready');
         } catch (err) {
             logger.error('Failed to load user info', err);
+            setUserLoadState('error');
         }
     };
     const tabs = useMemo(() => [
@@ -135,11 +141,34 @@ export default function Settings() {
                         </div>
                         {/* TAB CONTENT */}
                         {activeTab === 'general' && (
-                            <GeneralSettings
-                                currentUser={currentUser}
-                                loadUserInfo={loadUserInfo}
-                                setMessage={handleMessage}
-                            />
+                            <>
+                                {userLoadState === 'error' && (
+                                    <div
+                                        role="alert"
+                                        className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-control border border-danger/20 bg-danger/10 px-4 py-3 text-sm text-danger"
+                                    >
+                                        <span>{t('settings.general.load_error')}</span>
+                                        <button
+                                            type="button"
+                                            onClick={loadUserInfo}
+                                            className="rounded-control border border-danger/20 bg-surface px-3 py-1.5 text-xs font-bold text-danger transition-colors hover:bg-surface-hover"
+                                        >
+                                            {t('settings.general.retry')}
+                                        </button>
+                                    </div>
+                                )}
+                                {userLoadState === 'loading' && !currentUser ? (
+                                    <div role="status" className="py-10 text-center text-sm text-text-secondary">
+                                        {t('settings.general.loading')}
+                                    </div>
+                                ) : (
+                                    <GeneralSettings
+                                        currentUser={currentUser}
+                                        loadUserInfo={loadUserInfo}
+                                        setMessage={handleMessage}
+                                    />
+                                )}
+                            </>
                         )}
                         {activeTab === 'subscription' && (
                             <SubscriptionSettings

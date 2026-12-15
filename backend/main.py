@@ -508,11 +508,16 @@ async def get_session_direct_root(
 ):
     """Direct root endpoint to get current authenticated user's session details."""
     from backend.core.response import success_response
+    from backend.core.permissions import resolve_user_module_access, resolve_user_permissions
     return success_response(data={
         "id": current_user.id,
         "name": current_user.full_name or current_user.username,
         "role": current_user.role,
         "tenant_id": current_user.tenant_id,
+        "effective_permissions": sorted(
+            permission.value for permission in resolve_user_permissions(current_user)
+        ),
+        "module_access": resolve_user_module_access(current_user),
     })
 
 
@@ -618,9 +623,9 @@ async def get_global_settings(db: AsyncSession = Depends(database.get_async_db))
 
     return success_response({
         "banner": await get_setting("global_announcement", "GLOBAL_BANNER", None),
-        "support_email": await get_setting("support_email", "SUPPORT_EMAIL", "support@dentix.com"),
-        "support_phone": await get_setting("support_phone", "SUPPORT_PHONE", "+20 120 130 1415"),
-        "support_whatsapp": await get_setting("support_whatsapp", "SUPPORT_WHATSAPP", "201201301415"),
+        "support_email": await get_setting("support_email", "SUPPORT_EMAIL", "support@dentixs.app"),
+        "support_phone": await get_setting("support_phone", "SUPPORT_PHONE", "+201010285288"),
+        "support_whatsapp": await get_setting("support_whatsapp", "SUPPORT_WHATSAPP", "201010285288"),
         "support_working_hours": await get_setting("support_working_hours", "SUPPORT_WORKING_HOURS", "9:00 AM - 10:00 PM"),
     })
 

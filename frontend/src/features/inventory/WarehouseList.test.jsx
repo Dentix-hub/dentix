@@ -23,6 +23,12 @@ vi.mock('./components/WarehouseDetailsModal', () => ({
     default: () => null,
 }));
 
+const mockPermissions = vi.hoisted(() => ({ canEditModule: vi.fn(() => true) }));
+
+vi.mock('@/auth/usePermissions', () => ({
+    usePermissions: () => mockPermissions,
+}));
+
 function renderWithQueryClient(ui) {
     const queryClient = new QueryClient({
         defaultOptions: {
@@ -59,5 +65,17 @@ describe('WarehouseList (PR-12)', () => {
         renderWithQueryClient(<WarehouseList />);
 
         expect(await screen.findByText('inventory.warehouses.empty_desc')).toBeInTheDocument();
+    });
+
+    it('hides add and delete warehouse actions when inventory is read-only', async () => {
+        mockPermissions.canEditModule.mockReturnValue(false);
+        getWarehouses.mockResolvedValueOnce({ data: [{ id: 7, name: 'Main warehouse' }] });
+
+        renderWithQueryClient(<WarehouseList />);
+
+        expect(await screen.findByText('Main warehouse')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'inventory.warehouses.add_button' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'inventory.warehouses.delete_tooltip' })).not.toBeInTheDocument();
+        mockPermissions.canEditModule.mockReturnValue(true);
     });
 });

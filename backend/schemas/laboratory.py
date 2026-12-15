@@ -21,6 +21,28 @@ ALLOWED_LAB_ORDER_STATUSES = {
     "cancelled",
 }
 
+# Canonical statuses exposed to the UI (lowercase snake_case).
+CANONICAL_LAB_ORDER_STATUSES = (
+    "pending",
+    "in_progress",
+    "try_in",
+    "completed",
+    "delivered",
+    "cancelled",
+)
+
+
+def normalize_lab_order_status(value: str) -> str:
+    """Normalize a lab order status to canonical lowercase snake_case.
+
+    Accepts TitleCase, spaces, and dashes gracefully:
+    ``"In Progress"`` -> ``"in_progress"``, ``"Delivered"`` -> ``"delivered"``.
+    """
+    normalized = "_".join((value or "").strip().lower().replace("-", "_").split())
+    if normalized not in ALLOWED_LAB_ORDER_STATUSES:
+        raise ValueError(f"Invalid lab order status: '{value}'")
+    return normalized
+
 
 class LaboratoryBase(BaseModel):
     name: str
@@ -95,10 +117,7 @@ class LabOrderCreate(LabOrderBase):
     @field_validator("status")
     @classmethod
     def validate_status(cls, v: str) -> str:
-        trimmed = (v or "").strip()
-        if trimmed.lower() not in ALLOWED_LAB_ORDER_STATUSES:
-            raise ValueError(f"Invalid lab order status: '{v}'")
-        return trimmed
+        return normalize_lab_order_status(v)
 
 
 class LabHandoffCreate(BaseModel):
@@ -135,10 +154,7 @@ class LabOrderUpdate(BaseModel):
     def validate_status(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             return None
-        trimmed = v.strip()
-        if trimmed.lower() not in ALLOWED_LAB_ORDER_STATUSES:
-            raise ValueError(f"Invalid lab order status: '{v}'")
-        return trimmed
+        return normalize_lab_order_status(v)
 
 
 class LabOrder(LabOrderBase):

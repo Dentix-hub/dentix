@@ -129,15 +129,22 @@ export function usePayments(pageSize = 20) {
         });
     };
 
-    const invalidatePaymentTruth = () => {
-        queryClient.invalidateQueries({ queryKey: financeKeys.paymentsRoot() });
-        queryClient.invalidateQueries({ queryKey: financeKeys.receivablesRoot() });
-        queryClient.invalidateQueries({ queryKey: financeKeys.summaryRoot() });
-        queryClient.invalidateQueries({ queryKey: financeKeys.activityRoot() });
-        queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
-        queryClient.invalidateQueries({
-            predicate: (query) => Array.isArray(query.queryKey) && query.queryKey[0] === 'patient',
-        });
+    const invalidatePaymentTruth = async () => {
+        await Promise.all([
+            queryClient.invalidateQueries({ queryKey: financeKeys.paymentsRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.receivablesRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.summaryRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.activityRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.reportsRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.overviewTrends() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.compensationRoot() }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.todayPayments }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.todayDebtors }),
+            queryClient.invalidateQueries({
+                predicate: (query) => Array.isArray(query.queryKey) && query.queryKey[0] === 'patient',
+            }),
+        ]);
     };
 
     const createMutation = useMutation({

@@ -86,13 +86,13 @@ describe('production asset delivery contract', () => {
         expect(serviceWorker).not.toContain("cacheName: 'images-cache'");
     });
 
-    it('starts legacy image-cache cleanup before rendering the application', () => {
+    it('runs legacy image-cache cleanup non-blockingly without delaying first paint', () => {
         const main = fs.readFileSync(path.join(frontendRoot, 'src/main.jsx'), 'utf8');
-        const cleanupCall = main.indexOf('await deleteLegacyImageCache();');
         const renderSetup = main.indexOf("document.getElementById('root')");
+        const cleanupCall = main.indexOf('deleteLegacyImageCache()');
 
-        expect(cleanupCall).toBeGreaterThan(-1);
-        expect(cleanupCall).toBeLessThan(renderSetup);
+        expect(main).not.toContain('await deleteLegacyImageCache()');
+        expect(cleanupCall).toBeGreaterThan(renderSetup);
     });
 
     it('routes production API traffic to Hugging Face before SPA fallback', () => {

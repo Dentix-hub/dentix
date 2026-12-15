@@ -219,7 +219,7 @@ class TestLabOrderLifecycle:
         with patch.object(lab_service, "_sync_linked_treatment", new_callable=AsyncMock):
             result = await lab_service.update_lab_order(100, update_data)
 
-        assert result.status == "SENT_TO_LAB"
+        assert result.status == "sent_to_lab"
         mock_db.commit.assert_called()
 
     async def test_receive_lab_order(self, lab_service, mock_db, sample_lab_order):
@@ -233,7 +233,7 @@ class TestLabOrderLifecycle:
         with patch.object(lab_service, "_sync_linked_treatment", new_callable=AsyncMock):
             result = await lab_service.update_lab_order(100, update_data)
 
-        assert result.status == "RECEIVED"
+        assert result.status == "received"
         mock_db.commit.assert_called()
 
     async def test_complete_lab_order(self, lab_service, mock_db, sample_lab_order):
@@ -330,6 +330,7 @@ class TestLabStats:
 
         mock_db.execute.side_effect = [
             mock_result_lab,
+            mock_result_stats,
             mock_result_stats,
             mock_result_stats,
             mock_result_stats,

@@ -3,7 +3,7 @@
 import base64
 import io
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -382,24 +382,25 @@ def test_qa14_qa15_prescription_validation_and_delete(client, db_session, test_p
 
 
 def test_qa18_appointment_lab_and_user_validation(client, test_patient, admin_headers):
+    future_day = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d")
     # Appointment negative duration & nonsense status
     r_dur = client.post(
         "/api/v1/appointments",
-        json={"patient_id": test_patient.id, "date_time": "2026-12-01T10:00:00", "duration_minutes": -30},
+        json={"patient_id": test_patient.id, "date_time": f"{future_day}T10:00:00", "duration_minutes": -30},
         headers=admin_headers,
     )
     assert r_dur.status_code == 422
 
     r_bad_status = client.post(
         "/api/v1/appointments",
-        json={"patient_id": test_patient.id, "date_time": "2026-12-01T11:00:00", "status": "nonsense"},
+        json={"patient_id": test_patient.id, "date_time": f"{future_day}T11:00:00", "status": "nonsense"},
         headers=admin_headers,
     )
     assert r_bad_status.status_code == 422
 
     r_ok_appt = client.post(
         "/api/v1/appointments",
-        json={"patient_id": test_patient.id, "date_time": "2026-12-01T12:00:00", "status": "Scheduled"},
+        json={"patient_id": test_patient.id, "date_time": f"{future_day}T12:00:00", "status": "Scheduled"},
         headers=admin_headers,
     )
     assert r_ok_appt.status_code == 201, r_ok_appt.text
@@ -473,6 +474,7 @@ async def test_qa21_deleted_staff_excluded_from_payroll_unless_paid_in_month(asy
         role="receptionist",
         tenant_id=tenant.id,
         fixed_salary=3000.0,
+        hire_date=date(2026, 1, 1),
         is_active=True,
         is_deleted=False,
     )

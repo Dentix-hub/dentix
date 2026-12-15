@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -29,7 +29,7 @@ router = APIRouter(prefix="/price-lists", tags=["Price Lists"])
 
 
 class PriceListCreate(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=255)
     type: str = "cash"
     description: Optional[str] = None
     is_default: bool = False
@@ -39,6 +39,14 @@ class PriceListCreate(BaseModel):
     copay_fixed: NonNegativeMoney = Decimal("0.00")
     effective_from: Optional[date] = None
     effective_to: Optional[date] = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("name must not be blank")
+        return cleaned
 
 
 class PriceListItemCreate(BaseModel):

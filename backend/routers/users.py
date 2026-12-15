@@ -144,7 +144,9 @@ async def list_doctors(
         select(models.User)
         .where(
             models.User.tenant_id == tenant_id,
-            models.User.role == "doctor",
+            # Solo clinics are owned/administered by a provider who also takes
+            # appointments, so admins must appear alongside doctors.
+            models.User.role.in_(["doctor", "admin"]),
             models.User.is_active == True,  # noqa: E712
         )
     )

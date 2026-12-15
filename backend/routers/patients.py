@@ -15,18 +15,29 @@ from ..services.patient_search_service import PatientSearchService
 from ..services.visibility_service import get_visibility_service
 from backend.core.limiter import limiter
 from backend.core.permissions import Permission, require_permission
+from backend.core.tenant_context import require_tenant_id
 from backend.core.response import CursorPaginatedResponse, StandardResponse, cursor_paginated_response, success_response
 from backend.database import get_async_db
 from backend.utils.audit_logger import log_admin_action
+from backend.services.cache_service import invalidate_dashboard_cache
 
 logger = logging.getLogger("smart_clinic")
 router = APIRouter(prefix="/patients", tags=["Patients"])
 
 
 async def _ensure_patient_visible(db: AsyncSession, current_user: schemas.User, patient_id: int) -> None:
+    existing_patient_id = await db.scalar(
+        select(models.Patient.id).where(
+            models.Patient.id == patient_id,
+            models.Patient.tenant_id == current_user.tenant_id,
+            models.Patient.is_deleted == False,  # noqa: E712
+        )
+    )
+    if existing_patient_id is None:
+        raise HTTPException(status_code=404, detail="Patient not found")
     visibility = get_visibility_service(db, current_user, current_user.tenant_id)
     if not await visibility.can_view_patient(patient_id):
-        raise HTTPException(status_code=404, detail="Patient not found")
+        raise HTTPException(status_code=403, detail="Access denied for this patient")
 
 
 def _parse_recent_ids(raw_ids: str) -> list[int]:
@@ -95,7 +106,7 @@ async def patient_directory(
     q: str = "",
     cursor: Optional[str] = None,
     limit: int = Query(30, ge=1, le=100),
-    scope: Literal["all", "today", "mine"] = "all",
+    scope: Literal["all", "today", "mine", "archived"] = "all",
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PATIENT_READ)),
 ):
@@ -119,11 +130,16 @@ async def read_patients(
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
     cursor: str = None,
+    scope: Literal["active", "archived"] = "active",
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PATIENT_READ)),
 ):
-    visibility = get_visibility_service(db, current_user, current_user.tenant_id)
-    query = await visibility.get_visible_patient_query()
+    if scope == "archived":
+        service = PatientSearchService(db, current_user.tenant_id, current_user)
+        query = await service.archived_query()
+    else:
+        visibility = get_visibility_service(db, current_user, current_user.tenant_id)
+        query = await visibility.get_visible_patient_query()
     if cursor is not None or limit != 100:
         from backend.core.pagination import CursorParams, apply_cursor_pagination, build_cursor_response
         cursor_params = CursorParams(cursor=cursor, limit=limit if limit != 100 else 20)
@@ -188,7 +204,38 @@ async def delete_patient(
         entity_id=patient_id, details=f"Archived patient {patient_name}",
     )
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(data=result, message="Patient archived successfully")
+
+
+@router.post("/{patient_id}/restore", response_model=StandardResponse[schemas.Patient], summary="Restore archived patient")
+async def restore_patient(
+    patient_id: int,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.PATIENT_DELETE)),
+):
+    tenant_id = require_tenant_id(current_user)
+    result = await db.execute(
+        select(models.Patient).where(
+            models.Patient.id == patient_id,
+            models.Patient.tenant_id == tenant_id,
+        )
+    )
+    patient = result.scalars().first()
+    if not patient:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    if not patient.is_deleted:
+        return success_response(data=patient, message="Patient is already active")
+    patient.is_deleted = False
+    patient.deleted_at = None
+    log_admin_action(
+        db=db, admin_user=current_user, action="restore", entity_type="patient",
+        entity_id=patient_id, details=f"Restored patient {patient.name}",
+    )
+    await db.commit()
+    invalidate_dashboard_cache(tenant_id)
+    await db.refresh(patient)
+    return success_response(data=patient, message="Patient restored successfully")
 
 
 @router.delete("/{patient_id}/permanent", response_model=StandardResponse[schemas.Patient], summary="Hard-delete patient")
@@ -214,6 +261,7 @@ async def delete_patient_permanently(
         entity_id=patient_id, details=f"PERMANENTLY deleted patient {patient_name} and all data",
     )
     await db.commit()
+    invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(data=patient_data, message="Patient hard-deleted successfully")
 
 

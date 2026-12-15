@@ -105,6 +105,7 @@ RLS_TABLES = (
     "price_lists",
     "warehouses",
     "materials",
+    "material_categories",
     "batches",
     "stock_items",
     "material_sessions",
@@ -871,6 +872,8 @@ def _install_postgresql_rls(connection) -> None:
         "tenant_id = NULLIF(current_setting('rls.tenant_id', true), '')::integer"
     )
     for table in RLS_TABLES:
+        if table == "material_categories":
+            continue
         connection.execute(text(f'ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY'))
         connection.execute(text(f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY'))
         # register_rls(Base) creates package policies during metadata.create_all.
@@ -885,6 +888,40 @@ def _install_postgresql_rls(connection) -> None:
                     WITH CHECK ({tenant_expr})'''
             )
         )
+
+    # Material categories keep the 28 global catalogue rows readable by every
+    # tenant (tenant_id IS NULL) while writes are tenant-owned only.
+    global_read_expr = (
+        "(tenant_id IS NULL) OR "
+        "(tenant_id = NULLIF(current_setting('rls.tenant_id', true), '')::integer)"
+    )
+    connection.execute(text('ALTER TABLE "material_categories" ENABLE ROW LEVEL SECURITY'))
+    connection.execute(text('ALTER TABLE "material_categories" FORCE ROW LEVEL SECURITY'))
+    _drop_postgresql_table_policies(connection, "material_categories")
+    connection.execute(
+        text(
+            f'''CREATE POLICY "material_categories_select_policy" ON "material_categories"
+                FOR SELECT USING ({global_read_expr})'''
+        )
+    )
+    connection.execute(
+        text(
+            f'''CREATE POLICY "material_categories_insert_policy" ON "material_categories"
+                FOR INSERT WITH CHECK ({tenant_expr})'''
+        )
+    )
+    connection.execute(
+        text(
+            f'''CREATE POLICY "material_categories_update_policy" ON "material_categories"
+                FOR UPDATE USING ({tenant_expr}) WITH CHECK ({tenant_expr})'''
+        )
+    )
+    connection.execute(
+        text(
+            f'''CREATE POLICY "material_categories_delete_policy" ON "material_categories"
+                FOR DELETE USING ({tenant_expr})'''
+        )
+    )
 
     # Notifications are FORCE-RLS too, but their intentional global-announcement
     # behavior requires this broader policy instead of the generic tenant-only one.
@@ -1136,7 +1173,7 @@ RESTORE_WRITE_GATE_TABLES = (
     "clinical_treatment_plan_phases", "clinical_treatment_plans",
     "clinical_work_item_targets", "clinical_work_items", "expenses",
     "insurance_providers", "lab_orders", "lab_payments", "laboratories",
-    "material_learning_logs", "material_sessions", "materials", "next_visit_requests",
+    "material_categories", "material_learning_logs", "material_sessions", "materials", "next_visit_requests",
     "patients", "payments", "prescriptions", "price_lists", "procedure_chart_styles",
     "procedure_material_weights", "procedures", "salary_payments", "saved_medications",
     "stock_items", "stock_movements", "tooth_status", "treatment_material_usages",
@@ -1255,6 +1292,10 @@ def _repair_postgresql_rls_policies(connection) -> None:
                         tenant_expression :=
                             '((tenant_id = NULLIF(current_setting(''rls.tenant_id'', true), '''')::integer) '
                             'OR (is_global = true) OR (tenant_id IS NULL))';
+                    ELSIF policy_row.tablename = 'material_categories'
+                          AND policy_row.cmd = 'SELECT' THEN
+                        tenant_expression :=
+                            '((tenant_id IS NULL) OR (tenant_id = NULLIF(current_setting(''rls.tenant_id'', true), '''')::integer))';
                     ELSE
                         tenant_expression :=
                             '(tenant_id = NULLIF(current_setting(''rls.tenant_id'', true), '''')::integer)';
@@ -2442,6 +2483,7 @@ def run_migration_health_check():
         ("tooth_status", "tenant_id"),
         ("prescriptions", "tenant_id"),
         ("attachments", "tenant_id"),
+        ("material_categories", "tenant_id"),
         ("material_sessions", "tenant_id"),
         ("stock_movements", "tenant_id"),
         ("subscription_renewal_requests", "tenant_id"),

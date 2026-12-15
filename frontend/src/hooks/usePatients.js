@@ -103,8 +103,12 @@ export function useCreatePatient() {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: createPatient,
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: queryKeys.patients });
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.patients }),
+                queryClient.invalidateQueries({ queryKey: ['doctors', 'patient-form'] }),
+                queryClient.invalidateQueries({ queryKey: ['follow-up-dashboard'] }),
+            ]);
         },
     });
 }
@@ -113,9 +117,13 @@ export function useUpdatePatient() {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: ({ id, data }) => updatePatient(id, data),
-        onSuccess: (_, { id }) => {
-            queryClient.invalidateQueries({ queryKey: queryKeys.patients });
-            queryClient.invalidateQueries({ queryKey: queryKeys.patient(id) });
+        onSuccess: async (_, { id }) => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.patients }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.patient(id) }),
+                queryClient.invalidateQueries({ queryKey: ['doctors', 'patient-edit-form'] }),
+                queryClient.invalidateQueries({ queryKey: ['follow-up-dashboard'] }),
+            ]);
         },
     });
 }
@@ -136,11 +144,14 @@ export function useDeletePatient() {
         onError: (_err, _vars, ctx) => {
             if (ctx?.prev) queryClient.setQueryData(queryKeys.dashboardStats, ctx.prev);
         },
-        onSettled: () => {
-            queryClient.invalidateQueries({ queryKey: queryKeys.patients });
-            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
-            queryClient.invalidateQueries({ queryKey: queryKeys.todayPayments });
-            queryClient.invalidateQueries({ queryKey: queryKeys.todayDebtors });
+        onSettled: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.patients }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.todayPayments }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.todayDebtors }),
+                queryClient.invalidateQueries({ queryKey: ['follow-up-dashboard'] }),
+            ]);
         },
     });
 }

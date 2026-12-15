@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/auth/useAuth';
 import { useAuthStore } from '@/store/auth.store';
+import { createPermissionState } from '@/auth/usePermissions';
 import { useTenantStore } from '@/store/tenant.store';
 import { adaptWorkspaceSnapshotToRenderer } from '@/features/clinical-chart/adapters/workspaceSnapshotAdapter';
 import PatientInfoCard from '@/features/patients/PatientInfoCard';
@@ -170,7 +171,11 @@ export default function PatientDetails() {
                         role="alert"
                         className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-700 sm:p-4 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
                     >
-                        <h2 className="mb-1 font-bold text-red-700 dark:text-red-100">{t('patient_details.loading_error', 'Failed to load patient data')}</h2>
+                        <h2 className="mb-1 font-bold text-red-700 dark:text-red-100">
+                            {identityEffectiveStatus === 403
+                                ? t('patient_details.no_access_title', 'You do not have permission to access this patient')
+                                : t('patient_details.loading_error', 'Failed to load patient data')}
+                        </h2>
                         <p className="break-words text-sm text-red-700 dark:text-red-100">{identityDetail}</p>
                         <div className="mt-3 grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:flex">
                             <Button variant="secondary" onClick={() => refetchPatient()} isLoading={patientFetching}>
@@ -209,6 +214,22 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     const requestedTab = rawRequestedTab === 'timeline' ? 'chart' : rawRequestedTab;
     const [activeTab, setActiveTab] = useState(requestedTab);
 
+    const permissionState = useMemo(() => createPermissionState(authUser), [authUser]);
+    const canViewClinical = permissionState.canViewModule('clinical');
+    const canEditClinical = permissionState.canEditModule('clinical');
+    const canViewFinance = permissionState.canViewModule('finance');
+    const canEditFinance = permissionState.canEditModule('finance');
+    const canViewLabs = permissionState.canViewModule('labs');
+    const canEditPatients = permissionState.canEditModule('patients');
+    const canEditAppointments = permissionState.canEditModule('appointments');
+    const canEditLabs = permissionState.canEditModule('labs');
+    const allowedTabIds = useMemo(() => [
+        ...(canViewClinical ? ['chart', 'history'] : []),
+        'files',
+        ...(canViewFinance ? ['billing'] : []),
+        ...(canViewLabs ? ['labs'] : []),
+    ], [canViewClinical, canViewFinance, canViewLabs]);
+
     useEffect(() => {
         if (id) {
             recordOnboardingEvent('patient_file_opened').catch(() => {});
@@ -230,8 +251,8 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
 
     useEffect(() => {
-        setActiveTab(requestedTab);
-    }, [requestedTab]);
+        setActiveTab(allowedTabIds.includes(requestedTab) ? requestedTab : allowedTabIds[0]);
+    }, [requestedTab, allowedTabIds]);
 
     const getInitialTreatment = useCallback(() => ({
         date: getTodayStr(),
@@ -254,7 +275,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     const [editingTreatmentId, setEditingTreatmentId] = useState(null);
     const [selectedToothCondition, setSelectedToothCondition] = useState('Healthy');
 
-    const { data: teethStatus = {}, refetch: refetchTeeth } = usePatientTeeth(id, activeTab !== 'chart');
+    const { data: teethStatus = {}, refetch: refetchTeeth } = usePatientTeeth(id, activeTab !== 'chart' || !canViewClinical);
     const {
         data: workspaceSnapshot,
         isLoading: workspaceLoading,
@@ -262,7 +283,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         error: workspaceError,
         refetch: refetchWorkspace,
     } = usePatientClinicalWorkspace(id, {
-        enabled: (activeTab === 'chart' || isToothSelectModalOpen),
+        enabled: canViewClinical && (activeTab === 'chart' || isToothSelectModalOpen),
     });
 
     const { data: tenantFeatures = EMPTY_ARRAY, isLoading: tenantFeaturesLoading, refetch: refetchTenantFeatures } = useTenantFeatures();
@@ -325,7 +346,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     }, [workspaceSnapshot, teethStatus]);
 
     const { data: treatmentPlans = EMPTY_ARRAY } = usePatientClinicalPlans(id, {
-        enabled: isTreatmentPlansEnabled && !!id,
+        enabled: canViewClinical && isTreatmentPlansEnabled && !!id,
     });
 
     const planOverlay = usePatientPlanOverlay({
@@ -336,14 +357,14 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
 
     const { data: labOrders = EMPTY_ARRAY } = usePatientLabOrders(
         id,
-        (activeTab === 'chart' || activeTab === 'labs' || activeTab === 'timeline')
+        (canViewClinical && activeTab === 'chart') || (canViewLabs && activeTab === 'labs')
     );
 
     const { data: activeCareSession, refetch: refetchActiveSession } = useActiveCareSession(id, {
-        enabled: !!id && activeTab === 'chart' && isNativeWritesEnabled,
+        enabled: !!id && activeTab === 'chart' && canViewClinical && isNativeWritesEnabled,
     });
     const { data: resumableCareSession, refetch: refetchResumableSession } = useResumableCareSession(id, {
-        enabled: !!id && activeTab === 'chart' && isNativeWritesEnabled,
+        enabled: !!id && activeTab === 'chart' && canViewClinical && isNativeWritesEnabled,
     });
     const startCareSessionMutation = useStartCareSession();
     const finishCareSessionMutation = useFinishCareSession();
@@ -624,11 +645,13 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
 
     const { data: history = EMPTY_ARRAY, refetch: refetchHistory } = usePatientTreatments(
         id,
-        (activeTab === 'chart' || activeTab === 'history' || activeTab === 'billing' || activeTab === 'labs')
+        (canViewClinical && (activeTab === 'chart' || activeTab === 'history'))
+            || (canViewFinance && activeTab === 'billing')
+            || (canViewLabs && activeTab === 'labs')
     );
     const { data: payments = EMPTY_ARRAY } = usePatientPayments(
         id,
-        (activeTab === 'chart' || activeTab === 'billing')
+        (canViewClinical && activeTab === 'chart') || (canViewFinance && activeTab === 'billing')
     );
     const {
         data: attachments = EMPTY_ARRAY,
@@ -881,9 +904,9 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
 
             <PatientInfoCard
                 patient={patient}
-                onEdit={() => setIsEditPatientOpen(true)}
-                onPrescription={() => setIsRxModalOpen(true)}
-                onNewAppointment={handleNewAppointment}
+                onEdit={canEditPatients ? () => setIsEditPatientOpen(true) : undefined}
+                onPrescription={canEditClinical ? () => setIsRxModalOpen(true) : undefined}
+                onNewAppointment={canEditAppointments ? handleNewAppointment : undefined}
             />
 
             {isStaleIdentityRefresh && (
@@ -911,17 +934,19 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                     activeTab={activeTab}
                     onChange={handleTabChange}
                     tabs={[
-                        { id: 'chart', label: t('patients.tabs.chart'), icon: Activity },
-                        { id: 'history', label: t('patients.tabs.history'), icon: FileText },
-                        { id: 'billing', label: t('patients.tabs.billing'), icon: WalletCards },
+                        ...(canViewClinical ? [
+                            { id: 'chart', label: t('patients.tabs.chart'), icon: Activity },
+                            { id: 'history', label: t('patients.tabs.history'), icon: FileText },
+                        ] : []),
                         { id: 'files', label: t('patients.tabs.files'), icon: FolderOpen },
-                        { id: 'labs', label: t('patients.tabs.labs'), icon: FlaskConical },
+                        ...(canViewFinance ? [{ id: 'billing', label: t('patients.tabs.billing'), icon: WalletCards }] : []),
+                        ...(canViewLabs ? [{ id: 'labs', label: t('patients.tabs.labs'), icon: FlaskConical }] : []),
                     ]}
                 />
 
                 <div className="mt-4 min-w-0 sm:mt-5">
                     <Suspense fallback={<TabSkeleton />}>
-                        {activeTab === 'chart' && (
+                        {activeTab === 'chart' && canViewClinical && (
                             <PatientChartTabPanel
                                 id={id}
                                 isPediatric={isPediatric}
@@ -986,7 +1011,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                             />
                         )}
 
-                        {activeTab === 'history' && (
+                        {activeTab === 'history' && canViewClinical && (
                             <TreatmentHistory
                                 history={history}
                                 patientId={id}
@@ -996,9 +1021,9 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                                     const result = await refetchTenantFeatures();
                                     return !result.isError && Array.isArray(result.data) && result.data.includes('clinical_vnext_native_writes');
                                 }}
-                                onAdd={openManualTreatment}
-                                onEdit={handleEditTreatment}
-                                onDelete={handleDeleteTreatment}
+                                onAdd={canEditClinical ? openManualTreatment : undefined}
+                                onEdit={canEditClinical ? handleEditTreatment : undefined}
+                                onDelete={canEditClinical ? handleDeleteTreatment : undefined}
                             />
                         )}
 
@@ -1016,19 +1041,19 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                             />
                         )}
 
-                        {activeTab === 'billing' && (
+                        {activeTab === 'billing' && canViewFinance && (
                             <PatientBilling
                                 patientId={id}
                                 history={history}
                                 payments={payments}
-                                onAddPayment={() => setIsPaymentModalOpen(true)}
-                                onDeletePayment={handleDeletePayment}
+                                onAddPayment={canEditFinance ? () => setIsPaymentModalOpen(true) : undefined}
+                                onDeletePayment={canEditFinance ? handleDeletePayment : undefined}
                                 onPrintInvoice={handlePrintInvoice}
                                 tenantFeatures={tenantFeatures}
                             />
                         )}
 
-                        {activeTab === 'labs' && <LabOrdersTab patientId={id} treatments={history} />}
+                        {activeTab === 'labs' && canViewLabs && <LabOrdersTab patientId={id} treatments={history} readOnly={!canEditLabs} />}
                     </Suspense>
                 </div>
             </section>

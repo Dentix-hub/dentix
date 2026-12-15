@@ -221,7 +221,9 @@ async def seed_procedure_material_defaults():
     async with system_session_scope() as db:
         try:
             # Build category lookup: name_en → id
-            res_cats = await db.execute(select(MaterialCategory))
+            res_cats = await db.execute(
+                select(MaterialCategory).filter(MaterialCategory.tenant_id.is_(None))
+            )
             categories = res_cats.scalars().all()
             cat_map = {c.name_en: c.id for c in categories}
 

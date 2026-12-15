@@ -560,13 +560,13 @@ async def import_tenant_data(db: AsyncSession, tenant_id: int, backup_data: Dict
             db.add(models.Prescription(**pres_data))
     imported_counts["prescriptions"] = len(data.get("prescriptions", []))
 
-    for ts_data in data.get("tooth_statuses", []):
+    for ts_data in data.get("tooth_status", data.get("tooth_statuses", [])):
         ts_data.pop("id", None)
         ts_data["tenant_id"] = tenant_id
         ts_data["patient_id"] = id_maps["patients"].get(ts_data.get("patient_id"))
         if ts_data["patient_id"]:
             db.add(models.ToothStatus(**ts_data))
-    imported_counts["tooth_statuses"] = len(data.get("tooth_statuses", []))
+    imported_counts["tooth_statuses"] = len(data.get("tooth_status", data.get("tooth_statuses", [])))
 
     for att_data in data.get("attachments", []):
         old_id = att_data.pop("id", None)

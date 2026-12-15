@@ -89,7 +89,7 @@ export default function DoctorCompensationPage() {
         },
         {
             id: 'lab_cost',
-            header: t('finance.expenses.lab_total', 'المعامل'),
+            header: t('finance.expenses.lab_order_costs', 'تكلفة طلبات المعمل'),
             align: 'end',
             sortable: false,
             cell: (row) => <Money amount={row.lab_cost} size="sm" />,
@@ -197,7 +197,7 @@ export default function DoctorCompensationPage() {
                     <Money amount={row.collected} tone="positive" size="xs" />
                 </div>
                 <div className="text-end">
-                    <span className="text-text-secondary block">{t('finance.expenses.lab_total', 'المعامل')}</span>
+                    <span className="text-text-secondary block">{t('finance.expenses.lab_order_costs', 'تكلفة طلبات المعمل')}</span>
                     <Money amount={row.lab_cost} size="xs" />
                 </div>
             </div>

@@ -9,6 +9,7 @@ import {
 import DentixDrawer from '@/shared/ui/DentixDrawer';
 import Money from '../../components/Money';
 import { getPayrollRoleLabel } from '../../utils/financeLabels';
+import { formatApiError } from '@/utils/formatApiError';
 
 /**
  * Slide-over drawer for recording full or partial salary payments (§16 MASTER_SPEC, `FIN-PRL-004`).
@@ -24,6 +25,10 @@ export default function SalaryPaymentDrawer({
     const { t } = useTranslation();
 
     const [amount, setAmount] = useState('');
+    const [allowances, setAllowances] = useState('');
+    const [bonuses, setBonuses] = useState('');
+    const [overtime, setOvertime] = useState('');
+    const [deductions, setDeductions] = useState('');
     const [isPartial, setIsPartial] = useState(false);
     const [daysWorked, setDaysWorked] = useState('');
     const [notes, setNotes] = useState('');
@@ -33,10 +38,22 @@ export default function SalaryPaymentDrawer({
     const alreadyPaid = Number(employee?.paid_amount !== undefined ? employee.paid_amount : (employee?.payment?.amount || 0));
     const remaining = Number(employee?.remaining_amount !== undefined ? employee.remaining_amount : Math.max(0, payable - alreadyPaid));
 
+    const parsedBase = Number(amount) || 0;
+    const parsedAllowances = Number(allowances) || 0;
+    const parsedBonuses = Number(bonuses) || 0;
+    const parsedOvertime = Number(overtime) || 0;
+    const parsedDeductions = Number(deductions) || 0;
+    const hasAdjustments = parsedAllowances > 0 || parsedBonuses > 0 || parsedOvertime > 0 || parsedDeductions > 0;
+    const computedNetAmount = Number((parsedBase + parsedAllowances + parsedBonuses + parsedOvertime - parsedDeductions).toFixed(2));
+
     useEffect(() => {
         if (employee) {
             const initialAmount = remaining > 0 ? remaining : payable;
             setAmount(String(initialAmount));
+            setAllowances('');
+            setBonuses('');
+            setOvertime('');
+            setDeductions('');
             setIsPartial(false);
             setDaysWorked(String(employee.days_worked || employee.days_in_month || 30));
             setNotes('');
@@ -58,23 +75,45 @@ export default function SalaryPaymentDrawer({
             setFormError(t('finance.payroll.invalid_amount', 'يرجى إدخال مبلغ صحيح أكبر من صفر'));
             return;
         }
+        const adjAllowances = allowances === '' ? 0 : parseFloat(allowances);
+        const adjBonuses = bonuses === '' ? 0 : parseFloat(bonuses);
+        const adjOvertime = overtime === '' ? 0 : parseFloat(overtime);
+        const adjDeductions = deductions === '' ? 0 : parseFloat(deductions);
+        if (
+            [adjAllowances, adjBonuses, adjOvertime, adjDeductions].some(
+                (val) => Number.isNaN(val) || val < 0,
+            )
+        ) {
+            setFormError(t('finance.payroll.invalid_adjustments', 'يجب أن تكون البدلات والمكافآت والخصومات بقيم غير سالبة'));
+            return;
+        }
+        const netTotal = Number((numericAmount + adjAllowances + adjBonuses + adjOvertime - adjDeductions).toFixed(2));
+        if (netTotal < 0) {
+            setFormError(t('finance.payroll.negative_net_amount', 'صافي الصرف لا يمكن أن يكون سالباً'));
+            return;
+        }
 
         const days = parseInt(daysWorked, 10);
 
         try {
-            await onSave({
+            const payload = {
                 userId: employee.id,
                 amount: numericAmount,
                 isPartial,
                 daysWorked: !Number.isNaN(days) ? days : undefined,
                 notes: notes.trim() || undefined,
-            });
+            };
+            if (adjAllowances > 0 || adjBonuses > 0 || adjOvertime > 0 || adjDeductions > 0) {
+                payload.allowances = adjAllowances;
+                payload.bonuses = adjBonuses;
+                payload.overtime = adjOvertime;
+                payload.deductions = adjDeductions;
+            }
+            await onSave(payload);
             onClose();
         } catch (err) {
             setFormError(
-                err.response?.data?.detail ||
-                err.message ||
-                t('common.error_occurred', 'حدث خطأ أثناء تسجيل الدفع')
+                formatApiError(err, err.message || t('common.error_occurred', 'حدث خطأ أثناء تسجيل الدفع'))
             );
         }
     };
@@ -174,6 +213,95 @@ export default function SalaryPaymentDrawer({
                                 placeholder="0.00"
                                 className="w-full rounded-control border border-border bg-background px-3 py-2 text-sm font-mono tabular-nums text-text-primary transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20"
                             />
+                        </div>
+
+                        <div className="space-y-2 rounded-card border border-border bg-surface-subtle/30 p-3">
+                            <p className="text-xs font-bold text-text-primary">
+                                {t('finance.payroll.adjustments_section', 'البدلات والمكافآت والخصومات (اختياري)')}
+                            </p>
+                            <div className="grid grid-cols-2 gap-2.5">
+                                <div className="space-y-1">
+                                    <label htmlFor="salary-allowances" className="block text-xs text-text-secondary">
+                                        {t('finance.payroll.allowances', 'بدلات')}
+                                    </label>
+                                    <input
+                                        id="salary-allowances"
+                                        type="number"
+                                        min="0"
+                                        step="0.5"
+                                        inputMode="decimal"
+                                        dir="ltr"
+                                        value={allowances}
+                                        onChange={(e) => setAllowances(e.target.value)}
+                                        placeholder="0"
+                                        className="w-full rounded-control border border-border bg-background px-2.5 py-1.5 text-xs font-mono tabular-nums text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <label htmlFor="salary-bonuses" className="block text-xs text-text-secondary">
+                                        {t('finance.payroll.bonuses', 'مكافآت')}
+                                    </label>
+                                    <input
+                                        id="salary-bonuses"
+                                        type="number"
+                                        min="0"
+                                        step="0.5"
+                                        inputMode="decimal"
+                                        dir="ltr"
+                                        value={bonuses}
+                                        onChange={(e) => setBonuses(e.target.value)}
+                                        placeholder="0"
+                                        className="w-full rounded-control border border-border bg-background px-2.5 py-1.5 text-xs font-mono tabular-nums text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <label htmlFor="salary-overtime" className="block text-xs text-text-secondary">
+                                        {t('finance.payroll.overtime', 'إضافي')}
+                                    </label>
+                                    <input
+                                        id="salary-overtime"
+                                        type="number"
+                                        min="0"
+                                        step="0.5"
+                                        inputMode="decimal"
+                                        dir="ltr"
+                                        value={overtime}
+                                        onChange={(e) => setOvertime(e.target.value)}
+                                        placeholder="0"
+                                        className="w-full rounded-control border border-border bg-background px-2.5 py-1.5 text-xs font-mono tabular-nums text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <label htmlFor="salary-deductions" className="block text-xs text-text-secondary">
+                                        {t('finance.payroll.deductions', 'خصومات')}
+                                    </label>
+                                    <input
+                                        id="salary-deductions"
+                                        type="number"
+                                        min="0"
+                                        step="0.5"
+                                        inputMode="decimal"
+                                        dir="ltr"
+                                        value={deductions}
+                                        onChange={(e) => setDeductions(e.target.value)}
+                                        placeholder="0"
+                                        className="w-full rounded-control border border-border bg-background px-2.5 py-1.5 text-xs font-mono tabular-nums text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                    />
+                                </div>
+                            </div>
+                            {hasAdjustments && (
+                                <div
+                                    data-testid="salary-drawer-net-preview"
+                                    className="flex items-center justify-between border-t border-border/60 pt-2 text-xs font-bold"
+                                >
+                                    <span className="text-text-primary">{t('finance.payroll.net_amount', 'صافي الصرف')}:</span>
+                                    <Money
+                                        amount={computedNetAmount}
+                                        size="sm"
+                                        tone={computedNetAmount < 0 ? 'negative' : 'positive'}
+                                    />
+                                </div>
+                            )}
                         </div>
 
                         <label className="flex cursor-pointer select-none items-center gap-2.5">

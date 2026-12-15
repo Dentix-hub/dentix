@@ -42,8 +42,6 @@ class DiagnosticErrorBoundary extends React.Component {
 }
 
 async function renderApplication() {
-  await deleteLegacyImageCache();
-
   const container = document.getElementById('root');
   if (!container) return;
   const root = createRoot(container);
@@ -57,6 +55,9 @@ async function renderApplication() {
       </DiagnosticErrorBoundary>
     </StrictMode>
   );
+
+  // Non-blocking background cleanup: never delay first paint for cache eviction.
+  void deleteLegacyImageCache().catch(() => {});
 }
 
 void renderApplication();

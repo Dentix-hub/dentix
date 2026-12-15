@@ -98,23 +98,29 @@ export const useTenantStore = create((set, get) => ({
     fetchTenant: async () => {
         set({ loading: true, error: null });
         try {
-            const res = await api.get('/api/v1/users/me');
-            const tenantData = res.data?.tenant || res.data;
+            // Independent reads: run them together so startup latency is the
+            // slower request, not the sum of both.
+            const [meResult, entitlementsResult] = await Promise.allSettled([
+                api.get('/api/v1/users/me'),
+                api.get('/api/v1/settings/entitlements'),
+            ]);
+            if (meResult.status === 'rejected') throw meResult.reason;
+
+            const tenantData = meResult.value.data?.tenant || meResult.value.data;
 
             // Strict, fail-closed feature set: unknown plan NEVER grants commercial features
             let features = deriveFeatures(tenantData?.plan);
 
-            // Attempt to fetch canonical entitlements snapshot
-            try {
-                const entRes = await api.get('/api/v1/settings/entitlements');
+            if (entitlementsResult.status === 'fulfilled') {
+                const entRes = entitlementsResult.value;
                 const entData = entRes.data?.data || entRes.data;
                 if (entData && typeof entData === 'object') {
                     get().setEntitlements(entData);
                     set({ tenant: tenantData, loading: false });
                     return;
                 }
-            } catch (entErr) {
-                logger.warn("[TenantStore] Entitlements endpoint unavailable or failed; maintaining strict fail-closed state:", entErr);
+            } else {
+                logger.warn("[TenantStore] Entitlements endpoint unavailable or failed; maintaining strict fail-closed state:", entitlementsResult.reason);
             }
 
             set({ tenant: tenantData, entitlements: null, features, loading: false });

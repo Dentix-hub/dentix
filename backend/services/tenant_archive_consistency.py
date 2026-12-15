@@ -77,7 +77,7 @@ async def audit_tenant_consistency(db: AsyncSession, tenant_id: int) -> Dict[str
             # It belongs to the same tenant, so why was it missing from the archive?
             return "archive_omission"
 
-        # Global table without tenant_id (e.g. material_categories)
+        # Shared/global catalogue row (tenant_id IS NULL)
         return "legitimate_global_reference"
 
     # 2. Inspect declared SQL foreign keys

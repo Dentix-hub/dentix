@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import {
     User,
     Calendar,
+    CreditCard,
     FileText,
     Trash2,
     ExternalLink,
@@ -12,6 +13,7 @@ import {
 import DentixDrawer from '@/shared/ui/DentixDrawer';
 import Money from '../../components/Money';
 import { useFinancePermissions } from '../../useFinancePermissions';
+import { getPaymentMethodLabel } from '../../utils/paymentMethods';
 
 /**
  * Payment Detail Drawer / Slide-over sheet.
@@ -65,7 +67,7 @@ export default function PaymentDetailDrawer({
                 <div className="space-y-6">
                     <div className="space-y-2 border-b border-border pb-4">
                         <span className="block text-xs font-mono tabular-nums font-bold text-text-secondary" dir="ltr">
-                            #{payment.id}
+                            #{payment.receipt_number ?? payment.id}
                         </span>
                         <Money amount={payment.amount} size="2xl" tone="positive" />
                     </div>
@@ -94,6 +96,16 @@ export default function PaymentDetailDrawer({
                                         <ExternalLink className="w-4 h-4" aria-hidden="true" />
                                     </Link>
                                 )}
+                            </dd>
+                        </div>
+
+                        <div className="p-3.5 space-y-1">
+                            <dt id={`payment-method-${payment.id}`} className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
+                                <CreditCard className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />
+                                <span>{t('finance.payments.payment_method', 'طريقة الدفع')}</span>
+                            </dt>
+                            <dd className="text-xs font-semibold text-text-primary">
+                                {getPaymentMethodLabel(payment.payment_method, t)}
                             </dd>
                         </div>
 

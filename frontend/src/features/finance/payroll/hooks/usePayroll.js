@@ -3,10 +3,12 @@ import { useSearchParams } from 'react-router-dom';
 import {
     getSalariesStatus,
     recordSalaryPayment,
+    reverseSalaryPayment,
     deleteSalaryPayment,
     patchStaffCompensation,
 } from '@/api/financials';
 import { financeKeys } from '../../queryKeys';
+import { queryKeys } from '@/lib/queryClient';
 
 /**
  * Helper to get current month in YYYY-MM format.
@@ -77,15 +79,38 @@ export function usePayroll() {
         setSearchParams(params);
     };
 
-    const invalidateFinancialTruth = () => {
-        queryClient.invalidateQueries({ queryKey: financeKeys.summaryRoot() });
-        queryClient.invalidateQueries({ queryKey: financeKeys.compensationRoot() });
-        queryClient.invalidateQueries({ queryKey: financeKeys.activityRoot() });
+    const invalidateFinancialTruth = async () => {
+        await Promise.all([
+            queryClient.invalidateQueries({ queryKey: financeKeys.summaryRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.compensationRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.activityRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.reportsRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.overviewTrends() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.receivablesRoot() }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.todayPayments }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.todayDebtors }),
+        ]);
     };
 
     const recordPaymentMutation = useMutation({
-        mutationFn: ({ userId, amount, isPartial, daysWorked, notes }) =>
-            recordSalaryPayment(userId, month, amount, isPartial, daysWorked, notes),
+        mutationFn: ({ userId, amount, isPartial, daysWorked, notes, allowances, bonuses, deductions, overtime }) => {
+            const hasAdjustments = allowances !== undefined || bonuses !== undefined || deductions !== undefined || overtime !== undefined;
+            return recordSalaryPayment(
+                userId,
+                month,
+                amount,
+                isPartial,
+                daysWorked,
+                notes,
+                hasAdjustments ? { allowances, bonuses, deductions, overtime } : null,
+            );
+        },
+        onSuccess: invalidateFinancialTruth,
+    });
+
+    const reversePaymentMutation = useMutation({
+        mutationFn: ({ paymentId, reason }) => reverseSalaryPayment(paymentId, reason),
         onSuccess: invalidateFinancialTruth,
     });
 
@@ -120,6 +145,8 @@ export function usePayroll() {
         updateSearch,
         recordPayment: recordPaymentMutation.mutateAsync,
         isRecording: recordPaymentMutation.isPending,
+        reversePayment: reversePaymentMutation.mutateAsync,
+        isReversing: reversePaymentMutation.isPending,
         deletePayment: deletePaymentMutation.mutateAsync,
         isDeleting: deletePaymentMutation.isPending,
         updateStaffRules: updateStaffRulesMutation.mutateAsync,

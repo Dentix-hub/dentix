@@ -20,6 +20,11 @@ const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
     const navigate = useNavigate();
     const isRtl = i18n?.language?.startsWith('ar');
     const ArrowIcon = isRtl ? ArrowLeft : ArrowRight;
+    const localize = (item, field) => {
+        if (!item) return '';
+        if (isRtl) return item[field] || item[`${field}_en`] || '';
+        return item[`${field}_en`] || item[field] || '';
+    };
 
     const { status, isLoading, dismiss, restore } = useOnboarding();
     const [collapsed, setCollapsed] = useState(false);
@@ -128,7 +133,7 @@ const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
                         <div key={section.id} className="p-4 sm:p-5">
                             <h4 className="mb-3 flex items-center gap-2 text-xs font-semibold text-text-secondary">
                                 <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
-                                {section.title}
+                                <span dir="auto">{localize(section, 'title')}</span>
                             </h4>
 
                             <div className="divide-y divide-border rounded-card border border-border bg-surface-subtle/40">
@@ -159,13 +164,14 @@ const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
                                                                 {step.key}
                                                             </span>
                                                             <span
+                                                                dir="auto"
                                                                 className={`text-sm font-medium ${
                                                                     isDone
                                                                         ? 'text-text-muted line-through'
                                                                         : 'text-text-primary'
                                                                 }`}
                                                             >
-                                                                {step.title}
+                                                                {localize(step, 'title')}
                                                             </span>
                                                             {isHighlighted && (
                                                                 <span className="inline-flex items-center gap-1 rounded-control bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
@@ -187,8 +193,8 @@ const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
                                                         )}
                                                     </div>
 
-                                                    <p className="mt-1 text-xs leading-relaxed text-text-secondary">
-                                                        {step.description}
+                                                    <p dir="auto" className="mt-1 text-xs leading-relaxed text-text-secondary">
+                                                        {localize(step, 'description')}
                                                     </p>
 
                                                     {/* Sub-steps */}
@@ -205,13 +211,14 @@ const OnboardingChecklistWidget = memo(function OnboardingChecklistWidget() {
                                                                         <Circle className="h-3.5 w-3.5 shrink-0 text-text-muted" aria-hidden="true" />
                                                                     )}
                                                                     <span
+                                                                        dir="auto"
                                                                         className={
                                                                             sub.done
                                                                                 ? 'tabular-nums text-text-muted line-through'
                                                                                 : 'tabular-nums text-text-primary'
                                                                         }
                                                                     >
-                                                                        {idx + 1}. {sub.title}
+                                                                        {idx + 1}. {localize(sub, 'title')}
                                                                     </span>
                                                                 </div>
                                                             ))}

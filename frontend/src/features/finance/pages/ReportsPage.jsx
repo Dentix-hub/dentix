@@ -21,6 +21,7 @@ import {
     exportPeriodComparisonReport,
 } from '@/api/financials';
 import { recordOnboardingEvent } from '@/api/onboarding';
+import { toast } from '@/shared/ui';
 import Money from '../components/Money';
 import { useFinancePermissions } from '../useFinancePermissions';
 import { useReportInsights } from '../reports/hooks/useReportInsights';
@@ -55,9 +56,11 @@ const METRIC_FALLBACKS = {
     net_invoiced: { ar: 'صافي الإيراد المحتسب', en: 'Net Invoiced Revenue' },
     collected: { ar: 'التحصيلات النقدية', en: 'Cash Collected' },
     manual_expenses: { ar: 'المصروفات التشغيلية', en: 'Operating Expenses' },
-    lab_costs: { ar: 'تكاليف المعامل', en: 'Lab Order Costs' },
+    lab_costs: { ar: 'مدفوعات المعامل', en: 'Lab Payments' },
     doctor_dues: { ar: 'مستحقات الأطباء', en: 'Doctor Dues' },
     staff_dues: { ar: 'رواتب الموظفين', en: 'Staff Payroll' },
+    salaries_paid: { ar: 'الرواتب المصروفة فعلياً', en: 'Salaries Disbursed' },
+    accrued_salaries: { ar: 'الرواتب المستحقة (غير مصروفة)', en: 'Accrued Salaries (not disbursed)' },
     total_deductions: { ar: 'إجمالي الاستقطاعات', en: 'Total Deductions' },
     net_operational_result: { ar: 'صافي النتيجة التشغيلية', en: 'Net Operational Result' },
 };
@@ -201,6 +204,7 @@ export default function ReportsPage() {
                 locale,
             });
             saveBlob(response, 'finance-period-comparison.csv');
+            toast.success(t('finance.reports.export_success', 'تم تصدير الملف بنجاح'));
         } catch {
             setExportError(t('finance.reports.export_failed', 'تعذر تصدير التقرير. حاول مرة أخرى.'));
         } finally {
@@ -218,6 +222,7 @@ export default function ReportsPage() {
                 locale,
             });
             saveBlob(response, 'finance-material-margin.csv');
+            toast.success(t('finance.reports.export_success', 'تم تصدير الملف بنجاح'));
         } catch {
             setExportError(t('finance.reports.export_failed', 'تعذر تصدير التقرير. حاول مرة أخرى.'));
         } finally {
@@ -289,6 +294,13 @@ export default function ReportsPage() {
                     )}
                 </div>
 
+                <p className="rounded-control border border-border/60 bg-surface-subtle/40 px-3 py-2 text-xs leading-5 text-text-secondary">
+                    {t(
+                        'finance.reports.cash_basis_note',
+                        'ملاحظة: تُحتسب مشتريات المخزون عند الدفع النقدي (الأساس النقدي)، لذلك قد يختلف صافي النتيجة التشغيلية عن الربح الاستحقاقي.',
+                    )}
+                </p>
+
                 {comparisonQuery.isLoading ? (
                     <div className="space-y-2" aria-label={t('common.loading', 'جاري التحميل')}>
                         {Array.from({ length: 6 }).map((_, index) => (
@@ -324,14 +336,22 @@ export default function ReportsPage() {
                                 <tbody className="divide-y divide-border/60">
                                     {comparisonRows.map((row) => {
                                         const isNetRow = row.metric === 'net_operational_result';
+                                        const isMemoRow = row.metric === 'accrued_salaries';
                                         const deltaClass = getDeltaToneClass(row.metric, row.delta_percent);
                                         return (
                                             <tr
                                                 key={row.metric}
-                                                className={isNetRow ? 'bg-surface-subtle/70 font-semibold' : 'hover:bg-muted/20 transition-colors'}
+                                                className={isNetRow ? 'bg-surface-subtle/70 font-semibold' : isMemoRow ? 'text-text-secondary' : 'hover:bg-muted/20 transition-colors'}
                                             >
                                                 <td className="px-3 py-3 text-text-primary font-semibold">
-                                                    {getMetricLabel(row.metric, t, isRtl)}
+                                                    <span className="flex flex-wrap items-center gap-1.5">
+                                                        <span>{getMetricLabel(row.metric, t, isRtl)}</span>
+                                                        {isMemoRow && (
+                                                            <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-semibold text-text-secondary">
+                                                                {t('finance.reports.accrued_memo_badge', 'مستحق غير مصروف')}
+                                                            </span>
+                                                        )}
+                                                    </span>
                                                 </td>
                                                 <td className="px-3 py-3 text-end">
                                                     <Money amount={row.current} size="sm" maximumFractionDigits={2} />
@@ -354,12 +374,18 @@ export default function ReportsPage() {
                         <div className="divide-y divide-border rounded-card border border-border md:hidden">
                             {comparisonRows.map((row) => {
                                 const isNetRow = row.metric === 'net_operational_result';
+                                const isMemoRow = row.metric === 'accrued_salaries';
                                 const deltaClass = getDeltaToneClass(row.metric, row.delta_percent);
                                 return (
                                     <article key={row.metric} className={`space-y-2 p-3.5 ${isNetRow ? 'bg-surface-subtle/70' : ''}`}>
                                         <div className="flex items-center justify-between gap-2">
-                                            <h4 className="text-xs font-bold text-text-primary">
-                                                {getMetricLabel(row.metric, t, isRtl)}
+                                            <h4 className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-text-primary">
+                                                <span>{getMetricLabel(row.metric, t, isRtl)}</span>
+                                                {isMemoRow && (
+                                                    <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-semibold text-text-secondary">
+                                                        {t('finance.reports.accrued_memo_badge', 'مستحق غير مصروف')}
+                                                    </span>
+                                                )}
                                             </h4>
                                             <Money amount={row.current} size="sm" maximumFractionDigits={2} />
                                         </div>

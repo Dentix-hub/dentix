@@ -7,7 +7,7 @@ Extracted from routers/accounting.py to follow service layer pattern.
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, case
-from datetime import datetime
+from datetime import date, datetime, timezone
 from typing import List, Dict, Any, Optional
 
 from backend import models
@@ -19,6 +19,7 @@ from backend.services.patient_account_adjustment_service import (
     general_discount_amount_expr,
 )
 from backend.utils.audit_logger import log_admin_action
+from backend.services.cache_service import invalidate_dashboard_cache
 
 
 class AccountingService:
@@ -645,7 +646,7 @@ class AccountingService:
             payments_by_user[p.user_id].append(p)
 
         # Explicitly approved payroll-eligible roles only
-        eligible_roles = ["receptionist", "nurse", "assistant", "accountant"]
+        eligible_roles = ["receptionist", "nurse", "assistant", "accountant", "manager"]
         emp_filters = [
             models.User.tenant_id == self.tenant_id,
             models.User.role.in_(eligible_roles),
@@ -664,26 +665,63 @@ class AccountingService:
         employees = (await self.db.execute(stmt)).scalars().all()
 
         result = []
+        today = date.today()
+        month_start = date(year, mon, 1)
+        month_end = date(year, mon, days_in_month)
         for emp in employees:
             base_salary = float(emp.fixed_salary or 0.0)
 
-            # Prorated calculation
-            is_new_this_month = False
-            days_worked = days_in_month
-            prorated_salary = base_salary
+            hire_date = emp.hire_date
+            if isinstance(hire_date, str):
+                hire_date = datetime.strptime(hire_date, "%Y-%m-%d").date()
 
-            if emp.hire_date:
-                hire_date = emp.hire_date
-                if isinstance(hire_date, str):
-                    hire_date = datetime.strptime(hire_date, "%Y-%m-%d").date()
-                if hire_date.year == year and hire_date.month == mon:
-                    is_new_this_month = True
-                    days_worked = max(1, days_in_month - hire_date.day + 1)
-                    prorated_salary = base_salary * (days_worked / days_in_month)
+            is_new_this_month = bool(
+                hire_date and hire_date.year == year and hire_date.month == mon
+            )
+            starts_in_future = bool(hire_date and hire_date > today)
+
+            # Month-end entitlement is the full prorated salary for the month.
+            entitlement_start = (
+                max(month_start, hire_date) if hire_date else month_start
+            )
+            days_worked = (
+                (month_end - entitlement_start).days + 1
+                if entitlement_start <= month_end
+                else 0
+            )
+            month_end_entitlement = (
+                base_salary * (days_worked / days_in_month)
+                if days_worked > 0
+                else 0.0
+            )
+
+            # Accrued-to-date counts only days actually worked up to today.
+            accrued_end = min(today, month_end)
+            accrued_start = max(month_start, hire_date) if hire_date else month_start
+            accrued_days = (
+                (accrued_end - accrued_start).days + 1
+                if accrued_start <= accrued_end
+                else 0
+            )
+            accrued_to_date = (
+                base_salary * (accrued_days / days_in_month)
+                if accrued_days > 0
+                else 0.0
+            )
+            if month_end < today:
+                # Closed month: everything earned in it is already accrued.
+                accrued_to_date = month_end_entitlement
+
+            prorated_salary = round(month_end_entitlement, 2)
 
             emp_payments = payments_by_user.get(emp.id, [])
-            total_paid_for_emp = sum(float(p.amount or 0.0) for p in emp_payments)
-            payable_amount = round(prorated_salary, 2)
+            total_paid_for_emp = sum(
+                float(p.net_amount if p.net_amount is not None else (p.amount or 0.0))
+                for p in emp_payments
+                if not p.is_reversed
+            )
+            # A future hire is not due yet even inside the current month.
+            payable_amount = 0.0 if starts_in_future else round(prorated_salary, 2)
             paid_amount = round(total_paid_for_emp, 2)
             remaining_amount = max(0.0, round(payable_amount - paid_amount, 2))
 
@@ -698,6 +736,20 @@ class AccountingService:
                 {
                     "id": p.id,
                     "amount": float(p.amount or 0.0),
+                    "allowances": float(p.allowances or 0.0),
+                    "bonuses": float(p.bonuses or 0.0),
+                    "deductions": float(p.deductions or 0.0),
+                    "overtime": float(p.overtime or 0.0),
+                    "net_amount": float(
+                        p.net_amount if p.net_amount is not None else (p.amount or 0.0)
+                    ),
+                    "is_reversed": bool(p.is_reversed),
+                    "reversed_at": (
+                        p.reversed_at.isoformat()
+                        if hasattr(p.reversed_at, "isoformat")
+                        else p.reversed_at
+                    ),
+                    "reversal_reason": p.reversal_reason,
                     "payment_date": p.payment_date.isoformat() if hasattr(p.payment_date, "isoformat") else str(p.payment_date),
                     "is_partial": p.is_partial,
                     "days_worked": p.days_worked,
@@ -722,7 +774,10 @@ class AccountingService:
                     "paid_amount": paid_amount,
                     "remaining_amount": remaining_amount,
                     "status": status,
-                    "hire_date": str(emp.hire_date) if emp.hire_date else None,
+                    "month_end_entitlement": round(month_end_entitlement, 2),
+                    "accrued_to_date": round(accrued_to_date, 2),
+                    "starts_in_future": starts_in_future,
+                    "hire_date": hire_date.isoformat() if hire_date else None,
                     "payments": payments_history,
                     "payment": latest_payment,
                     "is_paid": status == "paid",
@@ -740,6 +795,10 @@ class AccountingService:
         is_partial: bool,
         days_worked: Optional[int],
         notes: Optional[str],
+        allowances: float = 0.0,
+        bonuses: float = 0.0,
+        deductions: float = 0.0,
+        overtime: float = 0.0,
     ) -> Dict[str, Any]:
         """Record a salary payment with overpayment guards and multi-installment support."""
         from calendar import monthrange
@@ -747,6 +806,24 @@ class AccountingService:
         # Validate amount
         if amount is None or amount <= 0:
             return {"error": "يرجى إدخال مبلغ صحيح أكبر من صفر"}
+
+        allowances = float(allowances or 0.0)
+        bonuses = float(bonuses or 0.0)
+        deductions = float(deductions or 0.0)
+        overtime = float(overtime or 0.0)
+        if any(value < 0 for value in (allowances, bonuses, deductions, overtime)):
+            return {
+                "error": "قيم البدلات والمكافآت والخصومات والإضافي يجب أن تكون صفراً أو أكثر",
+                "status_code": 422,
+            }
+        net_amount = round(
+            amount + allowances + bonuses + overtime - deductions, 2
+        )
+        if net_amount < 0:
+            return {
+                "error": "صافي الراتب لا يمكن أن يكون سالباً",
+                "status_code": 422,
+            }
 
         # Validate month
         try:
@@ -788,14 +865,18 @@ class AccountingService:
 
         payable_amount = round(prorated_salary, 2)
 
-        # Existing paid payments for this employee & month
+        # Existing paid payments for this employee & month (reversed rows no longer count)
         stmt_existing = select(models.SalaryPayment).where(
             models.SalaryPayment.user_id == user_id,
             models.SalaryPayment.month == month,
             models.SalaryPayment.tenant_id == self.tenant_id,
+            models.SalaryPayment.is_reversed.is_(False),
         )
         existing_payments = (await self.db.execute(stmt_existing)).scalars().all()
-        already_paid = sum(float(p.amount or 0.0) for p in existing_payments)
+        already_paid = sum(
+            float(p.net_amount if p.net_amount is not None else (p.amount or 0.0))
+            for p in existing_payments
+        )
 
         # Overpayment guard: allow a tiny margin of 0.05 for floating point rounding
         if (already_paid + amount) > (payable_amount + 0.05):
@@ -811,6 +892,12 @@ class AccountingService:
             user_id=user_id,
             month=month,
             amount=amount,
+            allowances=allowances,
+            bonuses=bonuses,
+            deductions=deductions,
+            overtime=overtime,
+            net_amount=net_amount,
+            is_reversed=False,
             is_partial=is_partial_actual,
             days_worked=days_worked or days_in_month,
             notes=notes,
@@ -827,6 +914,11 @@ class AccountingService:
             new_value={
                 "month": month,
                 "amount": amount,
+                "allowances": allowances,
+                "bonuses": bonuses,
+                "deductions": deductions,
+                "overtime": overtime,
+                "net_amount": net_amount,
                 "is_partial": is_partial_actual,
                 "notes": notes,
             },
@@ -859,6 +951,82 @@ class AccountingService:
         await self.db.delete(payment)
         await self.db.commit()
         return True
+
+    async def reverse_salary_payment(
+        self,
+        payment_id: int,
+        reason: Optional[str],
+        current_user: models.User,
+    ) -> Dict[str, Any]:
+        """Mark a salary payment reversed without deleting its history."""
+        stmt = (
+            select(models.SalaryPayment)
+            .where(
+                models.SalaryPayment.id == payment_id,
+                models.SalaryPayment.tenant_id == self.tenant_id,
+            )
+            .with_for_update()
+        )
+        payment = (await self.db.execute(stmt)).scalar_one_or_none()
+        if not payment:
+            return {
+                "error": "لم يتم العثور على سجل الدفع",
+                "status_code": 404,
+            }
+        if payment.is_reversed:
+            return {
+                "error": "تم عكس هذا الدفع مسبقاً",
+                "status_code": 409,
+            }
+
+        old_value = {
+            "month": payment.month,
+            "amount": float(payment.amount or 0.0),
+            "net_amount": float(payment.net_amount or 0.0),
+            "is_reversed": False,
+        }
+        payment.is_reversed = True
+        payment.reversed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        payment.reversal_reason = reason
+
+        log_admin_action(
+            self.db,
+            current_user,
+            "reverse",
+            "salary_payment",
+            entity_id=payment.id,
+            target_user_id=payment.user_id,
+            old_value=old_value,
+            new_value={
+                "is_reversed": True,
+                "reversed_at": payment.reversed_at.isoformat(),
+                "reversal_reason": reason,
+            },
+        )
+        await self.db.commit()
+        await self.db.refresh(payment)
+        invalidate_dashboard_cache(self.tenant_id)
+        return {
+            "success": True,
+            "payment": {
+                "id": payment.id,
+                "user_id": payment.user_id,
+                "month": payment.month,
+                "amount": float(payment.amount or 0.0),
+                "allowances": float(payment.allowances or 0.0),
+                "bonuses": float(payment.bonuses or 0.0),
+                "deductions": float(payment.deductions or 0.0),
+                "overtime": float(payment.overtime or 0.0),
+                "net_amount": float(payment.net_amount or 0.0),
+                "is_reversed": bool(payment.is_reversed),
+                "reversed_at": (
+                    payment.reversed_at.isoformat()
+                    if hasattr(payment.reversed_at, "isoformat")
+                    else payment.reversed_at
+                ),
+                "reversal_reason": payment.reversal_reason,
+            },
+        }
 
     async def update_employee_hire_date(
         self, user_id: int, hire_date_str: str, current_user: models.User
@@ -1123,6 +1291,10 @@ class AccountingService:
                 func.sum(case((all_time_balance > 0, all_time_balance), else_=0.0)),
                 0.0,
             ),
+            func.coalesce(
+                func.sum(case((all_time_balance < 0, -all_time_balance), else_=0.0)),
+                0.0,
+            ),
         ).select_from(report_subquery)
         summary_row = (await self.db.execute(summary_stmt)).one()
 
@@ -1166,6 +1338,7 @@ class AccountingService:
                 "total_paid": float(summary_row[1]),
                 "period_balance": float(summary_row[2]),
                 "total_outstanding": float(summary_row[3]),
+                "total_credit_balance": float(summary_row[4]),
             },
             "patients": patients_data,
         }
@@ -1403,6 +1576,13 @@ class AccountingService:
                     "nav_url": f"/finance/payments?patient_id={payment.patient_id}",
                     "patient_id": payment.patient_id,
                     "user_id": payment.doctor_id,
+                    "patient_file_number": (
+                        patient.clinic_file_number
+                        if patient and patient.clinic_file_number is not None
+                        else payment.patient_id
+                    ),
+                    "payment_method": payment.payment_method or "cash",
+                    "receipt_number": payment.receipt_number,
                 })
 
         # 2. Manual Expenses (Outflow)

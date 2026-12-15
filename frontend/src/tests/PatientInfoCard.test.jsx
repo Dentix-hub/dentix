@@ -108,5 +108,26 @@ describe('PatientInfoCard', () => {
         render(<PatientInfoCard patient={mockPatient} {...mockHandlers} />);
         expect(screen.getByText('Basic')).toBeInTheDocument();
     });
+
+    it('shows the assigned doctor in the header card', () => {
+        render(
+            <PatientInfoCard
+                patient={{ ...mockPatient, assigned_doctor_name: 'Dr. Sara Hassan' }}
+                {...mockHandlers}
+            />
+        );
+        expect(screen.getByText('Dr. Sara Hassan')).toBeInTheDocument();
+        expect(screen.getByText(/patients\.assigned_doctor/)).toBeInTheDocument();
+    });
+
+    it('falls back to the nested assigned doctor full name', () => {
+        render(
+            <PatientInfoCard
+                patient={{ ...mockPatient, assigned_doctor: { full_name: 'Dr. Omar Nabil' } }}
+                {...mockHandlers}
+            />
+        );
+        expect(screen.getByText('Dr. Omar Nabil')).toBeInTheDocument();
+    });
 });
 

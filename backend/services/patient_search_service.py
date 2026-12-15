@@ -55,13 +55,27 @@ class PatientSearchService:
         self.tenant_id = tenant_id
         self.user = user
 
-    async def _base_query(self):
+    async def _base_query(self, *, archived: bool = False):
         visibility = get_visibility_service(self.db, self.user, self.tenant_id)
-        query = await visibility.get_visible_patient_query()
+        if archived:
+            # Archived patients are strictly tenant scoped and keep the same
+            # doctor visibility rules as active patients.
+            query = select(models.Patient).where(
+                models.Patient.tenant_id == self.tenant_id,
+                models.Patient.is_deleted.is_(True),
+            )
+            if self.user.role == "doctor":
+                query = visibility._get_doctor_filtered_query(query)
+        else:
+            query = await visibility.get_visible_patient_query()
         return query.options(joinedload(models.Patient.assigned_doctor))
 
+    async def archived_query(self):
+        """Soft-deleted patients visible to the current user."""
+        return await self._base_query(archived=True)
+
     async def _apply_scope(self, query, scope: str):
-        if scope == "all":
+        if scope in ("all", "archived"):
             return query
 
         if scope == "mine":
@@ -147,7 +161,7 @@ class PatientSearchService:
         limit: int = 30,
         scope: str = "all",
     ) -> dict:
-        query = await self._base_query()
+        query = await self._base_query(archived=(scope == "archived"))
         query = await self._apply_scope(query, scope)
         query = self._apply_search(query, q)
         cursor_params = CursorParams(cursor=cursor, limit=limit)

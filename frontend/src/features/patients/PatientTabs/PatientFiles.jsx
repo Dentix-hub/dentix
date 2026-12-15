@@ -22,6 +22,7 @@ const PatientFiles = ({
     handleDeleteAttachment,
     loading,
     reloadAttachments,
+    isError = false,
     isPollingStalled = false,
     patientId = null,
     activeCareSession = null,
@@ -80,6 +81,43 @@ const PatientFiles = ({
         }
     };
 
+    const safeAttachments = Array.isArray(attachments) ? attachments : [];
+
+    if (loading) {
+        return (
+            <div data-testid="patient-files-skeleton" className="space-y-5" aria-busy="true" aria-label={t('patientDetails.files.loading')}>
+                <div className="h-16 animate-pulse rounded-card border border-border bg-surface-subtle" />
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-4 lg:grid-cols-5">
+                    {Array.from({ length: 5 }).map((_, index) => (
+                        <div key={index} className="overflow-hidden rounded-card border border-border bg-surface">
+                            <div className="aspect-square animate-pulse bg-surface-subtle" />
+                            <div className="space-y-2 p-2.5">
+                                <div className="h-3 w-3/4 animate-pulse rounded bg-surface-subtle" />
+                                <div className="h-3 w-1/2 animate-pulse rounded bg-surface-subtle" />
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        );
+    }
+
+    if (isError) {
+        return (
+            <div className="space-y-3 rounded-card border border-rose-200 bg-rose-50/70 p-6 text-center dark:border-rose-900/50 dark:bg-rose-950/20" role="alert">
+                <p className="text-sm font-bold text-rose-700 dark:text-rose-300">{t('patientDetails.files.load_error')}</p>
+                <button
+                    type="button"
+                    onClick={() => reloadAttachments?.()}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-control bg-primary-700 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-primary-800"
+                >
+                    <RefreshCw size={16} aria-hidden="true" />
+                    {t('patientDetails.files.retry')}
+                </button>
+            </div>
+        );
+    }
+
     return (
         <div className="space-y-5">
             <div className="flex justify-between items-center bg-surface p-4 rounded-card border border-border">
@@ -103,13 +141,21 @@ const PatientFiles = ({
                     <label className="inline-flex items-center gap-2 px-3.5 py-2 bg-primary-700 hover:bg-primary-800 text-white text-sm font-semibold rounded-control cursor-pointer transition-colors">
                         <Upload size={16} aria-hidden="true" />
                         {t('patientDetails.files.upload')}
-                        <input type="file" className="hidden" onChange={handleFileUpload} accept="image/*,.pdf" />
+                        <input
+                            type="file"
+                            className="hidden"
+                            onChange={handleFileUpload}
+                            accept=".jpg,.jpeg,.png,.webp,.bmp,.tiff,.tif,.pdf,.dcm,.doc,.docx,.xls,.xlsx"
+                        />
                     </label>
                 </div>
             </div>
+            <p className="rounded-control border border-border bg-surface-subtle px-3 py-2 text-xs text-text-secondary">
+                {t('patientDetails.files.upload_hint')}
+            </p>
 
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                {(Array.isArray(attachments) ? attachments : []).map((file) => {
+                {safeAttachments.map((file) => {
                     const linksForFile = (activeLinks || []).filter(
                         (l) => Number(l.attachment_id) === Number(file.id)
                     );
@@ -145,7 +191,7 @@ const PatientFiles = ({
                                 ) : (
                                     <div className="w-full h-full flex flex-col items-center justify-center text-text-muted p-4 text-center">
                                         <FileText size={32} className="mb-2" />
-                                        <span className="text-xs truncate w-full">{file.filename}</span>
+                                        <span dir="ltr" className="text-xs truncate w-full">{file.filename}</span>
                                     </div>
                                 )}
 
@@ -177,7 +223,7 @@ const PatientFiles = ({
                             {/* Clean Footer Strip (below radiograph — zero text or dark scrim overlaid on image) */}
                             <div className="border-t border-border bg-surface p-2.5 space-y-2">
                                 <div className="flex items-center justify-between gap-2 text-xs">
-                                    <span className="truncate font-medium text-text-primary" title={file.filename}>{file.filename}</span>
+                                    <span dir="ltr" className="truncate font-medium text-text-primary" title={file.filename}>{file.filename}</span>
                                     <span className="shrink-0 text-xs text-text-muted tabular-nums">
                                         {new Date(file.created_at).toLocaleDateString()}
                                     </span>
@@ -274,7 +320,7 @@ const PatientFiles = ({
                     );
                 })}
 
-                {attachments.length === 0 && (
+                {safeAttachments.length === 0 && (
                     <div className="col-span-full py-12 text-center text-text-secondary bg-surface-subtle/50 border border-dashed border-border rounded-card">
                         <Upload size={36} className="mx-auto mb-3 text-text-muted opacity-40" />
                         <p className="text-sm">{t('patientDetails.files.empty')}</p>
@@ -317,6 +363,7 @@ PatientFiles.propTypes = {
     handleDeleteAttachment: PropTypes.func,
     loading: PropTypes.bool,
     reloadAttachments: PropTypes.func,
+    isError: PropTypes.bool,
     isPollingStalled: PropTypes.bool,
     patientId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
     activeCareSession: PropTypes.object,

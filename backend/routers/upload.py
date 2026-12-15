@@ -123,6 +123,7 @@ async def upload_file(
     file: UploadFile = File(...),
     note: str = Query(None),
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    accept_language: str | None = Header(None, alias="Accept-Language"),
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PATIENT_UPDATE)),
 ):
@@ -133,7 +134,7 @@ async def upload_file(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
 
-    safe_filename, validated_content_type = validate_file(file)
+    safe_filename, validated_content_type = validate_file(file, language=accept_language)
     tenant = (await db.execute(select(models.Tenant).where(models.Tenant.id == current_user.tenant_id))).scalar_one()
     if validated_content_type.startswith("image/") and tenant.google_connection_status in {"connected", "needs_reconnect"}:
         from backend.services.clinic_drive_provider import DriveFailure

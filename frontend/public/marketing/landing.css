@@ -2122,6 +2122,14 @@ body.is-scrolled .chapter-dock {
     visibility 0s;
 }
 
+/* Keep the dock clear of the footer once it scrolls into view. */
+body.is-footer-visible .chapter-dock {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(14px);
+}
+
 .chapter-link {
   display: inline-flex;
   align-items: center;
@@ -2519,6 +2527,12 @@ body.is-scrolled .chapter-dock {
 /* ==========================================================================
    Responsive Breakpoints
    ========================================================================== */
+@media (min-width: 961px) {
+  .site-footer {
+    padding-bottom: 140px;
+  }
+}
+
 @media (max-width: 960px) {
   html {
     scroll-padding-top: 120px;

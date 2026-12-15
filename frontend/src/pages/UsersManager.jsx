@@ -2,10 +2,51 @@ import { passwordPolicyError, PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from '@
 import { useCallback, useState, useEffect, useRef } from 'react';
 import logger from '@/utils/logger';
 import { getUsers, registerUser, updateUser, deleteUser } from '../api';
-import { UserPlus, Trash2, Shield, User, Users, Edit } from 'lucide-react';
+import { UserPlus, Trash2, Shield, User, Users, Edit, Wallet } from 'lucide-react';
 import { ConfirmDialog, EmptyState, Modal, PageHeader, Button, Badge, SkeletonBox, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
+import { MODULE_KEYS, ROLE_DEFAULT_MODULE_ACCESS, parsePermissionsModules } from '@/auth/usePermissions';
 const CLINIC_USERS_PAGE_SIZE = 100;
+const ACCESS_LEVELS = [
+    { value: 'none', labelKey: 'users.access_levels.none' },
+    { value: 'read', labelKey: 'users.access_levels.read' },
+    { value: 'write', labelKey: 'users.access_levels.write' },
+];
+const VALID_ACCESS_LEVELS = new Set(ACCESS_LEVELS.map((level) => level.value));
+
+function createDefaultModules(role) {
+    const defaults = ROLE_DEFAULT_MODULE_ACCESS[role];
+    if (defaults) return { ...defaults };
+    return Object.fromEntries(MODULE_KEYS.map((moduleKey) => [moduleKey, 'none']));
+}
+
+function normalizeModules(candidate, fallback) {
+    return Object.fromEntries(MODULE_KEYS.map((moduleKey) => {
+        const level = candidate?.[moduleKey];
+        return [moduleKey, VALID_ACCESS_LEVELS.has(level) ? level : (fallback?.[moduleKey] || 'none')];
+    }));
+}
+
+function resolveUserModules(user) {
+    const fallback = createDefaultModules(user?.role);
+    if (!user) return fallback;
+    const storedV2Modules = parsePermissionsModules(user.permissions);
+    if (storedV2Modules) return normalizeModules(storedV2Modules, fallback);
+    if (user.module_access && typeof user.module_access === 'object' && !Array.isArray(user.module_access)) {
+        return normalizeModules(user.module_access, fallback);
+    }
+    return fallback;
+}
+
+function createEmptyUserForm() {
+    return {
+        username: '',
+        password: '',
+        role: 'doctor',
+        moduleAccess: createDefaultModules('doctor'),
+        patient_visibility_mode: 'all_assigned',
+    };
+}
 
 export default function UsersManager() {
     const { t } = useTranslation();
@@ -20,21 +61,7 @@ export default function UsersManager() {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [deleteUserId, setDeleteUserId] = useState(null);
     // Form
-    const [newUser, setNewUser] = useState({
-        username: '',
-        password: '',
-        role: 'doctor',
-        permissions: [],
-        patient_visibility_mode: 'all_assigned'
-    });
-    // Permission Presets
-    const permissionPresets = {
-        doctor: ['view_patients', 'edit_patients', 'view_treatments', 'edit_treatments', 'view_calendar'],
-        assistant: ['view_patients', 'view_calendar', 'view_treatments'],
-        receptionist: ['view_patients', 'view_calendar', 'edit_patients'], // edit_patients for registration
-        accountant: ['view_financials', 'view_reports'],
-        custom: []
-    };
+    const [newUser, setNewUser] = useState(createEmptyUserForm);
     const loadUsers = useCallback(async () => {
         setLoading(true);
         setLoadError(false);
@@ -88,30 +115,18 @@ export default function UsersManager() {
     }, [loadUsers]);
     const handleOpenModal = (user = null) => {
         if (user) {
-            let perms = [];
-            try {
-                if (user.permissions) {
-                    perms = typeof user.permissions === 'string' ? JSON.parse(user.permissions) : user.permissions;
-                }
-            } catch (e) {
-                logger.error("Error parsing permissions", e);
-            }
             setNewUser({
                 id: user.id,
                 username: user.username,
                 password: '', // Password empty on edit means unchanged
                 role: user.role,
-                permissions: perms,
+                moduleAccess: user.role === 'admin'
+                    ? createDefaultModules('admin')
+                    : resolveUserModules(user),
                 patient_visibility_mode: user.patient_visibility_mode || 'all_assigned'
             });
         } else {
-            setNewUser({
-                username: '',
-                password: '',
-                role: 'doctor',
-                permissions: [],
-                patient_visibility_mode: 'all_assigned'
-            });
+            setNewUser(createEmptyUserForm());
         }
         setIsModalOpen(true);
     };
@@ -125,9 +140,13 @@ export default function UsersManager() {
         }
         setIsSaving(true);
         try {
+            const { moduleAccess, ...rest } = newUser;
+            const modules = normalizeModules(moduleAccess, createDefaultModules(newUser.role));
             const dataToSend = {
-                ...newUser,
-                permissions: newUser.permissions ? JSON.stringify(newUser.permissions) : ''
+                ...rest,
+                permissions: newUser.role === 'admin'
+                    ? ''
+                    : { version: 2, modules },
             };
             if (newUser.id) {
                 await updateUser(newUser.id, dataToSend);
@@ -135,7 +154,7 @@ export default function UsersManager() {
                 await registerUser(dataToSend);
             }
             setIsModalOpen(false);
-            setNewUser({ username: '', password: '', role: 'doctor', permissions: [], patient_visibility_mode: 'all_assigned' });
+            setNewUser(createEmptyUserForm());
             loadUsers();
         } catch (err) {
             const detail = err.response?.data?.detail;
@@ -174,8 +193,6 @@ export default function UsersManager() {
                 return { variant: 'default', label: t('users.roles.receptionist') };
             case 'accountant':
                 return { variant: 'default', label: t('users.roles.accountant') };
-            case 'custom':
-                return { variant: 'default', label: t('users.roles.custom') };
             default:
                 return { variant: 'default', label: t('users.roles.doctor') };
         }
@@ -203,6 +220,19 @@ export default function UsersManager() {
         }
     };
 
+    const getPermissionCount = (user) => {
+        const storedV2Modules = parsePermissionsModules(user?.permissions);
+        const modules = storedV2Modules || (
+            user?.module_access && typeof user.module_access === 'object' && !Array.isArray(user.module_access)
+                ? user.module_access
+                : null
+        );
+        if (modules) {
+            return MODULE_KEYS.filter((moduleKey) => VALID_ACCESS_LEVELS.has(modules[moduleKey]) && modules[moduleKey] !== 'none').length;
+        }
+        return parsePermissions(user?.permissions).length;
+    };
+
     return (
         <div className="space-y-6">
             <PageHeader
@@ -220,6 +250,42 @@ export default function UsersManager() {
                     </Button>
                 }
             />
+            <div className="rounded-card border border-border bg-surface-subtle/40 p-4 sm:p-5">
+                <div className="flex items-start gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary-700 dark:text-primary-400">
+                        <Wallet size={18} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 space-y-2">
+                        <div className="space-y-0.5">
+                            <p className="text-sm font-bold text-text-primary">
+                                {t('users.finance_links.title', 'الروابط المالية للمستخدمين')}
+                            </p>
+                            <p className="text-xs text-text-secondary">
+                                {t(
+                                    'users.finance_links.description',
+                                    'الأطباء: إعداد نسب العمولة والرواتب من صفحة أتعاب الأطباء. الموظفون والمديرون: إدارة الرواتب من صفحة رواتب الموظفين.',
+                                )}
+                            </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                            <a
+                                href="/finance/team/doctors"
+                                className="inline-flex min-h-10 items-center gap-1.5 rounded-control border border-border bg-surface px-3 py-2 text-xs font-bold text-text-primary transition-colors hover:border-primary-300 hover:text-primary-700 dark:hover:text-primary-400"
+                            >
+                                <Wallet size={14} aria-hidden="true" />
+                                {t('users.finance_links.doctors', 'أتعاب الأطباء')}
+                            </a>
+                            <a
+                                href="/finance/team/payroll"
+                                className="inline-flex min-h-10 items-center gap-1.5 rounded-control border border-border bg-surface px-3 py-2 text-xs font-bold text-text-primary transition-colors hover:border-primary-300 hover:text-primary-700 dark:hover:text-primary-400"
+                            >
+                                <Users size={14} aria-hidden="true" />
+                                {t('users.finance_links.payroll', 'رواتب الموظفين')}
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
             {loading && users.length === 0 ? (
                 <div className="space-y-3 rounded-card border border-border bg-surface p-5" role="status">
                     <p className="text-sm font-medium text-text-secondary">{t('users.loading')}</p>
@@ -268,13 +334,13 @@ export default function UsersManager() {
                             <tbody className="divide-y divide-border">
                                 {users.map((user, index) => {
                                     const roleMeta = getRoleBadgeMeta(user.role);
-                                    const perms = parsePermissions(user.permissions);
+                                    const permissionCount = getPermissionCount(user);
                                     const scopeText = user.role === 'admin'
                                         ? t('users.roles.admin')
                                         : user.role === 'doctor'
                                             ? getVisibilityLabel(user.patient_visibility_mode)
-                                            : perms.length > 0
-                                                ? t('users.table.custom_perms_count', { count: perms.length, defaultValue: `${perms.length}` })
+                                            : permissionCount > 0
+                                                ? t('users.table.custom_perms_count', { count: permissionCount, defaultValue: `${permissionCount}` })
                                                 : '—';
 
                                     return (
@@ -380,12 +446,11 @@ export default function UsersManager() {
                             value={newUser.role}
                             onChange={e => {
                                 const r = e.target.value;
-                                setNewUser({
-                                    ...newUser,
+                                setNewUser((prev) => ({
+                                    ...prev,
                                     role: r,
-                                    // Auto-fill permissions based on role, unless admin (full) or custom (empty)
-                                    permissions: r === 'admin' ? [] : (permissionPresets[r] || [])
-                                });
+                                    moduleAccess: createDefaultModules(r),
+                                }));
                             }}
                             className="w-full rounded-control border border-border bg-surface p-3 text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
                         >
@@ -393,14 +458,8 @@ export default function UsersManager() {
                             <option value="assistant">{t('users.roles.assistant')}</option>
                             <option value="receptionist">{t('users.roles.receptionist')}</option>
                             <option value="accountant">{t('users.roles.accountant')}</option>
-                            <option value="custom">{t('users.roles.custom')}</option>
                             <option value="admin">{t('users.roles.admin')}</option>
                         </select>
-                        {newUser.role === 'custom' && (
-                            <p className="mt-1.5 text-xs text-text-muted">
-                                {t('users.roles.custom')}
-                            </p>
-                        )}
                     </div>
                     {/* Data Visibility Mode (For Doctors) */}
                     {newUser.role === 'doctor' && (
@@ -419,42 +478,65 @@ export default function UsersManager() {
                             <p className="mt-1 text-xs text-text-muted">{t('users.form.visibility_hint')}</p>
                         </div>
                     )}
-                    {/* Granular Permissions (Not for Admin) */}
+                    {/* 3-State Module Permissions (Not for Admin) */}
                     {newUser.role !== 'admin' && (
                         <div className="mt-2 border-t border-border pt-4">
-                            <span className="mb-2 block text-sm font-bold text-text-secondary">{t('users.form.detailed_perms')}</span>
-                            <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-                                {[
-                                    { id: 'view_patients', label: t('users.permissions.view_patients') },
-                                    { id: 'edit_patients', label: t('users.permissions.edit_patients') },
-                                    { id: 'delete_patients', label: t('users.permissions.delete_patients') },
-                                    { id: 'view_treatments', label: t('users.permissions.view_treatments') },
-                                    { id: 'edit_treatments', label: t('users.permissions.edit_treatments') },
-                                    { id: 'view_calendar', label: t('users.permissions.view_calendar') },
-                                    { id: 'manage_lab', label: t('users.permissions.manage_lab') },
-                                    { id: 'manage_inventory', label: t('users.permissions.manage_inventory') },
-                                    { id: 'view_financials', label: t('users.permissions.view_financials') },
-                                    { id: 'view_reports', label: t('users.permissions.view_reports') },
-                                    { id: 'manage_users', label: t('users.permissions.manage_users') },
-                                    { id: 'manage_settings', label: t('users.permissions.manage_settings') },
-                                ].map(perm => (
-                                    <label key={perm.id} className="flex cursor-pointer items-center gap-2 text-text-secondary">
-                                        <input
-                                            type="checkbox"
-                                            checked={newUser.permissions?.includes(perm.id)}
-                                            onChange={e => {
-                                                const current = newUser.permissions || [];
-                                                if (e.target.checked) {
-                                                    setNewUser({ ...newUser, permissions: [...current, perm.id] });
-                                                } else {
-                                                    setNewUser({ ...newUser, permissions: current.filter(p => p !== perm.id) });
-                                                }
-                                            }}
-                                            className="rounded border-border text-primary focus:ring-primary/20"
-                                        />
-                                        <span>{perm.label}</span>
-                                    </label>
-                                ))}
+                            <span id="user-modal-modules-label" className="block text-sm font-bold text-text-secondary">
+                                {t('users.form.module_permissions')}
+                            </span>
+                            <p className="mt-1 text-xs text-text-muted">
+                                {t('users.form.module_permissions_hint')}
+                            </p>
+                            <div className="mt-3 space-y-2.5" role="group" aria-labelledby="user-modal-modules-label">
+                                {MODULE_KEYS.map((moduleKey) => {
+                                    const currentLevel = newUser.moduleAccess?.[moduleKey] || 'none';
+                                    return (
+                                        <div
+                                            key={moduleKey}
+                                            className="flex flex-col gap-2 rounded-control border border-border bg-surface-subtle/40 p-3 sm:flex-row sm:items-center sm:justify-between"
+                                        >
+                                            <span
+                                                id={`module-label-${moduleKey}`}
+                                                className="text-sm font-bold text-text-primary"
+                                            >
+                                                {t(`users.modules.${moduleKey}`)}
+                                            </span>
+                                            <div
+                                                role="radiogroup"
+                                                aria-labelledby={`module-label-${moduleKey}`}
+                                                className="inline-flex w-full rounded-control border border-border bg-surface p-1 sm:w-auto"
+                                            >
+                                                {ACCESS_LEVELS.map((option) => {
+                                                    const checked = currentLevel === option.value;
+                                                    return (
+                                                        <button
+                                                            key={option.value}
+                                                            type="button"
+                                                            role="radio"
+                                                            aria-checked={checked}
+                                                            data-module={moduleKey}
+                                                            data-level={option.value}
+                                                            onClick={() => setNewUser((prev) => ({
+                                                                ...prev,
+                                                                moduleAccess: {
+                                                                    ...prev.moduleAccess,
+                                                                    [moduleKey]: option.value,
+                                                                },
+                                                            }))}
+                                                            className={`min-h-10 flex-1 whitespace-nowrap rounded-control px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:flex-none ${
+                                                                checked
+                                                                    ? 'bg-primary-700 text-white'
+                                                                    : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+                                                            }`}
+                                                        >
+                                                            {t(option.labelKey)}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </div>
                     )}

@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { getExpenses, createExpense, deleteExpense } from '@/api/billing';
 import { getFinanceSummary } from '@/api/financials';
 import { financeKeys } from '../../queryKeys';
+import { queryKeys } from '@/lib/queryClient';
 import { getPresetDates } from '../../utils/datePresets';
 
 /**
@@ -101,11 +102,19 @@ export function useExpenses(pageSize = 25) {
         setSearchParams(params);
     };
 
-    const invalidateExpenseTruth = () => {
-        queryClient.invalidateQueries({ queryKey: financeKeys.expensesRoot() });
-        queryClient.invalidateQueries({ queryKey: financeKeys.summaryRoot() });
-        queryClient.invalidateQueries({ queryKey: financeKeys.activityRoot() });
-        queryClient.invalidateQueries({ queryKey: financeKeys.reportsRoot() });
+    const invalidateExpenseTruth = async () => {
+        await Promise.all([
+            queryClient.invalidateQueries({ queryKey: financeKeys.expensesRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.summaryRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.activityRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.reportsRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.overviewTrends() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.receivablesRoot() }),
+            queryClient.invalidateQueries({ queryKey: financeKeys.compensationRoot() }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.todayPayments }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.todayDebtors }),
+        ]);
     };
 
     const createMutation = useMutation({

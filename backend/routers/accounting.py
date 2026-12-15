@@ -2,7 +2,8 @@
 
 from typing import Annotated, Optional
 
-from fastapi import Depends, HTTPException, Query, Response
+from fastapi import Body, Depends, HTTPException, Query, Response
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import schemas
@@ -234,6 +235,10 @@ async def record_salary_payment(
     is_partial: bool = False,
     days_worked: Optional[int] = None,
     notes: Optional[str] = None,
+    allowances: float = 0.0,
+    bonuses: float = 0.0,
+    deductions: float = 0.0,
+    overtime: float = 0.0,
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PAYROLL_MANAGE)),
 ):
@@ -244,9 +249,41 @@ async def record_salary_payment(
         is_partial=is_partial,
         days_worked=days_worked,
         notes=notes,
+        allowances=allowances,
+        bonuses=bonuses,
+        deductions=deductions,
+        overtime=overtime,
         db=db,
         current_user=current_user,
     )
+
+
+class SalaryReversalRequest(BaseModel):
+    reason: Optional[str] = None
+
+
+@router.post("/salaries/{payment_id}/reverse", response_model=StandardResponse[dict])
+async def reverse_salary_payment(
+    payment_id: int,
+    body: Optional[SalaryReversalRequest] = Body(default=None),
+    reason: Optional[str] = Query(default=None),
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.PAYROLL_MANAGE)),
+):
+    """Reverse a salary payment without deleting its history."""
+    resolved_reason = body.reason if body and body.reason is not None else reason
+    service = _previous._legacy.AccountingService(db, current_user.tenant_id)
+    result = await service.reverse_salary_payment(
+        payment_id=payment_id,
+        reason=resolved_reason,
+        current_user=current_user,
+    )
+    if result.get("error"):
+        raise HTTPException(
+            status_code=result.get("status_code", 400),
+            detail=result["error"],
+        )
+    return success_response(result)
 
 
 @router.delete("/salaries/{payment_id}", response_model=StandardResponse[dict])

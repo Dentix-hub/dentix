@@ -39,7 +39,7 @@ export default function PrintRx() {
     const { prescription, patient, clinic } = data;
     const medications = JSON.parse(prescription.medications || '[]');
     return (
-        <div className="min-h-screen bg-white p-4 font-['Cairo'] text-slate-900 sm:p-10" dir={isRtl ? 'rtl' : 'ltr'}>
+        <div className="print-light-surface min-h-screen bg-white p-4 font-['Cairo'] text-slate-900 dark:text-slate-900 sm:p-10" dir={isRtl ? 'rtl' : 'ltr'}>
             <div className="relative mx-auto flex min-h-[90vh] max-w-2xl flex-col overflow-hidden border-2 border-slate-900 p-8">
                 {/* Header */}
                 <div className="mb-8 flex items-start justify-between border-b-2 border-slate-900 pb-6">

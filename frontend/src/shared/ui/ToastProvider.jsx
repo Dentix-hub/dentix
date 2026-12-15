@@ -1,10 +1,11 @@
-import { Toaster, toast } from 'react-hot-toast';
+import { Toaster, toast as rawToast } from 'react-hot-toast';
 import { X, Check, Info } from 'lucide-react';
+import { toSafeToastMessage } from './toastMessage';
 
 try {
-    if (typeof toast !== 'undefined' && toast && !toast.info) {
-        toast.info = (message, options) =>
-            toast(message, {
+    if (typeof rawToast !== 'undefined' && rawToast && !rawToast.info) {
+        rawToast.info = (message, options) =>
+            rawToast(message, {
                 icon: <div className="p-1 bg-blue-500/10 rounded-full"><Info size={18} className="text-blue-500" /></div>,
                 className: '!border-blue-500/20',
                 ...options,
@@ -12,6 +13,18 @@ try {
     }
 } catch {
     // In test environments where react-hot-toast is mocked without named toast export
+}
+
+const toast = (message, options) => rawToast(toSafeToastMessage(message), options);
+for (const method of ['success', 'error', 'loading']) {
+    if (typeof rawToast[method] === 'function') {
+        toast[method] = (message, options) => rawToast[method](toSafeToastMessage(message), options);
+    }
+}
+for (const method of ['info', 'custom', 'promise', 'dismiss']) {
+    if (typeof rawToast[method] === 'function') {
+        toast[method] = rawToast[method].bind(rawToast);
+    }
 }
 
 const ToastProvider = () => {

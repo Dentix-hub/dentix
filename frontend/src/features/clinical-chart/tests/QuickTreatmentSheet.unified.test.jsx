@@ -132,7 +132,7 @@ describe('QuickTreatmentSheet Unified Specification (D1–D4 & F1–F10)', () =>
         const dialog = screen.getByRole('dialog');
         expect(dialog.className).toContain('bg-surface-elevated');
         expect(dialog.className).toContain('max-w-3xl');
-        expect(screen.getByText(/تفاصيل السن رقم #UR1/i)).toBeInTheDocument();
+        expect(screen.getByTestId('quick-treatment-sheet-header')).toHaveTextContent(/Cleaning.*#UR1/i);
         expect(screen.getByLabelText('التشخيص')).toBeInTheDocument();
         expect(screen.getByLabelText('التكلفة')).toBeInTheDocument();
         expect(screen.getByLabelText('الخصم')).toBeInTheDocument();

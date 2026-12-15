@@ -91,10 +91,20 @@ async def register_clinic(
                 subscription_end_date=trial_end_utc,
                 grace_period_until=None,  # No grace period for trial
                 billing_day_anchor=now_utc.day,
+                clinic_phone=contact_phone,
                 contact_phone=contact_phone,
             )
             registration_db.add(new_tenant)
             await registration_db.flush()  # Get ID
+
+            # Every new clinic starts with a main warehouse so stock can be received immediately.
+            registration_db.add(
+                models.Warehouse(
+                    tenant_id=new_tenant.id,
+                    name="المخزن الرئيسي",
+                    type="MAIN",
+                )
+            )
 
             # Copy-on-registration: new clinic gets its own procedure catalog & chart styles
             await crud.seed_tenant_default_procedures(registration_db, new_tenant.id)

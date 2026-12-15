@@ -12,21 +12,31 @@ from backend.services.tenant_archive import ArchiveError, decode_archive
 from backend.services.tenant_archive_adapters import adapt_archive_version
 from backend.services.tenant_archive_legacy import missing_legacy_sections
 from backend.services.tenant_archive_import import replace_clinic_business_data
-from backend.services.tenant_archive_registry import validate_archive_compatibility
+from backend.services.tenant_archive_registry import (
+    archive_counts_match,
+    validate_archive_compatibility,
+)
 
 
 async def known_global_references(db):
     """Resolve shared references from this installation, never from an archive."""
-    categories = (await db.execute(select(models.MaterialCategory.id))).scalars().all()
-    query = select(models.Procedure.id).where(models.Procedure.tenant_id.is_(None))
+    category_query = select(models.MaterialCategory.id).where(
+        models.MaterialCategory.tenant_id.is_(None)
+    )
+    procedure_query = select(models.Procedure.id).where(
+        models.Procedure.tenant_id.is_(None)
+    )
     if db.bind.dialect.name == 'postgresql':
-        # The tenant RLS policy hides NULL-owner catalogue rows. Use the existing
-        # isolated system connection only for this explicit global-ID allowlist;
-        # never include clinic-owned rows or use the archive to authorize IDs.
+        # Tenant RLS hides NULL-owner catalogue rows from a tenant-bound session
+        # unless the SELECT policy exposes them. Use the existing isolated
+        # catalog connection only for this explicit global-ID allowlist; never
+        # include clinic-owned rows or use the archive to authorize IDs.
         async with db.bypass_rls() as catalog_db:
-            procedures = (await catalog_db.execute(query)).scalars().all()
+            categories = (await catalog_db.execute(category_query)).scalars().all()
+            procedures = (await catalog_db.execute(procedure_query)).scalars().all()
     else:
-        procedures = (await db.execute(query)).scalars().all()
+        categories = (await db.execute(category_query)).scalars().all()
+        procedures = (await db.execute(procedure_query)).scalars().all()
     return {'material_categories': set(categories), 'procedures': set(procedures)}
 
 
@@ -61,7 +71,7 @@ async def run_confirmed_restore(db, *, tenant_id, operation_id, installation_id,
         data, staff = await validate_archive_compatibility(
             db, payload, tenant_id=tenant_id, external_ids=external_ids,
         )
-        if header.get('counts') != {name: len(rows) for name, rows in data.items()}:
+        if not archive_counts_match(header.get('counts'), data):
             raise ArchiveError('أعداد سجلات النسخة الاحتياطية غير متطابقة')
         # T037: clinic-archive barrier. Assistant state is excluded from the
         # payload, but live nullable references to archived patients/care

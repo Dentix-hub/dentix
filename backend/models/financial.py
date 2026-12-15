@@ -1,4 +1,5 @@
 from datetime import timezone
+from decimal import Decimal
 from .base import (
     Base,
     Column,
@@ -14,7 +15,7 @@ from .base import (
     Index,
     datetime,
 )
-from sqlalchemy import CheckConstraint, column, text
+from sqlalchemy import CheckConstraint, UniqueConstraint, column, text
 from rls.schemas import Permissive, ConditionArg, Command
 
 
@@ -22,6 +23,11 @@ class Payment(Base):
     __tablename__ = "payments"
     __table_args__ = (
         CheckConstraint("amount > 0", name="ck_payments_amount_positive"),
+        UniqueConstraint(
+            "tenant_id",
+            "receipt_number",
+            name="uq_payments_tenant_receipt_number",
+        ),
     )
 
     __rls_policies__ = [
@@ -43,6 +49,10 @@ class Payment(Base):
     )
     notes = Column(Text, nullable=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=True, index=True)
+    payment_method = Column(
+        String(32), nullable=False, default="cash", server_default="cash"
+    )
+    receipt_number = Column(Integer, nullable=True)
 
     patient = relationship("Patient", back_populates="payments")
 
@@ -52,7 +62,16 @@ class Payment(Base):
 
     @property
     def patient_file_number(self):
-        """Finance display identifier; avoid lazy-loading Patient in async contexts."""
+        """Finance display identifier; never trigger async lazy-loading."""
+        from sqlalchemy import inspect as sa_inspect
+
+        state = sa_inspect(self)
+        if "patient" not in state.unloaded and self.patient is not None:
+            return (
+                self.patient.clinic_file_number
+                if self.patient.clinic_file_number is not None
+                else self.patient_id
+            )
         return self.patient_id
 
 
@@ -105,8 +124,38 @@ class SalaryPayment(Base):
     days_worked = Column(Integer, nullable=True)
     notes = Column(Text, nullable=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=True, index=True)
+    allowances = Column(
+        Numeric(14, 2), nullable=False, default=0, server_default="0"
+    )
+    bonuses = Column(
+        Numeric(14, 2), nullable=False, default=0, server_default="0"
+    )
+    deductions = Column(
+        Numeric(14, 2), nullable=False, default=0, server_default="0"
+    )
+    overtime = Column(
+        Numeric(14, 2), nullable=False, default=0, server_default="0"
+    )
+    net_amount = Column(
+        Numeric(14, 2), nullable=False, default=0, server_default="0"
+    )
+    is_reversed = Column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    reversed_at = Column(DateTime, nullable=True)
+    reversal_reason = Column(Text, nullable=True)
 
     user = relationship("User", back_populates="salary_payments")
+
+    def __init__(self, **kwargs):
+        if kwargs.get("net_amount") is None:
+            amount = Decimal(str(kwargs.get("amount") or 0))
+            allowances = Decimal(str(kwargs.get("allowances") or 0))
+            bonuses = Decimal(str(kwargs.get("bonuses") or 0))
+            overtime = Decimal(str(kwargs.get("overtime") or 0))
+            deductions = Decimal(str(kwargs.get("deductions") or 0))
+            kwargs["net_amount"] = amount + allowances + bonuses + overtime - deductions
+        super().__init__(**kwargs)
 
 
 class LabPayment(Base):

@@ -7,7 +7,9 @@ import logging
 
 from backend.core.money import as_decimal, quantize_money
 
-from backend import schemas
+from backend import schemas, models
+from backend.services.tenant_time_service import get_tenant_timezone
+from backend.utils.tenant_time import clinic_local_now_naive
 
 logger = logging.getLogger(__name__)
 from backend.models.inventory import (
@@ -130,21 +132,48 @@ class InventoryService:
         return True
 
     # --- MATERIAL ---
+    async def _validate_material_category(
+        self, category_id: Optional[int], tenant_id: int, db: AsyncSession
+    ) -> None:
+        if category_id is None:
+            return
+        allowed = (
+            await db.execute(
+                select(MaterialCategory.id).where(
+                    MaterialCategory.id == category_id,
+                    or_(
+                        MaterialCategory.tenant_id == tenant_id,
+                        MaterialCategory.tenant_id.is_(None),
+                    ),
+                )
+            )
+        ).scalar_one_or_none()
+        if allowed is None:
+            raise ValueError("Material category not found")
+
     async def create_material_category(
-        self, data: schemas.inventory.MaterialCategoryCreate, db: AsyncSession = None
+        self,
+        data: schemas.inventory.MaterialCategoryCreate,
+        tenant_id: int,
+        db: AsyncSession = None,
     ) -> MaterialCategory:
+        await self.ensure_commercial_writes_enabled(tenant_id, db)
         db = self._get_db(db)
         existing = (
             await db.execute(
                 select(MaterialCategory).where(
-                    func.lower(MaterialCategory.name_en) == data.name_en.strip().lower()
+                    func.lower(MaterialCategory.name_en) == data.name_en.strip().lower(),
+                    or_(
+                        MaterialCategory.tenant_id == tenant_id,
+                        MaterialCategory.tenant_id.is_(None),
+                    ),
                 )
             )
         ).scalars().first()
         if existing:
             return existing
 
-        category = MaterialCategory(**data.model_dump())
+        category = MaterialCategory(**data.model_dump(), tenant_id=tenant_id)
         db.add(category)
         await db.commit()
         await db.refresh(category)
@@ -155,6 +184,7 @@ class InventoryService:
     ) -> Material:
         await self.ensure_commercial_writes_enabled(tenant_id, db)
         db = self._get_db(db)
+        await self._validate_material_category(data.category_id, tenant_id, db)
         mat = Material(**data.model_dump(), tenant_id=tenant_id)
         db.add(mat)
         await db.commit()
@@ -193,7 +223,10 @@ class InventoryService:
         if not mat:
             raise ValueError("Material not found")
 
-        for key, value in data.model_dump(exclude_unset=True).items():
+        updates = data.model_dump(exclude_unset=True)
+        if "category_id" in updates:
+            await self._validate_material_category(updates["category_id"], tenant_id, db)
+        for key, value in updates.items():
             setattr(mat, key, value)
 
         await db.commit()
@@ -228,6 +261,7 @@ class InventoryService:
                 Material.alert_threshold,
                 Material.packaging_ratio,
                 Material.standard_price,
+                Material.category_id,
                 MaterialCategory.name_ar.label("category_ar"),
                 MaterialCategory.name_en.label("category_en"),
                 func.coalesce(func.sum(StockItem.quantity), 0).label("total_qty"),
@@ -274,6 +308,8 @@ class InventoryService:
                     batches_count=r.batch_count,
                     packaging_ratio=r.packaging_ratio or 1.0,
                     standard_price=r.standard_price or 0.0,
+                    alert_threshold=r.alert_threshold,
+                    category_id=r.category_id,
                     category_name_ar=r.category_ar,
                     category_name_en=r.category_en,
                 )
@@ -298,6 +334,10 @@ class InventoryService:
         await self.ensure_commercial_writes_enabled(tenant_id, db)
         if quantity is None or quantity <= 0:
             raise ValueError("Quantity must be greater than zero")
+        if not float(quantity).is_integer():
+            raise ValueError(
+                "Package quantity must be a whole number. Fractional packages are not allowed."
+            )
         db = self._get_db(db)
         stmt_batch = select(Batch).where(
             Batch.batch_number == batch_data.batch_number,
@@ -366,11 +406,12 @@ class InventoryService:
                 * ratio_decimal
                 * as_decimal(quantity)
             )
+            timezone_name = await get_tenant_timezone(db, tenant_id)
             expense = Expense(
                 item_name=f"شراء: {mat.name}",
                 cost=total_cost,
                 category="مخزن",
-                date=datetime.now(timezone.utc).date(),
+                date=clinic_local_now_naive(timezone_name).date(),
                 tenant_id=tenant_id,
                 notes=f"استلام {quantity} عبوة - باتش: {batch_data.batch_number}"
             )
@@ -793,6 +834,44 @@ class InventoryService:
                     from .inventory_learning_service import InventoryLearningService
                     ls = InventoryLearningService(db)
                     await ls.close_session(session.id, float(total_usage), user_id)
+
+        # Low-stock bell alert: deduplicated per material while an unread alert exists.
+        await db.flush()
+        remaining_stock = await db.scalar(
+            select(func.coalesce(func.sum(StockItem.quantity), 0))
+            .join(Batch)
+            .where(
+                Batch.material_id == material_id,
+                StockItem.tenant_id == tenant_id,
+            )
+        ) or 0
+        threshold = mat.alert_threshold or 0
+        if float(remaining_stock) <= float(threshold):
+            marker = f"[material:{material_id}]"
+            existing_alert = await db.scalar(
+                select(models.Notification.id)
+                .where(
+                    models.Notification.tenant_id == tenant_id,
+                    models.Notification.type == "low_stock",
+                    models.Notification.content.like(f"%{marker}%"),
+                    ~models.Notification.read_by.any(),
+                )
+                .limit(1)
+            )
+            if existing_alert is None:
+                db.add(
+                    models.Notification(
+                        tenant_id=tenant_id,
+                        is_global=False,
+                        type="low_stock",
+                        title=f"انخفاض المخزون: {mat.name}",
+                        content=(
+                            f"المادة {mat.name} وصل رصيدها إلى {remaining_stock} "
+                            f"(حد التنبيه: {threshold}). يرجى إعادة التخزين. {marker}"
+                        ),
+                        created_by_id=user_id,
+                    )
+                )
 
         if commit:
             await db.commit()

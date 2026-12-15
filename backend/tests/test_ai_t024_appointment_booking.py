@@ -166,6 +166,15 @@ def _ensure_restricted_role(db_url: str) -> str:
     return f"postgresql://{role_name}:{role_pw}@{host_and_db}"
 
 
+@pytest.fixture(autouse=True)
+def _freeze_appointment_past_guard_clock(monkeypatch):
+    """Anchor past-appointment checks to 2026-01-01 so fixed 2026 DST/booking dates stay in the future."""
+    monkeypatch.setattr(
+        "backend.crud.appointment.clinic_local_now_naive",
+        lambda _tz=None: datetime(2026, 1, 1, 8, 0, 0),
+    )
+
+
 @pytest.fixture(scope="module")
 def pg_t024_env():
     base_url = _resolve_pg_base_url()
@@ -2113,7 +2122,7 @@ async def test_t024_provenance_binding_unassigned_guard_provider_price_list_and_
                 "/api/v1/appointments",
                 json={
                     "patient_id": 1001,
-                    "date_time": "2026-12-28T17:15:00",
+                    "date_time": "2026-12-28T18:00:00",
                     "doctor_id": None,
                     "duration_minutes": 30,
                 },

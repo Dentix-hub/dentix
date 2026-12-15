@@ -28,19 +28,20 @@ ARCHIVE_COLUMNS = {
     'lab_orders': frozenset('id patient_id laboratory_id work_item_id treatment_id work_type tooth_number shade material cost price_to_patient status notes order_date delivery_date received_date tenant_id doctor_id'.split()),
     'lab_payments': frozenset('id laboratory_id lab_order_id amount date notes method tenant_id'.split()),
     'laboratories': frozenset('id name phone address contact_person email specialties notes tenant_id is_active created_at'.split()),
+    'material_categories': frozenset('id tenant_id name_en name_ar default_type default_unit'.split()),
     'material_learning_logs': frozenset('id tenant_id session_id material_id total_consumed calculation_data created_at'.split()),
     'material_sessions': frozenset('id tenant_id stock_item_id patient_id opened_at status is_disposed disposal_reason remaining_est current_uses doctor_id closed_at total_amount_consumed'.split()),
     'materials': frozenset('id tenant_id name type base_unit alert_threshold standard_price max_uses category_id brand packaging_ratio is_deleted deleted_at'.split()),
     'next_visit_requests': frozenset('id tenant_id patient_id care_session_id work_item_id requested_by_user_id reason suggested_duration_minutes preferred_time_window_start preferred_time_window_end status notes associated_work_item_ids assigned_doctor_id stopped_at stopped_reason stopped_by_user_id postponed_to_date postponed_reason postponed_by_user_id handoff_at handoff_reason handoff_by_user_id handoff_to_user_id created_at updated_at'.split()),
-    'patients': frozenset('id name age phone email address medical_history notes created_at date_of_birth date_of_birth_precision age_recorded_at is_deleted deleted_at tenant_id assigned_doctor_id default_price_list_id'.split()),
-    'payments': frozenset('id patient_id doctor_id amount date notes tenant_id'.split()),
+    'patients': frozenset('id name age phone email address medical_history notes created_at date_of_birth date_of_birth_precision age_recorded_at is_deleted deleted_at tenant_id assigned_doctor_id default_price_list_id clinic_file_number'.split()),
+    'payments': frozenset('id patient_id doctor_id amount date notes tenant_id payment_method receipt_number'.split()),
     'prescriptions': frozenset('id tenant_id patient_id medications notes date'.split()),
     'price_list_items': frozenset('id price_list_id procedure_id price discount_percent insurance_code max_units requires_approval created_at updated_at'.split()),
     'price_lists': frozenset('id tenant_id name type description is_default is_active insurance_provider_id coverage_percent copay_percent copay_fixed effective_from effective_to created_at updated_at'.split()),
     'procedure_chart_styles': frozenset('id tenant_id procedure_name template color_key created_at updated_at'.split()),
     'procedure_material_weights': frozenset('id procedure_id material_id category_id tenant_id weight current_average_usage sample_size'.split()),
     'procedures': frozenset('id name code category price tenant_id'.split()),
-    'salary_payments': frozenset('id user_id month amount payment_date is_partial days_worked notes tenant_id'.split()),
+    'salary_payments': frozenset('id user_id month amount payment_date is_partial days_worked notes tenant_id allowances bonuses deductions overtime net_amount is_reversed reversed_at reversal_reason'.split()),
     'saved_medications': frozenset('id tenant_id name strength frequency duration default_dose notes created_at'.split()),
     'stock_items': frozenset('id warehouse_id batch_id tenant_id quantity'.split()),
     'stock_movements': frozenset('id tenant_id stock_item_id change_amount reason reference_id created_at performed_by'.split()),
@@ -88,6 +89,19 @@ CLINICAL_REFERENCE_COLUMNS = {
 CLINICAL_REFERENCE_LIST_COLUMNS = {
     'next_visit_requests': {'associated_work_item_ids': 'clinical_work_items'},
 }
+
+def archive_counts_match(header_counts, data):
+    """Allow legacy archives to omit a zero-count additive section key.
+
+    Older authenticated archives predate tenant-owned material categories, so
+    their signed header counts do not contain ``material_categories`` while the
+    adapter materializes that section as an empty list. Every recorded count
+    must still exist and match exactly, and any unrecorded section must be empty.
+    """
+    if not isinstance(header_counts, dict) or not set(header_counts).issubset(data):
+        return False
+    return all(header_counts.get(name, 0) == len(rows) for name, rows in data.items())
+
 
 def validate_archive_sections(payload, *, tenant_id, require_complete=True):
     """Reject unrecognized sections, columns, ownership and duplicate row IDs.

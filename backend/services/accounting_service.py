@@ -36,6 +36,21 @@ class AccountingService(PreviousAccountingService):
             return datetime.strptime(value, "%Y-%m-%d").date()
         return value
 
+    async def _tenant_created_date(self):
+        """Clinic creation date, the earliest possible compensation boundary."""
+        if not hasattr(self, "_tenant_created_date_cache"):
+            created_at = (
+                await self.db.execute(
+                    select(models.Tenant.created_at).where(
+                        models.Tenant.id == self.tenant_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if isinstance(created_at, datetime):
+                created_at = created_at.date()
+            self._tenant_created_date_cache = self._coerce_date(created_at)
+        return self._tenant_created_date_cache
+
     async def _period_fixed_amount_for_user(
         self,
         monthly_amount: float,
@@ -52,10 +67,16 @@ class AccountingService(PreviousAccountingService):
             return 0.0
 
         hire_date = self._coerce_date(hire_date)
-        if hire_date:
-            start_date = max(start_date, hire_date)
-            if start_date > end_date:
-                return 0.0
+        tenant_created_date = await self._tenant_created_date()
+        # A clinic cannot owe a fixed salary before it existed. An explicit
+        # hire date still wins over the clinic creation date.
+        effective_start = max(
+            start_date,
+            hire_date or tenant_created_date or start_date,
+        )
+        if effective_start > end_date:
+            return 0.0
+        start_date = effective_start
 
         total = 0.0
         cursor = start_date
@@ -288,6 +309,10 @@ class AccountingService(PreviousAccountingService):
 
         for row in rows:
             hire_date = self._coerce_date(hire_dates.get(row.get("id")))
+            starts_in_future = bool(hire_date and hire_date > date.today())
+            row["starts_in_future"] = starts_in_future
+            if starts_in_future:
+                row["accrued_to_date"] = 0.0
             if hire_date and hire_date > month_end:
                 paid_amount = float(row.get("paid_amount") or 0.0)
                 row["is_new_this_month"] = False
@@ -295,6 +320,8 @@ class AccountingService(PreviousAccountingService):
                 row["prorated_salary"] = 0.0
                 row["payable_amount"] = 0.0
                 row["remaining_amount"] = 0.0
+                row["month_end_entitlement"] = 0.0
+                row["accrued_to_date"] = 0.0
                 row["status"] = "paid" if paid_amount > 0 else "unpaid"
                 row["is_paid"] = paid_amount > 0
         return data
@@ -308,6 +335,10 @@ class AccountingService(PreviousAccountingService):
         is_partial: bool,
         days_worked: Optional[int],
         notes: Optional[str],
+        allowances: float = 0.0,
+        bonuses: float = 0.0,
+        deductions: float = 0.0,
+        overtime: float = 0.0,
     ) -> Dict[str, Any]:
         """Reject salary payments for months before the employee was hired."""
         try:
@@ -322,6 +353,10 @@ class AccountingService(PreviousAccountingService):
                 is_partial,
                 days_worked,
                 notes,
+                allowances=allowances,
+                bonuses=bonuses,
+                deductions=deductions,
+                overtime=overtime,
             )
 
         hire_date = (
@@ -337,6 +372,10 @@ class AccountingService(PreviousAccountingService):
             return {
                 "error": "لا يوجد راتب مستحق لهذا الشهر لأن تاريخ التعيين لاحق له"
             }
+        if hire_date and hire_date > date.today():
+            return {
+                "error": "لا يمكن صرف الراتب قبل تاريخ التعيين"
+            }
 
         return await super().process_salary_payment(
             user_id,
@@ -346,6 +385,10 @@ class AccountingService(PreviousAccountingService):
             is_partial,
             days_worked,
             notes,
+            allowances=allowances,
+            bonuses=bonuses,
+            deductions=deductions,
+            overtime=overtime,
         )
 
     async def get_doctor_details_data(

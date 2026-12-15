@@ -1,4 +1,5 @@
 import { Navigate, useLocation } from 'react-router-dom';
+import { usePermissions } from '@/auth/usePermissions';
 import { useFinancePermissions } from './useFinancePermissions';
 
 function sharedPeriodSearch(search) {
@@ -11,24 +12,38 @@ function sharedPeriodSearch(search) {
     return next.toString();
 }
 
-/** Smart index redirect based on the user's authorized Finance destination. */
+/** Smart index redirect based on the first Finance destination the user may view. */
 export default function FinanceIndexRedirect() {
     const location = useLocation();
+    const { canViewModule } = usePermissions();
     const {
         canViewOverview,
         canViewPatientAccounts,
         canViewPayments,
         canViewExpenses,
         canViewActivity,
+        canViewPayroll,
+        canViewReports,
         isDoctor,
     } = useFinancePermissions();
 
-    let pathname = '/finance/patient-accounts';
-    if (canViewOverview) pathname = '/finance/overview';
-    else if (isDoctor) pathname = '/finance/team/doctors';
-    else if (canViewPayments) pathname = '/finance/cash-movements/payments';
-    else if (canViewExpenses || canViewActivity) pathname = '/finance/cash-movements';
-    else if (canViewPatientAccounts) pathname = '/finance/patient-accounts';
+    const canViewFinance = canViewModule('finance');
+    const canViewReportsModule = canViewModule('reports');
+
+    // Keep this list in the same order as the Finance navigation so the index
+    // lands on the first destination the user can actually open.
+    const destinations = [
+        { pathname: '/finance/overview', allowed: canViewReportsModule && canViewOverview },
+        { pathname: '/finance/patient-accounts', allowed: canViewPatientAccounts },
+        { pathname: '/finance/cash-movements/payments', allowed: canViewFinance && canViewPayments },
+        { pathname: '/finance/cash-movements/expenses', allowed: canViewFinance && canViewExpenses },
+        { pathname: '/finance/cash-movements/activity', allowed: canViewFinance && canViewActivity },
+        { pathname: '/finance/team/doctors', allowed: isDoctor || canViewPayroll },
+        { pathname: '/finance/reports', allowed: canViewReportsModule && canViewReports },
+    ];
+
+    const pathname = destinations.find((destination) => destination.allowed)?.pathname
+        || '/finance/patient-accounts';
 
     const periodSearch = sharedPeriodSearch(location.search);
     return (

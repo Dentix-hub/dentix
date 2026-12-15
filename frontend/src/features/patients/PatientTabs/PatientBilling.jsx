@@ -10,12 +10,30 @@ import {
 } from '@/hooks/usePatientDetails';
 import { getPatientClinicalCharges, invoiceClinicalCharge, voidClinicalCharge } from '@/api/clinicalCharges';
 import { useFinancePermissions } from '@/features/finance/useFinancePermissions';
-import { Button, DentixMenu, DentixMenuItem, Input, Modal, TabGroup, toast } from '@/shared/ui';
+import { formatMoney } from '@/features/finance/utils/currencyFormatter';
+import { getPaymentMethodLabel } from '@/features/finance/utils/paymentMethods';
+import { Button, DentixMenu, DentixMenuItem, EmptyState, Input, Modal, TabGroup, toast } from '@/shared/ui';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 import { formatApiError } from '@/utils/formatApiError';
 import PatientAccountAdjustmentModal from '../modals/PatientAccountAdjustmentModal';
 
 const roundMoney = (val) => Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
+
+const CURRENCY_LABEL = 'EGP';
+
+const MoneyAmount = ({ value, className = '', minimumFractionDigits = 0 }) => (
+    <span className={`inline-flex items-baseline gap-1 ${className}`}>
+        <span className="tabular-nums">
+            {formatMoney(value, {
+                currency: CURRENCY_LABEL,
+                locale: 'en-US',
+                minimumFractionDigits,
+                showSymbol: false,
+            })}
+        </span>
+        <span className="text-[0.65em] font-semibold text-text-muted">{CURRENCY_LABEL}</span>
+    </span>
+);
 
 const PatientBilling = ({
     _patientId,
@@ -173,18 +191,22 @@ const PatientBilling = ({
                             id: 'payments',
                             label: t('patientDetails.billing.tabs.payments'),
                         },
-                        {
-                            id: 'adjustments',
-                            testId: 'tab-adjustments',
-                            label: t('patientDetails.billing.tabs.adjustments', 'Account Adjustments'),
-                            badge: adjustmentsList.length > 0 ? adjustmentsList.length : undefined,
-                        },
+                        ...(adjustmentsList.length > 0 || canAdjustPatientAccount
+                            ? [{
+                                id: 'adjustments',
+                                testId: 'tab-adjustments',
+                                label: t('patientDetails.billing.tabs.adjustments', 'Account Adjustments'),
+                                badge: adjustmentsList.length > 0 ? adjustmentsList.length : undefined,
+                            }]
+                            : []),
                     ]}
                 />
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <Button type="button" variant="primary" size="sm" onClick={onAddPayment} className="min-h-10">
-                        {t('patientDetails.billing.add_payment')}
-                    </Button>
+                    {onAddPayment && (
+                        <Button type="button" variant="primary" size="sm" onClick={onAddPayment} className="min-h-10">
+                            {t('patientDetails.billing.add_payment')}
+                        </Button>
+                    )}
                     <Button type="button" variant="secondary" size="sm" onClick={onPrintInvoice} className="min-h-10 gap-1.5">
                         <Printer size={14} aria-hidden="true" /> {t('patientDetails.billing.print_invoice')}
                     </Button>
@@ -234,27 +256,27 @@ const PatientBilling = ({
                 <div className="p-4">
                     <p className="text-xs font-medium text-text-secondary mb-1">{t('patientDetails.billing.stats.total_treatments')}</p>
                     <p className="text-2xl font-bold text-text-primary tabular-nums">
-                        {totalTreatments}
+                        <MoneyAmount value={totalTreatments} />
                     </p>
                     {generalDiscounts > 0 && (
                         <p className="text-xs text-amber-700 dark:text-amber-400 font-medium mt-1 tabular-nums">
-                            {t('patientDetails.billing.stats.general_discount_badge', 'General discount: {{amount}}', { amount: generalDiscounts })}
+                            {t('patientDetails.billing.stats.general_discount_badge', 'General discount: {{amount}}', { amount: `${formatMoney(generalDiscounts, { currency: CURRENCY_LABEL, locale: 'en-US', showSymbol: false })} ${CURRENCY_LABEL}` })}
                         </p>
                     )}
                 </div>
                 <div className="p-4">
                     <p className="text-xs font-medium text-text-secondary mb-1">{t('patientDetails.billing.stats.paid')}</p>
-                    <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">{totalPayments}</p>
+                    <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums"><MoneyAmount value={totalPayments} /></p>
                     {(refundsTotal > 0 || transferNet !== 0) && (
                         <div className="flex flex-wrap gap-2 mt-1 text-xs font-medium tabular-nums">
                             {refundsTotal > 0 && (
                                 <span className="text-rose-700 dark:text-rose-400">
-                                    {t('patientDetails.billing.stats.refund_badge', 'Refunded: {{amount}}', { amount: refundsTotal })}
+                                    {t('patientDetails.billing.stats.refund_badge', 'Refunded: {{amount}}', { amount: `${formatMoney(refundsTotal, { currency: CURRENCY_LABEL, locale: 'en-US', showSymbol: false })} ${CURRENCY_LABEL}` })}
                                 </span>
                             )}
                             {transferNet !== 0 && (
                                 <span className="text-primary-700 dark:text-primary-300">
-                                    {t('patientDetails.billing.stats.transfer_net_badge', 'Transfers net: {{amount}}', { amount: transferNet })}
+                                    {t('patientDetails.billing.stats.transfer_net_badge', 'Transfers net: {{amount}}', { amount: `${formatMoney(transferNet, { currency: CURRENCY_LABEL, locale: 'en-US', showSymbol: false })} ${CURRENCY_LABEL}` })}
                                 </span>
                             )}
                         </div>
@@ -263,14 +285,14 @@ const PatientBilling = ({
                 <div className="p-4">
                     <p className="text-xs font-medium text-text-secondary mb-1">{t('patientDetails.billing.stats.remaining')}</p>
                     <p className={`text-2xl font-bold tabular-nums ${totalRemaining > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-text-primary'}`}>
-                        {totalRemaining}
+                        <MoneyAmount value={totalRemaining} />
                     </p>
                     {creditBalance > 0 && (
                         <span
                             data-testid="credit-balance-badge"
                             className="inline-block mt-1 px-2 py-0.5 text-xs font-semibold rounded-control bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 tabular-nums"
                         >
-                            {t('patientDetails.billing.stats.credit_balance', 'Credit Balance')}: {creditBalance}
+                            {t('patientDetails.billing.stats.credit_balance', 'Credit Balance')}: <MoneyAmount value={creditBalance} />
                         </span>
                     )}
                 </div>
@@ -315,7 +337,7 @@ const PatientBilling = ({
                                                 #{charge.work_item_id}
                                             </td>
                                             <td className="p-3.5 font-semibold text-text-primary tabular-nums">
-                                                {charge.amount}
+                                                <MoneyAmount value={charge.amount} minimumFractionDigits={2} />
                                             </td>
                                             <td className="p-3.5">
                                                 {charge.status === 'pending' && (
@@ -390,9 +412,9 @@ const PatientBilling = ({
                                     <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
                                         <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{new Date(item.date).toLocaleDateString()}</td>
                                         <td className="p-3.5 font-semibold text-text-primary">{item.procedure} <span className="text-xs font-normal text-text-muted tabular-nums">({fdiToPalmer(item.tooth_number) || ''})</span></td>
-                                        <td className="p-3.5 font-semibold text-text-primary tabular-nums">{item.cost}</td>
-                                        <td className="p-3.5 text-rose-600 dark:text-rose-400 tabular-nums">{item.discount > 0 ? item.discount : '-'}</td>
-                                        <td className="p-3.5 font-semibold text-text-primary tabular-nums">{item.cost - (item.discount || 0)}</td>
+                                        <td className="p-3.5 font-semibold text-text-primary tabular-nums"><MoneyAmount value={item.cost} /></td>
+                                        <td className="p-3.5 text-rose-600 dark:text-rose-400 tabular-nums">{item.discount > 0 ? <MoneyAmount value={item.discount} /> : '-'}</td>
+                                        <td className="p-3.5 font-semibold text-text-primary tabular-nums"><MoneyAmount value={item.cost - (item.discount || 0)} /></td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -412,8 +434,10 @@ const PatientBilling = ({
                         <table className="w-full text-start">
                             <thead className="bg-surface-subtle text-text-secondary text-xs font-semibold">
                                 <tr>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('finance.payments.receipt_num', 'رقم السند')}</th>
                                     <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.date')}</th>
                                     <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.amount')}</th>
+                                    <th className="p-3.5 whitespace-nowrap text-start">{t('finance.payments.payment_method', 'طريقة الدفع')}</th>
                                     <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.notes')}</th>
                                     <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.actions')}</th>
                                 </tr>
@@ -421,11 +445,21 @@ const PatientBilling = ({
                             <tbody className="divide-y divide-border">
                                 {payments.map(item => (
                                     <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
+                                        <td className="p-3.5 whitespace-nowrap font-mono text-xs font-semibold text-text-secondary tabular-nums">
+                                            #{item.receipt_number ?? item.id}
+                                        </td>
                                         <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{new Date(item.date).toLocaleDateString()}</td>
-                                        <td className="p-3.5 font-semibold text-emerald-700 dark:text-emerald-400 text-base tabular-nums">{item.amount}</td>
+                                        <td className="p-3.5 font-semibold text-emerald-700 dark:text-emerald-400 text-base tabular-nums"><MoneyAmount value={item.amount} /></td>
+                                        <td className="p-3.5 whitespace-nowrap text-xs font-medium text-text-secondary">
+                                            <span className="inline-flex rounded-control border border-border bg-surface-subtle px-2 py-0.5">
+                                                {getPaymentMethodLabel(item.payment_method, t)}
+                                            </span>
+                                        </td>
                                         <td className="p-3.5 text-sm text-text-secondary">{item.notes || '-'}</td>
                                         <td className="p-3.5">
-                                            <button type="button" onClick={() => onDeletePayment(item.id)} className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"><Trash2 size={15} /></button>
+                                            {onDeletePayment && (
+                                                <button type="button" onClick={() => onDeletePayment(item.id)} className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"><Trash2 size={15} /></button>
+                                            )}
                                         </td>
                                     </tr>
                                 ))}
@@ -437,7 +471,7 @@ const PatientBilling = ({
             )}
 
             {/* Account Adjustments Tab Content */}
-            {billingTab === 'adjustments' && (
+            {billingTab === 'adjustments' && (adjustmentsList.length > 0 || canAdjustPatientAccount) && (
                 <div
                     data-testid="patient-adjustments-card"
                     className="bg-surface rounded-card border border-border overflow-hidden"
@@ -448,8 +482,25 @@ const PatientBilling = ({
                         </h3>
                     </div>
                     {adjustmentsList.length === 0 ? (
-                        <div className="p-8 text-center text-text-secondary">
-                            {t('patientDetails.billing.adjustments.empty', 'No account adjustments recorded')}
+                        <div className="p-4 sm:p-6">
+                            <EmptyState
+                                icon={ArrowLeftRight}
+                                title={t('patientDetails.billing.adjustments.empty_title', 'No account adjustments yet')}
+                                description={canAdjustPatientAccount
+                                    ? t('patientDetails.billing.adjustments.empty_description', 'Apply a general discount, refund, or credit transfer to this account.')
+                                    : t('patientDetails.billing.adjustments.empty_readonly', 'Adjustments recorded by the finance team will appear here.')}
+                                action={canAdjustPatientAccount ? (
+                                    <Button
+                                        type="button"
+                                        variant="primary"
+                                        size="sm"
+                                        data-testid="btn-empty-adjustment"
+                                        onClick={() => setAdjustmentModalMode('general_discount')}
+                                    >
+                                        {t('patientDetails.billing.adjustments.add_btn', 'New Adjustment')}
+                                    </Button>
+                                ) : undefined}
+                            />
                         </div>
                     ) : (
                         <div className="overflow-x-auto">
@@ -477,7 +528,7 @@ const PatientBilling = ({
                                                 )}
                                             </td>
                                             <td className="p-3.5 whitespace-nowrap font-semibold text-text-primary tabular-nums">
-                                                {row.amount}
+                                                <MoneyAmount value={row.amount} />
                                             </td>
                                             <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary">
                                                 {row.doctor_name || '-'}

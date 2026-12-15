@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from backend.core.response import success_response, StandardResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional
 
 from ..models import InsuranceProvider, PriceList, User
@@ -20,12 +20,20 @@ router = APIRouter(prefix="/insurance-providers", tags=["Insurance"])
 
 
 class InsuranceProviderCreate(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=255)
     code: Optional[str] = None
     contact_email: Optional[str] = None
     contact_phone: Optional[str] = None
     address: Optional[str] = None
     notes: Optional[str] = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("name must not be blank")
+        return cleaned
 
 
 class InsuranceProviderResponse(BaseModel):

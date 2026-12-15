@@ -65,6 +65,12 @@ class Appointment(Base):
     def patient_name(self):
         return self.patient.name if self.patient else "Unknown"
 
+    @property
+    def doctor_name(self):
+        if self.doctor:
+            return self.doctor.full_name or self.doctor.username
+        return None
+
 
 class ToothStatus(Base):
     __tablename__ = "tooth_status"

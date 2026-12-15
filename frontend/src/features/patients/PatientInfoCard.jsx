@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Edit2, FileText, Hash, Plus, User as UserIcon, Phone, MapPin } from 'lucide-react';
+import { Edit2, FileText, Hash, Plus, User as UserIcon, Phone, MapPin, Stethoscope } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getPriceList } from '@/api';
 import { Button } from '@/shared/ui';
@@ -67,6 +67,7 @@ const PatientInfoCard = ({ patient, onEdit, onPrescription, onNewAppointment }) 
     if (!patient) return null;
 
     const hasMedicalAlert = Boolean(patient.medical_alert?.has_alert);
+    const assignedDoctorName = patient.assigned_doctor_name || patient.assigned_doctor?.full_name;
 
     return (
         <section
@@ -105,6 +106,17 @@ const PatientInfoCard = ({ patient, onEdit, onPrescription, onNewAppointment }) 
                             <Phone size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
                             <span className="break-all">{patient.phone || t('patientDetails.info_card.no_phone')}</span>
                         </span>
+                        {assignedDoctorName && (
+                            <>
+                                <span className="hidden text-border-strong md:block" aria-hidden="true">•</span>
+                                <span className="inline-flex min-h-6 max-w-full items-center gap-1.5" dir="auto">
+                                    <Stethoscope size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
+                                    <span className="min-w-0 break-words">
+                                        {t('patients.assigned_doctor')}: <strong className="font-semibold text-text-primary">{assignedDoctorName}</strong>
+                                    </span>
+                                </span>
+                            </>
+                        )}
                         {patient.address && (
                             <>
                                 <span className="hidden text-border-strong md:block" aria-hidden="true">•</span>
@@ -119,15 +131,21 @@ const PatientInfoCard = ({ patient, onEdit, onPrescription, onNewAppointment }) 
             </div>
 
             <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center lg:min-w-fit">
-                <Button type="button" variant="secondary" size="sm" icon={FileText} onClick={onPrescription} className="min-h-10">
-                    {t('patientDetails.info_card.prescription')}
-                </Button>
-                <Button type="button" variant="secondary" size="sm" icon={Edit2} onClick={onEdit} className="min-h-10">
-                    {t('patientDetails.info_card.edit_data')}
-                </Button>
-                <Button type="button" variant="primary" size="sm" icon={Plus} onClick={onNewAppointment} className="col-span-2 min-h-10 sm:col-span-1">
-                    {t('patientDetails.info_card.new_appointment')}
-                </Button>
+                {onPrescription && (
+                    <Button type="button" variant="secondary" size="sm" icon={FileText} onClick={onPrescription} className="min-h-10">
+                        {t('patientDetails.info_card.prescription')}
+                    </Button>
+                )}
+                {onEdit && (
+                    <Button type="button" variant="secondary" size="sm" icon={Edit2} onClick={onEdit} className="min-h-10">
+                        {t('patientDetails.info_card.edit_data')}
+                    </Button>
+                )}
+                {onNewAppointment && (
+                    <Button type="button" variant="primary" size="sm" icon={Plus} onClick={onNewAppointment} className="col-span-2 min-h-10 sm:col-span-1">
+                        {t('patientDetails.info_card.new_appointment')}
+                    </Button>
+                )}
             </div>
         </section>
     );

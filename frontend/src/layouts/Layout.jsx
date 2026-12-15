@@ -29,6 +29,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useHotkeys } from 'react-hotkeys-hook';
 import { useAuth } from '@/auth/useAuth';
+import { usePermissions } from '@/auth/usePermissions';
 import GlobalSearch from '@/shared/ui/GlobalSearch';
 import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 import NotificationBell from '@/shared/ui/NotificationBell';
@@ -61,6 +62,7 @@ const Layout = () => {
     const { tenant, hasFeature } = useTenantStore();
     const { entitlements } = useTenantEntitlements();
     const { user: currentUser, logout } = useAuth();
+    const { canViewModule } = usePermissions();
     const hasAIAssistant = hasFeature('AI_ASSISTANT');
     const [logoError, setLogoError] = useState(false);
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -159,28 +161,21 @@ const Layout = () => {
     } else {
         navItems = [
             { icon: Home, label: t('sidebar.dashboard'), path: '/' },
-            { icon: Calendar, label: t('sidebar.appointments'), path: '/appointments' },
-            { icon: Users2, label: t('sidebar.patients'), path: '/patients' },
-            { icon: Package, label: t('sidebar.inventory'), path: '/inventory' },
         ];
-
-        let hasLabPermission = isAdmin;
-        if (!isAdmin && currentUser?.permissions) {
-            try {
-                const perms = typeof currentUser.permissions === 'string'
-                    ? JSON.parse(currentUser.permissions)
-                    : currentUser.permissions;
-                if (Array.isArray(perms) && perms.includes('manage_lab')) hasLabPermission = true;
-            } catch {
-                // Preserve current behavior when legacy permission payloads are malformed.
-            }
+        if (canViewModule('appointments')) {
+            navItems.push({ icon: Calendar, label: t('sidebar.appointments'), path: '/appointments' });
         }
-        if (hasLabPermission && hasFeature('LABORATORIES')) {
+        if (canViewModule('patients')) {
+            navItems.push({ icon: Users2, label: t('sidebar.patients'), path: '/patients' });
+        }
+        if (canViewModule('inventory')) {
+            navItems.push({ icon: Package, label: t('sidebar.inventory'), path: '/inventory' });
+        }
+        if (canViewModule('labs') && hasFeature('LABORATORIES')) {
             navItems.push({ icon: FlaskConical, label: t('sidebar.labs'), path: '/labs' });
         }
 
-        const canAccessFinance = isAdmin || role === 'manager' || role === 'accountant' || role === 'receptionist' || role === 'doctor';
-        if (canAccessFinance) {
+        if (canViewModule('finance') || canViewModule('reports')) {
             navItems.push({ icon: Banknote, label: t('sidebar.finance', 'المالية'), path: '/finance' });
         }
 
@@ -340,6 +335,7 @@ const Layout = () => {
                             <div className="flex w-full min-w-0 flex-col items-center">
                                 <p
                                     id="sidebar-clinic-name"
+                                    dir="auto"
                                     className="max-w-full break-words text-center text-sm font-semibold tracking-tight text-text-primary sm:text-base"
                                 >
                                     {isSuperAdmin ? t('sidebar.system_admin') : (tenant?.name || t('common.default_clinic_name'))}

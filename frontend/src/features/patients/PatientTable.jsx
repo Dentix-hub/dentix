@@ -1,7 +1,7 @@
 import { memo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Archive, CalendarPlus, ExternalLink, MoreVertical, Phone, RefreshCw, SearchX, UserRound, Users, MessageCircle } from 'lucide-react';
+import { Archive, CalendarPlus, ExternalLink, MoreVertical, Phone, RefreshCw, RotateCcw, SearchX, UserRound, Users, MessageCircle } from 'lucide-react';
 import { Button, DentixMenu, DentixMenuItem, DentixMenuSeparator, SkeletonBox } from '@/shared/ui';
 import { useAuth } from '@/auth/useAuth';
 import MedicalAlertBadge from './components/MedicalAlertBadge';
@@ -41,13 +41,23 @@ function PatientIdentity({ patient }) {
     );
 }
 
-function RowActions({ patient, canArchive, onArchive, align = 'end' }) {
+function RowActions({ patient, canArchive, onArchive, canRestore, onRestore, isArchived, align = 'end' }) {
     const { t } = useTranslation();
     const moreBtnRef = useRef(null);
     const waHref = whatsappHref(patient.phone);
     const hasSecondaryActions = Boolean(patient.phone || waHref || canArchive);
     return (
         <div className={`flex flex-wrap items-center gap-2 ${align === 'start' ? 'justify-start' : 'justify-end'}`}>
+            {isArchived && canRestore && (
+                <button
+                    type="button"
+                    onClick={() => onRestore?.(patient.id, patient.name)}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-control border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 md:min-h-10 dark:border-emerald-800/60 dark:bg-emerald-950/30 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
+                >
+                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                    {t('patients.restore_patient')}
+                </button>
+            )}
             <Link
                 to={`/appointments?patient_id=${patient.id}`}
                 className="flex h-11 w-11 md:h-10 md:w-10 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-primary-700 dark:hover:text-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-700/30"
@@ -123,10 +133,11 @@ function LoadingRows() {
     );
 }
 
-export default memo(function PatientTable({ patients, isLoading, isError, searchQuery, onRetry, onArchive, onAdd, hasNextPage, isFetchingNextPage, onLoadMore }) {
+export default memo(function PatientTable({ patients, isLoading, isError, searchQuery, scope, onRetry, onArchive, canRestore, onRestore, onAdd, hasNextPage, isFetchingNextPage, onLoadMore }) {
     const { t } = useTranslation();
     const { user } = useAuth();
     const canArchive = ['admin', 'super_admin'].includes(user?.role);
+    const isArchived = scope === 'archived';
 
     if (isLoading) return <LoadingRows />;
 
@@ -181,7 +192,7 @@ export default memo(function PatientTable({ patients, isLoading, isError, search
                                 <td className="px-5 py-3 text-sm text-text-secondary tabular-nums">{patient.age ? t('patientDetails.info_card.age_years', { age: patient.age }) : '—'}</td>
                                 <td className="px-5 py-3 text-sm text-text-secondary tabular-nums"><span dir="ltr">{patient.phone || '—'}</span></td>
                                 <td className="px-5 py-3 text-sm text-text-secondary">{patient.assigned_doctor_name || '—'}</td>
-                                <td className="px-5 py-3"><RowActions patient={patient} canArchive={canArchive} onArchive={onArchive} /></td>
+                                <td className="px-5 py-3"><RowActions patient={patient} canArchive={canArchive && !isArchived} onArchive={onArchive} canRestore={canRestore} onRestore={onRestore} isArchived={isArchived} /></td>
                             </tr>
                         ))}
                     </tbody>
@@ -201,7 +212,7 @@ export default memo(function PatientTable({ patients, isLoading, isError, search
                             {patient.assigned_doctor_name ? <span className="inline-flex items-center gap-1"><UserRound className="h-3 w-3" />{patient.assigned_doctor_name}</span> : null}
                         </div>
                         <div className="mt-2 ms-[3rem] border-t border-border/60 pt-2">
-                            <RowActions patient={patient} canArchive={canArchive} onArchive={onArchive} align="start" />
+                            <RowActions patient={patient} canArchive={canArchive && !isArchived} onArchive={onArchive} canRestore={canRestore} onRestore={onRestore} isArchived={isArchived} align="start" />
                         </div>
                     </article>
                 ))}

@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, useContext, useRef } from 'react';
-import { QueryClientContext } from '@tanstack/react-query';
+import { useState, useCallback, useContext } from 'react';
+import { useQuery, QueryClientContext } from '@tanstack/react-query';
 import logger from '@/utils/logger';
 import { FlaskConical, CheckCircle, Clock, AlertCircle, Plus, Edit2, Trash2 } from 'lucide-react';
 import { getPatientLabOrders, getLaboratories, createLabOrder, updateLabOrder, deleteLabOrder, getPatientTreatments } from '@/api';
@@ -30,20 +30,47 @@ const INITIAL_LAB_ORDER = {
     cost: '',
     paid_now: '',
     price_to_patient: '',
+    delivery_date: '',
+    status: 'pending',
     notes: '',
 };
 
-const LabOrdersTab = ({ patientId, treatments = null }) => {
+const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
     const { t } = useTranslation();
     const queryClient = useContext(QueryClientContext);
-    const treatmentsRef = useRef(treatments);
-    treatmentsRef.current = treatments;
 
-    const [labOrders, setLabOrders] = useState([]);
-    const [laboratories, setLaboratories] = useState([]);
-    const [patientTreatments, setPatientTreatments] = useState(Array.isArray(treatments) ? treatments : []);
-    const [loading, setLoading] = useState(false);
-    const [loadError, setLoadError] = useState(false);
+    const labOrdersQuery = useQuery({
+        queryKey: ['patient', patientId, 'lab-orders'],
+        queryFn: async () => {
+            const res = await getPatientLabOrders(patientId);
+            return Array.isArray(res?.data) ? res.data : [];
+        },
+        enabled: Boolean(patientId),
+    });
+    const laboratoriesQuery = useQuery({
+        queryKey: ['laboratories'],
+        queryFn: async () => {
+            const res = await getLaboratories();
+            return Array.isArray(res?.data) ? res.data : [];
+        },
+        enabled: Boolean(patientId),
+    });
+    const treatmentsQuery = useQuery({
+        queryKey: ['patient', patientId, 'treatments'],
+        queryFn: async () => {
+            const res = await getPatientTreatments(patientId);
+            return Array.isArray(res?.data) ? res.data : [];
+        },
+        enabled: Boolean(patientId) && !Array.isArray(treatments),
+    });
+
+    const labOrders = labOrdersQuery.data ?? [];
+    const laboratories = laboratoriesQuery.data ?? [];
+    const patientTreatments = Array.isArray(treatments) ? treatments : (treatmentsQuery.data ?? []);
+    const loading = labOrdersQuery.isLoading;
+    const loadError = labOrdersQuery.isError;
+    const reload = labOrdersQuery.refetch;
+
     const [isSaving, setIsSaving] = useState(false);
     const [modalError, setModalError] = useState('');
     // Modal State
@@ -51,12 +78,6 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
     const [editingLabOrder, setEditingLabOrder] = useState(null);
     const [newLabOrder, setNewLabOrder] = useState(INITIAL_LAB_ORDER);
     const [deleteOrderId, setDeleteOrderId] = useState(null);
-
-    useEffect(() => {
-        if (Array.isArray(treatments)) {
-            setPatientTreatments(treatments);
-        }
-    }, [treatments]);
 
     const invalidateLabQueries = useCallback(() => {
         if (!queryClient || !patientId) return;
@@ -68,34 +89,6 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
         }
         invalidatePatientClinicalQueries(queryClient, patientId);
     }, [queryClient, patientId]);
-
-    const loadData = useCallback(async () => {
-        setLoading(true);
-        setLoadError(false);
-        try {
-            const currentTreatments = treatmentsRef.current;
-            const [ordersRes, labsRes, treatmentsRes] = await Promise.all([
-                getPatientLabOrders(patientId),
-                getLaboratories(),
-                Array.isArray(currentTreatments)
-                    ? Promise.resolve({ data: currentTreatments })
-                    : getPatientTreatments(patientId).catch(() => ({ data: [] })),
-            ]);
-            setLabOrders(ordersRes.data || []);
-            setLaboratories(labsRes.data || []);
-            setPatientTreatments(treatmentsRes.data || []);
-        } catch (err) {
-            logger.error("Failed to load lab data", err);
-            setLoadError(true);
-        } finally {
-            setLoading(false);
-        }
-    }, [patientId]);
-    useEffect(() => {
-        if (patientId) {
-            loadData();
-        }
-    }, [loadData, patientId]);
     const handleDeleteLabOrder = (orderId) => {
         setDeleteOrderId(orderId);
     };
@@ -104,7 +97,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
         try {
             await deleteLabOrder(deleteOrderId);
             invalidateLabQueries();
-            await loadData();
+            await reload();
         } catch (err) {
             toast.error(formatApiError(err, t('patientDetails.lab_orders.delete_failed')));
         }
@@ -137,6 +130,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                 material: newLabOrder.material,
                 cost: numCost,
                 price_to_patient: parseFloat(newLabOrder.price_to_patient) || 0,
+                delivery_date: newLabOrder.delivery_date ? `${newLabOrder.delivery_date}T00:00:00` : null,
                 notes: newLabOrder.notes
             };
             if (!editingLabOrder) {
@@ -146,7 +140,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                 orderData.treatment_id = parseInt(newLabOrder.treatment_id, 10);
             }
             if (editingLabOrder) {
-                orderData.status = newLabOrder.status;
+                orderData.status = newLabOrder.status || 'pending';
                 await updateLabOrder(editingLabOrder.id, orderData);
             } else {
                 await createLabOrder(orderData);
@@ -156,7 +150,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
             setEditingLabOrder(null);
             setModalError('');
             invalidateLabQueries();
-            await loadData();
+            await reload();
         } catch (err) {
             const msg = formatApiError(err, t('patientDetails.lab_orders.save_error'));
             setModalError(msg);
@@ -201,7 +195,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                 </p>
                 <button
                     type="button"
-                    onClick={loadData}
+                    onClick={() => reload()}
                     className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-sm font-bold transition-colors"
                 >
                     {t('common.retry')}
@@ -237,26 +231,29 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                         <FlaskConical size={18} className="text-primary" aria-hidden="true" />
                         {t('patientDetails.lab_orders.title')}
                     </h3>
-                    <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        icon={Plus}
-                        onClick={() => {
-                            setEditingLabOrder(null);
-                            setNewLabOrder(INITIAL_LAB_ORDER);
-                            setModalError('');
-                            setIsLabOrderModalOpen(true);
-                        }}
-                    >
-                        {t('patientDetails.lab_orders.add_order')}
-                    </Button>
+                    {!readOnly && (
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            icon={Plus}
+                            onClick={() => {
+                                setEditingLabOrder(null);
+                                setNewLabOrder(INITIAL_LAB_ORDER);
+                                setModalError('');
+                                setIsLabOrderModalOpen(true);
+                            }}
+                        >
+                            {t('patientDetails.lab_orders.add_order')}
+                        </Button>
+                    )}
                 </div>
                 <div className="overflow-x-auto">
                     <table className="w-full text-start">
                         <thead className="bg-surface-subtle text-text-secondary text-xs font-semibold">
                             <tr>
                                 <th className="p-3.5 text-start">{t('patientDetails.lab_orders.table.date')}</th>
+                                <th className="p-3.5 text-start">{t('patientDetails.lab_orders.table.delivery_date', 'موعد الاستلام')}</th>
                                 <th className="p-3.5 text-start">{t('patientDetails.lab_orders.table.lab')}</th>
                                 <th className="p-3.5 text-start">{t('patientDetails.lab_orders.table.work_type')}</th>
                                 <th className="p-3.5 text-start">{t('patientDetails.lab_orders.table.tooth')}</th>
@@ -273,6 +270,7 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                             {labOrders.map(order => (
                                 <tr key={order.id} className="hover:bg-surface-hover/50 transition-colors">
                                     <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{new Date(order.order_date).toLocaleDateString()}</td>
+                                    <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{order.delivery_date ? new Date(order.delivery_date).toLocaleDateString() : '-'}</td>
                                     <td className="p-3.5 font-semibold text-text-primary whitespace-nowrap">{order.laboratory_name}</td>
                                     <td className="p-3.5 whitespace-nowrap text-sm">
                                         <span className="font-medium text-text-primary">{order.work_type}</span>
@@ -282,12 +280,14 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                                     <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary">{order.shade || '-'}</td>
                                     <td className="p-3.5 whitespace-nowrap">
                                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-control text-xs font-medium ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' :
+                                            order.status === 'delivered' ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300' :
                                             order.status === 'in_progress' ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300' :
                                                 order.status === 'try_in' ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300' :
                                                     order.status === 'cancelled' ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' :
                                                         'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
                                             }`}>
                                             {order.status === 'completed' && <><CheckCircle size={12} /> {t('patientDetails.lab_orders.status.completed')}</>}
+                                            {order.status === 'delivered' && <><CheckCircle size={12} /> {t('patientDetails.lab_orders.status.delivered', 'تم التسليم')}</>}
                                             {order.status === 'in_progress' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.in_progress')}</>}
                                             {order.status === 'try_in' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.try_in')}</>}
                                             {order.status === 'pending' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.pending')}</>}
@@ -299,36 +299,41 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                                     <td className="p-3.5 font-semibold text-text-secondary whitespace-nowrap tabular-nums">{order.paid_amount ?? 0}</td>
                                     <td className="p-3.5 font-semibold text-text-primary whitespace-nowrap tabular-nums">{order.price_to_patient}</td>
                                     <td className="p-3.5 flex gap-1.5 whitespace-nowrap">
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setEditingLabOrder(order);
-                                                setNewLabOrder({
-                                                    laboratory_id: order.laboratory_id,
-                                                    treatment_id: order.treatment_id || '',
-                                                    work_type: order.work_type,
-                                                    tooth_number: order.tooth_number || '',
-                                                    shade: order.shade || '',
-                                                    material: order.material || '',
-                                                    cost: order.cost,
-                                                    price_to_patient: order.price_to_patient,
-                                                    notes: order.notes || '',
-                                                    status: order.status
-                                                });
-                                                setModalError('');
-                                                setIsLabOrderModalOpen(true);
-                                            }}
-                                            className="p-2 text-text-muted hover:text-primary hover:bg-surface-hover rounded-control transition-colors"
-                                        >
-                                            <Edit2 size={15} />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleDeleteLabOrder(order.id)}
-                                            className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"
-                                        >
-                                            <Trash2 size={15} />
-                                        </button>
+                                        {!readOnly && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setEditingLabOrder(order);
+                                                        setNewLabOrder({
+                                                            laboratory_id: order.laboratory_id,
+                                                            treatment_id: order.treatment_id || '',
+                                                            work_type: order.work_type,
+                                                            tooth_number: order.tooth_number || '',
+                                                            shade: order.shade || '',
+                                                            material: order.material || '',
+                                                            cost: order.cost,
+                                                            price_to_patient: order.price_to_patient,
+                                                            delivery_date: order.delivery_date ? String(order.delivery_date).slice(0, 10) : '',
+                                                            notes: order.notes || '',
+                                                            status: order.status
+                                                        });
+                                                        setModalError('');
+                                                        setIsLabOrderModalOpen(true);
+                                                    }}
+                                                    className="p-2 text-text-muted hover:text-primary hover:bg-surface-hover rounded-control transition-colors"
+                                                >
+                                                    <Edit2 size={15} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteLabOrder(order.id)}
+                                                    className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"
+                                                >
+                                                    <Trash2 size={15} />
+                                                </button>
+                                            </>
+                                        )}
                                     </td>
                                 </tr>
                             ))}
@@ -339,18 +344,20 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                     <div className="p-10 text-center text-text-secondary">
                         <FlaskConical size={36} className="mx-auto mb-3 text-text-muted opacity-40" />
                         <p className="text-sm">{t('patientDetails.lab_orders.empty')}</p>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setEditingLabOrder(null);
-                                setNewLabOrder(INITIAL_LAB_ORDER);
-                                setModalError('');
-                                setIsLabOrderModalOpen(true);
-                            }}
-                            className="mt-3 text-sm text-primary font-semibold hover:underline"
-                        >
-                            {t('patientDetails.lab_orders.add_empty')}
-                        </button>
+                        {!readOnly && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setEditingLabOrder(null);
+                                    setNewLabOrder(INITIAL_LAB_ORDER);
+                                    setModalError('');
+                                    setIsLabOrderModalOpen(true);
+                                }}
+                                className="mt-3 text-sm text-primary font-semibold hover:underline"
+                            >
+                                {t('patientDetails.lab_orders.add_empty')}
+                            </button>
+                        )}
                     </div>
                 )}
             </div>
@@ -556,10 +563,21 @@ const LabOrdersTab = ({ patientId, treatments = null }) => {
                                 <option value="in_progress">{t('patientDetails.lab_orders.status.in_progress')}</option>
                                 <option value="try_in">{t('patientDetails.lab_orders.status.try_in')}</option>
                                 <option value="completed">{t('patientDetails.lab_orders.status.completed')}</option>
+                                <option value="delivered">{t('patientDetails.lab_orders.status.delivered', 'تم التسليم')}</option>
                                 <option value="cancelled">{t('patientDetails.lab_orders.status.cancelled')}</option>
                             </select>
                         </div>
                     )}
+                    <div>
+                        <label htmlFor="lab-order-delivery-date" className="block text-sm font-medium text-text-primary mb-1">{t('patientDetails.lab_orders.modal.delivery_date_label', 'موعد الاستلام المتوقع')}</label>
+                        <input
+                            id="lab-order-delivery-date"
+                            type="date"
+                            value={newLabOrder.delivery_date || ''}
+                            onChange={e => setNewLabOrder({ ...newLabOrder, delivery_date: e.target.value })}
+                            className="w-full p-2.5 bg-input text-text-primary border-border rounded-control outline-none focus:ring-2 focus:ring-primary/20 border focus:border-primary text-sm tabular-nums"
+                        />
+                    </div>
                     <div>
                         <label className="block text-sm font-medium text-text-primary mb-1">{t('patientDetails.lab_orders.modal.notes_label')}</label>
                         <textarea

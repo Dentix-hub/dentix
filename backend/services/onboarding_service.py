@@ -291,7 +291,7 @@ class OnboardingService:
                 "key": "M1",
                 "title": "بيانات العيادة",
                 "description": "أدخل عنوان العيادة أو رقم الهاتف للتواصل",
-                "link": "/settings?tab=general",
+                "link": "/settings?tab=subscription",
                 "done": m1_done,
                 "highlight": False,
             },
@@ -483,6 +483,46 @@ class OnboardingService:
                 "sections": [],
                 "steps": [],
             }
+
+        # Bilingual copy: the widget renders the active language and uses
+        # dir="auto", so English mode never shows raw Arabic text.
+        section_titles_en = {
+            "manager": "Clinic setup",
+            "doctor": "Clinical work & chart",
+            "reception": "Reception & bookings",
+            "accountant": "Finance & accounts",
+        }
+        step_copy_en = {
+            "m1_clinic_data": ("Clinic details", "Enter the clinic address or phone number for contact"),
+            "m2_procedures": ("Procedures & services list", "Set the name, price, shape, and color for each procedure to make charting easier"),
+            "m3_team": ("Team", "Add team members and assign their roles and permissions"),
+            "m4_backup": ("Backup", "Enable backups to protect clinic data"),
+            "d1_patient_file": ("Open a patient file", "Open any patient's medical file to review history and chart"),
+            "d2_odontogram": ("Record a condition on the chart", "Select a tooth and record its clinical condition on the dental chart"),
+            "d3_procedure": ("Record a treatment procedure", "Record a treatment procedure performed for the patient"),
+            "d4_treatment_plan": ("Create a treatment plan", "Organize sessions and phases into a complete treatment plan"),
+            "d5_lab_tour": ("Labs & prosthetics tour", "Add a lab, create a lab order, and record its receipt from the lab"),
+            "r1_first_patient": ("Add your first patient", "Register a new patient in the system"),
+            "r2_appointment": ("Book your first appointment", "Schedule an appointment for the patient with the treating doctor"),
+            "r3_reschedule": ("Edit or reschedule an appointment", "Change the time or date of a booked appointment"),
+            "r4_chronic_pregnancy": ("Record a health alert or pregnancy", "Record chronic conditions or pregnancy in the patient's medical history"),
+            "a1_invoice": ("Issue an invoice", "Convert the financial procedure into an official invoice"),
+            "a2_payment": ("Record a cash payment", "Record a payment received from the patient toward their account"),
+            "a3_daily_report": ("Review the daily financial report", "Review today's financial movement and collections report"),
+        }
+        sub_step_titles_en = {
+            "lab_added": "Add a lab",
+            "order_created": "Create an order",
+            "order_received": "Receive the order from the lab",
+        }
+        for section in sections:
+            section["title_en"] = section_titles_en.get(section["id"], section["title"])
+            for step in section["steps"]:
+                title_en, description_en = step_copy_en.get(step.get("id"), (step["title"], step.get("description", "")))
+                step["title_en"] = title_en
+                step["description_en"] = description_en
+                for sub_step in step.get("sub_steps", []):
+                    sub_step["title_en"] = sub_step_titles_en.get(sub_step.get("key"), sub_step["title"])
 
         # Flatten steps
         all_steps = []

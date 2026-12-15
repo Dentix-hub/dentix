@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import PropTypes from 'prop-types';
+import { useTranslation } from 'react-i18next';
 import {
     Save,
     Plus,
@@ -36,8 +37,10 @@ export default function WorkflowTemplateEditor({
     template = null, // null for create, object for edit
     onSaveSuccess,
     onCancel,
-    t = (k, f) => f || k,
+    t: tProp,
 }) {
+    const { t: translate } = useTranslation();
+    const t = tProp || translate;
     const isEditing = Boolean(template && template.id);
 
     // Form state
@@ -104,7 +107,7 @@ export default function WorkflowTemplateEditor({
 
     const removeStep = (index) => {
         if (steps.length <= 1) {
-            setValidationError('A template must have at least one step.');
+            setValidationError(t('templates.editor.validation.min_one_step', 'A template must have at least one step.'));
             return;
         }
         const newSteps = steps.filter((_, idx) => idx !== index);
@@ -149,33 +152,33 @@ export default function WorkflowTemplateEditor({
     // Form validation before submit
     const validate = () => {
         if (!title.trim()) {
-            return 'Template title is required.';
+            return t('templates.editor.validation.title_required', 'Template title is required.');
         }
         if (!templateCode.trim()) {
-            return 'Template code is required.';
+            return t('templates.editor.validation.code_required', 'Template code is required.');
         }
         if (steps.length === 0) {
-            return 'At least one step is required.';
+            return t('templates.editor.validation.at_least_one_step', 'At least one step is required.');
         }
         const seenCodes = new Set();
         for (const s of steps) {
-            if (!s.step_code.trim()) return 'All steps must have a step code.';
-            if (!s.title.trim()) return 'All steps must have a title.';
+            if (!s.step_code.trim()) return t('templates.editor.validation.step_code_required', 'All steps must have a step code.');
+            if (!s.title.trim()) return t('templates.editor.validation.step_title_required', 'All steps must have a title.');
             if (seenCodes.has(s.step_code.trim().toLowerCase())) {
-                return `Duplicate step code: ${s.step_code}`;
+                return t('templates.editor.validation.duplicate_step_code', 'Duplicate step code: {{code}}', { code: s.step_code });
             }
             seenCodes.add(s.step_code.trim().toLowerCase());
         }
         const seenFieldIds = new Set();
         for (const f of customFields) {
-            if (!f.field_id.trim()) return 'All custom fields must have an identifier.';
-            if (!f.label.trim()) return 'All custom fields must have a label.';
+            if (!f.field_id.trim()) return t('templates.editor.validation.field_id_required', 'All custom fields must have an identifier.');
+            if (!f.label.trim()) return t('templates.editor.validation.field_label_required', 'All custom fields must have a label.');
             if (seenFieldIds.has(f.field_id.trim().toLowerCase())) {
-                return `Duplicate custom field identifier: ${f.field_id}`;
+                return t('templates.editor.validation.duplicate_field_id', 'Duplicate custom field identifier: {{id}}', { id: f.field_id });
             }
             seenFieldIds.add(f.field_id.trim().toLowerCase());
             if (f.field_type === 'choice' && (!f.choices || f.choices.length === 0)) {
-                return `Choice field '${f.label}' must have at least one option.`;
+                return t('templates.editor.validation.choice_option_required', "Choice field '{{label}}' must have at least one option.", { label: f.label });
             }
         }
         return null;
@@ -226,7 +229,7 @@ export default function WorkflowTemplateEditor({
             }
             if (onSaveSuccess) onSaveSuccess();
         } catch (error) {
-            setValidationError(error?.response?.data?.detail || error.message || 'Failed to save template');
+            setValidationError(error?.response?.data?.detail || error.message || t('templates.editor.validation.save_failed', 'Failed to save template'));
         } finally {
             setIsSaving(false);
         }
@@ -308,7 +311,7 @@ export default function WorkflowTemplateEditor({
                         onChange={(e) => setTemplateCode(e.target.value.toUpperCase())}
                         disabled={isEditing}
                         data-testid="input-template-code"
-                        placeholder="e.g. REST_COMPOSITE"
+                        placeholder={t('templates.editor.code_placeholder', 'e.g. REST_COMPOSITE')}
                         className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs font-mono text-text-primary disabled:opacity-60"
                     />
                 </div>
@@ -322,7 +325,7 @@ export default function WorkflowTemplateEditor({
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
                         data-testid="input-template-title"
-                        placeholder="e.g. Composite Restoration Documentation Workflow"
+                        placeholder={t('templates.editor.title_placeholder', 'e.g. Composite Restoration Documentation Workflow')}
                         className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text-primary"
                     />
                 </div>
@@ -336,7 +339,7 @@ export default function WorkflowTemplateEditor({
                         value={description}
                         onChange={(e) => setDescription(e.target.value)}
                         data-testid="input-template-description"
-                        placeholder="Brief overview of clinical scope covered by this template"
+                        placeholder={t('templates.editor.description_placeholder', 'Brief overview of clinical scope covered by this template')}
                         className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text-primary"
                     />
                 </div>
@@ -437,7 +440,7 @@ export default function WorkflowTemplateEditor({
                                         value={step.step_code}
                                         onChange={(e) => handleStepChange(idx, 'step_code', e.target.value.toLowerCase())}
                                         data-testid={`step-code-${idx}`}
-                                        placeholder="code_slug"
+                                        placeholder={t('templates.editor.code_slug_placeholder', 'code_slug')}
                                         className="w-full rounded-lg border border-border bg-surface px-2 py-1 text-xs font-mono text-text-primary"
                                     />
                                 </div>
@@ -448,7 +451,7 @@ export default function WorkflowTemplateEditor({
                                         value={step.title}
                                         onChange={(e) => handleStepChange(idx, 'title', e.target.value)}
                                         data-testid={`step-title-${idx}`}
-                                        placeholder="Step Title"
+                                        placeholder={t('templates.editor.step_title_placeholder', 'Step Title')}
                                         className="w-full rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-bold text-text-primary"
                                     />
                                 </div>
@@ -461,7 +464,7 @@ export default function WorkflowTemplateEditor({
                                             onChange={(e) => handleStepChange(idx, 'is_required', e.target.checked)}
                                             className="rounded border-border text-primary"
                                         />
-                                        <span>Required</span>
+                                        <span>{t('templates.editor.required', 'Required')}</span>
                                     </label>
 
                                     <label className="flex items-center gap-1 text-2xs text-text-secondary cursor-pointer">
@@ -471,7 +474,7 @@ export default function WorkflowTemplateEditor({
                                             onChange={(e) => handleStepChange(idx, 'repeatable', e.target.checked)}
                                             className="rounded border-border text-primary"
                                         />
-                                        <span>Repeatable</span>
+                                        <span>{t('templates.editor.repeatable', 'Repeatable')}</span>
                                     </label>
                                 </div>
 
@@ -482,7 +485,7 @@ export default function WorkflowTemplateEditor({
                                         disabled={idx === 0}
                                         data-testid={`btn-move-up-${idx}`}
                                         className="rounded-lg p-1 text-text-secondary hover:text-text-primary disabled:opacity-30"
-                                        title="Move step up"
+                                        title={t('templates.editor.move_step_up', 'Move step up')}
                                     >
                                         <ArrowUp className="h-3.5 w-3.5" />
                                     </button>
@@ -492,7 +495,7 @@ export default function WorkflowTemplateEditor({
                                         disabled={idx === steps.length - 1}
                                         data-testid={`btn-move-down-${idx}`}
                                         className="rounded-lg p-1 text-text-secondary hover:text-text-primary disabled:opacity-30"
-                                        title="Move step down"
+                                        title={t('templates.editor.move_step_down', 'Move step down')}
                                     >
                                         <ArrowDown className="h-3.5 w-3.5" />
                                     </button>
@@ -501,7 +504,7 @@ export default function WorkflowTemplateEditor({
                                         onClick={() => removeStep(idx)}
                                         data-testid={`btn-remove-step-${idx}`}
                                         className="rounded-lg p-1 text-text-secondary hover:text-danger"
-                                        title="Delete step"
+                                        title={t('templates.editor.delete_step', 'Delete step')}
                                     >
                                         <Trash2 className="h-3.5 w-3.5" />
                                     </button>
@@ -546,21 +549,21 @@ export default function WorkflowTemplateEditor({
                                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                                         <div className="space-y-1">
                                             <label className="text-2xs font-bold text-text-secondary uppercase">
-                                                Identifier (slug)
+                                                {t('templates.editor.field_identifier', 'Identifier (slug)')}
                                             </label>
                                             <input
                                                 type="text"
                                                 value={field.field_id}
                                                 onChange={(e) => handleFieldChange(idx, 'field_id', e.target.value.toLowerCase())}
                                                 data-testid={`field-id-${idx}`}
-                                                placeholder="e.g. tooth_shade"
+                                                placeholder={t('templates.editor.field_identifier_placeholder', 'e.g. tooth_shade')}
                                                 className="w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-mono text-text-primary"
                                             />
                                         </div>
 
                                         <div className="space-y-1">
                                             <label className="text-2xs font-bold text-text-secondary uppercase">
-                                                Field Type
+                                                {t('templates.editor.field_type', 'Field Type')}
                                             </label>
                                             <select
                                                 value={field.field_type}
@@ -570,7 +573,7 @@ export default function WorkflowTemplateEditor({
                                             >
                                                 {FIELD_TYPES.map((ft) => (
                                                     <option key={ft.type} value={ft.type}>
-                                                        {ft.label}
+                                                        {t(`templates.editor.field_types.${ft.type}`, ft.label)}
                                                     </option>
                                                 ))}
                                             </select>
@@ -578,7 +581,7 @@ export default function WorkflowTemplateEditor({
 
                                         <div className="space-y-1 sm:col-span-2">
                                             <label className="text-2xs font-bold text-text-secondary uppercase">
-                                                Display Label
+                                                {t('templates.editor.display_label', 'Display Label')}
                                             </label>
                                             <div className="flex items-center gap-2">
                                                 <input
@@ -586,7 +589,7 @@ export default function WorkflowTemplateEditor({
                                                     value={field.label}
                                                     onChange={(e) => handleFieldChange(idx, 'label', e.target.value)}
                                                     data-testid={`field-label-${idx}`}
-                                                    placeholder="e.g. Tooth Shade"
+                                                    placeholder={t('templates.editor.display_label_placeholder', 'e.g. Tooth Shade')}
                                                     className="w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-bold text-text-primary"
                                                 />
                                                 <button
@@ -594,7 +597,7 @@ export default function WorkflowTemplateEditor({
                                                     onClick={() => removeField(idx)}
                                                     data-testid={`btn-remove-field-${idx}`}
                                                     className="rounded-lg p-1.5 text-text-secondary hover:text-danger"
-                                                    title="Remove field"
+                                                    title={t('templates.editor.remove_field', 'Remove field')}
                                                 >
                                                     <Trash2 className="h-4 w-4" />
                                                 </button>
@@ -606,12 +609,12 @@ export default function WorkflowTemplateEditor({
                                     <div className="flex flex-wrap items-center gap-4 pt-1">
                                         {field.field_type === 'number' && (
                                             <div className="flex items-center gap-1.5">
-                                                <span className="text-2xs font-bold text-text-secondary">Unit:</span>
+                                                <span className="text-2xs font-bold text-text-secondary">{t('templates.editor.unit', 'Unit:')}</span>
                                                 <input
                                                     type="text"
                                                     value={field.unit || ''}
                                                     onChange={(e) => handleFieldChange(idx, 'unit', e.target.value)}
-                                                    placeholder="e.g. mm, Ncm, min"
+                                                    placeholder={t('templates.editor.unit_placeholder', 'e.g. mm, Ncm, min')}
                                                     className="w-24 rounded-lg border border-border bg-surface px-2 py-1 text-xs text-text-primary"
                                                 />
                                             </div>
@@ -620,13 +623,13 @@ export default function WorkflowTemplateEditor({
                                         {field.field_type === 'choice' && (
                                             <div className="flex-1 min-w-[240px]">
                                                 <span className="text-2xs font-bold text-text-secondary">
-                                                    Choices (comma-separated):
+                                                    {t('templates.editor.choices_label', 'Choices (comma-separated):')}
                                                 </span>
                                                 <input
                                                     type="text"
                                                     value={(field.choices || []).join(', ')}
                                                     onChange={(e) => handleChoicesChange(idx, e.target.value)}
-                                                    placeholder="Option 1, Option 2, Option 3"
+                                                    placeholder={t('templates.editor.choices_placeholder', 'Option 1, Option 2, Option 3')}
                                                     className="w-full rounded-lg border border-border bg-surface px-2.5 py-1 text-xs text-text-primary"
                                                 />
                                             </div>
@@ -639,7 +642,7 @@ export default function WorkflowTemplateEditor({
                                                 onChange={(e) => handleFieldChange(idx, 'is_required', e.target.checked)}
                                                 className="rounded border-border text-primary"
                                             />
-                                            <span>Required at Visit Finalization</span>
+                                            <span>{t('templates.editor.required_at_finalization', 'Required at Visit Finalization')}</span>
                                         </label>
                                     </div>
                                 </div>
@@ -657,16 +660,16 @@ export default function WorkflowTemplateEditor({
                 >
                     <div className="border-b border-border pb-3">
                         <Badge variant="primary" size="xs" className="mb-1 font-bold">
-                            Live Chairside Preview
+                            {t('templates.editor.live_preview', 'Live Chairside Preview')}
                         </Badge>
-                        <h4 className="text-base font-bold text-text-primary">{title || 'Template Title'}</h4>
+                        <h4 className="text-base font-bold text-text-primary">{title || t('templates.editor.template_title_placeholder', 'Template Title')}</h4>
                         {description && <p className="text-xs text-text-secondary">{description}</p>}
                     </div>
 
                     {/* Steps Preview */}
                     <div className="space-y-2">
                         <h5 className="text-xs font-bold text-text-secondary uppercase">
-                            Steps Simulation ({steps.length})
+                            {t('templates.editor.steps_simulation', 'Steps Simulation ({{count}})', { count: steps.length })}
                         </h5>
                         <div className="space-y-1.5">
                             {steps.map((s, idx) => (
@@ -678,7 +681,7 @@ export default function WorkflowTemplateEditor({
                                         {idx + 1}
                                     </span>
                                     <span className="font-bold text-text-primary">{s.title}</span>
-                                    {s.is_required && <Badge variant="warning" size="xs">Required</Badge>}
+                                    {s.is_required && <Badge variant="warning" size="xs">{t('templates.editor.required', 'Required')}</Badge>}
                                 </div>
                             ))}
                         </div>
