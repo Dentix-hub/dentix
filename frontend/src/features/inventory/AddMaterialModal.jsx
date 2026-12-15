@@ -10,13 +10,15 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
     const [showNewCategoryForm, setShowNewCategoryForm] = useState(false);
-    const [newCategoryData, setNewCategoryData] = useState({ name_ar: '', name_en: '' });
+    const [newCategoryData, setNewCategoryData] = useState({ name_ar: '', name_en: '', default_type: 'DIVISIBLE', default_unit: 'g' });
+    const [touchedFields, setTouchedFields] = useState({ name: false, type: false, base_unit: false });
     const [formData, setFormData] = useState({
         name: '',
         type: 'NON_DIVISIBLE',
         base_unit: 'Tablet',
         alert_threshold: 10,
         packaging_ratio: 1.0,
+        standard_price: 0,
         category_id: null,
         brand: ''
     });
@@ -31,14 +33,17 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
         staleTime: 5 * 60 * 1000
     });
 
-    const applyCategory = (category) => {
-        setFormData(prev => ({
-            ...prev,
-            category_id: category.id,
-            name: category.name_ar,
-            type: category.default_type,
-            base_unit: category.default_unit
-        }));
+    const applyCategory = (category, { fromNewCategory = false } = {}) => {
+        setFormData(prev => {
+            const isEditing = Boolean(initialData);
+            return {
+                ...prev,
+                category_id: category.id,
+                name: isEditing || (fromNewCategory && prev.name.trim()) ? prev.name : category.name_ar,
+                type: isEditing || (fromNewCategory && touchedFields.type) ? prev.type : (category.default_type || prev.type),
+                base_unit: isEditing || (fromNewCategory && touchedFields.base_unit) ? prev.base_unit : (category.default_unit || prev.base_unit),
+            };
+        });
     };
 
     const handleCategoryChange = (categoryId) => {
@@ -61,11 +66,11 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
                 });
                 // Do not look the new category up in the stale query result. Apply
                 // the response directly so the material form is immediately valid.
-                applyCategory(category);
+                applyCategory(category, { fromNewCategory: true });
             }
             queryClient.invalidateQueries({ queryKey: inventoryKeys.categories });
             setShowNewCategoryForm(false);
-            setNewCategoryData({ name_ar: '', name_en: '' });
+            setNewCategoryData({ name_ar: '', name_en: '', default_type: 'DIVISIBLE', default_unit: 'g' });
             toast.success(t('inventory.categories.success_add') || 'Category added');
         },
         onError: (error) => {
@@ -80,11 +85,13 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
                 name: initialData.material_name || initialData.name,
                 type: initialData.material_type || initialData.type || 'NON_DIVISIBLE',
                 base_unit: initialData.unit || initialData.base_unit || 'Tablet',
-                alert_threshold: initialData.alert_status === 'LOW' ? 10 : (initialData.alert_threshold || 5),
+                alert_threshold: initialData.alert_threshold ?? (initialData.alert_status === 'LOW' ? 10 : 5),
                 packaging_ratio: initialData.packaging_ratio || 1.0,
+                standard_price: initialData.standard_price ?? 0,
                 category_id: initialData.category_id || null,
                 brand: initialData.brand || ''
             });
+            setTouchedFields({ name: true, type: true, base_unit: true });
         } else if (isOpen) {
             setFormData({
                 name: '',
@@ -92,9 +99,11 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
                 base_unit: 'Tablet',
                 alert_threshold: 10,
                 packaging_ratio: 1.0,
+                standard_price: 0,
                 category_id: null,
                 brand: ''
             });
+            setTouchedFields({ name: false, type: false, base_unit: false });
             setShowNewCategoryForm(false);
         }
     }, [isOpen, initialData]);
@@ -167,6 +176,23 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
                                     className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2"
                                     dir="ltr"
                                 />
+                                <select
+                                    value={newCategoryData.default_type}
+                                    onChange={event => setNewCategoryData({ ...newCategoryData, default_type: event.target.value })}
+                                    className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2"
+                                    aria-label={t('inventory.materials.type_label')}
+                                >
+                                    <option value="DIVISIBLE">{t('inventory.types.divisible')}</option>
+                                    <option value="NON_DIVISIBLE">{t('inventory.types.indivisible')}</option>
+                                </select>
+                                <input
+                                    type="text"
+                                    placeholder={t('inventory.materials.unit_placeholder')}
+                                    value={newCategoryData.default_unit}
+                                    onChange={event => setNewCategoryData({ ...newCategoryData, default_unit: event.target.value })}
+                                    className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2"
+                                    aria-label={t('inventory.materials.unit_label')}
+                                />
                             </div>
                             <button
                                 type="button"
@@ -210,7 +236,10 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
                         <label className="mb-1 block text-sm font-medium text-text-secondary">{t('inventory.materials.type_label')}</label>
                         <select
                             value={formData.type}
-                            onChange={event => setFormData({ ...formData, type: event.target.value })}
+                            onChange={event => {
+                                setTouchedFields(prev => ({ ...prev, type: true }));
+                                setFormData({ ...formData, type: event.target.value });
+                            }}
                             className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2 outline-none focus:ring-2 focus:ring-primary/20"
                         >
                             <option value="NON_DIVISIBLE">{t('inventory.types.indivisible')} (Units)</option>
@@ -224,7 +253,10 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
                             type="text"
                             required
                             value={formData.base_unit}
-                            onChange={event => setFormData({ ...formData, base_unit: event.target.value })}
+                            onChange={event => {
+                                setTouchedFields(prev => ({ ...prev, base_unit: true }));
+                                setFormData({ ...formData, base_unit: event.target.value });
+                            }}
                             className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2"
                             placeholder={t('inventory.materials.unit_placeholder')}
                         />
@@ -258,6 +290,20 @@ const AddMaterialModal = ({ isOpen, onClose, initialData = null }) => {
                             placeholder={formData.type === 'DIVISIBLE' ? t('inventory.materials.ratio_placeholder_divisible') : t('inventory.materials.ratio_placeholder_indivisible')}
                         />
                     </div>
+                </div>
+
+                <div>
+                    <label className="mb-1 block text-sm font-medium text-text-secondary">{t('inventory.materials.standard_price')}</label>
+                    <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputMode="decimal"
+                        value={formData.standard_price}
+                        onChange={event => setFormData({ ...formData, standard_price: parseFloat(event.target.value) || 0 })}
+                        className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2"
+                        placeholder="0.00"
+                    />
                 </div>
 
                 <div className="flex items-start gap-2 rounded-xl bg-blue-50 p-3 text-xs text-blue-700 dark:bg-blue-950/30 dark:text-blue-200">

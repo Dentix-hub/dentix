@@ -176,6 +176,8 @@ class MaterialStockSummary(BaseModel):
     batches_count: int
     packaging_ratio: Optional[float] = 1.0
     standard_price: Optional[float] = 0.0
+    alert_threshold: Optional[int] = 10
+    category_id: Optional[int] = None
     category_name_ar: Optional[str] = None
     category_name_en: Optional[str] = None
     max_uses: Optional[int] = 1

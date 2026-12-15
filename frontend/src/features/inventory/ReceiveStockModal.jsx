@@ -11,6 +11,8 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
     const { t, i18n } = useTranslation();
     const queryClient = useQueryClient();
     const [isAddWarehouseOpen, setIsAddWarehouseOpen] = useState(false);
+    const [quantityError, setQuantityError] = useState('');
+    const [expiryError, setExpiryError] = useState('');
     const [formData, setFormData] = useState({
         material_id: '',
         warehouse_id: '',
@@ -82,7 +84,13 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
             return;
         }
         if (!formData.expiry_date) {
+            setExpiryError(t('inventory.receive.expiry_required', 'تاريخ الصلاحية مطلوب'));
             toast.error(t('inventory.receive.expiry_required', 'تاريخ الصلاحية مطلوب'));
+            return;
+        }
+        if (!Number.isInteger(Number(formData.quantity)) || Number(formData.quantity) < 1) {
+            setQuantityError(t('inventory.receive.quantity_integer_error'));
+            toast.error(t('inventory.receive.quantity_integer_error'));
             return;
         }
 
@@ -92,6 +100,10 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
         mutation.mutate({ ...formData, cost_per_unit: finalCostPerUnit });
     };
 
+    const packageCount = Number(formData.quantity) || 0;
+    const packagePrice = Number(formData.package_price) || 0;
+    const totalPreview = packageCount * packagePrice;
+
     return (
         <Modal
             isOpen={isOpen}
@@ -100,7 +112,7 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
             size="2xl"
             closeOnOutside={!mutation.isPending}
         >
-            <form onSubmit={handleSubmit} className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
+            <form onSubmit={handleSubmit} noValidate className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
                 <div className="md:col-span-2">
                     <label className="mb-1 block text-sm font-medium text-text-secondary">{t('inventory.receive.select_material')}</label>
                     <select
@@ -109,10 +121,13 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
                         onChange={event => {
                             const val = event.target.value;
                             const selectedMat = materials.find(material => material.id === parseInt(val, 10));
-                            setFormData({
-                                ...formData,
-                                material_id: val,
-                                package_price: selectedMat?.standard_price || 0
+                            setFormData(prev => {
+                                const standardPrice = Number(selectedMat?.standard_price) || 0;
+                                return {
+                                    ...prev,
+                                    material_id: val,
+                                    package_price: standardPrice > 0 ? standardPrice : prev.package_price,
+                                };
                             });
                         }}
                         className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2 outline-none focus:ring-2 focus:ring-secondary/20"
@@ -165,25 +180,45 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
                     <input
                         type="number"
                         min="1"
-                        step="any"
+                        step="1"
                         required
-                        inputMode="decimal"
+                        inputMode="numeric"
                         value={formData.quantity}
-                        onChange={event => setFormData({ ...formData, quantity: event.target.value })}
+                        onChange={event => {
+                            const value = event.target.value;
+                            setFormData({ ...formData, quantity: value });
+                            setQuantityError(
+                                value !== '' && !Number.isInteger(Number(value))
+                                    ? t('inventory.receive.quantity_integer_error')
+                                    : ''
+                            );
+                        }}
                         className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono"
+                        aria-invalid={Boolean(quantityError)}
                     />
+                    {quantityError && (
+                        <p role="alert" className="mt-1 text-xs font-medium text-rose-600">{quantityError}</p>
+                    )}
                 </div>
 
                 <div className="border-t border-border pt-4 md:col-span-2 md:grid md:grid-cols-2 md:gap-5">
                     <div>
-                        <label className="mb-1 block text-sm font-medium text-text-secondary">{t('inventory.receive.expiry_date')}</label>
+                        <label className="mb-1 block text-sm font-medium text-text-secondary">
+                            {t('inventory.receive.expiry_date')} <span className="text-rose-600" aria-hidden="true">*</span>
+                        </label>
                         <DateTimePicker
                             mode="month"
                             required
                             placeholder={t('inventory.receive.expiry_placeholder', 'اختر شهر وسنة الانتهاء')}
                             value={formData.expiry_date ? formData.expiry_date.slice(0, 7) : ''}
-                            onChange={event => setFormData({ ...formData, expiry_date: event.target.value })}
+                            onChange={event => {
+                                setFormData({ ...formData, expiry_date: event.target.value });
+                                setExpiryError('');
+                            }}
                         />
+                        {expiryError && (
+                            <p role="alert" className="mt-1 text-xs font-medium text-rose-600">{expiryError}</p>
+                        )}
                         <p className="mt-1 text-xs text-text-muted">{t('inventory.receive.expiry_note')}</p>
                     </div>
 
@@ -201,6 +236,16 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
                         />
                         <p className="mt-1 text-[11px] text-text-secondary">{t('inventory.receive.price_note')}</p>
                     </div>
+                </div>
+
+                <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 md:col-span-2" data-testid="receive-total-preview">
+                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-text-primary">{t('inventory.receive.total_preview_label')}</span>
+                        <span className="font-mono text-sm font-bold tabular-nums text-primary" dir="ltr">
+                            {packageCount} × {packagePrice.toFixed(2)} = {totalPreview.toFixed(2)}
+                        </span>
+                    </div>
+                    <p className="mt-1 text-xs text-text-secondary">{t('inventory.receive.total_preview_hint')}</p>
                 </div>
 
                 <div className="md:col-span-2">

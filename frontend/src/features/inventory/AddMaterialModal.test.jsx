@@ -21,7 +21,7 @@ vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (key) => key }),
 }));
 
-function renderModal() {
+function renderModal(props = {}) {
     const queryClient = new QueryClient({
         defaultOptions: {
             queries: { retry: false },
@@ -30,7 +30,7 @@ function renderModal() {
     });
     return render(
         <QueryClientProvider client={queryClient}>
-            <AddMaterialModal isOpen onClose={vi.fn()} />
+            <AddMaterialModal isOpen onClose={vi.fn()} {...props} />
         </QueryClientProvider>
     );
 }
@@ -45,9 +45,7 @@ describe('AddMaterialModal', () => {
             default_type: 'DIVISIBLE',
             default_unit: 'g',
         };
-        inventoryApi.getCategories
-            .mockResolvedValueOnce({ data: [] })
-            .mockResolvedValue({ data: [category] });
+        inventoryApi.getCategories.mockResolvedValue({ data: [category] });
         inventoryApi.createCategory.mockResolvedValue({ data: category });
         inventoryApi.createMaterial.mockResolvedValue({ data: { id: 99 } });
     });
@@ -74,5 +72,29 @@ describe('AddMaterialModal', () => {
                 base_unit: 'g',
             })
         ));
+    });
+
+    it('preserves name, type, unit and standard price when editing an existing material', async () => {
+        renderModal({
+            initialData: {
+                material_id: 42,
+                material_name: 'Old Composite',
+                material_type: 'REUSABLE',
+                unit: 'box',
+                alert_threshold: 2,
+                packaging_ratio: 1,
+                standard_price: 15,
+                category_id: 99,
+            },
+        });
+        await waitFor(() => expect(inventoryApi.getCategories).toHaveBeenCalled());
+        await screen.findByRole('option', { name: /Filling/ });
+
+        fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: '17' } });
+
+        expect(screen.getByDisplayValue('Old Composite')).toBeInTheDocument();
+        expect(screen.getAllByRole('combobox')[1].value).toBe('REUSABLE');
+        expect(screen.getByDisplayValue('box')).toBeInTheDocument();
+        expect(screen.getByDisplayValue('15')).toBeInTheDocument();
     });
 });

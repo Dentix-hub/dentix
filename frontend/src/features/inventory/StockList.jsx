@@ -140,9 +140,11 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
     };
 
     const getCategoryLabel = (item) => i18n.language?.startsWith('ar') ? item.category_name_ar : item.category_name_en;
-    const getMaterialTypeLabel = (item) => item.material_type === 'DIVISIBLE'
-        ? t('inventory.types.divisible')
-        : t('inventory.types.indivisible');
+    const getMaterialTypeLabel = (item) => {
+        if (item.material_type === 'DIVISIBLE') return t('inventory.types.divisible');
+        if (item.material_type === 'REUSABLE') return t('inventory.types.reusable');
+        return t('inventory.types.indivisible');
+    };
 
     const renderQuantity = (item, compact = false) => {
         if (item.packaging_ratio > 1) {
@@ -161,15 +163,27 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
         );
     };
 
-    const StatusBadge = ({ status }) => status === 'OK' ? (
-        <span className="inline-flex min-h-7 items-center rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-            {t('inventory.status.available')}
-        </span>
-    ) : (
-        <span className="inline-flex min-h-7 items-center rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-            {t('inventory.status.low')}
-        </span>
-    );
+    const StatusBadge = ({ status }) => {
+        if (status === 'OK') {
+            return (
+                <span className="inline-flex min-h-7 items-center rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                    {t('inventory.status.available')}
+                </span>
+            );
+        }
+        if (status === 'CRITICAL') {
+            return (
+                <span className="inline-flex min-h-7 items-center rounded-full bg-rose-100 px-2.5 py-1 text-xs font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                    {t('inventory.status.out_of_stock')}
+                </span>
+            );
+        }
+        return (
+            <span className="inline-flex min-h-7 items-center rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                {t('inventory.status.low')}
+            </span>
+        );
+    };
 
     if (isLoading) return <LoadingSpinner />;
     if (error) return <div className="rounded-card border border-rose-200 bg-rose-50/70 p-4 text-center text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/20 dark:text-rose-300">{t('inventory.messages.load_error', 'حدث خطأ في تحميل البيانات')}</div>;
@@ -241,6 +255,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                 ) : paginatedItems.map((item) => {
                     const sessions = activeSessionsMap[item.material_id] || [];
                     const hasActiveSession = sessions.length > 0;
+                    const deleteBlocked = (Number(item.total_quantity) || 0) > 0 || hasActiveSession;
                     const categoryLabel = getCategoryLabel(item);
                     const actionsExpanded = expandedActionsId === item.material_id;
 
@@ -362,7 +377,9 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                     <button
                                         type="button"
                                         onClick={() => handleDelete(item)}
-                                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-control bg-rose-50 px-3 py-2 text-xs font-bold text-rose-600 transition-colors hover:bg-rose-100 dark:bg-rose-950/30 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                                        disabled={deleteBlocked}
+                                        title={deleteBlocked ? t('inventory.messages.delete_requires_empty') : t('inventory.actions.delete')}
+                                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-control bg-rose-50 px-3 py-2 text-xs font-bold text-rose-600 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-rose-50 dark:bg-rose-950/30 dark:text-rose-400 dark:hover:bg-rose-950/50 dark:disabled:hover:bg-rose-950/30"
                                     >
                                         <Trash2 size={17} aria-hidden="true" />
                                         {t('inventory.actions.delete')}
@@ -399,6 +416,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                             ) : paginatedItems.map((item) => {
                                 const sessions = activeSessionsMap[item.material_id] || [];
                                 const hasActiveSession = sessions.length > 0;
+                                const deleteBlocked = (Number(item.total_quantity) || 0) > 0 || hasActiveSession;
                                 const categoryLabel = getCategoryLabel(item);
                                 return (
                                     <tr key={item.material_id} className="transition-colors hover:bg-surface-hover/50">
@@ -477,9 +495,10 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                                     <button
                                                         type="button"
                                                         onClick={() => handleDelete(item)}
-                                                        className="inline-flex h-11 w-11 items-center justify-center rounded-control text-rose-600 transition-colors hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
-                                                        title={t('inventory.actions.delete')}
-                                                        aria-label={t('inventory.actions.delete')}
+                                                        disabled={deleteBlocked}
+                                                        className="inline-flex h-11 w-11 items-center justify-center rounded-control text-rose-600 transition-colors hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent dark:text-rose-400 dark:hover:bg-rose-950/30 dark:disabled:hover:bg-transparent"
+                                                        title={deleteBlocked ? t('inventory.messages.delete_requires_empty') : t('inventory.actions.delete')}
+                                                        aria-label={deleteBlocked ? t('inventory.messages.delete_requires_empty') : t('inventory.actions.delete')}
                                                     >
                                                         <Trash2 size={18} aria-hidden="true" />
                                                     </button>

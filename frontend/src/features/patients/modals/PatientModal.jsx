@@ -31,7 +31,7 @@ const EMPTY_FORM = {
     date_of_birth: '',
 };
 
-function normalizedDigitCount(value) {
+function normalizedDigits(value) {
     const arabicDigits = '٠١٢٣٤٥٦٧٨٩';
     const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
     return String(value || '')
@@ -44,7 +44,11 @@ function normalizedDigitCount(value) {
             return char;
         })
         .join('')
-        .replace(/\D/g, '').length;
+        .replace(/\D/g, '');
+}
+
+function normalizedDigitCount(value) {
+    return normalizedDigits(value).length;
 }
 
 export default function PatientModal({ isOpen, onClose, onSuccess }) {
@@ -54,6 +58,7 @@ export default function PatientModal({ isOpen, onClose, onSuccess }) {
     const [hasExactDob, setHasExactDob] = useState(false);
     const [formData, setFormData] = useState(EMPTY_FORM);
     const [duplicateQuery, setDuplicateQuery] = useState('');
+    const [duplicateOverride, setDuplicateOverride] = useState(false);
     const isSubmittingRef = useRef(false);
     const todayIso = new Date().toISOString().split('T')[0];
 
@@ -82,6 +87,9 @@ export default function PatientModal({ isOpen, onClose, onSuccess }) {
         enabled: isOpen && duplicateQuery.length >= 2,
     });
     const possibleMatches = (possibleMatchesQuery.data || []).slice(0, 3);
+    const enteredPhoneDigits = normalizedDigits(formData.phone);
+    const hasDuplicatePhone = enteredPhoneDigits.length >= 10
+        && possibleMatches.some((patient) => normalizedDigits(patient.phone) === enteredPhoneDigits);
 
     useEffect(() => {
         if (!isOpen) {
@@ -89,6 +97,7 @@ export default function PatientModal({ isOpen, onClose, onSuccess }) {
             setFormData(EMPTY_FORM);
             setHasExactDob(false);
             setDuplicateQuery('');
+            setDuplicateOverride(false);
             return;
         }
         if (user?.role === 'doctor') {
@@ -99,6 +108,10 @@ export default function PatientModal({ isOpen, onClose, onSuccess }) {
     const handleInputChange = (field, value) => {
         setFormData((prev) => ({ ...prev, [field]: value }));
     };
+
+    useEffect(() => {
+        setDuplicateOverride(false);
+    }, [formData.phone]);
 
     const toggleMedicalCondition = (conditionKey) => {
         const condition = t(`patients.medical_conditions.${conditionKey}`);
@@ -125,6 +138,10 @@ export default function PatientModal({ isOpen, onClose, onSuccess }) {
         if (isSubmittingRef.current || createPatientMutation.isPending) return;
         if (!formData.name.trim()) {
             toast.error(t('patients.form.name_required', 'Patient name is required'));
+            return;
+        }
+        if (hasDuplicatePhone && !duplicateOverride) {
+            toast.error(t('patients.duplicate_phone_override_required'));
             return;
         }
         if (hasExactDob && formData.date_of_birth && formData.date_of_birth > todayIso) {
@@ -233,6 +250,17 @@ export default function PatientModal({ isOpen, onClose, onSuccess }) {
                                     </Link>
                                 ))}
                             </div>
+                            {hasDuplicatePhone && (
+                                <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-lg border border-amber-300 bg-surface px-3 py-2.5 text-xs font-semibold text-amber-900 dark:border-amber-800 dark:text-amber-200">
+                                    <input
+                                        type="checkbox"
+                                        checked={duplicateOverride}
+                                        onChange={(event) => setDuplicateOverride(event.target.checked)}
+                                        className="mt-0.5 h-4 w-4 shrink-0 rounded border-border text-primary focus:ring-primary"
+                                    />
+                                    <span>{t('patients.duplicate_phone_override')}</span>
+                                </label>
+                            )}
                         </div>
                     )}
                 </div>
