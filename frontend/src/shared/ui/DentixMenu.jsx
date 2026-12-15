@@ -1,14 +1,16 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 
 /** Canonical Dentix action menu wrapper. */
-export default function DentixMenu({ trigger, children, align = 'end', sideOffset = 6, className = '' }) {
+export default function DentixMenu({ trigger, children, align = 'end', sideOffset = 6, dir, className = '' }) {
+    const resolvedDir = dir ?? (typeof document !== 'undefined' && document.documentElement?.dir === 'rtl' ? 'rtl' : 'ltr');
     return (
-        <DropdownMenu.Root>
+        <DropdownMenu.Root dir={resolvedDir}>
             <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
             <DropdownMenu.Portal>
                 <DropdownMenu.Content
                     align={align}
                     sideOffset={sideOffset}
+                    collisionPadding={8}
                     className={`z-dropdown min-w-44 rounded-overlay border border-border bg-surface-elevated p-1 text-text-primary shadow-medium outline-none ${className}`}
                 >
                     {children}

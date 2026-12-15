@@ -18,7 +18,7 @@ export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', 
         return (
             <div
                 role="tablist"
-                className={`scrollbar-none relative flex min-w-0 flex-nowrap overflow-x-auto overscroll-x-contain border-b border-border ${className}`}
+                className={`scrollbar-none relative flex w-full max-w-full min-w-0 flex-nowrap overflow-x-auto overscroll-x-contain border-b border-border ${className}`}
             >
                 {tabs.map((tab) => {
                     const isActive = activeTab === tab.id;
@@ -86,7 +86,7 @@ export default function TabGroup({ tabs, activeTab, onChange, variant = 'pill', 
     return (
         <div
             role="tablist"
-            className={`scrollbar-none flex min-w-0 flex-nowrap gap-1.5 overflow-x-auto overscroll-x-contain rounded-control border border-border bg-surface-subtle p-1 ${className}`}
+            className={`scrollbar-none flex max-w-full min-w-0 flex-nowrap gap-1.5 overflow-x-auto overscroll-x-contain rounded-control border border-border bg-surface-subtle p-1 ${className}`}
         >
             {tabs.map((tab) => {
                 const isActive = activeTab === tab.id;
