@@ -25,6 +25,7 @@ import {
 } from '../api';
 import LabDetailsModal from './LabDetailsModal';
 import GlobalLabOrdersModal from './GlobalLabOrdersModal';
+import { usePermissions } from '@/auth/usePermissions';
 import { Button, ConfirmDialog, Modal, PageHeader, toast } from '@/shared/ui';
 
 const emptyForm = {
@@ -38,6 +39,8 @@ const emptyForm = {
 };
 
 export default function Labs() {
+    const { canEditModule } = usePermissions();
+    const canEditLabs = canEditModule('labs');
     const { t } = useTranslation();
     const [labs, setLabs] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -178,7 +181,7 @@ export default function Labs() {
                     { label: t('nav.home', 'Home'), icon: Home, path: '/' },
                     { label: t('labs.title') }
                 ]}
-                actions={
+                actions={canEditLabs ? (
                     <Button
                         variant="primary"
                         icon={Plus}
@@ -187,7 +190,7 @@ export default function Labs() {
                     >
                         {t('labs.actions.add_lab')}
                     </Button>
-                }
+                ) : undefined}
             />
 
             {stats && (
@@ -308,6 +311,7 @@ export default function Labs() {
                             )}
                         </button>
 
+                        {canEditLabs && (
                         <div className="grid grid-cols-2 gap-2 border-t border-border pt-3">
                             <button
                                 type="button"
@@ -326,6 +330,7 @@ export default function Labs() {
                                 {t('labs.actions.delete')}
                             </button>
                         </div>
+                        )}
                     </article>
                 ))}
 
@@ -333,6 +338,7 @@ export default function Labs() {
                     <div className="col-span-full rounded-card border border-dashed border-border bg-surface-subtle/40 px-4 py-10 text-center sm:py-12">
                         <FlaskConical size={44} className="mx-auto mb-3 text-text-muted" aria-hidden="true" />
                         <p className="text-text-secondary">{t('labs.empty')}</p>
+                        {canEditLabs && (
                         <Button
                             variant="ghost"
                             onClick={() => handleOpenModal()}
@@ -340,6 +346,7 @@ export default function Labs() {
                         >
                             {t('labs.add_new_empty')}
                         </Button>
+                        )}
                     </div>
                 )}
             </div>
