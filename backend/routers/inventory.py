@@ -326,7 +326,22 @@ async def open_session(
     await _require_stock_item(db, data.stock_item_id, tenant_id)
     try:
         session = await inventory_service.open_session(data.stock_item_id, current_user.id, db=db)
-        return success_response(data=session, message="Session opened")
+        # Re-load with the relations MaterialSessionRead serializes; lazy-loading them
+        # after commit raises under async SQLAlchemy (false 'Internal server error').
+        loaded = (await db.execute(
+            select(inv_models.MaterialSession)
+            .options(
+                joinedload(inv_models.MaterialSession.stock_item)
+                .joinedload(inv_models.StockItem.batch)
+                .joinedload(inv_models.Batch.material)
+                .joinedload(inv_models.Material.category),
+                joinedload(inv_models.MaterialSession.stock_item)
+                .joinedload(inv_models.StockItem.warehouse),
+            )
+            .where(inv_models.MaterialSession.id == session.id)
+            .execution_options(populate_existing=True)
+        )).unique().scalars().first()
+        return success_response(data=loaded or session, message="Session opened")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

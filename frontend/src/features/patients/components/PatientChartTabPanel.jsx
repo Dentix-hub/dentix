@@ -15,6 +15,7 @@ import { formatApiError } from '@/utils/formatApiError';
 /** Dental Chart workspace tab panel extracted from PatientDetails. */
 const PatientChartTabPanel = ({
     id,
+    canEditClinical = true,
     isPediatric,
     setIsPediatric,
     isMultiSelectMode,
@@ -108,6 +109,8 @@ const PatientChartTabPanel = ({
                     <Baby size={16} className="shrink-0" aria-hidden="true" />
                     <span>{isPediatric ? t('patient_details.chart.child') : t('patient_details.chart.adult')}</span>
                 </button>
+                {canEditClinical && (
+                <>
                 <button
                     type="button"
                     onClick={() => setIsMultiSelectMode(value => !value)}
@@ -128,6 +131,8 @@ const PatientChartTabPanel = ({
                     <SlidersHorizontal size={15} className="shrink-0" aria-hidden="true" />
                     <span>{t('patient_details.chart.quick_tools', 'Quick Tools')}</span>
                 </button>
+                </>
+                )}
                 {Number(id) > 0 && (
                     <AssistantLauncherButton
                         testId="patient-chart-assistant-launcher"
@@ -140,6 +145,7 @@ const PatientChartTabPanel = ({
                         }}
                     />
                 )}
+                {canEditClinical && (
                 <button
                     type="button"
                     onClick={() => setIsToothSelectModalOpen(true)}
@@ -150,6 +156,7 @@ const PatientChartTabPanel = ({
                     <span>{t('patient_details.chart.advanced_entry', 'Advanced Entry')}</span>
                     <span className="sr-only">{t('patient_details.chart.new_treatment')}</span>
                 </button>
+                )}
             </div>
         </div>
 
@@ -221,7 +228,7 @@ const PatientChartTabPanel = ({
                     onTouchCancel={handleTouchEnd}
                     className="space-y-3"
                 >
-                    {activeStickyTool && (
+                    {canEditClinical && activeStickyTool && (
                         <ChartStickyToolBanner
                             activeTool={activeStickyTool}
                             appliedCount={stickyAppliedCount}
@@ -251,7 +258,7 @@ const PatientChartTabPanel = ({
                     </OnboardingTooltip>
                 </div>
 
-                {isQuickLauncherOpen && selectedTeeth.length === 0 && (
+                {canEditClinical && isQuickLauncherOpen && selectedTeeth.length === 0 && (
                     <div className="mt-3">
                         <ChartQuickActionLauncher
                             selectedTeeth={[]}
@@ -268,6 +275,7 @@ const PatientChartTabPanel = ({
                     </div>
                 )}
 
+                {canEditClinical && (
                 <ChairsideSelectionBar
                     selectedTeeth={selectedTeeth}
                     resolvedActiveTooth={resolvedActiveTooth}
@@ -299,6 +307,7 @@ const PatientChartTabPanel = ({
                     patientId={id}
                     attachments={attachments}
                 />
+                )}
             </>
         )}
 
