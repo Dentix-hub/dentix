@@ -151,8 +151,8 @@ def test_update_user_trims_username_and_detects_arabic_duplicates(
     assert login_res.json()["username"] == "أحمد_الجديد"
 
 
-def test_json_body_and_legacy_query_param_register_both_work(client, admin_headers):
-    """Step 5 & 7: JSON body (with full_name & patient_visibility_mode) and query fallback work."""
+def test_json_body_register_works_and_legacy_query_param_rejected(client, admin_headers):
+    """Step 5 & 7: JSON body works; legacy query-param registration is rejected."""
     json_res = client.post(
         "/api/v1/users/register",
         json={
@@ -182,15 +182,12 @@ def test_json_body_and_legacy_query_param_register_both_work(client, admin_heade
         },
         headers=admin_headers,
     )
-    assert legacy_res.status_code == 200
-    legacy_data = legacy_res.json()["data"]
-    assert legacy_data["username"] == "dr_legacy_query"
-    assert legacy_data["full_name"] == "Legacy Doc"
-    assert legacy_data["role"] == "receptionist"
+    # Query-param registration was removed (credentials are body-only).
+    assert legacy_res.status_code == 422
 
     login_res = client.post(
         "/api/v1/auth/token",
-        data={"username": "dr_legacy_query", "password": STRONG_PASSWORD},
+        data={"username": "dr_json_body", "password": STRONG_PASSWORD},
     )
     assert login_res.status_code == 200
 

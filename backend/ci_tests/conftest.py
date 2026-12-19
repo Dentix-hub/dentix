@@ -6,7 +6,11 @@ import psycopg2
 import pytest
 import pytest_asyncio
 
-from backend.database import async_engine, system_async_engine
+# Disable global rate limiting by default in CI smoke tests (production default
+# is fail-closed "enforce" in backend/core/config.py; rate-limit tests opt in).
+os.environ.setdefault("RATE_LIMIT_MODE", "off")
+
+from backend.database import async_engine, system_async_engine  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)

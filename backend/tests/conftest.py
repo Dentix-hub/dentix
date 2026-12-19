@@ -26,6 +26,9 @@ if (url := os.environ.get("DATABASE_URL", "")).startswith(("postgresql://", "pos
 os.environ["DATABASE_URL"] = "sqlite:///file:testdb?mode=memory&cache=shared&uri=true"
 os.environ["ENVIRONMENT"] = "testing"
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-ci-only-at-least-32")
+# Disable global rate limiting by default in pytest runs (production default is
+# fail-closed "enforce" in backend/core/config.py; rate-limit tests opt in).
+os.environ.setdefault("RATE_LIMIT_MODE", "off")
 
 # Mock RLS registration for SQLite test environment to prevent syntax errors
 try:

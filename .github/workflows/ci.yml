@@ -597,6 +597,7 @@ jobs:
       DB_SSL_MODE: disable
       SECRET_KEY: mobile-responsive-ci-secret-at-least-32
       ENVIRONMENT: test
+      RATE_LIMIT_MODE: 'off'
       PYTHONPATH: .
       ENABLE_IN_PROCESS_WORKERS: 'false'
       FRONTEND_URL: http://localhost:5173
@@ -759,6 +760,7 @@ jobs:
       DB_SSL_MODE: disable
       SECRET_KEY: e2e-secret-key-for-ci-only-at-least-32
       ENVIRONMENT: test
+      RATE_LIMIT_MODE: 'off'
       PYTHONPATH: .
       ENABLE_IN_PROCESS_WORKERS: 'false'
       FRONTEND_URL: http://localhost:5173

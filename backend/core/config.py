@@ -51,8 +51,10 @@ def is_subscription_worker_enabled() -> bool:
 
 
 def get_rate_limit_mode() -> Literal["off", "observe", "enforce"]:
-    """Control rate limiting mode: off, observe, enforce. Default off."""
-    mode = os.getenv("RATE_LIMIT_MODE", "off").lower().strip()
+    """Control rate limiting mode: off, observe, enforce. Default enforce
+    (fail-closed): rate limiting is on everywhere unless an operator
+    explicitly sets RATE_LIMIT_MODE=off."""
+    mode = os.getenv("RATE_LIMIT_MODE", "enforce").lower().strip()
     if mode not in {"off", "observe", "enforce"}:
         raise ValueError(f"Invalid RATE_LIMIT_MODE='{mode}'. Allowed: off, observe, enforce.")
     return mode  # type: ignore
