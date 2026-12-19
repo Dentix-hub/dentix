@@ -621,10 +621,10 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
             selectedSurfacesByTooth,
             planOverlay,
             labOrders,
-            onToothClick: handleToothClick,
-            onSurfaceClick: handleSurfaceClick,
+            onToothClick: canEditClinical ? handleToothClick : undefined,
+            onSurfaceClick: canEditClinical ? handleSurfaceClick : undefined,
         });
-    }, [effectiveSnapshot, id, isPediatric, selectedTeeth, selectedSurfacesByTooth, planOverlay, labOrders, handleToothClick, handleSurfaceClick]);
+    }, [effectiveSnapshot, id, isPediatric, selectedTeeth, selectedSurfacesByTooth, planOverlay, labOrders, handleToothClick, handleSurfaceClick, canEditClinical]);
 
     const adaptedModalChart = useMemo(() => {
         return adaptWorkspaceSnapshotToRenderer(effectiveSnapshot, {
@@ -948,6 +948,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                     <Suspense fallback={<TabSkeleton />}>
                         {activeTab === 'chart' && canViewClinical && (
                             <PatientChartTabPanel
+                                canEditClinical={canEditClinical}
                                 id={id}
                                 isPediatric={isPediatric}
                                 setIsPediatric={setIsPediatric}

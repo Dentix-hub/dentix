@@ -105,7 +105,7 @@ export default function RecentActivityPreview({
 
                                 <div className="text-end flex-shrink-0">
                                     <Money
-                                        amount={item.amount}
+                                        amount={isIncome ? item.amount : -Math.abs(Number(item.amount) || 0)}
                                         currency={currency}
                                         tone={isIncome ? 'positive' : 'neutral'}
                                         showSign

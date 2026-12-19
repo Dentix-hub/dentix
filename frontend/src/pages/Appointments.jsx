@@ -34,6 +34,8 @@ import {
     Search,
     X
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/queryClient';
 import { createAppointment, deleteAppointment } from '@/api';
 import { getDoctors } from '@/api/admin';
 import {
@@ -173,6 +175,7 @@ export default function Appointments() {
         }
     }, [user, newAppt.doctor_id]);
 
+    const queryClient = useQueryClient();
     const { data: appointments = [], isLoading: apptsLoading, refetch: refetchAppointments } = useAppointments();
     const { data: patients = [], isLoading: patientsLoading, refetch: refetchPatients } = usePatients();
     const { data: nextVisitRequests = [], isLoading: nvrLoading } = useNextVisitRequests({ status: 'all' });
@@ -339,6 +342,8 @@ export default function Appointments() {
                 };
                 await createAppointment(payload);
             }
+            // Direct API call bypasses the mutation hooks: invalidate dashboard/list caches explicitly.
+            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
             setIsModalOpen(false);
             setActiveRequestId(null);
             setNewAppt({
@@ -353,7 +358,7 @@ export default function Appointments() {
         } catch (err) {
             toast.error(formatApiError(err, t('appointments.messages.booking_error')), { id: toastId });
         }
-    }, [activeRequestId, newAppt, refetchAppointments, scheduleRequestMutation, t, user]);
+    }, [activeRequestId, newAppt, refetchAppointments, scheduleRequestMutation, queryClient, t, user]);
 
     const handleEventDrop = async (id, newDateTime) => {
         const toastId = toast.loading(t('appointments.messages.updating'));

@@ -792,6 +792,11 @@ async def catch_all(full_path: str, request: Request):
                 destination += f"?{request.url.query}"
             return RedirectResponse(url=destination, status_code=308)
 
+        # Pricing/plans has no standalone marketing page; send visitors to the landing page
+        # instead of a raw JSON 404.
+        if full_path.rstrip("/") in {f"{language}/plans", f"{language}/pricing"}:
+            return RedirectResponse(url=f"/{language}", status_code=307)
+
         if full_path == language:
             page_path = get_safe_static_path(static_dir, f"{language}/index.html")
             if page_path and page_path.is_file():

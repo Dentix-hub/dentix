@@ -368,7 +368,7 @@ export default function QuickTreatmentSheet({
             cost: linkedLabOrder.cost != null ? String(linkedLabOrder.cost) : prev.cost,
             status: linkedLabOrder.status || prev.status || 'pending',
         }));
-    }, [isOpen, linkedLabOrder]);
+    }, [isOpen, linkedLabOrder, initialData]);
 
     if (!isOpen || !treatment) return null;
 

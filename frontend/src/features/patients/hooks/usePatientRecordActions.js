@@ -83,6 +83,9 @@ export function usePatientRecordActions({
         try {
             await updatePatient(id, updatedData);
             setIsEditPatientOpen(false);
+            // Keep the patient header/list in sync immediately (not only after a reload).
+            queryClient?.invalidateQueries?.({ queryKey: ['patient', id] });
+            queryClient?.invalidateQueries?.({ queryKey: ['patients'] });
             refetchPatient();
             toast.success(t('patients.update_success'));
         } catch (error) {
@@ -94,7 +97,7 @@ export function usePatientRecordActions({
                     : (error.message || t('common.error')));
             toast.error(`${t('common.error')}: ${message}`);
         }
-    }, [id, refetchPatient, setIsEditPatientOpen, t]);
+    }, [id, refetchPatient, setIsEditPatientOpen, queryClient, t]);
 
     const handleNewAppointment = useCallback(() => {
         navigate(`/appointments?patient_id=${id}`);

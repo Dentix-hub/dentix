@@ -33,6 +33,16 @@ def _doctor_can_view_all_patients(user: User) -> bool:
 _FULL_FINANCE_ROLES = {"admin", "super_admin", "manager", "accountant"}
 
 
+def _has_effective_permission(user: User, permission_name: str) -> bool:
+    """True if the user's resolved (role + module-access) permissions include it."""
+    from backend.core.permissions import Permission, resolve_user_permissions
+
+    try:
+        return Permission[permission_name] in resolve_user_permissions(user)
+    except Exception:  # defensive: never widen access on resolver errors
+        return False
+
+
 class FinancialVisibilityService:
     """
     Central service for financial data visibility.
@@ -81,6 +91,14 @@ class FinancialVisibilityService:
             if _doctor_can_view_all_patients(self.user):
                 return base_query
             return base_query.where(Patient.assigned_doctor_id == self.user.id)
+
+        # Other roles (e.g. receptionist) see clinic payments only when their
+        # *effective* permissions (role defaults + per-user module access) include
+        # payment read. require_permission already gated the endpoint on the same
+        # resolver, so the data scope must agree with it instead of returning an
+        # empty list ("0 receipts") for a user who was explicitly granted Finance.
+        if _has_effective_permission(self.user, "PAYMENT_READ"):
+            return base_query
 
         # Default: no access (empty query)
         return base_query.where(Payment.id == -1)
@@ -133,7 +151,7 @@ class FinancialVisibilityService:
             assigned_id = getattr(getattr(payment, "patient", None), "assigned_doctor_id", None)
             return assigned_id == self.user.id
 
-        return False
+        return _has_effective_permission(self.user, "PAYMENT_READ")
 
     async def get_doctor_revenue(self, doctor_id: Optional[int] = None) -> float:
         """

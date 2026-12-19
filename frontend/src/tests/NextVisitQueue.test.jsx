@@ -236,7 +236,11 @@ describe('Appointments Page Next-Visit Queue Integration (G11-M05, G11-M08)', ()
     });
 
     it('renders queue collapsed by default on Appointments and pre-fills booking modal after expanding', async () => {
-        render(<Appointments />);
+        render(
+            <QueryClientProvider client={new QueryClient()}>
+                <Appointments />
+            </QueryClientProvider>
+        );
 
         // 1. Verify queue is mounted collapsed by default on Appointments page
         expect(screen.getByTestId('reception-next-visit-queue')).toBeInTheDocument();
@@ -262,7 +266,11 @@ describe('Appointments Page Next-Visit Queue Integration (G11-M05, G11-M08)', ()
     });
 
     it('enforces G11-M08: never auto-books an appointment without user action', async () => {
-        render(<Appointments />);
+        render(
+            <QueryClientProvider client={new QueryClient()}>
+                <Appointments />
+            </QueryClientProvider>
+        );
         fireEvent.click(screen.getByTestId('nvr-collapse-toggle'));
 
         // Seeing the request in the queue does NOT call schedule mutation
@@ -291,7 +299,11 @@ describe('Appointments Page Next-Visit Queue Integration (G11-M05, G11-M08)', ()
     });
 
     it('calls cancelRequestMutation when receptionist dismisses a request', async () => {
-        render(<Appointments />);
+        render(
+            <QueryClientProvider client={new QueryClient()}>
+                <Appointments />
+            </QueryClientProvider>
+        );
         fireEvent.click(screen.getByTestId('nvr-collapse-toggle'));
 
         const dismissBtn = screen.getByTestId('dismiss-request-btn-101');
