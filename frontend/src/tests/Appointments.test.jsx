@@ -42,6 +42,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
     return {
         ...actual,
         useQuery: () => ({ data: mockDoctors, isLoading: false }),
+        useQueryClient: () => ({ invalidateQueries: vi.fn() }),
     };
 });
 
