@@ -1692,7 +1692,10 @@ class AccountingService:
             s_stmt = (
                 select(models.SalaryPayment, models.User)
                 .outerjoin(models.User, models.SalaryPayment.user_id == models.User.id)
-                .where(models.SalaryPayment.tenant_id == self.tenant_id)
+                .where(
+                    models.SalaryPayment.tenant_id == self.tenant_id,
+                    models.SalaryPayment.is_reversed.is_(False),  # reversed payments are not cash outflow
+                )
             )
             if start_dt and end_dt:
                 s_stmt = s_stmt.where(

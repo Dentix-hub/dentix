@@ -14,7 +14,13 @@ from .auth import get_async_db
 from backend.services.cache_service import cached, invalidate_dashboard_cache
 from backend.services.tenant_time_service import get_tenant_time_context
 from backend.core.limiter import limiter
-from backend.core.permissions import Permission, Role, has_permission, require_permission
+from backend.core.permissions import (
+    Permission,
+    Role,
+    has_permission,
+    require_permission,
+    resolve_user_permissions,
+)
 from backend.core.response import success_response, StandardResponse
 
 router = APIRouter(prefix="/stats", tags=["Dashboard"])
@@ -70,10 +76,15 @@ async def get_dashboard_stats(
         context.business_date.isoformat(),
         db,
     )
+    # Use effective permissions (role defaults + per-user module access) so a user
+    # explicitly granted Finance is not shown masked zeros.
+    effective_permissions = resolve_user_permissions(current_user)
     can_view_finance = (
         current_user.role == Role.DOCTOR.value
         or has_permission(current_user.role, Permission.FINANCE_OVERVIEW_READ)
         or has_permission(current_user.role, Permission.FINANCIAL_READ)
+        or Permission.FINANCE_OVERVIEW_READ in effective_permissions
+        or Permission.FINANCIAL_READ in effective_permissions
     )
     if (
         not can_view_finance

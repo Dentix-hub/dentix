@@ -159,7 +159,7 @@ describe('Finance Overview V2 Components', () => {
             expect(screen.getByText('أحمد محمود')).toBeDefined();
             expect(screen.getByText('فاتورة كهرباء')).toBeDefined();
             expect(screen.getByLabelText('800 EGP')).toBeDefined();
-            expect(screen.getByLabelText('1500 EGP')).toBeDefined();
+            expect(screen.getByLabelText('-1500 EGP')).toBeDefined();
             expect(screen.getByText('عرض الكل').closest('a').getAttribute('href')).toBe('/finance/cash-movements/activity');
         });
 
