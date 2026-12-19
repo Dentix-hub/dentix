@@ -98,6 +98,25 @@ describe('Login Component', () => {
         await waitFor(() => expect(loginMock).toHaveBeenCalledWith('admin', 'pass123', true));
     });
 
+    it('defaults remember-me to checked when launched as a standalone PWA', () => {
+        const previousMatchMedia = window.matchMedia;
+        window.matchMedia = vi.fn().mockImplementation((query) => ({
+            matches: query === '(display-mode: standalone)',
+            media: query,
+            addListener: vi.fn(),
+            removeListener: vi.fn(),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            dispatchEvent: vi.fn(),
+        }));
+        try {
+            renderLogin();
+            expect(screen.getByRole('checkbox', { name: 'auth.login.remember_me' })).toBeChecked();
+        } finally {
+            window.matchMedia = previousMatchMedia;
+        }
+    });
+
     it('shows error message when login fails', async () => {
         loginMock.mockRejectedValueOnce({ response: { data: { detail: 'Invalid credentials' } } });
         renderLogin();

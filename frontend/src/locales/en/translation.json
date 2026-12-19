@@ -1123,7 +1123,12 @@
       "state_not_subscribed": "Not enabled",
       "state_permission_denied": "Permission blocked in browser settings",
       "state_requires_install": "Requires Home Screen install (iOS)",
-      "state_stale": "Needs re-enable"
+      "state_stale": "Needs re-enable",
+      "enabled_toast": "Device notifications enabled",
+      "disabled_toast": "Device notifications disabled",
+      "enable_error": "Could not enable notifications. Please try again.",
+      "disable_error": "Could not disable notifications. Please try again.",
+      "permission_denied_toast": "Notification permission was denied by the browser"
     }
   },
   "users": {
@@ -4110,6 +4115,7 @@
       "ios": {
         "title": "Add DENTIX to your Home Screen",
         "step1": "Open the Share menu in Safari",
+        "step1_browser": "Open the browser Share menu (or open this link in Safari)",
         "step2": "Choose \"Add to Home Screen\"",
         "step3": "Keep \"Open as Web App\" enabled",
         "step4": "Tap \"Add\"",

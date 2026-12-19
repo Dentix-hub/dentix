@@ -3,10 +3,11 @@
  * Works on Android Chrome, iOS Safari, and desktop
  */
 export function isRunningAsPWA() {
+  if (typeof window === 'undefined') return false;
   return (
-    window.matchMedia('(display-mode: standalone)').matches ||
-    window.navigator.standalone === true ||
-    document.referrer.includes('android-app://')
+    window.matchMedia?.('(display-mode: standalone)')?.matches === true ||
+    window.navigator?.standalone === true ||
+    (typeof document !== 'undefined' && document.referrer.includes('android-app://'))
   );
 }
 

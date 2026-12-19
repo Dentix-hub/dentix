@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { detectPlatform, isInAppBrowser, isStandalone } from './platform';
+import { detectIosBrowser, detectPlatform, isInAppBrowser, isStandalone } from './platform';
 import {
     INSTALL_ENGAGEMENT_DELAY_MS,
     useInstallStore,
@@ -18,6 +18,7 @@ import {
  */
 export function usePwaInstall() {
     const platform = detectPlatform();
+    const iosBrowser = platform === 'ios' ? detectIosBrowser() : null;
     const inApp = isInAppBrowser();
     const standalone = isStandalone();
     const {
@@ -89,6 +90,7 @@ export function usePwaInstall() {
 
     return {
         platform,
+        iosBrowser,
         inApp,
         standalone,
         installed,

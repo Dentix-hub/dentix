@@ -1,10 +1,13 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import logger from '@/utils/logger';
-import { User, Shield } from 'lucide-react';
+import { User, Shield, Smartphone } from 'lucide-react';
 import { getMe } from '../api';
 import { PageHeader, TabGroup, toast } from '@/shared/ui';
 import GeneralSettings from '@/features/settings/SettingsTabs/GeneralSettings';
 import SecuritySettings from '@/features/settings/Profile/SecuritySettings';
+import PwaInstallSection from '@/features/settings/SettingsTabs/PwaInstallSection';
+import PwaPushSection from '@/features/settings/SettingsTabs/PwaPushSection';
+import PwaDiagnostics from '@/features/settings/SettingsTabs/PwaDiagnostics';
 import { useTranslation } from 'react-i18next';
 export default function UserProfile() {
     const { t } = useTranslation();
@@ -37,6 +40,7 @@ export default function UserProfile() {
     const tabs = useMemo(() => [
         { id: 'general', label: t('static.user_profile.tabs.general'), icon: User },
         { id: 'security', label: t('static.user_profile.tabs.security'), icon: Shield },
+        { id: 'pwa', label: t('settings.tabs.pwa'), icon: Smartphone },
     ], [t]);
     if (!currentUser) return <div className="p-8 text-center font-bold text-text-secondary">{t('static.user_profile.loading')}</div>;
     return (
@@ -66,6 +70,7 @@ export default function UserProfile() {
                             <p className="mt-1 text-sm text-text-secondary">
                                 {activeTab === 'general' && t('static.user_profile.desc.general')}
                                 {activeTab === 'security' && t('static.user_profile.desc.security')}
+                                {activeTab === 'pwa' && t('settings.headers.pwa')}
                             </p>
                         </div>
                         {/* TAB CONTENT */}
@@ -78,6 +83,13 @@ export default function UserProfile() {
                         )}
                         {activeTab === 'security' && (
                             <SecuritySettings />
+                        )}
+                        {activeTab === 'pwa' && (
+                            <div className="space-y-4">
+                                <PwaInstallSection />
+                                <PwaPushSection />
+                                <PwaDiagnostics />
+                            </div>
                         )}
                     </div>
                 </div>

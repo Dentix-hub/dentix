@@ -38,10 +38,29 @@ describe('production asset delivery contract', () => {
         expect(gitignore).toContain('!frontend/public/icons/icon-512.png');
     });
 
-    it('uses the deployed PNG as the browser favicon', () => {
+    it('uses the deployed PNG as the browser favicon and includes iOS PWA meta tags', () => {
         const html = fs.readFileSync(path.join(frontendRoot, 'index.html'), 'utf8');
         expect(html).toContain('<link rel="icon" type="image/png" href="/icons/icon-192.png" />');
+        expect(html).toContain('<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png" />');
+        expect(html).toContain('<meta name="apple-mobile-web-app-capable" content="yes" />');
+        expect(html).toContain('<meta name="apple-mobile-web-app-status-bar-style" content="default" />');
+        expect(html).toContain('<meta name="apple-mobile-web-app-title" content="DENTIX" />');
         expect(html).not.toContain('/vite.svg');
+    });
+
+    it('sets explicit cache and MIME headers for sw.js and manifest.webmanifest in vercel.json', () => {
+        const config = JSON.parse(fs.readFileSync(path.join(frontendRoot, 'vercel.json'), 'utf8'));
+        const swHeaders = config.headers.find((entry) => entry.source === '/sw.js');
+        const manifestHeaders = config.headers.find((entry) => entry.source === '/manifest.webmanifest');
+
+        expect(swHeaders?.headers).toContainEqual({
+            key: 'Cache-Control',
+            value: 'no-cache, no-store, must-revalidate',
+        });
+        expect(manifestHeaders?.headers).toContainEqual({
+            key: 'Content-Type',
+            value: 'application/manifest+json; charset=utf-8',
+        });
     });
 
     it('does not rewrite static or PWA asset misses to index.html', () => {
