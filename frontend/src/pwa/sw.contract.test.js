@@ -331,7 +331,7 @@ describe('custom service worker contract (plan §11)', () => {
         );
     });
 
-    it('hands foreground pushes to the app instead of duplicating a system notification', async () => {
+    it('always shows a visible notification and notifies open clients for foreground pushes (iOS userVisibleOnly compliance)', async () => {
         const focusedClient = { focused: true, postMessage: vi.fn() };
         stubs.selfStub.clients.matchAll.mockResolvedValue([focusedClient]);
 
@@ -347,7 +347,10 @@ describe('custom service worker contract (plan §11)', () => {
             type: 'PUSH_RECEIVED',
             payload: { notification: { title: 'DENTIX', body: 'تنبيه' } },
         });
-        expect(stubs.selfStub.registration.showNotification).not.toHaveBeenCalled();
+        expect(stubs.selfStub.registration.showNotification).toHaveBeenCalledWith(
+            'DENTIX',
+            expect.objectContaining({ body: 'تنبيه', dir: 'rtl', lang: 'ar' }),
+        );
     });
 
     it('only navigates to allowlisted same-origin routes from notification clicks', async () => {

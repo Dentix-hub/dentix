@@ -300,7 +300,7 @@ const Layout = () => {
                     aria-label={t('common.main_navigation', 'Main navigation')}
                     aria-hidden={!isDesktop && !sidebarOpen}
                     className={`
-                        absolute inset-y-0 start-0 z-50 flex min-w-0 flex-col border-e border-border bg-surface pb-[env(safe-area-inset-bottom)] shadow-high lg:shadow-none
+                        absolute inset-y-0 start-0 z-50 flex min-w-0 flex-col border-e border-border bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-high lg:shadow-none
                         transition-[transform,width] duration-300 ease-in-out lg:static lg:translate-x-0
                         ${sidebarOpen ? 'translate-x-0' : 'ltr:-translate-x-full rtl:translate-x-full'}
                         ${sidebarWidthClass}
@@ -509,7 +509,7 @@ const Layout = () => {
                         </div>
                     </header>
 
-                    <main className="relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-4 sm:p-4 lg:p-8" id="main-content">
+                    <main className="relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-4 sm:pt-4 lg:px-8 lg:pt-8 lg:pb-[max(2rem,env(safe-area-inset-bottom))]" id="main-content">
                         <ErrorBoundary fallback={<GlobalErrorFallback />}>
                             <Suspense fallback={
                                 <div className="flex min-h-[50dvh] items-center justify-center">
