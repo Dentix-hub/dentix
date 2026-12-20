@@ -9,6 +9,15 @@ from sqlalchemy.orm import selectinload
 from .. import models, schemas
 from ..cache import cache_response, invalidate_cache
 from backend.clinical.catalog import _PROCEDURE_DEFINITIONS
+from backend.clinical.lab_fsm import (
+    LabFsmViolationError,
+    apply_status_change,
+    record_initial_status,
+    resolve_lab_fsm_mode,
+)
+from backend.clinical.lab_alerts import get_upcoming_late_lab_alerts
+from backend.clinical.lab_performance import compute_lab_performance_metrics
+from backend.services.tenant_time_service import get_tenant_timezone
 from backend.core.money import as_decimal, quantize_money
 from backend.core.permissions import DOCTOR_ROLES, Permission, require_permission
 from backend.core.response import success_response
@@ -26,7 +35,6 @@ from backend.services.patient_access_service import (
     visible_patient_ids_query,
 )
 from backend.utils.audit_logger import log_admin_action
-from backend.utils.tenant_time import utc_now_naive
 from backend.services.cache_service import invalidate_dashboard_cache
 
 router = APIRouter()
@@ -135,6 +143,44 @@ async def create_laboratory(
     return success_response(db_lab)
 
 
+# Register static performance route before /laboratories/{lab_id}.
+@router.get("/laboratories/performance/summary")
+async def get_laboratories_performance_summary(
+    db: AsyncSession = Depends(get_async_db),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
+):
+    tenant_tz = await get_tenant_timezone(db, current_user.tenant_id)
+    lab_ids = (
+        await db.execute(
+            select(models.Laboratory.id).where(
+                models.Laboratory.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalars().all()
+    order_rows = (
+        await db.execute(
+            select(
+                models.LabOrder.laboratory_id,
+                models.LabOrder.status,
+                models.LabOrder.delivery_date,
+                models.LabOrder.received_date,
+                models.LabOrder.revision_count,
+            ).where(
+                models.LabOrder.tenant_id == current_user.tenant_id,
+                models.LabOrder.laboratory_id.isnot(None),
+            )
+        )
+    ).all()
+    grouped: dict[int, list] = {int(lab_id): [] for lab_id in lab_ids}
+    for row in order_rows:
+        grouped.setdefault(int(row.laboratory_id), []).append(row)
+    summary = {
+        str(lab_id): compute_lab_performance_metrics(rows, tenant_tz)
+        for lab_id, rows in grouped.items()
+    }
+    return success_response(summary)
+
+
 @router.get("/laboratories/{lab_id}")
 async def get_laboratory(
     lab_id: int,
@@ -233,6 +279,7 @@ async def get_lab_orders(
 
     order_ids = [o.id for o in orders]
     payment_map = await get_order_payment_map(db, current_user.tenant_id, order_ids)
+    fsm_mode = await resolve_lab_fsm_mode(db, current_user.tenant_id)
 
     result = [
         format_lab_order_dict(
@@ -240,6 +287,7 @@ async def get_lab_orders(
             paid_amount=payment_map.get(order.id, Decimal("0.00")),
             patient_name=order.patient.name if order.patient else None,
             laboratory_name=order.laboratory.name if order.laboratory else None,
+            fsm_mode=fsm_mode,
         )
         for order in orders
     ]
@@ -255,6 +303,7 @@ async def create_lab_order(
     if not order.patient_id:
         raise HTTPException(status_code=400, detail="Patient is required")
     await ensure_patient_visible(db, current_user, order.patient_id)
+    fsm_mode = await resolve_lab_fsm_mode(db, current_user.tenant_id)
 
     patient = (
         await db.execute(
@@ -337,6 +386,7 @@ async def create_lab_order(
                 patient_name=existing_order.patient.name if existing_order.patient else patient.name,
                 laboratory_name=existing_order.laboratory.name if existing_order.laboratory else lab.name,
                 is_existing=True,
+                fsm_mode=fsm_mode,
             )
             return success_response(result)
 
@@ -384,6 +434,7 @@ async def create_lab_order(
                 patient_name=existing_order.patient.name if existing_order.patient else patient.name,
                 laboratory_name=existing_order.laboratory.name if existing_order.laboratory else lab.name,
                 is_existing=True,
+                fsm_mode=fsm_mode,
             )
             return success_response(result)
 
@@ -395,6 +446,13 @@ async def create_lab_order(
     )
     db.add(db_order)
     await db.flush()
+    await record_initial_status(
+        db,
+        db_order,
+        user=current_user,
+        source="router",
+        mode=fsm_mode,
+    )
 
     if paid_now_d > 0:
         payment = models.LabPayment(
@@ -442,6 +500,7 @@ async def create_lab_order(
         patient_name=patient.name,
         laboratory_name=lab.name,
         is_existing=False,
+        fsm_mode=fsm_mode,
     )
     return success_response(result)
 
@@ -532,6 +591,16 @@ async def get_lab_orders_stats(
     )
 
 
+# Register the static upcoming alerts route before /lab-orders/{order_id} (Amendment A3).
+@router.get("/lab-orders/alerts/upcoming")
+async def get_lab_orders_upcoming_alerts(
+    db: AsyncSession = Depends(get_async_db),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
+):
+    alerts = await get_upcoming_late_lab_alerts(db, current_user)
+    return success_response(alerts)
+
+
 @router.get("/lab-orders/{order_id}")
 async def get_lab_order(
     order_id: int,
@@ -556,11 +625,13 @@ async def get_lab_order(
     await ensure_patient_visible(db, current_user, order.patient_id, detail="Lab order not found")
 
     payment_map = await get_order_payment_map(db, current_user.tenant_id, [order.id])
+    fsm_mode = await resolve_lab_fsm_mode(db, current_user.tenant_id)
     result = format_lab_order_dict(
         order,
         paid_amount=payment_map.get(order.id, Decimal("0.00")),
         patient_name=order.patient.name if order.patient else None,
         laboratory_name=order.laboratory.name if order.laboratory else None,
+        fsm_mode=fsm_mode,
     )
     return success_response(result)
 
@@ -592,7 +663,14 @@ async def update_lab_order(
         raise HTTPException(status_code=404, detail="Lab order not found")
     await ensure_patient_visible(db, current_user, order.patient_id, detail="Lab order not found")
 
+    fsm_mode = await resolve_lab_fsm_mode(db, current_user.tenant_id)
     update_data = order_update.model_dump(exclude_unset=True)
+    status_reason = update_data.pop("status_reason", None)
+    is_revision = bool(update_data.pop("is_revision", False))
+    # FSM exclusively manages received_date and revision_count.
+    update_data.pop("received_date", None)
+    update_data.pop("revision_count", None)
+    target_status = update_data.pop("status", None)
     target_lab = None
     if update_data.get("laboratory_id"):
         target_lab = (
@@ -664,10 +742,6 @@ async def update_lab_order(
                     detail="An active lab order already exists for this treatment",
                 )
 
-    if update_data.get("status") in {"completed", "delivered"} and order.status != update_data["status"]:
-        if order.received_date is None:
-            update_data["received_date"] = utc_now_naive()
-
     if "cost" in update_data and update_data["cost"] is not None:
         total_paid = await db.scalar(
             select(func.coalesce(func.sum(models.LabPayment.amount), 0)).where(
@@ -682,6 +756,21 @@ async def update_lab_order(
                 status_code=400,
                 detail=f"لا يمكن تقليل تكلفة الطلب ({new_cost_d}) إلى أقل من المبلغ المدفوع بالفعل ({total_paid_d})",
             )
+
+    if target_status is not None:
+        try:
+            await apply_status_change(
+                db,
+                order,
+                target_status,
+                user=current_user,
+                reason=status_reason,
+                is_revision=is_revision,
+                source="router",
+                mode=fsm_mode,
+            )
+        except LabFsmViolationError as exc:
+            raise HTTPException(status_code=422, detail=exc.detail) from exc
 
     for key, value in update_data.items():
         setattr(order, key, value)
@@ -747,6 +836,7 @@ async def update_lab_order(
         paid_amount=payment_map.get(order.id, Decimal("0.00")),
         patient_name=patient_name,
         laboratory_name=lab_name,
+        fsm_mode=fsm_mode,
     )
     return success_response(result)
 
@@ -819,6 +909,7 @@ async def get_patient_lab_orders(
 
     order_ids = [o.id for o in orders]
     payment_map = await get_order_payment_map(db, current_user.tenant_id, order_ids)
+    fsm_mode = await resolve_lab_fsm_mode(db, current_user.tenant_id)
 
     result = [
         format_lab_order_dict(
@@ -826,6 +917,7 @@ async def get_patient_lab_orders(
             paid_amount=payment_map.get(order.id, Decimal("0.00")),
             patient_name=patient.name,
             laboratory_name=order.laboratory.name if order.laboratory else None,
+            fsm_mode=fsm_mode,
         )
         for order in orders
     ]
@@ -1190,6 +1282,7 @@ async def create_clinical_lab_handoff(
     ).scalars().first()
     if not lab:
         raise HTTPException(status_code=404, detail="Laboratory not found")
+    fsm_mode = await resolve_lab_fsm_mode(db, current_user.tenant_id)
 
     # G12-M16: Handoff idempotency - return existing active lab order if present
     stmt_existing = (
@@ -1214,6 +1307,7 @@ async def create_clinical_lab_handoff(
             patient_name=existing_order.patient.name if existing_order.patient else patient.name,
             laboratory_name=existing_order.laboratory.name if existing_order.laboratory else lab.name,
             is_existing=True,
+            fsm_mode=fsm_mode,
         )
         return success_response(result)
 
@@ -1247,6 +1341,14 @@ async def create_clinical_lab_handoff(
         doctor_id=provider_id,
     )
     db.add(db_order)
+    await db.flush()
+    await record_initial_status(
+        db,
+        db_order,
+        user=current_user,
+        source="router",
+        mode=fsm_mode,
+    )
 
     # G12-M13: Sync shade/material updates to active care session observations
     if db_order.shade or db_order.material:
@@ -1266,6 +1368,7 @@ async def create_clinical_lab_handoff(
         patient_name=patient.name,
         laboratory_name=lab.name,
         is_existing=False,
+        fsm_mode=fsm_mode,
     )
     return success_response(result)
 

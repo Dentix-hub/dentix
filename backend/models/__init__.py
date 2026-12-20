@@ -65,6 +65,12 @@ from .inventory import (
     TreatmentMaterialUsage,
 )
 from .domain_event import DomainEvent
+from .processed_event import ProcessedEvent
+from .state_transition_audit import StateTransitionAudit
+from .treatment_recovery_outreach import TreatmentRecoveryOutreach
+from .medical_alert_confirmation import MedicalAlertConfirmation
+from .installment import InstallmentPlan, InstallmentItem, InstallmentPaymentAllocation
+from .plan_share_link import TreatmentPlanShareLink, ShareAccessAudit
 from .clinical_core import (
     ClinicalWorkItem,
     ClinicalWorkItemTarget,

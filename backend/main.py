@@ -343,6 +343,15 @@ async def csrf_protection_middleware(request: Request, call_next):
         # Public, rate-limited diagnostics used before a login session exists.
         return await call_next(request)
 
+    if (
+        request.method == "POST"
+        and path.startswith("/api/v1/public/plan-share/")
+        and path.endswith("/approve")
+    ):
+        # Public patient plan-approval endpoint authenticated by high-entropy
+        # share token in path (not session cookies) and rate-limited at 10/minute.
+        return await call_next(request)
+
     exempt_paths = [
         "/api/v1/auth/token",         # Login
         "/api/v1/auth/refresh",       # Token refresh
@@ -601,6 +610,19 @@ app.include_router(onboarding.router)
 app.include_router(inventory_smart.router, prefix=API_V1_STR)
 app.include_router(financials.router, prefix=API_V1_STR)
 app.include_router(metrics.router, prefix=API_V1_STR)
+from backend.routers import treatment_mining
+
+app.include_router(treatment_mining.router, prefix=API_V1_STR)
+from backend.routers import medical_alerts
+
+app.include_router(medical_alerts.router, prefix=API_V1_STR)
+from backend.routers import installments
+
+app.include_router(installments.router, prefix=API_V1_STR)
+from backend.routers import plan_share
+
+app.include_router(plan_share.router, prefix=API_V1_STR)
+app.include_router(plan_share.public_router, prefix=API_V1_STR)
 
 
 # --- Global Settings (public, no auth) ---
@@ -663,7 +685,7 @@ app.add_middleware(
     allow_origin_regex=get_allow_origin_regex(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Trace-ID", "Accept", "Idempotency-Key", "X-CSRF-Token"],
+    allow_headers=["Authorization", "Content-Type", "X-Trace-ID", "Accept", "Idempotency-Key", "X-CSRF-Token", "X-Share-Phone-Last4"],
     expose_headers=[
         "Server-Timing",
         "X-Trace-ID",

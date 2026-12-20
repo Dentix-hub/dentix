@@ -6,6 +6,7 @@ import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
 import { FlaskConical } from 'lucide-react';
 import { Button, ConfirmDialog, Modal, toast } from '@/shared/ui';
+import { formatApiError } from '@/utils/formatApiError';
 import LabOverviewTab from './lab-details/LabOverviewTab';
 import LabOrdersSubTab from './lab-details/LabOrdersSubTab';
 import LabPaymentsSubTab from './lab-details/LabPaymentsSubTab';
@@ -16,6 +17,7 @@ import {
     createLabPayment,
     allocateLabPayment,
     deallocateLabPayment,
+    updateLabOrder,
 } from '../api';
 
 const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
@@ -172,6 +174,18 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
         } catch (error) {
             const detail = error.response?.data?.detail;
             toast.error(typeof detail === 'string' ? detail : t('labs.details.payments.messages.add_fail'));
+        }
+    };
+
+    const handleQuickStatusTransition = async (order, payload) => {
+        try {
+            await updateLabOrder(order.id, payload);
+            invalidateLabCaches();
+            await loadData();
+            onUpdate?.();
+        } catch (error) {
+            toast.error(formatApiError(error, t('patientDetails.lab_orders.save_error', 'فشل تحديث حالة الطلب')));
+            logger.error('Failed to update lab order status', error);
         }
     };
 
@@ -435,6 +449,7 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
                                         renderPaymentStatusChip={renderPaymentStatusChip}
                                         handleOpenSettleSheet={handleOpenSettleSheet}
                                         handleOpenPartialPayment={handleOpenPartialPayment}
+                                        onStatusTransition={handleQuickStatusTransition}
                                         t={t}
                                     />
                                 )}

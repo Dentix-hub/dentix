@@ -25,7 +25,7 @@ ARCHIVE_COLUMNS = {
     'clinical_work_items': frozenset('id tenant_id patient_id kind code lab_choice status notes created_by_user_id version_id created_at updated_at'.split()),
     'expenses': frozenset('id item_name cost category date tenant_id notes'.split()),
     'insurance_providers': frozenset('id tenant_id name code contact_email contact_phone address notes is_active created_at'.split()),
-    'lab_orders': frozenset('id patient_id laboratory_id work_item_id treatment_id work_type tooth_number shade material cost price_to_patient status notes order_date delivery_date received_date tenant_id doctor_id'.split()),
+    'lab_orders': frozenset('id patient_id laboratory_id work_item_id treatment_id work_type tooth_number shade material cost price_to_patient status revision_count notes order_date delivery_date received_date tenant_id doctor_id'.split()),
     'lab_payments': frozenset('id laboratory_id lab_order_id amount date notes method tenant_id'.split()),
     'laboratories': frozenset('id name phone address contact_person email specialties notes tenant_id is_active created_at'.split()),
     'material_categories': frozenset('id tenant_id name_en name_ar default_type default_unit'.split()),

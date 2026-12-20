@@ -386,6 +386,7 @@ class LabOrder(Base):
     cost = Column(Numeric(14, 2), default=0.0)
     price_to_patient = Column(Numeric(14, 2), default=0.0)
     status = Column(String, default="pending")
+    revision_count = Column(Integer, nullable=False, default=0, server_default=text("0"))
     notes = Column(Text, nullable=True)
     order_date = Column(
         DateTime,

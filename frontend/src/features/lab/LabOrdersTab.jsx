@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, ConfirmDialog, Modal, toast } from '@/shared/ui';
 import { formatApiError } from '@/utils/formatApiError';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
+import LabOrderStatusActions from './LabOrderStatusActions';
 
 const STANDARD_WORK_TYPES = [
     'Crown',
@@ -32,6 +33,8 @@ const INITIAL_LAB_ORDER = {
     price_to_patient: '',
     delivery_date: '',
     status: 'pending',
+    status_reason: '',
+    is_revision: false,
     notes: '',
 };
 
@@ -140,7 +143,26 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                 orderData.treatment_id = parseInt(newLabOrder.treatment_id, 10);
             }
             if (editingLabOrder) {
-                orderData.status = newLabOrder.status || 'pending';
+                const nextStatus = newLabOrder.status || 'pending';
+                const isStatusChanging = nextStatus !== editingLabOrder.status;
+                const needsReason = Array.isArray(editingLabOrder.allowed_next_states)
+                    && isStatusChanging
+                    && nextStatus === 'in_progress'
+                    && (editingLabOrder.status === 'completed' || (editingLabOrder.status === 'try_in' && newLabOrder.is_revision));
+                if (needsReason && !String(newLabOrder.status_reason || '').trim()) {
+                    const msg = t('labs.fsm.reason_required_hint', 'السبب مطلوب لهذا الانتقال.');
+                    setModalError(msg);
+                    toast.error(msg);
+                    setIsSaving(false);
+                    return;
+                }
+                orderData.status = nextStatus;
+                if (isStatusChanging && newLabOrder.is_revision) {
+                    orderData.is_revision = true;
+                }
+                if (isStatusChanging && String(newLabOrder.status_reason || '').trim()) {
+                    orderData.status_reason = String(newLabOrder.status_reason).trim();
+                }
                 await updateLabOrder(editingLabOrder.id, orderData);
             } else {
                 await createLabOrder(orderData);
@@ -158,6 +180,16 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
             logger.error(err);
         } finally {
             setIsSaving(false);
+        }
+    };
+    const handleQuickStatusTransition = async (order, payload) => {
+        try {
+            await updateLabOrder(order.id, payload);
+            invalidateLabQueries();
+            await reload();
+        } catch (err) {
+            toast.error(formatApiError(err, t('patientDetails.lab_orders.save_error')));
+            logger.error(err);
         }
     };
     const renderPaymentStatusChip = (order) => {
@@ -279,20 +311,31 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                                     <td className="p-3.5 font-medium text-text-secondary whitespace-nowrap tabular-nums">{order.tooth_number || '-'}</td>
                                     <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary">{order.shade || '-'}</td>
                                     <td className="p-3.5 whitespace-nowrap">
-                                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-control text-xs font-medium ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' :
-                                            order.status === 'delivered' ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300' :
-                                            order.status === 'in_progress' ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300' :
-                                                order.status === 'try_in' ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300' :
-                                                    order.status === 'cancelled' ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' :
-                                                        'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
-                                            }`}>
-                                            {order.status === 'completed' && <><CheckCircle size={12} /> {t('patientDetails.lab_orders.status.completed')}</>}
-                                            {order.status === 'delivered' && <><CheckCircle size={12} /> {t('patientDetails.lab_orders.status.delivered', 'تم التسليم')}</>}
-                                            {order.status === 'in_progress' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.in_progress')}</>}
-                                            {order.status === 'try_in' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.try_in')}</>}
-                                            {order.status === 'pending' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.pending')}</>}
-                                            {order.status === 'cancelled' && <><AlertCircle size={12} /> {t('patientDetails.lab_orders.status.cancelled')}</>}
-                                        </span>
+                                        <div className="space-y-1.5">
+                                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-control text-xs font-medium ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' :
+                                                order.status === 'delivered' ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300' :
+                                                order.status === 'in_progress' ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300' :
+                                                    order.status === 'try_in' ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300' :
+                                                        order.status === 'cancelled' ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' :
+                                                            'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                                                }`}>
+                                                {order.status === 'completed' && <><CheckCircle size={12} /> {t('patientDetails.lab_orders.status.completed')}</>}
+                                                {order.status === 'delivered' && <><CheckCircle size={12} /> {t('patientDetails.lab_orders.status.delivered', 'تم التسليم')}</>}
+                                                {order.status === 'in_progress' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.in_progress')}</>}
+                                                {order.status === 'try_in' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.try_in')}</>}
+                                                {order.status === 'pending' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.pending')}</>}
+                                                {order.status === 'cancelled' && <><AlertCircle size={12} /> {t('patientDetails.lab_orders.status.cancelled')}</>}
+                                            </span>
+                                            {!readOnly && Array.isArray(order.allowed_next_states) && (
+                                                <LabOrderStatusActions
+                                                    order={order}
+                                                    mode="immediate"
+                                                    compact
+                                                    onTransition={(payload) => handleQuickStatusTransition(order, payload)}
+                                                    t={t}
+                                                />
+                                            )}
+                                        </div>
                                     </td>
                                     <td className="p-3.5 whitespace-nowrap">{renderPaymentStatusChip(order)}</td>
                                     <td className="p-3.5 font-semibold text-text-primary whitespace-nowrap tabular-nums">{order.cost ?? 0}</td>
@@ -316,7 +359,9 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                                                             price_to_patient: order.price_to_patient,
                                                             delivery_date: order.delivery_date ? String(order.delivery_date).slice(0, 10) : '',
                                                             notes: order.notes || '',
-                                                            status: order.status
+                                                            status: order.status,
+                                                            status_reason: '',
+                                                            is_revision: false,
                                                         });
                                                         setModalError('');
                                                         setIsLabOrderModalOpen(true);
@@ -554,18 +599,23 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                     {editingLabOrder && (
                         <div>
                             <label className="block text-sm font-medium text-text-primary mb-1">{t('patientDetails.lab_orders.modal.status_label')}</label>
-                            <select
+                            <LabOrderStatusActions
+                                order={editingLabOrder}
+                                mode="form"
                                 value={newLabOrder.status}
-                                onChange={e => setNewLabOrder({ ...newLabOrder, status: e.target.value })}
-                                className="w-full p-2.5 bg-input text-text-primary border-border rounded-control outline-none focus:ring-2 focus:ring-primary/20 border focus:border-primary text-sm"
-                            >
-                                <option value="pending">{t('patientDetails.lab_orders.status.pending')}</option>
-                                <option value="in_progress">{t('patientDetails.lab_orders.status.in_progress')}</option>
-                                <option value="try_in">{t('patientDetails.lab_orders.status.try_in')}</option>
-                                <option value="completed">{t('patientDetails.lab_orders.status.completed')}</option>
-                                <option value="delivered">{t('patientDetails.lab_orders.status.delivered', 'تم التسليم')}</option>
-                                <option value="cancelled">{t('patientDetails.lab_orders.status.cancelled')}</option>
-                            </select>
+                                reasonValue={newLabOrder.status_reason || ''}
+                                isRevisionValue={Boolean(newLabOrder.is_revision)}
+                                onSelectChange={({ status, status_reason, is_revision }) => {
+                                    setModalError('');
+                                    setNewLabOrder((prev) => ({
+                                        ...prev,
+                                        status,
+                                        status_reason,
+                                        is_revision,
+                                    }));
+                                }}
+                                t={t}
+                            />
                         </div>
                     )}
                     <div>

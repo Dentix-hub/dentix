@@ -15,8 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import and_, func, select
 
 from backend import models, schemas
+from backend.clinical.lab_fsm import (
+    allowed_next_states,
+    apply_status_change,
+    record_initial_status,
+    resolve_lab_fsm_mode,
+)
 from backend.core.money import as_decimal, quantize_money
-from backend.utils.tenant_time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +88,7 @@ def format_lab_order_dict(
     patient_name: str | None = None,
     laboratory_name: str | None = None,
     is_existing: bool | None = None,
+    fsm_mode: str = "off",
 ) -> dict:
     """Serialize a LabOrder ORM instance to a dict matching schemas.LabOrder with derived fields."""
     order_dict = schemas.LabOrder.model_validate(order).model_dump()
@@ -92,6 +98,10 @@ def format_lab_order_dict(
     order_dict["paid_amount"] = float(paid_d)
     order_dict["remaining_amount"] = float(remaining_d)
     order_dict["payment_status"] = payment_status
+    order_dict["revision_count"] = int(getattr(order, "revision_count", 0) or 0)
+    order_dict["allowed_next_states"] = (
+        None if fsm_mode == "off" else allowed_next_states(order.status)
+    )
     if patient_name is not None:
         order_dict["patient_name"] = patient_name
     elif order.patient:
@@ -382,6 +392,7 @@ class LabService:
         if paid_now_d > 0 and paid_now_d > cost_d:
             raise ValueError("المبلغ المدفوع لا يمكن أن يتجاوز تكلفة الطلب")
 
+        fsm_mode = await resolve_lab_fsm_mode(self.db, self.tenant_id)
         db_order = models.LabOrder(
             **data.model_dump(exclude={"paid_now"}),
             tenant_id=self.tenant_id,
@@ -390,6 +401,13 @@ class LabService:
         self.db.add(db_order)
         # Generate the order ID without persisting a half-complete financial pair.
         await self.db.flush()
+        await record_initial_status(
+            self.db,
+            db_order,
+            user=doctor_id,
+            source="service",
+            mode=fsm_mode,
+        )
 
         if paid_now_d > 0:
             payment = models.LabPayment(
@@ -416,7 +434,11 @@ class LabService:
         return db_order
 
     async def update_lab_order(
-        self, order_id: int, data: schemas.LabOrderUpdate
+        self,
+        order_id: int,
+        data: schemas.LabOrderUpdate,
+        *,
+        actor_user_id: int | None = None,
     ) -> models.LabOrder:
         """Update lab order and sync linked treatment."""
         await self.ensure_commercial_writes_enabled()
@@ -424,7 +446,14 @@ class LabService:
         if not order:
             raise ValueError("Lab order not found")
 
+        fsm_mode = await resolve_lab_fsm_mode(self.db, self.tenant_id)
         update_data = data.model_dump(exclude_unset=True)
+        status_reason = update_data.pop("status_reason", None)
+        is_revision = bool(update_data.pop("is_revision", False))
+        # FSM exclusively manages received_date and revision_count.
+        update_data.pop("received_date", None)
+        update_data.pop("revision_count", None)
+        target_status = update_data.pop("status", None)
         if "treatment_id" in update_data and update_data["treatment_id"] is not None:
             if order.work_item_id is not None or update_data.get("work_item_id") is not None:
                 raise ValueError("Cannot link treatment to a work item lab order")
@@ -450,10 +479,6 @@ class LabService:
                 if conflict:
                     raise ValueError("An active lab order already exists for this treatment")
 
-        if update_data.get("status") in {"completed", "delivered"} and order.status != update_data["status"]:
-            if order.received_date is None:
-                update_data["received_date"] = utc_now_naive()
-
         if "cost" in update_data and update_data["cost"] is not None:
             total_paid = await self.db.scalar(
                 select(func.coalesce(func.sum(models.LabPayment.amount), 0)).where(
@@ -467,6 +492,18 @@ class LabService:
                 raise ValueError(
                     f"لا يمكن تقليل تكلفة الطلب ({new_cost_d}) إلى أقل من المبلغ المدفوع بالفعل ({total_paid_d})"
                 )
+
+        if target_status is not None:
+            await apply_status_change(
+                self.db,
+                order,
+                target_status,
+                user=actor_user_id,
+                reason=status_reason,
+                is_revision=is_revision,
+                source="service",
+                mode=fsm_mode,
+            )
 
         for key, value in update_data.items():
             setattr(order, key, value)

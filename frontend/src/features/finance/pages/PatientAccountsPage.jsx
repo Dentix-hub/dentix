@@ -17,6 +17,7 @@ import Money from '../components/Money';
 import ExportCsvButton from '../components/ExportCsvButton';
 import PatientStatementDrawer from '../patient-accounts/components/PatientStatementDrawer';
 import RecordPaymentModal from '../payments/components/RecordPaymentModal';
+import DueInstallmentsCard from '@/features/installments/DueInstallmentsCard';
 
 /**
  * Patient Accounts & Receivables Page (§11 MASTER_SPEC).
@@ -313,6 +314,8 @@ export default function PatientAccountsPage() {
                     isLoading={isLoading}
                 />
             </div>
+
+            <DueInstallmentsCard />
 
             <div className="space-y-3">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

@@ -380,6 +380,7 @@ async def update_appointment_status(
     if not db_appt or not db_appt.patient or db_appt.patient.tenant_id != tenant_id:
         return None
 
+    previous_status = (db_appt.status or "").strip().lower()
     db_appt.status = status
 
     # Synchronize linked NextVisitRequest safety lifecycle (G11-M09, G11-M10)
@@ -429,6 +430,20 @@ async def update_appointment_status(
                     notes=f"Completed via appointment #{appointment_id}",
                 )
                 db.add(event)
+
+    if normalized_status in ("cancelled", "canceled") and previous_status not in ("cancelled", "canceled"):
+        event_service.emit_event(
+            db,
+            event_type="appointment.cancelled",
+            aggregate_type="appointment",
+            aggregate_id=str(db_appt.id),
+            payload={
+                "appointment_id": db_appt.id,
+                "doctor_id": db_appt.doctor_id,
+                "reason": "status_change",
+            },
+            tenant_id=tenant_id,
+        )
 
     await db.commit()
     await db.refresh(db_appt)

@@ -145,6 +145,8 @@ class LabOrderUpdate(BaseModel):
     cost: Optional[NonNegativeMoney] = None
     price_to_patient: Optional[NonNegativeMoney] = None
     status: Optional[str] = None
+    status_reason: Optional[str] = None
+    is_revision: bool = False
     notes: Optional[str] = None
     delivery_date: Optional[datetime] = None
     received_date: Optional[datetime] = None
@@ -167,6 +169,8 @@ class LabOrder(LabOrderBase):
     paid_amount: NonNegativeMoney = Decimal("0.00")
     remaining_amount: NonNegativeMoney = Decimal("0.00")
     payment_status: str = "unpaid"
+    revision_count: int = 0
+    allowed_next_states: Optional[list[str]] = None
 
     model_config = ConfigDict(from_attributes=True)
 

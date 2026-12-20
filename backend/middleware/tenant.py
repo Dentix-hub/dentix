@@ -68,29 +68,32 @@ class TenantMiddleware(BaseHTTPMiddleware):
         set_super_admin_bypass(False)
 
         try:
-            # Prefer the Authorization header, then fall back to the signed
-            # httpOnly cookie used by the web client.
-            auth_header = request.headers.get("Authorization")
-            tenant_id = None
-            super_admin_bypass = False
-            if auth_header and auth_header.startswith("Bearer "):
-                tenant_id, super_admin_bypass = _request_scope_from_signed_token(
-                    auth_header.split(" ")[1]
-                )
-            if tenant_id is None and not super_admin_bypass:
-                cookie_token = request.cookies.get(_ACCESS_TOKEN_COOKIE)
-                if cookie_token:
+            # Public plan-share routes authenticate strictly by the path token;
+            # ignore session credentials so get_async_db always uses a NOBYPASSRLS RLS session.
+            if not request.url.path.startswith("/api/v1/public/plan-share/"):
+                # Prefer the Authorization header, then fall back to the signed
+                # httpOnly cookie used by the web client.
+                auth_header = request.headers.get("Authorization")
+                tenant_id = None
+                super_admin_bypass = False
+                if auth_header and auth_header.startswith("Bearer "):
                     tenant_id, super_admin_bypass = _request_scope_from_signed_token(
-                        cookie_token
+                        auth_header.split(" ")[1]
                     )
+                if tenant_id is None and not super_admin_bypass:
+                    cookie_token = request.cookies.get(_ACCESS_TOKEN_COOKIE)
+                    if cookie_token:
+                        tenant_id, super_admin_bypass = _request_scope_from_signed_token(
+                            cookie_token
+                        )
 
-            if tenant_id is not None:
-                set_current_tenant_id(tenant_id)
-            if super_admin_bypass:
-                # get_async_db executes before get_current_user. Select the
-                # isolated BYPASSRLS pool now; the auth dependency still
-                # revalidates the signed identity and its stored database role.
-                set_super_admin_bypass(True)
+                if tenant_id is not None:
+                    set_current_tenant_id(tenant_id)
+                if super_admin_bypass:
+                    # get_async_db executes before get_current_user. Select the
+                    # isolated BYPASSRLS pool now; the auth dependency still
+                    # revalidates the signed identity and its stored database role.
+                    set_super_admin_bypass(True)
 
             response = await call_next(request)
             return response

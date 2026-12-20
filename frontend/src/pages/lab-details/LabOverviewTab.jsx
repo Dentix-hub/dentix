@@ -1,4 +1,5 @@
 import { AlertCircle } from 'lucide-react';
+import LabPerformanceCard from '@/features/lab/LabPerformanceCard';
 
 /** Overview tab showing lab summary financials and unallocated payment banner. */
 const LabOverviewTab = ({ stats, onNavigatePayments, t }) => {
@@ -57,6 +58,10 @@ const LabOverviewTab = ({ stats, onNavigatePayments, t }) => {
                     </div>
                 </div>
             </div>
+
+            {(stats.average_delay_days !== undefined || stats.revision_rate !== undefined) && (
+                <LabPerformanceCard performance={stats} variant="detailed" t={t} />
+            )}
         </div>
     );
 };

@@ -8,6 +8,8 @@ PRE_MATERIAL_CATEGORY_REVISIONS = PRE_DRIVE_IMAGE_REVISIONS | {
     'bc78a10d932e', 'e2b3c4d5e6f7', '8a9b0c1d2e3f',
 }
 PRE_FINANCE_NUMBERING_REVISIONS = PRE_MATERIAL_CATEGORY_REVISIONS | {'9f1a2b3c4d5e'}
+PRE_LAB_FSM_REVISIONS = PRE_FINANCE_NUMBERING_REVISIONS | {'b2c3d4e5f6a7'}
+PRE_TREATMENT_MINING_REVISIONS = PRE_LAB_FSM_REVISIONS | {'c4d5e6f7a8b9'}
 NEW_ATTACHMENT_DEFAULTS = {
     'storage_provider': 'legacy', 'storage_uuid': None, 'drive_original_id': None,
     'drive_thumbnail_id': None, 'original_size': None, 'original_sha256': None,
@@ -20,7 +22,8 @@ def adapt_archive_version(payload, revision):
     adapt_attachments = revision in PRE_DRIVE_IMAGE_REVISIONS
     adapt_categories = revision in PRE_MATERIAL_CATEGORY_REVISIONS
     adapt_finance = revision in PRE_FINANCE_NUMBERING_REVISIONS
-    if not adapt_attachments and not adapt_categories and not adapt_finance:
+    adapt_lab_fsm = revision in PRE_LAB_FSM_REVISIONS
+    if not adapt_attachments and not adapt_categories and not adapt_finance and not adapt_lab_fsm:
         return payload
     adapted = deepcopy(payload)
     data = adapted.get('data', {})
@@ -51,4 +54,8 @@ def adapt_archive_version(payload, revision):
             if not isinstance(row, dict) or set(row) & NEW_ATTACHMENT_DEFAULTS.keys():
                 raise ArchiveError('تنسيق المرفقات القديم غير صالح')
             row.update(NEW_ATTACHMENT_DEFAULTS)
+    if adapt_lab_fsm and isinstance(data, dict):
+        for row in data.get('lab_orders', []):
+            if isinstance(row, dict):
+                row.setdefault('revision_count', 0)
     return adapted

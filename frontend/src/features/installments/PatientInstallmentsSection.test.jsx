@@ -1,0 +1,95 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import PatientInstallmentsSection from './PatientInstallmentsSection';
+
+const mockGetPatientInstallments = vi.fn();
+const mockCreateInstallmentPlan = vi.fn();
+const mockCollectInstallmentPayment = vi.fn();
+const mockCancelInstallmentPlan = vi.fn();
+
+vi.mock('@/api/installments', () => ({
+    getPatientInstallments: (...args) => mockGetPatientInstallments(...args),
+    createInstallmentPlan: (...args) => mockCreateInstallmentPlan(...args),
+    collectInstallmentPayment: (...args) => mockCollectInstallmentPayment(...args),
+    cancelInstallmentPlan: (...args) => mockCancelInstallmentPlan(...args),
+}));
+
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key, fallback) => (typeof fallback === 'string' ? fallback : key),
+    }),
+}));
+
+const renderWithClient = (ui) => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+};
+
+describe('PatientInstallmentsSection', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('renders nothing when installments flag is disabled', async () => {
+        mockGetPatientInstallments.mockResolvedValue({ data: { enabled: false, plans: [] } });
+        renderWithClient(<PatientInstallmentsSection patientId={5} defaultTotal={1000} />);
+        await waitFor(() => expect(mockGetPatientInstallments).toHaveBeenCalledWith(5));
+        expect(screen.queryByTestId('patient-installments-section')).not.toBeInTheDocument();
+    });
+
+    it('renders schedule, refund notice, and triggers collect modal', async () => {
+        mockGetPatientInstallments.mockResolvedValue({
+            data: {
+                enabled: true,
+                plans: [
+                    {
+                        id: 10,
+                        title: 'Implant Plan',
+                        status: 'active',
+                        total_amount: '1000.00',
+                        paid_amount: '0.00',
+                        remaining_amount: '1000.00',
+                        items: [
+                            {
+                                id: 101,
+                                sequence_no: 1,
+                                due_date: '2026-12-10',
+                                amount: '500.00',
+                                paid_amount: '0.00',
+                                remaining_amount: '500.00',
+                                status: 'overdue',
+                            },
+                            {
+                                id: 102,
+                                sequence_no: 2,
+                                due_date: '2027-01-10',
+                                amount: '500.00',
+                                paid_amount: '0.00',
+                                remaining_amount: '500.00',
+                                status: 'pending',
+                            },
+                        ],
+                    },
+                ],
+            },
+        });
+        mockCollectInstallmentPayment.mockResolvedValue({ data: { payment_id: 77 } });
+
+        renderWithClient(<PatientInstallmentsSection patientId={5} defaultTotal={1000} />);
+
+        expect(await screen.findByTestId('patient-installments-section')).toBeInTheDocument();
+        expect(screen.getByTestId('installments-refund-notice')).toHaveTextContent('المرتجعات');
+        expect(screen.getByTestId('installment-item-101')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('btn-collect-item-101'));
+        fireEvent.click(screen.getByRole('button', { name: 'تأكيد التحصيل' }));
+
+        await waitFor(() => {
+            expect(mockCollectInstallmentPayment).toHaveBeenCalledWith(10, expect.objectContaining({
+                amount: '500.00',
+                allocations: [{ installment_item_id: 101, amount: '500.00' }],
+            }));
+        });
+    });
+});

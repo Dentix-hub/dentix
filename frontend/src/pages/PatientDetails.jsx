@@ -1037,6 +1037,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                                 reloadAttachments={refetchAttachments}
                                 isPollingStalled={isAttachmentsPollingStalled}
                                 patientId={id}
+                                patient={patient}
                                 activeCareSession={activeCareSession}
                                 workItems={workspaceSnapshot?.work_items || []}
                             />

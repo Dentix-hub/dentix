@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import LabOrderStatusActions from '@/features/lab/LabOrderStatusActions';
 
 /** Orders tab for a laboratory showing status/payment filters, mobile cards, and desktop table. */
 const LabOrdersSubTab = ({
@@ -13,6 +14,7 @@ const LabOrdersSubTab = ({
     renderPaymentStatusChip,
     handleOpenSettleSheet,
     handleOpenPartialPayment,
+    onStatusTransition,
     t,
 }) => {
     const { i18n } = useTranslation();
@@ -99,6 +101,16 @@ const LabOrdersSubTab = ({
                                 {t('labs.details.orders.table.date', 'التاريخ')}: {new Date(order.order_date).toLocaleDateString(dateLocale)}
                             </div>
 
+                            {onStatusTransition && Array.isArray(order.allowed_next_states) && (
+                                <LabOrderStatusActions
+                                    order={order}
+                                    mode="immediate"
+                                    compact
+                                    onTransition={(payload) => onStatusTransition(order, payload)}
+                                    t={t}
+                                />
+                            )}
+
                             {!isCancelled && remaining > 0 && (
                                 <div className="grid grid-cols-2 gap-2 pt-1">
                                     <button
@@ -161,6 +173,15 @@ const LabOrdersSubTab = ({
                                         <div className="flex flex-col items-start gap-1">
                                             {renderOrderStatusChip(order)}
                                             {renderPaymentStatusChip(order)}
+                                            {onStatusTransition && Array.isArray(order.allowed_next_states) && (
+                                                <LabOrderStatusActions
+                                                    order={order}
+                                                    mode="immediate"
+                                                    compact
+                                                    onTransition={(payload) => onStatusTransition(order, payload)}
+                                                    t={t}
+                                                />
+                                            )}
                                         </div>
                                     </td>
                                     <td className="p-3 font-mono tabular-nums text-text-primary">{cost}</td>

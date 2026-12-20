@@ -10,6 +10,7 @@ import {
     Loader2,
     Plus,
     Send,
+    Share2,
     XCircle,
 } from 'lucide-react';
 import { formatCurrency } from '@/utils/formatters';
@@ -53,6 +54,7 @@ export default function PlanCard({
     isRemoveItemPending,
     isNativeWritesEnabled = false,
     onPerformItem,
+    onSharePlan = null,
 }) {
     const { t, i18n } = useTranslation();
     const phasesCount = plan.phases?.length || 0;
@@ -252,6 +254,18 @@ export default function PlanCard({
                     </button>
 
                     {/* Add Phase button - only visible if plan is draft or proposed (Decision 4) */}
+                    {onSharePlan && (
+                        <button
+                            type="button"
+                            data-testid={`share-plan-button-${plan.id}`}
+                            onClick={() => onSharePlan(plan)}
+                            className="inline-flex min-h-9 items-center gap-1 rounded-control border border-border bg-surface-subtle px-2.5 py-1.5 text-xs font-semibold text-text-primary transition-colors hover:bg-surface-hover"
+                        >
+                            <Share2 size={13} aria-hidden="true" />
+                            <span>{t('plan_share.share_btn', 'مشاركة')}</span>
+                        </button>
+                    )}
+
                     {canModifyPlan && (
                         <button
                             type="button"
@@ -346,4 +360,5 @@ PlanCard.propTypes = {
     isRemoveItemPending: PropTypes.bool,
     isNativeWritesEnabled: PropTypes.bool,
     onPerformItem: PropTypes.func,
+    onSharePlan: PropTypes.func,
 };

@@ -146,11 +146,14 @@ class EventService:
         result = await db.execute(stmt)
         event = result.scalars().first()
         if event:
+            was_already_failed = event.status == "failed"
             event.attempts += 1
             event.error_message = str(error_message)[:2000] # Limit size
+            transitioned_to_failed = False
 
             if event.attempts >= event.max_attempts:
                 event.status = "failed"
+                transitioned_to_failed = not was_already_failed
                 if event.event_type == "auth.password_reset.requested":
                     event.payload = {}
             else:
@@ -159,6 +162,39 @@ class EventService:
                 backoff_seconds = 2 ** event.attempts * 60 # 2m, 4m, 8m, etc.
                 event.available_at = datetime.now(timezone.utc) + timedelta(seconds=backoff_seconds)
 
+            event_meta = {
+                "id": event.id,
+                "tenant_id": event.tenant_id,
+                "event_type": event.event_type,
+                "aggregate_type": event.aggregate_type,
+                "aggregate_id": event.aggregate_id,
+                "attempts": event.attempts,
+                "max_attempts": event.max_attempts,
+            }
             await db.commit()
+
+            if transitioned_to_failed:
+                # Alert super-admins only (never clinic users, zero PHI).
+                try:
+                    from backend.services.internal_notification_service import (
+                        InternalNotificationService,
+                    )
+
+                    await InternalNotificationService.notify_super_admins(
+                        db,
+                        title=f"Outbox event failed: {event_meta['event_type']}",
+                        body=(
+                            f"event_id={event_meta['id']} "
+                            f"tenant_id={event_meta['tenant_id']} "
+                            f"aggregate={event_meta['aggregate_type']}:{event_meta['aggregate_id']} "
+                            f"attempts={event_meta['attempts']}/{event_meta['max_attempts']}"
+                        ),
+                    )
+                except Exception as alert_exc:  # noqa: BLE001 - alerting must not crash outbox loop
+                    logger.error(
+                        "Failed to alert super-admins for failed outbox event %s: %s",
+                        event_meta["id"],
+                        alert_exc,
+                    )
 
 event_service = EventService()

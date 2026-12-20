@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
+from backend.clinical.lab_performance import compute_lab_performance_metrics
 from backend.core.money import as_decimal, quantize_money
 from backend.core.permissions import Permission, require_permission
 from backend.database import get_async_db
@@ -15,6 +16,7 @@ from backend.services.lab_service import (
     get_unpaid_orders_count,
     get_unallocated_payments_stats,
 )
+from backend.services.tenant_time_service import get_tenant_timezone
 
 _base = import_module("backend.routers.laboratories")
 
@@ -45,11 +47,13 @@ def build_lab_stats_payload(
     unpaid_orders_count: int = 0,
     unallocated_payments_total=0,
     unallocated_payments_count: int = 0,
+    performance: dict | None = None,
 ) -> dict:
     total_cost_d = as_decimal(total_cost)
     total_revenue_d = as_decimal(total_revenue)
     total_paid_d = as_decimal(total_paid)
     unallocated_total_d = as_decimal(unallocated_payments_total)
+    perf = performance or {}
     return {
         "lab_id": lab_id,
         "lab_name": lab_name,
@@ -63,6 +67,11 @@ def build_lab_stats_payload(
         "unpaid_orders_count": int(unpaid_orders_count),
         "unallocated_payments_total": _money_json(unallocated_total_d),
         "unallocated_payments_count": int(unallocated_payments_count),
+        "average_delay_days": perf.get("average_delay_days"),
+        "delay_sample_size": int(perf.get("delay_sample_size", 0)),
+        "revision_rate": float(perf.get("revision_rate", 0.0)),
+        "revised_orders_count": int(perf.get("revised_orders_count", 0)),
+        "non_cancelled_orders_count": int(perf.get("non_cancelled_orders_count", 0)),
     }
 
 
@@ -103,6 +112,21 @@ async def get_lab_stats(
     unallocated_total, unallocated_count = await get_unallocated_payments_stats(
         db, current_user.tenant_id, lab_id
     )
+    tenant_tz = await get_tenant_timezone(db, current_user.tenant_id)
+    perf_rows = (
+        await db.execute(
+            select(
+                models.LabOrder.status,
+                models.LabOrder.delivery_date,
+                models.LabOrder.received_date,
+                models.LabOrder.revision_count,
+            ).where(
+                models.LabOrder.laboratory_id == lab_id,
+                models.LabOrder.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).all()
+    performance = compute_lab_performance_metrics(perf_rows, tenant_tz)
     return build_lab_stats_payload(
         lab_id=lab_id,
         lab_name=lab.name,
@@ -115,6 +139,7 @@ async def get_lab_stats(
         unpaid_orders_count=unpaid_orders_count,
         unallocated_payments_total=unallocated_total,
         unallocated_payments_count=unallocated_count,
+        performance=performance,
     )
 
 

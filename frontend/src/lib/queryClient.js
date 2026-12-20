@@ -85,6 +85,9 @@ export const queryKeys = {
     procedures: ['procedures'],
     users: ['users'],
     labs: ['labs'],
+    upcomingLabAlerts: ['lab-orders', 'alerts', 'upcoming'],
+    treatmentMiningSummary: ['treatment-mining', 'summary'],
+    treatmentMiningCandidates: (filters = {}) => ['treatment-mining', 'candidates', filters],
 
     admin: {
         stats: ['admin', 'stats'],
