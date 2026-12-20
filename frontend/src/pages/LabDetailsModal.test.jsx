@@ -26,12 +26,14 @@ vi.mock('@/api', () => ({
     updateLaboratory: vi.fn(),
     deleteLaboratory: vi.fn(),
     getLabOrdersStats: vi.fn(),
+    getLaboratoriesPerformance: vi.fn().mockResolvedValue({ data: {} }),
     getLabStats: vi.fn(),
     getLabOrders: vi.fn(),
     getLabPayments: vi.fn(),
     createLabPayment: vi.fn(),
     allocateLabPayment: vi.fn(),
     deallocateLabPayment: vi.fn(),
+    updateLabOrder: vi.fn(),
 }));
 
 const translations = {

@@ -13,6 +13,8 @@ export const dispatchLabHandoff = (patientId, workItemId, data) =>
 export const updateLabOrder = (id, data) => api.put(`/api/v1/lab-orders/${id}`, data);
 export const deleteLabOrder = (id) => api.delete(`/api/v1/lab-orders/${id}`);
 export const getLabOrdersStats = () => api.get('/api/v1/lab-orders/stats/summary');
+export const getUpcomingLabAlerts = () => api.get('/api/v1/lab-orders/alerts/upcoming');
+export const getLaboratoriesPerformance = () => api.get('/api/v1/laboratories/performance/summary');
 export const getLabStats = (labId) => api.get(`/api/v1/laboratories/${labId}/stats`);
 export const getLabPayments = (labId) => api.get(`/api/v1/laboratories/${labId}/payments`);
 export const createLabPayment = (labId, data) => api.post(`/api/v1/laboratories/${labId}/payments`, data);

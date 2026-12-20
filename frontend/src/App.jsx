@@ -36,6 +36,8 @@ const Login = lazy(() => import('./pages/Login'));
 const Settings = lazy(() => import('./pages/Settings'));
 const UsersManager = lazy(() => import('./pages/UsersManager'));
 const Labs = lazy(() => import('./pages/Labs'));
+const TreatmentRecovery = lazy(() => import('./pages/TreatmentRecovery'));
+const SharedTreatmentPlan = lazy(() => import('./pages/SharedTreatmentPlan'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const PrintInvoice = lazy(() => import('./pages/PrintInvoice'));
@@ -133,6 +135,16 @@ function AppRoutes() {
         );
     }
 
+    if (location.pathname.startsWith('/share/plan/')) {
+        return (
+            <Suspense fallback={<LoadingSpinner />}>
+                <Routes>
+                    <Route path="/share/plan/:token" element={<SharedTreatmentPlan />} />
+                </Routes>
+            </Suspense>
+        );
+    }
+
     if (isBooting) {
         return <LoadingSpinner />;
     }
@@ -184,6 +196,7 @@ function AppRoutes() {
                             <Route path="/unauthorized" element={<Unauthorized />} />
                             <Route path="/patients" element={<ModuleRouteGuard modules={['patients']}><Patients /></ModuleRouteGuard>} />
                             <Route path="/patients/:id" element={<ModuleRouteGuard modules={['patients']}><PatientDetails /></ModuleRouteGuard>} />
+                            <Route path="/recovery" element={<ModuleRouteGuard modules={['patients']}><TreatmentRecovery /></ModuleRouteGuard>} />
                             <Route path="/appointments" element={<ModuleRouteGuard modules={['appointments']}><Appointments /></ModuleRouteGuard>} />
                             <Route path="/appointments/follow-ups" element={<Navigate to="/appointments?view=follow-ups" replace />} />
                             <Route path="/follow-ups" element={<Navigate to="/appointments?view=follow-ups" replace />} />

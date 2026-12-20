@@ -495,6 +495,16 @@ async def delete_payment(db: AsyncSession, payment_id: int, tenant_id: int):
     result = await db.execute(stmt)
     db_obj = result.scalars().first()
     if db_obj:
+        # SQLite connections may run without PRAGMA foreign_keys=ON; PostgreSQL
+        # enforces ON DELETE CASCADE directly on installment_payment_allocations.
+        if getattr(getattr(db.bind, "dialect", None), "name", None) == "sqlite":
+            from sqlalchemy import delete as sa_delete
+            await db.execute(
+                sa_delete(models.InstallmentPaymentAllocation).where(
+                    models.InstallmentPaymentAllocation.tenant_id == tenant_id,
+                    models.InstallmentPaymentAllocation.payment_id == payment_id,
+                )
+            )
         await db.delete(db_obj)
         await db.commit()
         invalidate_dashboard_cache(tenant_id)

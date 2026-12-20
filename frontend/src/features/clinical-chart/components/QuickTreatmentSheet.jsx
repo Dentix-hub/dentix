@@ -12,7 +12,9 @@ import { formatTreatmentNotesForDisplay, isInternalLabLinkNote } from '@/utils/f
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
 import { getMaterials, getStockSummary } from '@/api/inventory';
-import { getLaboratories, getPatientLabOrders, createLabPayment, updateLabOrder } from '@/api';
+import { getLaboratories, getPatientLabOrders, createLabPayment, updateLabOrder, evaluateMedicalAlerts, confirmMedicalAlert } from '@/api';
+import MedicalAlertSafetyBanner from '@/features/patients/components/MedicalAlertSafetyBanner';
+import MedicalAlertConfirmModal from '@/features/patients/components/MedicalAlertConfirmModal';
 import TrackSessionModal from '@/features/inventory/components/TrackSessionModal';
 import { EnhancedMaterialConsumption } from '@/features/inventory/components/EnhancedMaterialConsumption';
 import { resolveProcedureSelection } from '@/features/patients/utils/resolveProcedureSelection';
@@ -69,7 +71,12 @@ export default function QuickTreatmentSheet({
     const isSavingRef = useRef(false);
     const requestKeys = useRef(new Map());
     useEffect(() => {
-        if (!isOpen) requestKeys.current.clear();
+        if (!isOpen) {
+            requestKeys.current.clear();
+            setMedicalAlerts([]);
+            setConfirmedAlertRefs(new Set());
+            setIsAlertConfirmOpen(false);
+        }
     }, [isOpen]);
     const requestKeyFor = (tooth) => {
         const key = String(tooth || 'no-tooth');
@@ -117,6 +124,13 @@ export default function QuickTreatmentSheet({
     const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
     const [paymentError, setPaymentError] = useState('');
 
+    // Phase 1B medical alert evaluation & confirmation state (flag-gated server-side)
+    const [medicalAlerts, setMedicalAlerts] = useState([]);
+    const [confirmedAlertRefs, setConfirmedAlertRefs] = useState(() => new Set());
+    const [isAlertConfirmOpen, setIsAlertConfirmOpen] = useState(false);
+    const [isConfirmingAlert, setIsConfirmingAlert] = useState(false);
+    const pendingSaveSkipStockRef = useRef(false);
+
     const handleSaveErrorRef = useRef(null);
 
     const safeProcedures = useMemo(
@@ -139,6 +153,56 @@ export default function QuickTreatmentSheet({
     const paletteSwatch = useMemo(() => {
         return chartBehavior?.paletteSwatch || null;
     }, [chartBehavior]);
+
+    // Phase 1B: evaluate medical alerts only when sheet is open for a patient with an active alert flag.
+    useEffect(() => {
+        let cancelled = false;
+        if (!isOpen || !patient?.id || !patient?.medical_alert?.has_alert) {
+            setMedicalAlerts([]);
+            return undefined;
+        }
+        evaluateMedicalAlerts({
+            patient_id: Number(patient.id),
+            context: 'procedure',
+            procedure_id: matchedProcedure?.id ? Number(matchedProcedure.id) : null,
+            procedure_code: matchedProcedure?.canonical_code || matchedProcedure?.code || null,
+            procedure_name: treatment?.procedure || null,
+            procedure_category: matchedProcedure?.category || chartBehavior?.category || null,
+        })
+            .then((res) => {
+                if (cancelled) return;
+                const payload = res?.data || res;
+                if (payload?.enabled && Array.isArray(payload.alerts)) {
+                    setMedicalAlerts(payload.alerts);
+                } else {
+                    setMedicalAlerts([]);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setMedicalAlerts([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        isOpen,
+        patient?.id,
+        patient?.medical_alert?.has_alert,
+        matchedProcedure?.id,
+        matchedProcedure?.canonical_code,
+        matchedProcedure?.code,
+        matchedProcedure?.category,
+        chartBehavior?.category,
+        treatment?.procedure,
+    ]);
+
+    const unconfirmedConfirmAlerts = useMemo(
+        () =>
+            medicalAlerts.filter(
+                (a) => a?.severity === 'CONFIRM' && !confirmedAlertRefs.has(`${a.alert_key}|${a.procedure_ref}`)
+            ),
+        [medicalAlerts, confirmedAlertRefs],
+    );
 
     // Check if prosthetic / lab required
     const isProsthetic = useMemo(() => {
@@ -700,6 +764,12 @@ export default function QuickTreatmentSheet({
             }
         }
 
+        if (unconfirmedConfirmAlerts.length > 0 && !e?.__medicalAlertConfirmed) {
+            pendingSaveSkipStockRef.current = Boolean(forceSkipStock);
+            setIsAlertConfirmOpen(true);
+            return;
+        }
+
         isSavingRef.current = true;
         setIsSaving(true);
 
@@ -728,6 +798,12 @@ export default function QuickTreatmentSheet({
                 }
                 if (labData.status && labData.status !== linkedLabOrder.status) {
                     labUpdates.status = labData.status;
+                    if (labData.is_revision) {
+                        labUpdates.is_revision = true;
+                    }
+                    if (String(labData.status_reason || '').trim()) {
+                        labUpdates.status_reason = String(labData.status_reason).trim();
+                    }
                 }
                 if (Object.keys(labUpdates).length > 0) {
                     await updateLabOrder(linkedLabOrder.id, labUpdates);
@@ -916,6 +992,9 @@ export default function QuickTreatmentSheet({
                             <span>{linkError}</span>
                         </div>
                     )}
+
+                    {/* Phase 1B Medical Alert Safety Banner (non-blocking BANNER alerts) */}
+                    <MedicalAlertSafetyBanner alerts={medicalAlerts} />
 
                     {/* Plan Item Chip when linking from treatment plan */}
                     {Boolean(treatment.clinical_work_item_id) && (
@@ -1567,6 +1646,43 @@ export default function QuickTreatmentSheet({
                     }}
                 />
             )}
+
+            {/* Phase 1B Medical Alert Confirmation Modal */}
+            <MedicalAlertConfirmModal
+                isOpen={isAlertConfirmOpen}
+                alerts={unconfirmedConfirmAlerts}
+                isSubmitting={isConfirmingAlert}
+                onCancel={() => setIsAlertConfirmOpen(false)}
+                onConfirm={async (alertsToConfirm) => {
+                    if (!patient?.id) {
+                        setIsAlertConfirmOpen(false);
+                        return;
+                    }
+                    setIsConfirmingAlert(true);
+                    try {
+                        for (const alertItem of alertsToConfirm) {
+                            await confirmMedicalAlert({
+                                patient_id: Number(patient.id),
+                                alert_key: alertItem.alert_key,
+                                procedure_ref: alertItem.procedure_ref,
+                            });
+                        }
+                        setConfirmedAlertRefs((prev) => {
+                            const next = new Set(prev);
+                            for (const alertItem of alertsToConfirm) {
+                                next.add(`${alertItem.alert_key}|${alertItem.procedure_ref}`);
+                            }
+                            return next;
+                        });
+                        setIsAlertConfirmOpen(false);
+                        await handleSave({ __medicalAlertConfirmed: true }, pendingSaveSkipStockRef.current);
+                    } catch {
+                        toast.error(t('medical_alerts.confirm_error', 'تعذّر تسجيل تأكيد التنبيه الطبي. يرجى المحاولة مرة أخرى.'));
+                    } finally {
+                        setIsConfirmingAlert(false);
+                    }
+                }}
+            />
         </>
     );
 }

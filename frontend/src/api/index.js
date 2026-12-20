@@ -27,6 +27,10 @@ export * from './ocr';
 export * from './ai';
 export * from './onboarding';
 export * from './workflowTemplates';
+export * from './treatmentMining';
+export * from './medicalAlerts';
+export * from './installments';
+export * from './planShare';
 
 
 

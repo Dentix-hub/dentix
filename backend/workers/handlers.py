@@ -14,59 +14,198 @@ from backend import models
 
 logger = logging.getLogger("smart_clinic.events")
 
+CLINIC_PUSH_ROLES = ("admin", "manager", "secretary", "receptionist")
+
+
+async def _fanout_clinic_web_push(
+    db,
+    *,
+    tenant_id: int | None,
+    title: str,
+    body: str,
+    navigate: str,
+    idempotency_key: str,
+    target_user_ids: list[int] | None = None,
+) -> dict[str, int]:
+    """Send operational zero-PHI Web Push notifications to active clinic staff."""
+    from sqlalchemy import select
+    from backend.services.web_push_service import WebPushService
+
+    if tenant_id is None:
+        return {"recipients": 0, "sent": 0, "revoked": 0, "skipped": 0}
+
+    role_stmt = select(models.User.id).where(
+        models.User.tenant_id == tenant_id,
+        models.User.is_active == True,  # noqa: E712
+        models.User.role.in_(CLINIC_PUSH_ROLES),
+    )
+    recipient_ids = {int(uid) for uid in (await db.execute(role_stmt)).scalars().all()}
+
+    extra_ids = [int(uid) for uid in (target_user_ids or []) if uid is not None]
+    if extra_ids:
+        extra_stmt = select(models.User.id).where(
+            models.User.tenant_id == tenant_id,
+            models.User.is_active == True,  # noqa: E712
+            models.User.id.in_(extra_ids),
+        )
+        recipient_ids.update(int(uid) for uid in (await db.execute(extra_stmt)).scalars().all())
+
+    totals = {"recipients": len(recipient_ids), "sent": 0, "revoked": 0, "skipped": 0}
+    data = {"navigate": navigate, "idempotency_key": idempotency_key}
+    for uid in sorted(recipient_ids):
+        summary = await WebPushService.send_to_user(
+            db,
+            uid,
+            title,
+            body,
+            data=data,
+            commit=False,
+        )
+        totals["sent"] += summary.get("sent", 0)
+        totals["revoked"] += summary.get("revoked", 0)
+        totals["skipped"] += summary.get("skipped", 0)
+    return totals
+
+
+async def _run_idempotent_clinic_push(
+    event: DomainEvent,
+    *,
+    handler_name: str,
+    title: str,
+    body: str,
+    navigate: str,
+    idempotency_key: str | None = None,
+    target_user_ids: list[int] | None = None,
+    db=None,
+) -> bool:
+    """Claim processed_events atomically and deliver clinic Web Push once."""
+    from backend.database import system_session_scope
+    from backend.services.outbox_idempotency import claim_processed_event
+
+    dedup_key = idempotency_key or f"outbox:{event.id}:{handler_name}"
+
+    async def _execute(session) -> bool:
+        won = await claim_processed_event(
+            session,
+            event_id=event.id,
+            handler_name=handler_name,
+            tenant_id=event.tenant_id,
+            idempotency_key=dedup_key,
+        )
+        if not won:
+            logger.info(
+                "[EVENT] %s skipped (already processed) | event_id=%s | key=%s",
+                handler_name,
+                event.id,
+                dedup_key,
+            )
+            return False
+
+        totals = await _fanout_clinic_web_push(
+            session,
+            tenant_id=event.tenant_id,
+            title=title,
+            body=body,
+            navigate=navigate,
+            idempotency_key=dedup_key,
+            target_user_ids=target_user_ids,
+        )
+        await session.commit()
+        logger.info(
+            "[EVENT] %s processed | event_id=%s | tenant=%s | push=%s",
+            handler_name,
+            event.id,
+            event.tenant_id,
+            totals,
+        )
+        return True
+
+    if db is not None:
+        return await _execute(db)
+    async with system_session_scope() as session:
+        return await _execute(session)
+
 
 @register_handler("appointment.created")
-async def on_appointment_created(event: DomainEvent):
-    """
-    Fires when a new appointment is saved.
-    Future uses: push notification, CRM sync.
-    For now: structured log so we can verify the pipeline works end-to-end.
-    """
+async def on_appointment_created(event: DomainEvent, db=None):
+    """Deliver operational Web Push when a new appointment is created (zero PHI)."""
     payload = event.payload or {}
-    logger.info(
-        "[EVENT] appointment.created | tenant=%s | patient=%s | time=%s",
-        event.tenant_id,
-        payload.get("patient_id"),
-        payload.get("time"),
+    doctor_id = payload.get("doctor_id")
+    targets = [int(doctor_id)] if doctor_id is not None else None
+    await _run_idempotent_clinic_push(
+        event,
+        handler_name="appointment.created",
+        title="موعد جديد",
+        body="تم تسجيل موعد جديد في جدول العيادة.",
+        navigate="/appointments",
+        target_user_ids=targets,
+        db=db,
     )
 
 
 @register_handler("appointment.cancelled")
-async def on_appointment_cancelled(event: DomainEvent):
-    """Handle appointment cancellation events."""
+async def on_appointment_cancelled(event: DomainEvent, db=None):
+    """Deliver operational Web Push when an appointment is cancelled (zero PHI)."""
     payload = event.payload or {}
-    logger.info(
-        "[EVENT] appointment.cancelled | tenant=%s | appointment=%s | reason=%s",
-        event.tenant_id,
-        event.aggregate_id,
-        payload.get("reason", "N/A"),
+    doctor_id = payload.get("doctor_id")
+    targets = [int(doctor_id)] if doctor_id is not None else None
+    await _run_idempotent_clinic_push(
+        event,
+        handler_name="appointment.cancelled",
+        title="إلغاء موعد",
+        body="تم إلغاء أحد المواعيد في جدول العيادة.",
+        navigate="/appointments",
+        target_user_ids=targets,
+        db=db,
     )
 
 
 @register_handler("payment.created")
-async def on_payment_created(event: DomainEvent):
-    """
-    Fires when a payment is recorded.
-    Future uses: receipt generation, SMS confirmation, financial dashboard cache invalidation.
-    """
-    payload = event.payload or {}
-    logger.info(
-        "[EVENT] payment.created | tenant=%s | patient=%s | amount=%s",
-        event.tenant_id,
-        payload.get("patient_id"),
-        payload.get("amount"),
+async def on_payment_created(event: DomainEvent, db=None):
+    """Deliver operational Web Push when a payment is recorded (finance stays synchronous)."""
+    await _run_idempotent_clinic_push(
+        event,
+        handler_name="payment.created",
+        title="دفعة جديدة",
+        body="تم تسجيل دفعة مالية جديدة في النظام.",
+        navigate="/finance",
+        db=db,
     )
 
 
 @register_handler("treatment.created")
-async def on_treatment_created(event: DomainEvent):
-    """Handle treatment creation events."""
+async def on_treatment_created(event: DomainEvent, db=None):
+    """Deliver operational Web Push when a treatment is recorded (stock stays synchronous)."""
     payload = event.payload or {}
-    logger.info(
-        "[EVENT] treatment.created | tenant=%s | patient=%s | procedure=%s",
-        event.tenant_id,
-        payload.get("patient_id"),
-        payload.get("procedure"),
+    doctor_id = payload.get("doctor_id")
+    targets = [int(doctor_id)] if doctor_id is not None else None
+    await _run_idempotent_clinic_push(
+        event,
+        handler_name="treatment.created",
+        title="إجراء علاجي جديد",
+        body="تم تسجيل إجراء علاجي جديد في ملف المريض.",
+        navigate="/dashboard",
+        target_user_ids=targets,
+        db=db,
+    )
+
+
+@register_handler("lab.late_work.push")
+async def on_lab_late_work_push(event: DomainEvent, db=None):
+    """Deliver deduplicated daily Web Push for late lab orders within 24h (zero PHI)."""
+    payload = event.payload or {}
+    dedup_key = payload.get("dedup_key") or str(event.aggregate_id)
+    doctor_ids = payload.get("doctor_user_ids") or []
+    targets = [int(uid) for uid in doctor_ids if uid is not None] or None
+    await _run_idempotent_clinic_push(
+        event,
+        handler_name="lab.late_work.push",
+        title="تنبيه شغل معمل متأخر",
+        body="يوجد طلب معمل لم يكتمل لموعد خلال الـ 24 ساعة القادمة.",
+        navigate="/appointments",
+        idempotency_key=dedup_key,
+        target_user_ids=targets,
+        db=db,
     )
 
 

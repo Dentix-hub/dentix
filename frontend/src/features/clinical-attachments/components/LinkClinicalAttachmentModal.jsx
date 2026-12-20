@@ -3,6 +3,8 @@ import { useState, useId } from 'react';
 import PropTypes from 'prop-types';
 import { Tag, Link2, Unlink, AlertCircle, Loader2 } from 'lucide-react';
 import Modal from '@/shared/ui/Modal';
+import { evaluateMedicalAlerts, confirmMedicalAlert } from '@/api';
+import MedicalAlertConfirmModal from '@/features/patients/components/MedicalAlertConfirmModal';
 import { ATTACHMENT_PURPOSE_OPTIONS } from '../attachmentUtils';
 
 // Standard FDI permanent (11-48) and primary (51-85) tooth keys
@@ -22,6 +24,7 @@ export default function LinkClinicalAttachmentModal({
     onClose,
     attachment,
     patientId: _patientId,
+    patient = null,
     activeCareSession = null,
     workItems = [],
     initialToothKey = null,
@@ -49,6 +52,9 @@ export default function LinkClinicalAttachmentModal({
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [unlinkingId, setUnlinkingId] = useState(null);
     const [errorMessage, setErrorMessage] = useState(null);
+    const [confirmModalAlerts, setConfirmModalAlerts] = useState([]);
+    const [pendingLinkPayload, setPendingLinkPayload] = useState(null);
+    const [isConfirmingAlert, setIsConfirmingAlert] = useState(false);
 
     if (!attachment) return null;
 
@@ -76,6 +82,34 @@ export default function LinkClinicalAttachmentModal({
                     : 'Please select at least one clinical context (Tooth, Care Session, or Work Item).'
             );
             return;
+        }
+
+        const isXrayPurpose = ['PRE_OP_XRAY', 'POST_OP_XRAY', 'WORKING_LENGTH_XRAY'].includes(payload.purpose_code);
+        if (
+            isXrayPurpose &&
+            patient?.id &&
+            Array.isArray(patient?.medical_alert?.kinds) &&
+            patient.medical_alert.kinds.includes('pregnancy')
+        ) {
+            try {
+                const res = await evaluateMedicalAlerts({
+                    patient_id: Number(patient.id),
+                    context: 'radiograph',
+                    attachment_purpose: payload.purpose_code,
+                });
+                const evalData = res?.data || res;
+                const confirmAlerts =
+                    evalData?.enabled && Array.isArray(evalData.alerts)
+                        ? evalData.alerts.filter((a) => a?.severity === 'CONFIRM')
+                        : [];
+                if (confirmAlerts.length > 0) {
+                    setConfirmModalAlerts(confirmAlerts);
+                    setPendingLinkPayload(payload);
+                    return;
+                }
+            } catch {
+                // Fail open gracefully when flag/endpoint is unavailable.
+            }
         }
 
         try {
@@ -106,6 +140,7 @@ export default function LinkClinicalAttachmentModal({
     };
 
     return (
+        <>
         <Modal
             isOpen={isOpen}
             onClose={onClose}
@@ -352,6 +387,46 @@ export default function LinkClinicalAttachmentModal({
                 )}
             </div>
         </Modal>
+        <MedicalAlertConfirmModal
+            isOpen={confirmModalAlerts.length > 0}
+            alerts={confirmModalAlerts}
+            isSubmitting={isConfirmingAlert}
+            onCancel={() => {
+                setConfirmModalAlerts([]);
+                setPendingLinkPayload(null);
+            }}
+            onConfirm={async (alertsToConfirm) => {
+                if (!patient?.id) {
+                    setConfirmModalAlerts([]);
+                    return;
+                }
+                setIsConfirmingAlert(true);
+                try {
+                    for (const alertItem of alertsToConfirm) {
+                        await confirmMedicalAlert({
+                            patient_id: Number(patient.id),
+                            alert_key: alertItem.alert_key,
+                            procedure_ref: alertItem.procedure_ref,
+                        });
+                    }
+                    const nextPayload = pendingLinkPayload;
+                    setConfirmModalAlerts([]);
+                    setPendingLinkPayload(null);
+                    if (nextPayload) {
+                        setIsSubmitting(true);
+                        await onLinkCreated?.(nextPayload);
+                        setNotes('');
+                        onClose();
+                    }
+                } catch (err) {
+                    setErrorMessage(err?.response?.data?.detail || err?.message);
+                } finally {
+                    setIsConfirmingAlert(false);
+                    setIsSubmitting(false);
+                }
+            }}
+        />
+    </>
     );
 }
 
@@ -360,6 +435,7 @@ LinkClinicalAttachmentModal.propTypes = {
     onClose: PropTypes.func.isRequired,
     attachment: PropTypes.object,
     patientId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+    patient: PropTypes.object,
     activeCareSession: PropTypes.object,
     workItems: PropTypes.array,
     initialToothKey: PropTypes.string,

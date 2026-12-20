@@ -2,24 +2,47 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Star, Plus, Trash2 } from 'lucide-react';
 import logger from '@/utils/logger';
-import { getSavedMedications } from '@/api';
+import { getSavedMedications, evaluateMedicalAlerts, confirmMedicalAlert } from '@/api';
+import MedicalAlertSafetyBanner from '@/features/patients/components/MedicalAlertSafetyBanner';
+import MedicalAlertConfirmModal from '@/features/patients/components/MedicalAlertConfirmModal';
+import { toast } from '@/shared/ui';
 import Modal from '../Modal';
 import Button from '../Button';
 
-export default function PrescriptionModal({ isOpen, onClose, onPrint }) {
+export default function PrescriptionModal({ isOpen, onClose, onPrint, patient = null }) {
     const { t } = useTranslation();
     const [drugs, setDrugs] = useState([{ name: '', dose: '' }]);
     const [notes, setNotes] = useState('');
     const [savedMeds, setSavedMeds] = useState([]);
     const [showSavedList, setShowSavedList] = useState(false);
     const [validationError, setValidationError] = useState('');
+    const [medicalAlerts, setMedicalAlerts] = useState([]);
+    const [confirmModalAlerts, setConfirmModalAlerts] = useState([]);
+    const [pendingPrintPayload, setPendingPrintPayload] = useState(null);
+    const [isConfirmingAlert, setIsConfirmingAlert] = useState(false);
 
     useEffect(() => {
         if (isOpen) {
             setValidationError('');
+            setConfirmModalAlerts([]);
+            setPendingPrintPayload(null);
             loadSavedMeds();
+            if (patient?.id && patient?.medical_alert?.has_alert) {
+                evaluateMedicalAlerts({
+                    patient_id: Number(patient.id),
+                    context: 'prescription',
+                    drug_names: [],
+                })
+                    .then((res) => {
+                        const payload = res?.data || res;
+                        setMedicalAlerts(payload?.enabled && Array.isArray(payload.alerts) ? payload.alerts : []);
+                    })
+                    .catch(() => setMedicalAlerts([]));
+            } else {
+                setMedicalAlerts([]);
+            }
         }
-    }, [isOpen]);
+    }, [isOpen, patient?.id, patient?.medical_alert?.has_alert]);
 
     const loadSavedMeds = async () => {
         try {
@@ -46,7 +69,7 @@ export default function PrescriptionModal({ isOpen, onClose, onPrint }) {
         setShowSavedList(false);
     };
 
-    const handlePrint = () => {
+    const handlePrint = async () => {
         const validDrugs = drugs
             .map((d) => ({
                 name: (d.name || '').trim(),
@@ -59,10 +82,34 @@ export default function PrescriptionModal({ isOpen, onClose, onPrint }) {
             return;
         }
         setValidationError('');
-        onPrint({ drugs: validDrugs, notes: notes.trim() });
+        const printPayload = { drugs: validDrugs, notes: notes.trim() };
+
+        if (patient?.id && patient?.medical_alert?.has_alert) {
+            try {
+                const res = await evaluateMedicalAlerts({
+                    patient_id: Number(patient.id),
+                    context: 'prescription',
+                    drug_names: validDrugs.map((d) => d.name),
+                });
+                const evalData = res?.data || res;
+                const alerts = evalData?.enabled && Array.isArray(evalData.alerts) ? evalData.alerts : [];
+                setMedicalAlerts(alerts);
+                const requiresConfirm = alerts.filter((a) => a?.severity === 'CONFIRM');
+                if (requiresConfirm.length > 0) {
+                    setConfirmModalAlerts(requiresConfirm);
+                    setPendingPrintPayload(printPayload);
+                    return;
+                }
+            } catch {
+                // Fail open gracefully when flag/endpoint is unavailable.
+            }
+        }
+
+        onPrint(printPayload);
     };
 
     return (
+        <>
         <Modal
             isOpen={isOpen}
             onClose={onClose}
@@ -70,6 +117,7 @@ export default function PrescriptionModal({ isOpen, onClose, onPrint }) {
             size="2xl"
         >
             <div className="space-y-4">
+                <MedicalAlertSafetyBanner alerts={medicalAlerts} />
                 {savedMeds.length > 0 && (
                     <div>
                         <button
@@ -189,6 +237,42 @@ export default function PrescriptionModal({ isOpen, onClose, onPrint }) {
                 </div>
             </div>
         </Modal>
+        <MedicalAlertConfirmModal
+            isOpen={confirmModalAlerts.length > 0}
+            alerts={confirmModalAlerts}
+            isSubmitting={isConfirmingAlert}
+            onCancel={() => {
+                setConfirmModalAlerts([]);
+                setPendingPrintPayload(null);
+            }}
+            onConfirm={async (alertsToConfirm) => {
+                if (!patient?.id) {
+                    setConfirmModalAlerts([]);
+                    return;
+                }
+                setIsConfirmingAlert(true);
+                try {
+                    for (const alertItem of alertsToConfirm) {
+                        await confirmMedicalAlert({
+                            patient_id: Number(patient.id),
+                            alert_key: alertItem.alert_key,
+                            procedure_ref: alertItem.procedure_ref,
+                        });
+                    }
+                    const nextPayload = pendingPrintPayload;
+                    setConfirmModalAlerts([]);
+                    setPendingPrintPayload(null);
+                    if (nextPayload) {
+                        onPrint(nextPayload);
+                    }
+                } catch {
+                    toast.error(t('medical_alerts.confirm_error', 'تعذّر تسجيل تأكيد التنبيه الطبي. يرجى المحاولة مرة أخرى.'));
+                } finally {
+                    setIsConfirmingAlert(false);
+                }
+            }}
+        />
+    </>
     );
 }
 

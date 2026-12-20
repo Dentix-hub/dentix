@@ -67,6 +67,8 @@ def adapt_legacy_json(source, *, tenant_id):
                 converted_row['storage_status'] = 'ready'
             if name == 'payments' and converted_row.get('payment_method') is None:
                 converted_row['payment_method'] = 'cash'
+            if name == 'lab_orders' and converted_row.get('revision_count') is None:
+                converted_row['revision_count'] = 0
             if name == 'salary_payments':
                 for key in ('allowances', 'bonuses', 'deductions', 'overtime'):
                     if converted_row.get(key) is None:

@@ -1,4 +1,5 @@
 import { FlaskConical } from 'lucide-react';
+import LabOrderStatusActions from '@/features/lab/LabOrderStatusActions';
 
 const LAB_STATUS_CONFIG = {
     pending: {
@@ -32,8 +33,6 @@ const LAB_STATUS_CONFIG = {
         className: 'bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200',
     },
 };
-
-const LAB_STATUS_OPTIONS = ['pending', 'in_progress', 'try_in', 'completed', 'delivered', 'cancelled'];
 
 const resolveLabStatus = (status) => {
     const key = String(status || 'pending').trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -170,19 +169,22 @@ const QuickTreatmentLabSection = ({
                         <label htmlFor="quick-linked-lab-status" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
                             {t('patientDetails.lab_orders.table.status', 'الحالة')}
                         </label>
-                        <select
-                            id="quick-linked-lab-status"
+                        <LabOrderStatusActions
+                            order={linkedLabOrder}
+                            mode="form"
+                            selectId="quick-linked-lab-status"
                             value={labData.status || 'pending'}
-                            onChange={(e) => setLabData((prev) => ({ ...prev, status: e.target.value }))}
-                            className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                        >
-                            {LAB_STATUS_OPTIONS.map((status) => {
-                                const info = resolveLabStatus(status);
-                                return (
-                                    <option key={status} value={status}>{t(info.labelKey, info.fallback)}</option>
-                                );
-                            })}
-                        </select>
+                            reasonValue={labData.status_reason || ''}
+                            isRevisionValue={Boolean(labData.is_revision)}
+                            onSelectChange={({ status, status_reason, is_revision }) => setLabData((prev) => ({
+                                ...prev,
+                                status,
+                                status_reason,
+                                is_revision,
+                            }))}
+                            selectClassName="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                            t={t}
+                        />
                     </div>
                 </div>
 

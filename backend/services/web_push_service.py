@@ -89,6 +89,7 @@ class WebPushProvider(NotificationDeliveryProvider):
                 "lang": "ar",
                 "dir": "rtl",
                 **({"navigate": data["navigate"]} if data and data.get("navigate") else {}),
+                **({"tag": data["idempotency_key"]} if data and data.get("idempotency_key") else {}),
             },
         }).encode("utf-8")
 
@@ -341,6 +342,7 @@ class WebPushService:
         title: str,
         body: str,
         data: Optional[Dict[str, Any]] = None,
+        commit: bool = True,
     ) -> Dict[str, int]:
         user = (
             await db.execute(
@@ -376,7 +378,8 @@ class WebPushService:
             else:
                 summary["skipped"] += 1
 
-        await db.commit()
+        if commit:
+            await db.commit()
         logger.info("Push fanout for user %s: %s", user_id, summary)
         return summary
 

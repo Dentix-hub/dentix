@@ -25,6 +25,7 @@ const PatientFiles = ({
     isError = false,
     isPollingStalled = false,
     patientId = null,
+    patient = null,
     activeCareSession = null,
     workItems = [],
     attachmentLinks: propAttachmentLinks = null,
@@ -335,6 +336,7 @@ const PatientFiles = ({
                     onClose={() => setSelectedAttachmentForLink(null)}
                     attachment={selectedAttachmentForLink}
                     patientId={patientId}
+                    patient={patient}
                     activeCareSession={activeCareSession}
                     workItems={workItems}
                     existingLinks={activeLinks}
@@ -366,6 +368,7 @@ PatientFiles.propTypes = {
     isError: PropTypes.bool,
     isPollingStalled: PropTypes.bool,
     patientId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+    patient: PropTypes.object,
     activeCareSession: PropTypes.object,
     workItems: PropTypes.array,
     attachmentLinks: PropTypes.array,

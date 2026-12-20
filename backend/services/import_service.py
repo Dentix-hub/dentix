@@ -581,6 +581,13 @@ async def import_tenant_data(db: AsyncSession, tenant_id: int, backup_data: Dict
                 id_maps["attachments"][old_id] = att.id
     imported_counts["attachments"] = len(data.get("attachments", []))
 
+    from backend.clinical.lab_fsm import (
+        normalize_status as normalize_lab_status,
+        record_initial_status as record_initial_lab_status,
+        resolve_lab_fsm_mode,
+    )
+
+    lab_fsm_mode = await resolve_lab_fsm_mode(db, tenant_id)
     for lo_data in data.get("lab_orders", []):
         old_id = lo_data.pop("id", None)
         lo_data["tenant_id"] = tenant_id
@@ -590,6 +597,7 @@ async def import_tenant_data(db: AsyncSession, tenant_id: int, backup_data: Dict
         )
         lo_data["doctor_id"] = id_maps["users"].get(lo_data.get("doctor_id"))
         lo_data["treatment_id"] = id_maps["treatments"].get(lo_data.get("treatment_id"))
+        lo_data["status"] = normalize_lab_status(lo_data.get("status"))
         lo_data["order_date"] = parse_datetime(lo_data.get("order_date"))
         lo_data["delivery_date"] = parse_datetime(lo_data.get("delivery_date"))
         lo_data["received_date"] = parse_datetime(lo_data.get("received_date"))
@@ -597,6 +605,13 @@ async def import_tenant_data(db: AsyncSession, tenant_id: int, backup_data: Dict
             lo = models.LabOrder(**lo_data)
             db.add(lo)
             await db.flush()
+            await record_initial_lab_status(
+                db,
+                lo,
+                user=None,
+                source="import",
+                mode=lab_fsm_mode,
+            )
             if old_id:
                 id_maps["lab_orders"][old_id] = lo.id
     imported_counts["lab_orders"] = len(data.get("lab_orders", []))

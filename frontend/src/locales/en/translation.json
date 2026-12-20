@@ -2030,6 +2030,106 @@
                     "vodafone_cash": "Vodafone Cash"
                 }
             }
+        },
+        "fsm": {
+            "terminal_state": "This status is final and cannot be changed",
+            "keep_current": "Keep current",
+            "reason_label": "Return / modification reason",
+            "reason_placeholder": "Write a brief reason...",
+            "reason_required_hint": "A reason is required for this transition.",
+            "confirm_reason": "Confirm",
+            "actions": {
+                "send_to_lab": "Send to lab",
+                "try_in": "Try-in",
+                "mark_received": "Mark received",
+                "deliver": "Deliver",
+                "return_to_finish": "Return to finish",
+                "needs_modification": "Needs modification",
+                "return_to_lab": "Return to lab",
+                "cancel": "Cancel"
+            }
+        },
+        "performance": {
+            "title": "Lab performance",
+            "avg_delay": "Avg. delay",
+            "delay_days_value": "{{days}} days",
+            "delay_sample": "Based on {{count}} orders",
+            "revision_rate": "Revision rate",
+            "no_data": "N/A",
+            "historic_note": "Orders recorded before tracking was enabled count as 0 revisions."
+        },
+        "late_badge": {
+            "title": "Lab work still at lab",
+            "per_patient_note": "This patient has lab work not yet at the clinic (alert is per patient, not per visit purpose).",
+            "dashboard_title": "Unreceived lab work for upcoming 24-hour appointments",
+            "call_lab": "Call lab",
+            "open_order": "Open order",
+            "expected_date": "Expected: {{date}}",
+            "orders_count": "{{count}} alert(s)"
+        }
+    },
+    "mining": {
+        "card": {
+            "title": "Parked treatment revenue",
+            "approximate_badge": "Approximate",
+            "parked_headline": "{{amount}} parked across {{count}} patient(s)",
+            "attributed_label": "Attributed revenue ({{days}}-day window): {{amount}}",
+            "open_list": "Open recovery list"
+        },
+        "page": {
+            "title": "Treatment Recovery List",
+            "subtitle": "Eligible follow-up cases computed deterministically without external AI",
+            "disabled_title": "Treatment Mining is disabled",
+            "disabled_desc": "Enable the treatment_mining flag for this clinic to start tracking parked revenue.",
+            "approximate_notice": "This clinic uses legacy treatments only. Estimates are approximate and may under-count because Treatment.status defaults to Done.",
+            "empty_title": "No matching cases right now",
+            "empty_desc": "Try adjusting the rule or status filter."
+        },
+        "kpi": {
+            "parked_value": "Parked value",
+            "patients_count": "Patients",
+            "contacted_count": "Contacted",
+            "attributed_revenue": "Attributed revenue ({{days}}d)",
+            "attributed_note": "Attributed to the targeted work item, not claimed as caused."
+        },
+        "template": {
+            "label": "WhatsApp message template (editable)",
+            "placeholders": "Available placeholders: {patient_name} and {procedure}"
+        },
+        "filters": {
+            "rules": "Filter by rule",
+            "status": "Outreach status"
+        },
+        "rules": {
+            "all": "All rules",
+            "rct_no_crown": "RCT without crown",
+            "stale_plan_item": "Stale plan items",
+            "started_no_next_visit": "Started, no next visit",
+            "legacy_pending_treatment": "Pending treatment (legacy)"
+        },
+        "status": {
+            "all": "All statuses",
+            "active": "Active",
+            "pending": "Pending",
+            "contacted": "Contacted",
+            "booked": "Booked",
+            "converted": "Converted",
+            "dismissed": "Dismissed"
+        },
+        "row": {
+            "tooth": "Tooth {{tooth}}",
+            "days_elapsed": "{{days}} days ago"
+        },
+        "actions": {
+            "whatsapp": "WhatsApp",
+            "mark_contacted": "Mark contacted",
+            "book": "Book",
+            "dismiss": "Dismiss"
+        },
+        "messages": {
+            "marked_contacted": "Patient marked as contacted",
+            "updated": "Outreach status updated",
+            "error": "Failed to update outreach status"
         }
     },
     "ai_chat": {
@@ -4973,5 +5073,120 @@
         "requires_lab_hint": "Automatically opens lab order and accounting options when recording this procedure",
         "requires_lab_canonical_note": "This standard procedure supports lab orders and accounting automatically.",
         "lab_badge": "Lab"
+    },
+    "medical_alerts": {
+        "modal_title": "Confirm Medical Alert Before Continuing",
+        "disclaimer": "These alerts depend solely on what the clinic entered in the patient's medical history; the absence of an alert is not clinical clearance.",
+        "cancel": "Cancel & Review",
+        "confirm_continue": "Confirm & Continue",
+        "confirming": "Recording...",
+        "confirm_error": "Could not record medical alert confirmation. Please try again.",
+        "drug_classes": {
+            "tetracyclines": "Tetracyclines",
+            "nsaids": "NSAIDs",
+            "fluoroquinolones": "Fluoroquinolones",
+            "metronidazole": "Metronidazole"
+        },
+        "rules": {
+            "blood_thinners_surgical": {
+                "title": "Blood Thinners with Surgical Procedure",
+                "message": "Patient history indicates blood thinners. Please verify INR/anticoagulation guidance and bleeding precautions before proceeding with surgery."
+            },
+            "pregnancy_radiograph": {
+                "title": "Pregnancy/Lactation with Radiograph",
+                "message": "Patient history indicates pregnancy or lactation. Please confirm clinical necessity, gestational age, and dose-reduction precautions before taking or linking a radiograph (diagnostic dental radiographs do not contraindicate breastfeeding)."
+            },
+            "pregnancy_restricted_drug": {
+                "title": "Medication Requires Review in Pregnancy/Lactation",
+                "message": "This prescription includes a drug class that may require caution or avoidance during pregnancy or lactation. Please verify a safe alternative before printing."
+            },
+            "pregnancy_screen": {
+                "title": "Pregnancy/Lactation — Prescription Check",
+                "message": "Patient history indicates pregnancy or lactation. Please verify manually that all medications and doses are appropriate."
+            },
+            "drug_allergy": {
+                "title": "Allergy Flagged in Patient History",
+                "message": "Please verify the recorded allergen in the medical history before selecting local anesthetic or prescribing medication."
+            }
+        }
+    },
+    "installments": {
+        "title": "Installment Schedule",
+        "split_btn": "Split Amount",
+        "split_modal_title": "Split Amount into Installments",
+        "plan_title_label": "Plan Title (Optional)",
+        "default_plan_title": "Installment Plan",
+        "total_label": "Total Amount",
+        "down_payment_label": "Down Payment",
+        "count_label": "Number of Installments",
+        "first_due_label": "First Due Date",
+        "create_submit": "Save Schedule",
+        "cancel_plan": "Cancel Plan",
+        "col_due_date": "Due Date",
+        "col_amount": "Amount",
+        "col_paid": "Paid",
+        "col_status": "Status",
+        "col_action": "Action",
+        "collect_btn": "Collect",
+        "collect_modal_title": "Collect Installment",
+        "collect_amount_label": "Collected Amount",
+        "payment_method_label": "Payment Method",
+        "notes_label": "Notes",
+        "collect_submit": "Confirm Collection",
+        "empty": "No installment plans recorded for this patient.",
+        "plan_summary": "Total: {{total}} · Paid: {{paid}} · Remaining: {{remaining}}",
+        "refund_notice": "Note: Refund adjustments do not change installment status automatically in V1; deleting a payment recalculates installment status immediately.",
+        "created_success": "Installment schedule created successfully",
+        "collected_success": "Installment collected and payment recorded",
+        "cancelled_success": "Installment plan cancelled (previous payments preserved)",
+        "action_error": "Could not complete action",
+        "due_title": "Due or Overdue Installments",
+        "remind_whatsapp": "WhatsApp Reminder",
+        "whatsapp_reminder": "Hello {{name}}, this is a reminder that an installment of {{amount}} EGP is due on {{date}}.",
+        "plan_status": {
+            "active": "Active",
+            "completed": "Completed",
+            "cancelled": "Cancelled"
+        },
+        "item_status": {
+            "pending": "Pending",
+            "partial": "Partial",
+            "paid": "Paid",
+            "overdue": "Overdue",
+            "cancelled": "Cancelled"
+        }
+    },
+    "plan_share": {
+        "share_btn": "Share",
+        "modal_title": "Share Treatment Plan with Patient",
+        "privacy_summary": "The link shows only first name, clinic name, procedure names, teeth, cost, and installment schedule — no phone number, medical history, X-rays, or internal notes.",
+        "expiry_label": "Expiry (Days)",
+        "require_last4_label": "Protect with last 4 digits of phone",
+        "generate_btn": "Generate Share Link",
+        "copy_once_note": "This link is shown only once. Copy it now to send to the patient.",
+        "copy_btn": "Copy",
+        "copied": "Link copied",
+        "copy_failed": "Could not copy link",
+        "existing_links": "Previous Links",
+        "views_count": "Opens/Events: {{count}}",
+        "status_approved": "Interest recorded / preliminary approval",
+        "status_changed": "The plan changed after preliminary approval — please review the updated version.",
+        "revoke_btn": "Revoke",
+        "revoked_label": "Revoked",
+        "link_created": "Share link created successfully",
+        "link_revoked": "Share link revoked",
+        "action_error": "Could not complete action",
+        "not_found": "This treatment-plan link is invalid or has expired.",
+        "gate_prompt": "Enter the last 4 digits of your registered phone number to view the plan.",
+        "gate_input_label": "Last 4 digits of phone",
+        "gate_submit": "View Plan",
+        "gate_invalid": "Invalid last 4 digits.",
+        "gate_locked": "Verification temporarily locked after too many failed attempts.",
+        "greeting": "Hello {{name}}",
+        "chart_label": "Treatment Plan Dental Arch",
+        "installments_title": "Proposed Installment Schedule",
+        "approve_btn": "I'm interested / preliminary approval",
+        "approved_thanks": "Your preliminary interest has been recorded.",
+        "consent_disclaimer": "This button records preliminary interest only for clinic review and is not clinical consent."
     }
 }

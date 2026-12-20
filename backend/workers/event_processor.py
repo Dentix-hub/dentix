@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import logging
 from typing import Callable, Dict, Awaitable
 from backend.database import system_session_scope
@@ -19,15 +20,23 @@ def register_handler(event_type: str):
         return func
     return decorator
 
-async def process_event(event: DomainEvent):
-    """Process a single event using its registered handler."""
+async def process_event(event: DomainEvent, db=None):
+    """Process a single event using its registered handler.
+
+    Handlers that declare a ``db`` parameter receive the caller's session so
+    idempotency ledger writes commit atomically with handler side effects.
+    Legacy single-argument handlers continue to receive ``event`` only.
+    """
     handler = _handlers.get(event.event_type)
     if not handler:
         logger.error("No handler registered for event type: %s (event_id=%s)", event.event_type, event.id)
         raise ValueError(f"No handler registered for event type: {event.event_type}")
 
     try:
-        await handler(event)
+        if "db" in inspect.signature(handler).parameters:
+            await handler(event, db=db)
+        else:
+            await handler(event)
     except Exception as e:
         logger.error(f"Error processing event {event.id} ({event.event_type}): {e}\n{traceback.format_exc()}")
         raise e
@@ -44,7 +53,7 @@ async def process_pending_events(session: AsyncSession):
     events = await event_service.get_pending_events(session, limit=20)
     for event in events:
         try:
-            await process_event(event)
+            await process_event(event, db=session)
             await event_service.mark_completed(session, event.id)
             logger.info(f"Successfully processed event {event.id} ({event.event_type})")
         except Exception as e:
@@ -85,6 +94,22 @@ async def event_processor_flow():
         # emits content-free events, and no exception body/traceback may reach
         # scheduler logging, job records or the outbox error_message.
         logger.error("Scheduled assistant retention check failed (closed outcome)")
+
+    # Phase 3: enqueue daily per-order 24-hour late lab-work Web Push events
+    # for clinics with ``lab_late_badge`` enabled (zero PHI).
+    try:
+        from backend.services.lab_late_push_service import schedule_due_lab_late_pushes
+
+        async with system_session_scope() as scheduler_session:
+            try:
+                await schedule_due_lab_late_pushes(scheduler_session)
+            except Exception:
+                await scheduler_session.rollback()
+                raise
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.error(f"Scheduled lab late-work push check failed: {e}")
 
     async with system_session_scope() as outbox_session:
         await process_pending_events(outbox_session)

@@ -635,7 +635,9 @@ def test_alembic_single_head_is_f4a5b6c7d8e9():
 
     heads = script_dir.get_heads()
     assert len(heads) == 1, f"Expected exactly 1 Alembic head revision, found {heads}"
-    assert heads[0] == "b2c3d4e5f6a7", f"Expected head revision b2c3d4e5f6a7, got {heads[0]}"
+    assert heads[0] == "f8a9b0c1d2e3", f"Expected head revision f8a9b0c1d2e3, got {heads[0]}"
+    assert script_dir.get_revision("f8a9b0c1d2e3").down_revision == "e7f8a9b0c1d2"
+    assert script_dir.get_revision("c4d5e6f7a8b9").down_revision == "b2c3d4e5f6a7"
     assert script_dir.get_revision("b2c3d4e5f6a7").down_revision == "9f1a2b3c4d5e"
     assert script_dir.get_revision("9f1a2b3c4d5e").down_revision == "8a9b0c1d2e3f"
     assert script_dir.get_revision("8a9b0c1d2e3f").down_revision == "7f8a9b0c1d2e"

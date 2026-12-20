@@ -47,6 +47,9 @@ import {
     useCancelNextVisitRequest
 } from '@/hooks/useAppointments';
 import NextVisitQueue from '@/features/appointments/components/NextVisitQueue';
+import LateLabWorkBadge from '@/features/lab/LateLabWorkBadge';
+import { useUpcomingLabAlerts } from '@/hooks/useUpcomingLabAlerts';
+import { createPermissionState } from '@/auth/usePermissions';
 import { usePatients, useCreatePatient } from '@/hooks/usePatients';
 import { getTodayDateTimeStr } from '@/utils/toothUtils';
 import { getDateInTimeZone, selectAppointmentsForBusinessDate } from '@/utils/dateTime';
@@ -179,6 +182,8 @@ export default function Appointments() {
     const { data: appointments = [], isLoading: apptsLoading, refetch: refetchAppointments } = useAppointments();
     const { data: patients = [], isLoading: patientsLoading, refetch: refetchPatients } = usePatients();
     const { data: nextVisitRequests = [], isLoading: nvrLoading } = useNextVisitRequests({ status: 'all' });
+    const canViewLabs = useMemo(() => createPermissionState(user).canViewModule('labs'), [user]);
+    const { alertsByAppointmentId } = useUpcomingLabAlerts({ enabled: canViewLabs });
     const updateMutation = useUpdateAppointment();
     const updateStatusMutation = useUpdateAppointmentStatus();
     const createPatientMutation = useCreatePatient();
@@ -570,6 +575,7 @@ export default function Appointments() {
                     t={t}
                     formatAppointmentDateTime={formatAppointmentDateTime}
                     pendingStatusIds={pendingStatusIds}
+                    alertsByAppointmentId={alertsByAppointmentId}
                     onStatusChange={handleStatus}
                     onDelete={(id) => setConfirmDelete({ open: true, id })}
                     onEdit={handleOpenEdit}
@@ -600,6 +606,7 @@ export default function Appointments() {
                                         t={t}
                                         formatAppointmentDateTime={formatAppointmentDateTime}
                                         pendingStatusIds={pendingStatusIds}
+                                        alertsByAppointmentId={alertsByAppointmentId}
                                         onStatusChange={handleStatus}
                                         onDelete={(id) => setConfirmDelete({ open: true, id })}
                                         onEdit={handleOpenEdit}
@@ -750,6 +757,10 @@ export default function Appointments() {
                         <div className="rounded-xl border border-border bg-surface-subtle p-3 text-sm font-bold text-text-primary">
                             {patients.find(p => p.id === editModal.appt?.patient_id)?.name || editModal.appt?.patient_name || t('common.unknown', 'Unknown')}
                         </div>
+                        <LateLabWorkBadge
+                            alerts={alertsByAppointmentId.get(editModal.appt?.id)}
+                            className="mt-2"
+                        />
                         {Number(editModal.appt?.patient_id) > 0 && Number(editModal.appt?.id) > 0 && (
                             <AssistantLauncherButton
                                 className="mt-2 w-full"
@@ -925,6 +936,7 @@ function AppointmentList({
     t,
     formatAppointmentDateTime,
     pendingStatusIds,
+    alertsByAppointmentId,
     onStatusChange,
     onDelete,
     onEdit,
@@ -1083,6 +1095,12 @@ function AppointmentList({
                                         </p>
                                     )}
 
+                                    <LateLabWorkBadge
+                                        alerts={alertsByAppointmentId?.get(appt.id)}
+                                        compact
+                                        className="mt-2.5"
+                                    />
+
                                     <div className="mt-3 border-t border-border pt-3">
                                         <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} disabled={pendingStatusIds?.has(appt.id)} />
                                     </div>
@@ -1116,6 +1134,11 @@ function AppointmentList({
                                                         </div>
                                                         <span className="max-w-48 truncate font-semibold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</span>
                                                     </div>
+                                                    <LateLabWorkBadge
+                                                        alerts={alertsByAppointmentId?.get(appt.id)}
+                                                        compact
+                                                        className="mt-2 max-w-xs"
+                                                    />
                                                 </td>
                                                 <td className="px-4 py-3.5 text-sm text-text-secondary">{appt.doctor_name || '-'}</td>
                                                 <td className="px-4 py-3.5">
@@ -1179,6 +1202,7 @@ const KanbanColumn = ({
     t,
     formatAppointmentDateTime,
     pendingStatusIds,
+    alertsByAppointmentId,
     onStatusChange,
     onDelete,
     onEdit,
@@ -1208,6 +1232,7 @@ const KanbanColumn = ({
                         t={t}
                         formatAppointmentDateTime={formatAppointmentDateTime}
                         pendingStatusIds={pendingStatusIds}
+                        alertsByAppointmentId={alertsByAppointmentId}
                         onStatusChange={onStatusChange}
                         onDelete={onDelete}
                         onEdit={onEdit}
@@ -1230,6 +1255,7 @@ const AppointmentCard = ({
     t,
     formatAppointmentDateTime,
     pendingStatusIds,
+    alertsByAppointmentId,
     onStatusChange,
     onDelete,
     onEdit,
@@ -1330,6 +1356,14 @@ const AppointmentCard = ({
                 <p className="mb-3 line-clamp-2 break-words text-xs text-text-secondary">
                     {appt.notes}
                 </p>
+            )}
+
+            {!isOverlay && (
+                <LateLabWorkBadge
+                    alerts={alertsByAppointmentId?.get(appt.id)}
+                    compact
+                    className="mb-2.5"
+                />
             )}
 
             {!isOverlay && (

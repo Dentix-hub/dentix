@@ -121,6 +121,7 @@ RLS_TABLES = (
     "ai_logs",
     "security_events",
     "domain_events",
+    "processed_events",
     "push_subscriptions",
     *CLINICAL_G1_TABLES,
     *CARE_WORKFLOW_TABLES,
@@ -139,6 +140,14 @@ RLS_TABLES = (
     "assistant_request_runs",
     "assistant_deletion_records",
     "patient_account_adjustments",
+    "state_transitions_audit",
+    "treatment_recovery_outreach",
+    "medical_alert_confirmations",
+    "installment_plans",
+    "installment_items",
+    "installment_payment_allocations",
+    "treatment_plan_share_links",
+    "share_access_audit",
 )
 
 CHILD_TENANT_RELATIONSHIPS = (
@@ -872,7 +881,7 @@ def _install_postgresql_rls(connection) -> None:
         "tenant_id = NULLIF(current_setting('rls.tenant_id', true), '')::integer"
     )
     for table in RLS_TABLES:
-        if table == "material_categories":
+        if table in {"material_categories", "state_transitions_audit", "medical_alert_confirmations", "share_access_audit"}:
             continue
         connection.execute(text(f'ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY'))
         connection.execute(text(f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY'))
@@ -920,6 +929,60 @@ def _install_postgresql_rls(connection) -> None:
         text(
             f'''CREATE POLICY "material_categories_delete_policy" ON "material_categories"
                 FOR DELETE USING ({tenant_expr})'''
+        )
+    )
+
+    # State transitions audit is append-only for the application role:
+    # SELECT and INSERT policies only (no UPDATE/DELETE policy).
+    connection.execute(text('ALTER TABLE "state_transitions_audit" ENABLE ROW LEVEL SECURITY'))
+    connection.execute(text('ALTER TABLE "state_transitions_audit" FORCE ROW LEVEL SECURITY'))
+    _drop_postgresql_table_policies(connection, "state_transitions_audit")
+    connection.execute(
+        text(
+            f'''CREATE POLICY "state_transitions_audit_select_policy" ON "state_transitions_audit"
+                FOR SELECT USING ({tenant_expr})'''
+        )
+    )
+    connection.execute(
+        text(
+            f'''CREATE POLICY "state_transitions_audit_insert_policy" ON "state_transitions_audit"
+                FOR INSERT WITH CHECK ({tenant_expr})'''
+        )
+    )
+
+    # Medical alert confirmations are append-only for the application role:
+    # SELECT and INSERT policies only (no UPDATE/DELETE policy).
+    connection.execute(text('ALTER TABLE "medical_alert_confirmations" ENABLE ROW LEVEL SECURITY'))
+    connection.execute(text('ALTER TABLE "medical_alert_confirmations" FORCE ROW LEVEL SECURITY'))
+    _drop_postgresql_table_policies(connection, "medical_alert_confirmations")
+    connection.execute(
+        text(
+            f'''CREATE POLICY "medical_alert_confirmations_select_policy" ON "medical_alert_confirmations"
+                FOR SELECT USING ({tenant_expr})'''
+        )
+    )
+    connection.execute(
+        text(
+            f'''CREATE POLICY "medical_alert_confirmations_insert_policy" ON "medical_alert_confirmations"
+                FOR INSERT WITH CHECK ({tenant_expr})'''
+        )
+    )
+
+    # Share access audit is append-only for the application role:
+    # SELECT and INSERT policies only (no UPDATE/DELETE policy).
+    connection.execute(text('ALTER TABLE "share_access_audit" ENABLE ROW LEVEL SECURITY'))
+    connection.execute(text('ALTER TABLE "share_access_audit" FORCE ROW LEVEL SECURITY'))
+    _drop_postgresql_table_policies(connection, "share_access_audit")
+    connection.execute(
+        text(
+            f'''CREATE POLICY "share_access_audit_select_policy" ON "share_access_audit"
+                FOR SELECT USING ({tenant_expr})'''
+        )
+    )
+    connection.execute(
+        text(
+            f'''CREATE POLICY "share_access_audit_insert_policy" ON "share_access_audit"
+                FOR INSERT WITH CHECK ({tenant_expr})'''
         )
     )
 
@@ -1431,6 +1494,18 @@ def _bootstrap_fresh_database(engine, alembic_cfg) -> None:
         connection.execute(text("""
             INSERT INTO feature_flags (key, description, is_global_enabled, rollout_percentage)
             VALUES ('clinical_vnext_native_writes', 'Unified clinical session recording', true, 100)
+            ON CONFLICT (key) DO NOTHING
+        """))
+        connection.execute(text("""
+            INSERT INTO feature_flags (key, description, is_global_enabled, rollout_percentage)
+            VALUES
+                ('lab_fsm_audit', 'Enables lab order state-transition auditing (warn_only mode unless enforce is also enabled)', false, 0),
+                ('lab_fsm_enforce', 'Enforces valid lab order state transitions (implies auditing; rejects illegal transitions with HTTP 422)', false, 0),
+                ('lab_late_badge', 'Shows an informational badge on upcoming 24-hour appointments for patients with lab work still pending or in progress', false, 0),
+                ('treatment_mining', 'Enables parked-revenue engine (Treatment Mining V1) recovery candidates, outreach tracking, and dashboard summary', false, 0),
+                ('medical_alert_confirm', 'Enables Phase 1B medical alert safety rules, confirmation modal, and audit trail (requires dentist review before enabling)', false, 0),
+                ('installments', 'Enables Phase 4A installment schedules, payment allocations, and due/overdue reminders (no new money path)', false, 0),
+                ('plan_share_links', 'Enables Phase 4B shareable read-only treatment-plan links with HMAC IP audit and preliminary approval (requires privacy review before wide rollout)', false, 0)
             ON CONFLICT (key) DO NOTHING
         """))
 
@@ -2487,6 +2562,15 @@ def run_migration_health_check():
         ("material_sessions", "tenant_id"),
         ("stock_movements", "tenant_id"),
         ("subscription_renewal_requests", "tenant_id"),
+        ("state_transitions_audit", "tenant_id"),
+        ("treatment_recovery_outreach", "tenant_id"),
+        ("medical_alert_confirmations", "tenant_id"),
+        ("processed_events", "tenant_id"),
+        ("installment_plans", "tenant_id"),
+        ("installment_items", "tenant_id"),
+        ("installment_payment_allocations", "tenant_id"),
+        ("treatment_plan_share_links", "tenant_id"),
+        ("share_access_audit", "tenant_id"),
         *((table, "tenant_id") for table in CLINICAL_G1_TABLES),
         *((table, "tenant_id") for table in CARE_WORKFLOW_TABLES),
     ]
@@ -2520,6 +2604,14 @@ def run_migration_health_check():
             "material_sessions",
             "stock_movements",
             "subscription_renewal_requests",
+            "state_transitions_audit",
+            "treatment_recovery_outreach",
+            "medical_alert_confirmations",
+            "installment_plans",
+            "installment_items",
+            "installment_payment_allocations",
+            "treatment_plan_share_links",
+            "share_access_audit",
             *CLINICAL_G1_TABLES,
             *CARE_WORKFLOW_TABLES,
         }

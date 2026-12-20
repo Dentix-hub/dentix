@@ -125,6 +125,7 @@ const PatientDetailsModals = ({
             isOpen={isRxModalOpen}
             onClose={() => setIsRxModalOpen(false)}
             onPrint={handlePrintRx}
+            patient={patient}
         />
 
         <PaymentModal

@@ -54,9 +54,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
         )
 
-        # 7. Referrer-Policy
-        # Control how much referrer info is sent
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        # 7. Referrer-Policy (preserve stricter route-level policies such as no-referrer)
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
 
         # 8. Frontend/PWA bootstrap cache policy
         # Hashed /assets files are safe to cache, but the SPA HTML shell and service
@@ -80,5 +79,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
                 response.headers["Pragma"] = "no-cache"
                 response.headers["Expires"] = "0"
+
+        # 9. Public treatment-plan share pages & APIs must never be cached, indexed,
+        # or leak the high-entropy share token via Referer headers (including on 422/429).
+        if request.url.path.startswith(("/share/plan/", "/api/v1/public/plan-share/")):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
+            response.headers["Referrer-Policy"] = "no-referrer"
 
         return response

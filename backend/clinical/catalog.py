@@ -280,6 +280,8 @@ class ProcedureDefinition:
     allow_multiple_targets: bool = False
     renderer_supported: bool = True
     requires_lab: bool = False
+    is_surgical: bool = False
+    is_radiograph: bool = False
     description: str = ""
 
     def __post_init__(self) -> None:
@@ -351,6 +353,7 @@ _PROCEDURE_DEFINITIONS: dict[str, ProcedureDefinition] = {
         allowed_target_kinds=(TargetKind.TOOTH.value, TargetKind.ROOT.value),
         allow_multiple_targets=False,
         renderer_supported=True,
+        is_surgical=True,
         description="Endosseous dental implant fixture placed in tooth/root anatomical site.",
     ),
     ProcedureCode.IMPLANT_CROWN.value: ProcedureDefinition(
@@ -372,6 +375,7 @@ _PROCEDURE_DEFINITIONS: dict[str, ProcedureDefinition] = {
         allowed_target_kinds=(TargetKind.TOOTH.value,),
         allow_multiple_targets=False,
         renderer_supported=True,
+        is_surgical=True,
         description="Surgical or non-surgical exodontia of a specific tooth.",
     ),
     ProcedureCode.PROS_DENTURE.value: ProcedureDefinition(
@@ -407,6 +411,36 @@ def is_lab_required_procedure(procedure_code: str) -> bool:
     """Return True if the procedure requires or supports dental laboratory fabrication (G12-M04)."""
     proc = _PROCEDURE_DEFINITIONS.get(procedure_code)
     return bool(proc and proc.requires_lab)
+
+
+RADIOGRAPH_ATTACHMENT_PURPOSES: tuple[str, ...] = (
+    AttachmentPurposeCode.PRE_OP_XRAY.value,
+    AttachmentPurposeCode.POST_OP_XRAY.value,
+    AttachmentPurposeCode.WORKING_LENGTH_XRAY.value,
+)
+
+
+def is_surgical_procedure(procedure_code: str | None) -> bool:
+    """Return True if the canonical procedure code is classified as surgical (Phase 1B)."""
+    if not procedure_code:
+        return False
+    proc = _PROCEDURE_DEFINITIONS.get(procedure_code)
+    return bool(proc and proc.is_surgical)
+
+
+def is_radiograph_procedure(procedure_code: str | None) -> bool:
+    """Return True if the canonical procedure code is classified as a radiograph (Phase 1B)."""
+    if not procedure_code:
+        return False
+    proc = _PROCEDURE_DEFINITIONS.get(procedure_code)
+    return bool(proc and proc.is_radiograph)
+
+
+def is_radiograph_attachment_purpose(purpose_code: str | None) -> bool:
+    """Return True if an attachment purpose code represents a radiograph/X-ray (Phase 1B)."""
+    if not purpose_code:
+        return False
+    return purpose_code in RADIOGRAPH_ATTACHMENT_PURPOSES
 
 
 # ---------------------------------------------------------------------------

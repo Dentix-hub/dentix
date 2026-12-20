@@ -16,6 +16,7 @@ import AddProcedureModal from './AddProcedureModal';
 import EditPhaseModal from './EditPhaseModal';
 import DeletePhaseConfirm from './DeletePhaseConfirm';
 import PlanCard from './PlanCard';
+import SharePlanModal from './SharePlanModal';
 import { formatPhaseName } from './planDisplayUtils';
 import {
     usePatientClinicalPlans,
@@ -28,6 +29,7 @@ import {
     useAddPatientClinicalPlanItem,
     useRemovePatientClinicalPlanItem,
     useTransitionPatientClinicalPlan,
+    useTenantFeatures,
 } from '@/hooks/usePatientDetails';
 
 const TreatmentPlansCard = memo(({
@@ -44,8 +46,11 @@ const TreatmentPlansCard = memo(({
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [isCreateOpen, setIsCreateOpen] = useState(false);
     const [isCompareOpen, setIsCompareOpen] = useState(false);
+    const [sharingPlan, setSharingPlan] = useState(null);
     const [title, setTitle] = useState('');
     const [notes, setNotes] = useState('');
+    const { data: tenantFeatures = [] } = useTenantFeatures();
+    const isPlanShareEnabled = Array.isArray(tenantFeatures) && tenantFeatures.includes('plan_share_links');
 
     // Accordion state per plan ID (default to expanded)
     const [expandedPlans, setExpandedPlans] = useState({});
@@ -478,6 +483,7 @@ const TreatmentPlansCard = memo(({
                                     isRemoveItemPending={removePlanItemMutation.isPending}
                                     isNativeWritesEnabled={isNativeWritesEnabled}
                                     onPerformItem={onPerformItem}
+                                    onSharePlan={isPlanShareEnabled ? setSharingPlan : null}
                                 />
                             ))}
                         </div>
@@ -539,6 +545,12 @@ const TreatmentPlansCard = memo(({
                 plans={nonCancelledPlans}
                 onAcceptPlan={(plan) => handleTransitionPlan(plan, 'accepted')}
                 isTransitionPending={transitionPlanMutation.isPending}
+            />
+
+            <SharePlanModal
+                isOpen={Boolean(sharingPlan)}
+                onClose={() => setSharingPlan(null)}
+                plan={sharingPlan}
             />
         </section>
     );

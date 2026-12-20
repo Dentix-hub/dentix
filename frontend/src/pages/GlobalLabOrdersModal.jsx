@@ -2,8 +2,10 @@ import { useState, useEffect } from 'react';
 import { FlaskConical, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import logger from '@/utils/logger';
-import { getLabOrders } from '../api';
-import { Badge, EmptyState, Modal } from '@/shared/ui';
+import { getLabOrders, updateLabOrder } from '../api';
+import { Badge, EmptyState, Modal, toast } from '@/shared/ui';
+import { formatApiError } from '@/utils/formatApiError';
+import LabOrderStatusActions from '@/features/lab/LabOrderStatusActions';
 import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 
 const LAB_ORDER_STATUS_VARIANTS = {
@@ -48,6 +50,16 @@ const GlobalLabOrdersModal = ({ isOpen, onClose, initialStatus = '', title = '' 
     const handleFilterChange = (status) => {
         setStatusFilter(status);
         loadOrders(status);
+    };
+
+    const handleQuickStatusTransition = async (order, payload) => {
+        try {
+            await updateLabOrder(order.id, payload);
+            await loadOrders(statusFilter);
+        } catch (error) {
+            toast.error(formatApiError(error, t('patientDetails.lab_orders.save_error', 'فشل تحديث حالة الطلب')));
+            logger.error('Failed to update lab order status', error);
+        }
     };
 
     const filteredOrders = orders.filter((order) =>
@@ -159,6 +171,15 @@ const GlobalLabOrdersModal = ({ isOpen, onClose, initialStatus = '', title = '' 
                                         </span>
                                         <span dir="ltr">{formatOrderDate(order.order_date)}</span>
                                     </div>
+                                    {Array.isArray(order.allowed_next_states) && (
+                                        <LabOrderStatusActions
+                                            order={order}
+                                            mode="immediate"
+                                            compact
+                                            onTransition={(payload) => handleQuickStatusTransition(order, payload)}
+                                            t={t}
+                                        />
+                                    )}
                                 </div>
                             ))}
                         </div>
@@ -188,9 +209,20 @@ const GlobalLabOrdersModal = ({ isOpen, onClose, initialStatus = '', title = '' 
                                                 </div>
                                             </td>
                                             <td className="p-3">
-                                                <Badge variant={LAB_ORDER_STATUS_VARIANTS[order.status] || 'neutral'} size="xs">
-                                                    {resolveStatusLabel(order.status)}
-                                                </Badge>
+                                                <div className="space-y-1.5">
+                                                    <Badge variant={LAB_ORDER_STATUS_VARIANTS[order.status] || 'neutral'} size="xs">
+                                                        {resolveStatusLabel(order.status)}
+                                                    </Badge>
+                                                    {Array.isArray(order.allowed_next_states) && (
+                                                        <LabOrderStatusActions
+                                                            order={order}
+                                                            mode="immediate"
+                                                            compact
+                                                            onTransition={(payload) => handleQuickStatusTransition(order, payload)}
+                                                            t={t}
+                                                        />
+                                                    )}
+                                                </div>
                                             </td>
                                             <td className="p-3 font-mono font-semibold text-text-primary tabular-nums">
                                                 {order.cost} {t('common.currency', 'ج.م')}

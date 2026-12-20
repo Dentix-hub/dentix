@@ -25,6 +25,10 @@ import { useTenantStore } from '@/store/tenant.store';
 import { Card, Button, Badge, Modal, PageHeader, toast, AdvancedTable } from '@/shared/ui';
 import DashboardQuickActions from '@/features/dashboard/DashboardQuickActions';
 import OnboardingChecklistWidget from '@/features/onboarding/components/OnboardingChecklistWidget';
+import LateLabWorkBadge, { UpcomingLabAlertsPanel } from '@/features/lab/LateLabWorkBadge';
+import ParkedRevenueCard from '@/features/mining/ParkedRevenueCard';
+import { useUpcomingLabAlerts } from '@/hooks/useUpcomingLabAlerts';
+import { useTreatmentMiningSummary } from '@/hooks/useTreatmentMining';
 import {
     DashboardSourceError,
     DashboardStaleWarning,
@@ -133,6 +137,12 @@ export default function Dashboard() {
 
     const statsQuery = useDashboardStats();
     const appointmentsQuery = useAppointments();
+    const { alerts: upcomingLabAlerts, alertsByAppointmentId } = useUpcomingLabAlerts({
+        enabled: scopeMatches && canViewModule('labs'),
+    });
+    const { data: miningSummary } = useTreatmentMiningSummary({
+        enabled: scopeMatches && canViewModule('patients'),
+    });
     const { refetch: refetchStats, error: statsError, failureReason: statsFailure } = statsQuery;
     const { refetch: refetchAppointments, error: appointmentsError, failureReason: appointmentsFailure } = appointmentsQuery;
     const isStatsDataRevoked = isAuthorizationError(statsError) || isAuthorizationError(statsFailure);
@@ -142,6 +152,8 @@ export default function Dashboard() {
         if (!scopeMatches) {
             queryClient.resetQueries({ queryKey: queryKeys.dashboardStats, exact: true });
             queryClient.resetQueries({ queryKey: queryKeys.appointments, exact: true });
+            queryClient.resetQueries({ queryKey: queryKeys.upcomingLabAlerts, exact: true });
+            queryClient.resetQueries({ queryKey: queryKeys.treatmentMiningSummary });
             setActiveScopeKey(sessionScopeKey);
         }
         lastDashboardScopeByClient.set(queryClient, sessionScopeKey);
@@ -396,6 +408,15 @@ export default function Dashboard() {
             />
 
             <OnboardingChecklistWidget />
+
+            {scopeMatches && upcomingLabAlerts.length > 0 && (
+                <UpcomingLabAlertsPanel
+                    alerts={upcomingLabAlerts}
+                    onOpenOrder={(alert) => navigate(`/patients/${alert.patient_id}?tab=labs`)}
+                />
+            )}
+
+            {scopeMatches && <ParkedRevenueCard summary={miningSummary} />}
 
             {(statsState.isStale || appointmentsState.isStale) && (
                 <div className="space-y-2.5">
@@ -670,29 +691,38 @@ export default function Dashboard() {
                             ) : todayState.todaysAppointments.length > 0 ? (
                                 todayState.todaysAppointments.map((appointment) => {
                                     const statusBadge = getAppointmentStatusBadge(appointment.status, t);
+                                    const apptLabAlerts = scopeMatches ? alertsByAppointmentId.get(appointment.id) : null;
                                     return (
-                                        <button
-                                            key={appointment.id}
-                                            type="button"
-                                            onClick={() => navigate('/appointments')}
-                                            className="flex min-h-16 w-full min-w-0 items-start gap-3 rounded-card border border-border bg-surface-subtle p-3 text-start transition-colors duration-fast hover:border-border-strong hover:bg-surface-hover"
-                                        >
-                                            <span className="min-w-0 flex-1">
-                                                <span className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
-                                                    <strong className="min-w-0 break-words text-sm font-semibold text-text-primary" dir="auto">{appointment.patient_name}</strong>
-                                                    <span className="inline-flex shrink-0 items-center gap-1.5">
-                                                        <Badge size="xs" variant={statusBadge.variant}>
-                                                            {statusBadge.label}
-                                                        </Badge>
-                                                        <span className="inline-flex items-center gap-1 rounded-control border border-border bg-surface px-2 py-0.5 text-xs font-medium text-text-secondary tabular-nums" dir="ltr">
-                                                            <Clock size={12} aria-hidden="true" />
-                                                            {new Date(appointment.date_time).toLocaleTimeString(isArabic ? 'ar-EG' : 'en-US', { hour: '2-digit', minute: '2-digit' })}
+                                        <div key={appointment.id} className="space-y-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => navigate('/appointments')}
+                                                className="flex min-h-16 w-full min-w-0 items-start gap-3 rounded-card border border-border bg-surface-subtle p-3 text-start transition-colors duration-fast hover:border-border-strong hover:bg-surface-hover"
+                                            >
+                                                <span className="min-w-0 flex-1">
+                                                    <span className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                                                        <strong className="min-w-0 break-words text-sm font-semibold text-text-primary" dir="auto">{appointment.patient_name}</strong>
+                                                        <span className="inline-flex shrink-0 items-center gap-1.5">
+                                                            <Badge size="xs" variant={statusBadge.variant}>
+                                                                {statusBadge.label}
+                                                            </Badge>
+                                                            <span className="inline-flex items-center gap-1 rounded-control border border-border bg-surface px-2 py-0.5 text-xs font-medium text-text-secondary tabular-nums" dir="ltr">
+                                                                <Clock size={12} aria-hidden="true" />
+                                                                {new Date(appointment.date_time).toLocaleTimeString(isArabic ? 'ar-EG' : 'en-US', { hour: '2-digit', minute: '2-digit' })}
+                                                            </span>
                                                         </span>
                                                     </span>
+                                                    <span className="mt-1 line-clamp-2 block break-words text-xs text-text-secondary">{appointment.notes || t('appointments.table.regular_visit')}</span>
                                                 </span>
-                                                <span className="mt-1 line-clamp-2 block break-words text-xs text-text-secondary">{appointment.notes || t('appointments.table.regular_visit')}</span>
-                                            </span>
-                                        </button>
+                                            </button>
+                                            {apptLabAlerts && apptLabAlerts.length > 0 && (
+                                                <LateLabWorkBadge
+                                                    alerts={apptLabAlerts}
+                                                    compact
+                                                    onOpenOrder={(alert) => navigate(`/patients/${alert.patient_id}?tab=labs`)}
+                                                />
+                                            )}
+                                        </div>
                                     );
                                 })
                             ) : (

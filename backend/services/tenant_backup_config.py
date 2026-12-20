@@ -16,4 +16,4 @@ def archive_max_bytes():
 
 def supported_archive_revisions(current_revision):
     """Business formats that have the same version-one column allowlist."""
-    return {current_revision, 'd42a71e9bc83', 'e82c19f5a406', 'f17a93c60e24', 'ab52d9c807a1', 'bc78a10d932e', 'e2b3c4d5e6f7', '8a9b0c1d2e3f', '9f1a2b3c4d5e'}
+    return {current_revision, 'd42a71e9bc83', 'e82c19f5a406', 'f17a93c60e24', 'ab52d9c807a1', 'bc78a10d932e', 'e2b3c4d5e6f7', '8a9b0c1d2e3f', '9f1a2b3c4d5e', 'b2c3d4e5f6a7', 'c4d5e6f7a8b9', 'd5e6f7a8b9c0', 'e6f7a8b9c0d1', 'd8e9f0a1b2c3', 'e7f8a9b0c1d2'}

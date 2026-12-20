@@ -5,18 +5,9 @@ import { Archive, CalendarPlus, ExternalLink, MoreVertical, Phone, RefreshCw, Ro
 import { Button, DentixMenu, DentixMenuItem, DentixMenuSeparator, SkeletonBox } from '@/shared/ui';
 import { useAuth } from '@/auth/useAuth';
 import MedicalAlertBadge from './components/MedicalAlertBadge';
+import { buildWhatsAppHref } from '@/utils/whatsapp';
 
-function whatsappHref(phone) {
-    if (!phone) return null;
-    const digits = String(phone).replace(/\D/g, '');
-    if (!digits) return null;
-    const international = digits.startsWith('00')
-        ? digits.slice(2)
-        : digits.startsWith('0')
-            ? `20${digits.slice(1)}`
-            : digits;
-    return `https://wa.me/${international}`;
-}
+const whatsappHref = (phone) => buildWhatsAppHref(phone);
 
 function PatientIdentity({ patient }) {
     return (

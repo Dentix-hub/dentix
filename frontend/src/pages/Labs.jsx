@@ -21,10 +21,12 @@ import {
     createLaboratory,
     updateLaboratory,
     deleteLaboratory,
-    getLabOrdersStats
+    getLabOrdersStats,
+    getLaboratoriesPerformance
 } from '../api';
 import LabDetailsModal from './LabDetailsModal';
 import GlobalLabOrdersModal from './GlobalLabOrdersModal';
+import LabPerformanceCard from '@/features/lab/LabPerformanceCard';
 import { usePermissions } from '@/auth/usePermissions';
 import { Button, ConfirmDialog, Modal, PageHeader, toast } from '@/shared/ui';
 
@@ -46,6 +48,7 @@ export default function Labs() {
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
     const [stats, setStats] = useState(null);
+    const [labPerformance, setLabPerformance] = useState({});
     const [selectedLab, setSelectedLab] = useState(null);
     const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
     const [isGlobalModalOpen, setIsGlobalModalOpen] = useState(false);
@@ -62,9 +65,10 @@ export default function Labs() {
             if (!silent) {
                 setLoading(true);
             }
-            const [labsRes, statsRes] = await Promise.allSettled([
+            const [labsRes, statsRes, perfRes] = await Promise.allSettled([
                 getLaboratories(),
-                getLabOrdersStats()
+                getLabOrdersStats(),
+                getLaboratoriesPerformance()
             ]);
 
             if (labsRes.status === 'fulfilled') {
@@ -77,6 +81,12 @@ export default function Labs() {
                 setStats(statsRes.value.data);
             } else {
                 logger.warn('Failed to load lab stats (likely permission issue):', statsRes.reason);
+            }
+
+            if (perfRes.status === 'fulfilled' && perfRes.value?.data && typeof perfRes.value.data === 'object') {
+                setLabPerformance(perfRes.value.data);
+            } else if (perfRes.status === 'rejected') {
+                logger.warn('Failed to load lab performance metrics:', perfRes.reason);
             }
         } catch (error) {
             logger.error('Critical error loading labs data:', error);
@@ -296,6 +306,14 @@ export default function Labs() {
                                     </span>
                                 )}
                             </div>
+
+                            {labPerformance[String(lab.id)] && (
+                                <LabPerformanceCard
+                                    performance={labPerformance[String(lab.id)]}
+                                    variant="compact"
+                                    t={t}
+                                />
+                            )}
 
                             {lab.specialties && (
                                 <div className="mb-3 flex min-w-0 flex-wrap gap-1.5">

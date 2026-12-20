@@ -16,6 +16,7 @@ import { Button, DentixMenu, DentixMenuItem, EmptyState, Input, Modal, TabGroup,
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 import { formatApiError } from '@/utils/formatApiError';
 import PatientAccountAdjustmentModal from '../modals/PatientAccountAdjustmentModal';
+import PatientInstallmentsSection from '@/features/installments/PatientInstallmentsSection';
 
 const roundMoney = (val) => Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
 
@@ -571,6 +572,11 @@ const PatientBilling = ({
                     )}
                 </div>
             )}
+
+            <PatientInstallmentsSection
+                patientId={effectivePatientId}
+                defaultTotal={Math.max(0, Number(totalRemaining) || 0)}
+            />
 
             <PatientAccountAdjustmentModal
                 isOpen={Boolean(adjustmentModalMode)}
