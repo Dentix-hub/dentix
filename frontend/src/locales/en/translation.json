@@ -1582,6 +1582,7 @@
             "quick_launcher": "Quick Action",
             "chart_selection": "Chart Selection",
             "tooth_picker": "Tooth Picker",
+            "tooth_picker_no_tooth": "No tooth selected",
             "plan_item": "Plan Item",
             "manual": "Manual"
         }
@@ -5076,6 +5077,7 @@
     },
     "medical_alerts": {
         "modal_title": "Confirm Medical Alert Before Continuing",
+        "confirm_required_badge": "Requires confirmation before saving",
         "disclaimer": "These alerts depend solely on what the clinic entered in the patient's medical history; the absence of an alert is not clinical clearance.",
         "cancel": "Cancel & Review",
         "confirm_continue": "Confirm & Continue",

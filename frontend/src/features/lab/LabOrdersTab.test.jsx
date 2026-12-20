@@ -343,4 +343,48 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
 
         expect(await screen.findByText('patientDetails.lab_orders.empty')).toBeInTheDocument();
     });
+
+    it('shows newly created lab order immediately from createLabOrder response before refetch completes', async () => {
+        let resolveRefetch;
+        api.getPatientLabOrders
+            .mockResolvedValueOnce({ data: [] })
+            .mockImplementation(() => new Promise((resolve) => {
+                resolveRefetch = resolve;
+            }));
+        api.createLabOrder.mockResolvedValueOnce({
+            data: {
+                id: 555,
+                order_date: '2026-12-21',
+                laboratory_name: 'Dental Art Lab',
+                work_type: 'Crown',
+                tooth_number: '16',
+                shade: 'A2',
+                status: 'pending',
+                payment_status: 'unpaid',
+                cost: 500,
+                paid_amount: 0,
+                price_to_patient: 800,
+            },
+        });
+
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
+
+        const addBtn = await screen.findByRole('button', { name: /add_empty|إضافة/i });
+        fireEvent.click(addBtn);
+
+        const labSelects = screen.getAllByRole('combobox');
+        fireEvent.change(labSelects[1], { target: { value: '1' } });
+        fireEvent.change(labSelects[2], { target: { value: 'Crown' } });
+        fireEvent.change(screen.getByPlaceholderText(/tooth_placeholder/i), { target: { value: '16' } });
+
+        fireEvent.click(screen.getByRole('button', { name: /save_add/i }));
+
+        await waitFor(() => {
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+        expect(await screen.findByText('Dental Art Lab')).toBeInTheDocument();
+        expect(screen.getByTestId('lab-orders-prosthetics-cost')).toHaveTextContent('500');
+        expect(screen.getAllByText('500').length).toBeGreaterThanOrEqual(2);
+        resolveRefetch?.({ data: [] });
+    });
 });

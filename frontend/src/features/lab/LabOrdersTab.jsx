@@ -6,6 +6,7 @@ import { getPatientLabOrders, getLaboratories, createLabOrder, updateLabOrder, d
 import { useTranslation } from 'react-i18next';
 import { Button, ConfirmDialog, Modal, toast } from '@/shared/ui';
 import { formatApiError } from '@/utils/formatApiError';
+import { queryKeys } from '@/lib/queryClient';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 import LabOrderStatusActions from './LabOrderStatusActions';
 
@@ -90,6 +91,8 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
         if (!Number.isNaN(pidNum) && pidNum !== pid) {
             queryClient.invalidateQueries({ queryKey: ['patient', pidNum, 'lab-orders'] });
         }
+        queryClient.invalidateQueries({ queryKey: queryKeys.upcomingLabAlerts });
+        queryClient.invalidateQueries({ queryKey: queryKeys.labs });
         invalidatePatientClinicalQueries(queryClient, patientId);
     }, [queryClient, patientId]);
     const handleDeleteLabOrder = (orderId) => {
@@ -165,7 +168,23 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                 }
                 await updateLabOrder(editingLabOrder.id, orderData);
             } else {
-                await createLabOrder(orderData);
+                const res = await createLabOrder(orderData);
+                const createdOrder = res?.data;
+                if (createdOrder?.id && queryClient) {
+                    const mergeOrder = (old) => {
+                        const list = Array.isArray(old) ? old : [];
+                        return [createdOrder, ...list.filter((item) => item?.id !== createdOrder.id)];
+                    };
+                    const pid = String(patientId);
+                    const pidNum = Number(patientId);
+                    queryClient.setQueryData(['patient', patientId, 'lab-orders'], mergeOrder);
+                    if (pid !== patientId) {
+                        queryClient.setQueryData(['patient', pid, 'lab-orders'], mergeOrder);
+                    }
+                    if (!Number.isNaN(pidNum) && pidNum !== patientId) {
+                        queryClient.setQueryData(['patient', pidNum, 'lab-orders'], mergeOrder);
+                    }
+                }
             }
             setIsLabOrderModalOpen(false);
             setNewLabOrder(INITIAL_LAB_ORDER);
