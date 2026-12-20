@@ -142,3 +142,71 @@ async def test_multiple_canal_sizes_and_tapers_survive_history_resume_and_amendm
         ]
         == 0.06
     )
+
+
+@pytest.mark.asyncio
+async def test_settings_features_reflects_global_flags_and_tenant_overrides(
+    async_db_session, setup_env
+):
+    env = setup_env
+    user, tenant = env["doctor1"], env["tenant"]
+    target_key = "plan_share_links"
+
+    flag = (
+        await async_db_session.execute(
+            select(models.FeatureFlag).where(models.FeatureFlag.key == target_key)
+        )
+    ).scalar_one_or_none()
+    if flag is None:
+        flag = models.FeatureFlag(
+            key=target_key,
+            description="Plan share links test flag",
+            is_global_enabled=True,
+            rollout_percentage=100,
+        )
+        async_db_session.add(flag)
+    else:
+        flag.is_global_enabled = True
+        flag.rollout_percentage = 100
+
+    await async_db_session.execute(
+        delete(models.TenantFeature).where(
+            models.TenantFeature.tenant_id == tenant.id,
+            models.TenantFeature.feature_key == target_key,
+        )
+    )
+    await async_db_session.commit()
+
+    token = create_access_token(
+        data={"sub": user.username, "tenant_id": tenant.id, "role": user.role}
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        # 1. Global enabled with rollout 100% -> surfaced in /settings/features.
+        res = await client.get("/api/v1/settings/features", headers=headers)
+        assert res.status_code == 200, res.text
+        assert target_key in res.json()["data"]["features"]
+
+        # 2. Explicit tenant override False wins over global enabled.
+        override = models.TenantFeature(
+            tenant_id=tenant.id, feature_key=target_key, is_enabled=False
+        )
+        async_db_session.add(override)
+        await async_db_session.commit()
+
+        res = await client.get("/api/v1/settings/features", headers=headers)
+        assert res.status_code == 200, res.text
+        assert target_key not in res.json()["data"]["features"]
+
+        # 3. Global disabled + explicit tenant override True -> surfaced.
+        flag.is_global_enabled = False
+        override.is_enabled = True
+        await async_db_session.commit()
+
+        res = await client.get("/api/v1/settings/features", headers=headers)
+        assert res.status_code == 200, res.text
+        assert target_key in res.json()["data"]["features"]
+
