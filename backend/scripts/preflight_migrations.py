@@ -308,6 +308,80 @@ def _normalize_db_url(raw_url: str | None) -> str | None:
     return db_url
 
 
+def _postgresql_probe_url(db_url: str) -> str:
+    """Ensure probe connections honor DB_SSL_MODE and Supabase :6543 SSL without mutating stored URLs."""
+    try:
+        from sqlalchemy.engine.url import make_url
+
+        parsed = make_url(db_url)
+        if parsed.get_backend_name() != "postgresql":
+            return db_url
+        if "sslmode" in parsed.query:
+            return db_url
+        explicit_ssl = (os.getenv("DB_SSL_MODE") or "").strip()
+        if explicit_ssl:
+            return parsed.update_query_dict({"sslmode": explicit_ssl}).render_as_string(
+                hide_password=False
+            )
+        if parsed.port == 6543:
+            return parsed.update_query_dict({"sslmode": "require"}).render_as_string(
+                hide_password=False
+            )
+    except Exception:
+        pass
+    return db_url
+
+
+def _postgresql_database_identity(db_url: str) -> tuple | None:
+    """Fetch server-side PostgreSQL identity tuple to match split-host/pooler URLs safely."""
+    probe_url = _postgresql_probe_url(db_url)
+    if not probe_url.startswith("postgresql://"):
+        return None
+    id_engine = None
+    try:
+        id_engine = create_engine(
+            probe_url,
+            connect_args={"connect_timeout": 10},
+        )
+        with id_engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    """
+                    SELECT current_database() AS db_name,
+                           d.oid AS db_oid,
+                           pg_postmaster_start_time() AS server_start,
+                           (
+                               SELECT c.oid
+                                 FROM pg_class c
+                                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                                WHERE n.nspname = current_schema()
+                                  AND c.relname = 'alembic_version'
+                                LIMIT 1
+                           ) AS alembic_oid,
+                           (
+                               SELECT c.oid
+                                 FROM pg_class c
+                                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                                WHERE n.nspname = current_schema()
+                                  AND c.relname = 'tenants'
+                                LIMIT 1
+                           ) AS tenants_oid
+                      FROM pg_database d
+                     WHERE d.datname = current_database()
+                    """
+                )
+            ).first()
+            if not row:
+                return None
+            return tuple(row)
+    except Exception as exc:
+        logger.debug("[PREFLIGHT] Database identity probe failed (%s)", type(exc).__name__)
+        return None
+    finally:
+        if id_engine is not None:
+            id_engine.dispose()
+
+
 def _same_database_target(url_a: str | None, url_b: str | None) -> bool:
     if not url_a or not url_b:
         return False
@@ -316,26 +390,39 @@ def _same_database_target(url_a: str | None, url_b: str | None) -> bool:
 
         parsed_a = make_url(url_a)
         parsed_b = make_url(url_b)
-        return (
-            parsed_a.get_backend_name() == "postgresql"
-            and parsed_b.get_backend_name() == "postgresql"
-            and (parsed_a.host or "").lower() == (parsed_b.host or "").lower()
-            and (parsed_a.database or "") == (parsed_b.database or "")
-            and bool(parsed_a.database)
-        )
+        if (
+            parsed_a.get_backend_name() != "postgresql"
+            or parsed_b.get_backend_name() != "postgresql"
+        ):
+            return False
+        db_a = parsed_a.database or ""
+        db_b = parsed_b.database or ""
+        if not db_a or db_a != db_b:
+            return False
+        if (parsed_a.host or "").lower() == (parsed_b.host or "").lower():
+            return True
     except Exception:
         return False
+
+    ident_a = _postgresql_database_identity(url_a)
+    if ident_a is None:
+        return False
+    ident_b = _postgresql_database_identity(url_b)
+    if ident_b is None:
+        return False
+    return ident_a == ident_b
 
 
 def _probe_postgresql_candidate(db_url: str) -> dict | None:
     """Inspect current_user and table ownership for a PostgreSQL candidate URL."""
     if not db_url.startswith("postgresql://"):
         return None
+    probe_url = _postgresql_probe_url(db_url)
     probe_engine = None
     try:
         probe_engine = create_engine(
-            db_url,
-            connect_args={"connect_timeout": 5},
+            probe_url,
+            connect_args={"connect_timeout": 15},
         )
         with probe_engine.connect() as conn:
             user_row = conn.execute(
@@ -387,7 +474,7 @@ def _probe_postgresql_candidate(db_url: str) -> dict | None:
                 "set_role_target": set_role_target,
             }
     except Exception as exc:
-        logger.debug("[PREFLIGHT] Candidate probe failed: %s", exc)
+        logger.debug("[PREFLIGHT] Candidate probe failed (%s)", type(exc).__name__)
         return None
     finally:
         if probe_engine is not None:
@@ -1708,8 +1795,8 @@ def _prepare_postgresql_migration_privileges(engine, migration_url: str) -> None
         cand_engine = None
         try:
             cand_engine = create_engine(
-                candidate_url,
-                connect_args={"connect_timeout": 5},
+                _postgresql_probe_url(candidate_url),
+                connect_args={"connect_timeout": 15},
             )
             with cand_engine.begin() as conn:
                 actor_user = str(conn.execute(text("SELECT current_user")).scalar() or "")
@@ -1842,46 +1929,101 @@ def _sync_postgresql_runtime_privileges(engine, migration_url: str) -> None:
     runtime_roles: set[str] = set()
     for env_name in ("DATABASE_URL", "SYSTEM_DATABASE_URL"):
         raw_url = _normalize_db_url(os.getenv(env_name))
-        if not raw_url or not _same_database_target(migration_url, raw_url):
+        if not raw_url:
+            continue
+        if not _same_database_target(migration_url, raw_url):
+            logger.warning(
+                "[PREFLIGHT] Runtime privilege sync skipped for %s: database target did not match migration target.",
+                env_name,
+            )
             continue
         probe = _probe_postgresql_candidate(raw_url)
-        if probe and probe.get("current_user"):
-            runtime_roles.add(str(probe["current_user"]))
+        current_user = str((probe or {}).get("current_user") or "")
+        if not current_user:
+            logger.warning(
+                "[PREFLIGHT] Runtime privilege sync skipped for %s: could not probe current_user.",
+                env_name,
+            )
+            continue
+        runtime_roles.add(current_user)
 
     if not runtime_roles:
         return
 
+    def _apply_grants(target_conn, roles: list[str]) -> None:
+        for role_name in roles:
+            q_role = _quote_ident(role_name)
+            for stmt in (
+                f"GRANT USAGE ON SCHEMA public TO {q_role}",
+                f"GRANT SELECT, INSERT, UPDATE, DELETE, TRIGGER, REFERENCES ON ALL TABLES IN SCHEMA public TO {q_role}",
+                f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {q_role}",
+            ):
+                try:
+                    with target_conn.begin_nested():
+                        target_conn.execute(text(stmt))
+                except Exception as exc:
+                    logger.warning(
+                        "[PREFLIGHT] Could not apply runtime grant for role=%r (%s)",
+                        role_name,
+                        type(exc).__name__,
+                    )
+
+    sorted_roles = sorted(runtime_roles)
     try:
         with engine.begin() as conn:
+            conn_user = str(conn.execute(text("SELECT current_user")).scalar() or "")
+            _apply_grants(conn, sorted_roles)
+
             set_role = os.getenv("DENTIX_MIGRATION_SET_ROLE")
-            if set_role:
+            if set_role and set_role != conn_user:
                 try:
                     with conn.begin_nested():
                         conn.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
-                except Exception:
-                    pass
-            for role_name in sorted(runtime_roles):
-                q_role = _quote_ident(role_name)
-                for stmt in (
-                    f"GRANT USAGE ON SCHEMA public TO {q_role}",
-                    f"GRANT SELECT, INSERT, UPDATE, DELETE, TRIGGER, REFERENCES ON ALL TABLES IN SCHEMA public TO {q_role}",
-                    f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {q_role}",
-                ):
-                    try:
-                        with conn.begin_nested():
-                            conn.execute(text(stmt))
-                    except Exception:
-                        pass
-            try:
-                with conn.begin_nested():
-                    _install_postgresql_provider_windows_isolation(conn)
-            except Exception as exc:
-                logger.warning(
-                    "[PREFLIGHT] Could not enforce assistant_provider_windows isolation: %s",
-                    exc,
-                )
+                        try:
+                            _apply_grants(conn, sorted_roles)
+                        finally:
+                            conn.execute(text("RESET ROLE"))
+                except Exception as exc:
+                    logger.warning(
+                        "[PREFLIGHT] Could not apply runtime grants under role=%r (%s)",
+                        set_role,
+                        type(exc).__name__,
+                    )
+
+            isolated = False
+            if set_role and set_role != conn_user:
+                try:
+                    with conn.begin_nested():
+                        conn.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
+                        try:
+                            _install_postgresql_provider_windows_isolation(conn)
+                        finally:
+                            conn.execute(text("RESET ROLE"))
+                        isolated = True
+                except Exception as exc:
+                    logger.debug(
+                        "[PREFLIGHT] Provider windows isolation under role=%r fell back (%s)",
+                        set_role,
+                        type(exc).__name__,
+                    )
+            if not isolated:
+                try:
+                    with conn.begin_nested():
+                        _install_postgresql_provider_windows_isolation(conn)
+                except Exception as exc:
+                    logger.warning(
+                        "[PREFLIGHT] Could not enforce assistant_provider_windows isolation: %s",
+                        exc,
+                    )
+        logger.info(
+            "[PREFLIGHT] Synchronized PostgreSQL runtime privileges for roles: %s",
+            sorted_roles,
+        )
     except Exception as exc:
-        logger.debug("[PREFLIGHT] Post-migration privilege sync skipped: %s", exc)
+        logger.warning(
+            "[PREFLIGHT] Post-migration privilege sync failed (%s)",
+            type(exc).__name__,
+        )
 
 
 def _verify_alembic_heads(engine, alembic_cfg) -> bool:
@@ -2531,6 +2673,95 @@ def _verify_postgresql_restore_write_gates(engine) -> list[str]:
     return failures
 
 
+APPEND_ONLY_AUDIT_TABLES = frozenset(
+    {
+        "state_transitions_audit",
+        "share_access_audit",
+    }
+)
+
+
+def _verify_postgresql_runtime_privileges(engine) -> list[str]:
+    """Verify DATABASE_URL and SYSTEM_DATABASE_URL roles hold required schema and table privileges."""
+    if engine.name != "postgresql":
+        return []
+
+    failures: list[str] = []
+    ref_url = str(engine.url.render_as_string(hide_password=False))
+
+    for env_name, is_system_env in (("DATABASE_URL", False), ("SYSTEM_DATABASE_URL", True)):
+        raw_url = _normalize_db_url(os.getenv(env_name))
+        if not raw_url or not _same_database_target(ref_url, raw_url):
+            continue
+        probe = _probe_postgresql_candidate(raw_url)
+        role_name = str((probe or {}).get("current_user") or "")
+        if not role_name:
+            failures.append(f"{env_name}:probe_failed")
+            continue
+
+        with engine.connect() as connection:
+            has_usage = connection.execute(
+                text("SELECT has_schema_privilege(:u, current_schema(), 'USAGE')"),
+                {"u": role_name},
+            ).scalar()
+            if not bool(has_usage):
+                failures.append(f"schema:{role_name}:missing_usage")
+
+            existing_tables = set(inspect(connection).get_table_names())
+            full_dml_tables = sorted(
+                (
+                    (set(RLS_TABLES) | {"notifications"})
+                    - APPEND_ONLY_AUDIT_TABLES
+                    - ({"assistant_provider_windows"} if not is_system_env else set())
+                )
+                & existing_tables
+            )
+            audit_tables = sorted(APPEND_ONLY_AUDIT_TABLES & existing_tables)
+            groups: list[tuple[list[str], list[str]]] = [
+                (full_dml_tables, ["SELECT", "INSERT", "UPDATE", "DELETE"]),
+                (
+                    audit_tables,
+                    ["SELECT", "INSERT", "DELETE"] if is_system_env else ["SELECT", "INSERT"],
+                ),
+            ]
+            if "tenants" in existing_tables:
+                groups.append(
+                    (
+                        ["tenants"],
+                        ["SELECT", "INSERT", "UPDATE", "DELETE"]
+                        if is_system_env
+                        else ["SELECT", "UPDATE"],
+                    )
+                )
+            if "feature_flags" in existing_tables:
+                groups.append(
+                    (
+                        ["feature_flags"],
+                        ["SELECT", "INSERT", "UPDATE"] if is_system_env else ["SELECT"],
+                    )
+                )
+
+            missing_query = text(
+                """
+                SELECT t.tbl, p.priv
+                  FROM unnest(CAST(:tables AS text[])) AS t(tbl)
+                  CROSS JOIN unnest(CAST(:privs AS text[])) AS p(priv)
+                 WHERE NOT has_table_privilege(:u, format('%I.%I', current_schema(), t.tbl), p.priv)
+                """
+            )
+            for tables, privs in groups:
+                if not tables:
+                    continue
+                missing_rows = connection.execute(
+                    missing_query,
+                    {"u": role_name, "tables": tables, "privs": privs},
+                ).fetchall()
+                for tbl, priv in missing_rows:
+                    failures.append(f"{tbl}:missing_{str(priv).lower()}:{role_name}")
+
+    return failures
+
+
 def run_migration_health_check():
     """Verify critical schema and PostgreSQL tenant-isolation invariants."""
     logger.info("[PREFLIGHT] Running migration health check ...")
@@ -2672,6 +2903,14 @@ def run_migration_health_check():
             logger.error(
                 "[PREFLIGHT] CRITICAL: system table isolation failures: %s",
                 system_table_failures,
+            )
+            return False
+
+        runtime_priv_failures = _verify_postgresql_runtime_privileges(engine)
+        if runtime_priv_failures:
+            logger.error(
+                "[PREFLIGHT] CRITICAL: runtime privilege verification failures: %s",
+                runtime_priv_failures,
             )
             return False
 

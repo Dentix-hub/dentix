@@ -203,4 +203,75 @@ def test_preflight_database_url_falls_back_to_system_url_when_it_owns_tables(mon
     assert preflight._database_url() == sys_url
 
 
+def test_postgresql_probe_url_adds_sslmode_only_when_needed(monkeypatch):
+    import backend.scripts.preflight_migrations as preflight
+
+    monkeypatch.delenv("DB_SSL_MODE", raising=False)
+    assert (
+        preflight._postgresql_probe_url(
+            "postgresql://dentix_app:pass@pooler.supabase.com:6543/postgres"
+        )
+        == "postgresql://dentix_app:pass@pooler.supabase.com:6543/postgres?sslmode=require"
+    )
+    assert (
+        preflight._postgresql_probe_url(
+            "postgresql://dentix_app:pass@pooler.supabase.com:6543/postgres?sslmode=verify-full"
+        )
+        == "postgresql://dentix_app:pass@pooler.supabase.com:6543/postgres?sslmode=verify-full"
+    )
+    assert (
+        preflight._postgresql_probe_url(
+            "postgresql://postgres:pass@db.example.supabase.co:5432/postgres"
+        )
+        == "postgresql://postgres:pass@db.example.supabase.co:5432/postgres"
+    )
+
+    monkeypatch.setenv("DB_SSL_MODE", "disable")
+    assert (
+        preflight._postgresql_probe_url(
+            "postgresql://dentix_app:pass@pooler.supabase.com:6543/postgres"
+        )
+        == "postgresql://dentix_app:pass@pooler.supabase.com:6543/postgres?sslmode=disable"
+    )
+
+
+def test_same_database_target_falls_back_to_server_identity_on_split_hosts(monkeypatch):
+    import backend.scripts.preflight_migrations as preflight
+
+    direct_url = "postgresql://postgres:pass@db.proj.supabase.co:5432/postgres"
+    pooler_url = "postgresql://dentix_app:pass@aws-0-eu-west-3.pooler.supabase.com:6543/postgres"
+    other_db_url = "postgresql://dentix_app:pass@aws-0-eu-west-3.pooler.supabase.com:6543/other"
+
+    calls = []
+
+    def fake_identity_match(url: str):
+        calls.append(url)
+        return ("postgres", 16384, "2026-12-01T00:00:00Z", 1001, 1002)
+
+    monkeypatch.setattr(preflight, "_postgresql_database_identity", fake_identity_match)
+    assert preflight._same_database_target(direct_url, pooler_url) is True
+    assert calls == [direct_url, pooler_url]
+
+    # Different database names must fail closed without probing.
+    calls.clear()
+    assert preflight._same_database_target(direct_url, other_db_url) is False
+    assert calls == []
+
+    # Different server identities must return False.
+    def fake_identity_mismatch(url: str):
+        return (
+            ("postgres", 16384, "2026-12-01T00:00:00Z", 1001, 1002)
+            if url == direct_url
+            else ("postgres", 99999, "2026-12-02T00:00:00Z", 2001, 2002)
+        )
+
+    monkeypatch.setattr(preflight, "_postgresql_database_identity", fake_identity_mismatch)
+    assert preflight._same_database_target(direct_url, pooler_url) is False
+
+    # Failed probe must fail closed.
+    monkeypatch.setattr(preflight, "_postgresql_database_identity", lambda _url: None)
+    assert preflight._same_database_target(direct_url, pooler_url) is False
+
+
+
 

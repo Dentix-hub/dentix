@@ -44,7 +44,6 @@ from ..services.secret_service import (
 )
 from .auth import get_async_db
 from backend.routers.auth.dependencies import get_current_user
-from backend.services.feature_service import FeatureFlagService
 from backend.core.config import is_clinical_treatment_plans_enabled
 
 logger = logging.getLogger(__name__)
@@ -470,23 +469,31 @@ async def get_tenant_features(
 
     stmt_features = select(models.TenantFeature).filter(
         models.TenantFeature.tenant_id == tenant_id,
-        models.TenantFeature.is_enabled == True,  # noqa: E712
     )
     res_features = await db.execute(stmt_features)
-    tenant_features = res_features.scalars().all()
+    overrides = res_features.scalars().all()
+    override_map = {f.feature_key: bool(f.is_enabled) for f in overrides}
 
-    feature_keys = set(f.feature_key for f in tenant_features)
-    # Include global rollout as well as tenant overrides, matching clinical APIs.
-    native_key = "clinical_vnext_native_writes"
-    feature_keys.discard(native_key)
-    if await FeatureFlagService.is_feature_enabled(db, native_key, tenant_id):
-        feature_keys.add(native_key)
-    if is_clinical_treatment_plans_enabled() or await FeatureFlagService.is_feature_enabled(
-        db, "clinical_treatment_plans", tenant_id
-    ):
+    feature_keys = {k for k, is_on in override_map.items() if is_on}
+
+    # Include global rollout flags (matching FeatureFlagService.is_feature_enabled),
+    # while letting explicit tenant overrides (on or off) always take precedence.
+    stmt_flags = select(models.FeatureFlag)
+    res_flags = await db.execute(stmt_flags)
+    for flag in res_flags.scalars().all():
+        if flag.key in override_map or not flag.is_global_enabled:
+            continue
+        rollout_pct = flag.rollout_percentage or 0
+        if 0 < rollout_pct < 100:
+            if (tenant_id % 100) < rollout_pct:
+                feature_keys.add(flag.key)
+        else:
+            feature_keys.add(flag.key)
+
+    if is_clinical_treatment_plans_enabled():
         feature_keys.add("clinical_treatment_plans")
 
-    return success_response(data={"features": sorted(list(feature_keys))})
+    return success_response(data={"features": sorted(feature_keys)})
 
 
 @router.get("/entitlements", response_model=StandardResponse[schemas.TenantEntitlementDiagnosticsResponse])

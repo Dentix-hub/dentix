@@ -221,3 +221,112 @@ def test_preflight_repairs_missing_gates_with_noinherit_migration_login(monkeypa
                     cursor.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(owner_role)))
         except Exception:
             pass
+
+
+def test_preflight_syncs_and_verifies_runtime_privileges_across_split_hosts(monkeypatch):
+    base_url = _postgres_base_url()
+    database, admin_db_url = _create_database(base_url)
+    uid = uuid.uuid4().hex[:8]
+    app_role = f"dentix_split_app_{uid}"
+    sys_role = f"dentix_split_sys_{uid}"
+    role_pass = "split_secret_123"
+
+    parts = urlsplit(admin_db_url)
+    port = parts.port or 5432
+    mig_host = parts.hostname or "localhost"
+    alt_host = "127.0.0.1" if mig_host.lower() == "localhost" else "localhost"
+
+    def _build_url(user: str, pw: str, host: str) -> str:
+        return urlunsplit((parts.scheme, f"{user}:{pw}@{host}:{port}", parts.path, parts.query, parts.fragment))
+
+    app_url = _build_url(app_role, role_pass, alt_host)
+    sys_url = _build_url(sys_role, role_pass, alt_host)
+
+    admin_pg_url = _url_for_database(base_url, "postgres")
+    with psycopg2.connect(admin_pg_url) as conn:
+        conn.autocommit = True
+        with conn.cursor() as cursor:
+            cursor.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD %s NOBYPASSRLS NOSUPERUSER").format(sql.Identifier(app_role)),
+                (role_pass,),
+            )
+            cursor.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD %s BYPASSRLS NOSUPERUSER").format(sql.Identifier(sys_role)),
+                (role_pass,),
+            )
+            cursor.execute(
+                sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}").format(
+                    sql.Identifier(database), sql.Identifier(app_role), sql.Identifier(sys_role)
+                )
+            )
+
+    try:
+        monkeypatch.setenv("MIGRATION_DATABASE_URL", admin_db_url)
+        monkeypatch.setenv("DATABASE_URL", app_url)
+        monkeypatch.setenv("SYSTEM_DATABASE_URL", sys_url)
+        monkeypatch.delenv("OWNER_DATABASE_URL", raising=False)
+        monkeypatch.delenv("DENTIX_MIGRATION_SET_ROLE", raising=False)
+
+        assert preflight.run_alembic_upgrade() is True
+        assert preflight.run_migration_health_check() is True
+
+        full_dml_tables = (
+            "treatment_recovery_outreach",
+            "installment_plans",
+            "installment_items",
+            "installment_payment_allocations",
+            "medical_alert_confirmations",
+            "treatment_plan_share_links",
+            "processed_events",
+        )
+        append_only_tables = (
+            "state_transitions_audit",
+            "share_access_audit",
+        )
+        with psycopg2.connect(admin_db_url) as conn:
+            with conn.cursor() as cursor:
+                for tbl in full_dml_tables:
+                    for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                        cursor.execute("SELECT has_table_privilege(%s, %s, %s)", (app_role, tbl, priv))
+                        assert cursor.fetchone()[0] is True, f"{app_role} missing {priv} on {tbl}"
+                for tbl in append_only_tables:
+                    for priv in ("SELECT", "INSERT"):
+                        cursor.execute("SELECT has_table_privilege(%s, %s, %s)", (app_role, tbl, priv))
+                        assert cursor.fetchone()[0] is True, f"{app_role} missing {priv} on {tbl}"
+                cursor.execute(
+                    "SELECT has_table_privilege(%s, 'assistant_provider_windows', 'SELECT')",
+                    (app_role,),
+                )
+                assert cursor.fetchone()[0] is False
+
+                # Revoking a runtime privilege must cause the health check to fail closed.
+                cursor.execute(
+                    sql.SQL("REVOKE SELECT ON public.installment_plans FROM {}").format(
+                        sql.Identifier(app_role)
+                    )
+                )
+            conn.commit()
+
+        assert preflight.run_migration_health_check() is False
+
+        # Re-running preflight at head must restore runtime grants across split hosts.
+        assert preflight.run_alembic_upgrade() is True
+        assert preflight.run_migration_health_check() is True
+        with psycopg2.connect(admin_db_url) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT has_table_privilege(%s, 'installment_plans', 'SELECT')",
+                    (app_role,),
+                )
+                assert cursor.fetchone()[0] is True
+    finally:
+        _drop_database(base_url, database)
+        try:
+            with psycopg2.connect(admin_pg_url) as conn:
+                conn.autocommit = True
+                with conn.cursor() as cursor:
+                    cursor.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(app_role)))
+                    cursor.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(sys_role)))
+        except Exception:
+            pass
+
