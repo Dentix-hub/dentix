@@ -367,6 +367,9 @@ async def _check_phone_gate(
             status_code=429,
             detail="Too many failed verification attempts. Try again later.",
         )
+    if locked_until is not None and locked_until <= now_utc:
+        link.failed_gate_attempts = 0
+        link.locked_until = None
 
     candidate = _digits_only(provided_last4)
     if not candidate:

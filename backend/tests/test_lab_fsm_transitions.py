@@ -24,12 +24,15 @@ from backend.clinical.lab_fsm import (
     apply_status_change,
     normalize_status,
     resolve_lab_fsm_mode,
+    safe_allowed_next_states,
+    safe_normalize_status,
     validate_transition,
 )
 from backend.routers.laboratories import (
     create_clinical_lab_handoff,
     create_lab_order,
     get_lab_order,
+    get_lab_orders,
     update_lab_order,
 )
 from backend.scripts import preflight_migrations as preflight
@@ -41,7 +44,7 @@ from backend.services.lab_fsm_flags import (
     FEATURE_FLAG_LAB_FSM_ENFORCE,
     ensure_lab_fsm_flags_registered,
 )
-from backend.services.lab_service import LabService
+from backend.services.lab_service import LabService, format_lab_order_dict
 from backend.tests.test_preflight_postgres_contract import (
     _create_database,
     _drop_database,
@@ -744,3 +747,142 @@ async def test_postgres_concurrent_transitions_serialize_with_row_lock(monkeypat
             conn.autocommit = True
             with conn.cursor() as cur:
                 cur.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(app_role)))
+
+
+@pytest.mark.asyncio
+async def test_unknown_legacy_status_tolerant_reads_transitions_and_import(
+    async_db_session, test_user, test_patient
+):
+    assert safe_normalize_status("Done") is None
+    assert safe_allowed_next_states("Done") is None
+
+    lab, order = await _make_lab_and_order(
+        async_db_session, test_user, test_patient, status="Done"
+    )
+    await async_db_session.commit()
+
+    # warn_only: reads do not raise and return allowed_next_states=None
+    await _set_mode(async_db_session, test_user.tenant_id, audit=True, enforce=False)
+    formatted = format_lab_order_dict(
+        order,
+        patient_name=test_patient.name,
+        laboratory_name=lab.name,
+        fsm_mode="warn_only",
+    )
+    assert formatted["status"] == "Done"
+    assert formatted["allowed_next_states"] is None
+
+    list_warn = await get_lab_orders(db=async_db_session, current_user=test_user)
+    match_warn = next(row for row in list_warn["data"] if row["id"] == order.id)
+    assert match_warn["allowed_next_states"] is None
+
+    # enforce: reads still do not 500; updating legacy row returns clean 422
+    await _set_mode(async_db_session, test_user.tenant_id, audit=True, enforce=True)
+    list_enforce = await get_lab_orders(db=async_db_session, current_user=test_user)
+    match_enforce = next(row for row in list_enforce["data"] if row["id"] == order.id)
+    assert match_enforce["allowed_next_states"] is None
+
+    with pytest.raises(HTTPException) as exc_info:
+        await update_lab_order(
+            order_id=order.id,
+            order_update=schemas.LabOrderUpdate(status="completed"),
+            db=async_db_session,
+            current_user=test_user,
+        )
+    assert exc_info.value.status_code == 422
+
+    # warn_only transition heals legacy row and audits fsm_violation=True
+    await _set_mode(async_db_session, test_user.tenant_id, audit=True, enforce=False)
+    res = await update_lab_order(
+        order_id=order.id,
+        order_update=schemas.LabOrderUpdate(status="completed"),
+        db=async_db_session,
+        current_user=test_user,
+    )
+    assert res["data"]["status"] == "completed"
+    audit_row = (
+        await async_db_session.execute(
+            select(models.StateTransitionAudit).where(
+                models.StateTransitionAudit.entity_id == order.id
+            )
+        )
+    ).scalar_one()
+    assert audit_row.from_state == "Done"
+    assert audit_row.to_state == "completed"
+    assert audit_row.transition_metadata["fsm_violation"] is True
+    assert any(
+        v.startswith("unknown_source_state:Done->completed")
+        for v in audit_row.transition_metadata["violations"]
+    )
+
+    # Import with unknown legacy status "Done" in off, warn_only, and enforce modes.
+    def _payload(work_type: str):
+        return {
+            "version": "1.0",
+            "tenant_id": test_user.tenant_id,
+            "data": {
+                "users": [
+                    {
+                        "id": 1,
+                        "username": f"imp_{work_type}",
+                        "hashed_password": "x",
+                        "role": "admin",
+                    }
+                ],
+                "patients": [{"id": 1, "name": f"Imp {work_type}", "phone": "01000000111"}],
+                "laboratories": [{"id": 1, "name": f"Imp Lab {work_type}"}],
+                "lab_orders": [
+                    {
+                        "id": 1,
+                        "patient_id": 1,
+                        "laboratory_id": 1,
+                        "work_type": work_type,
+                        "status": "Done",
+                    }
+                ],
+            },
+        }
+
+    # off mode preserves legacy status without raising
+    await _set_mode(async_db_session, test_user.tenant_id, audit=False, enforce=False)
+    await import_tenant_data(async_db_session, test_user.tenant_id, _payload("LegacyOff"))
+    imp_off = (
+        await async_db_session.execute(
+            select(models.LabOrder).where(
+                models.LabOrder.tenant_id == test_user.tenant_id,
+                models.LabOrder.work_type == "LegacyOff",
+            )
+        )
+    ).scalar_one()
+    assert imp_off.status == "Done"
+
+    # warn_only preserves legacy status and writes violation audit
+    await _set_mode(async_db_session, test_user.tenant_id, audit=True, enforce=False)
+    await import_tenant_data(async_db_session, test_user.tenant_id, _payload("LegacyWarn"))
+    imp_warn = (
+        await async_db_session.execute(
+            select(models.LabOrder).where(
+                models.LabOrder.tenant_id == test_user.tenant_id,
+                models.LabOrder.work_type == "LegacyWarn",
+            )
+        )
+    ).scalar_one()
+    assert imp_warn.status == "Done"
+    imp_warn_audit = (
+        await async_db_session.execute(
+            select(models.StateTransitionAudit).where(
+                models.StateTransitionAudit.entity_id == imp_warn.id,
+                models.StateTransitionAudit.source == "import",
+            )
+        )
+    ).scalar_one()
+    assert imp_warn_audit.from_state is None
+    assert imp_warn_audit.to_state == "Done"
+    assert imp_warn_audit.transition_metadata["fsm_violation"] is True
+
+    # enforce mode still rejects unknown status with ValueError
+    await _set_mode(async_db_session, test_user.tenant_id, audit=True, enforce=True)
+    with pytest.raises(ValueError, match="Invalid lab order status"):
+        await import_tenant_data(
+            async_db_session, test_user.tenant_id, _payload("LegacyEnforce")
+        )

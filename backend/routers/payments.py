@@ -185,26 +185,24 @@ async def delete_payment(
     current_user: schemas.User = Depends(require_permission(Permission.PAYMENT_VOID)),
 ):
     tenant_id = require_tenant_id(current_user)
-    reverted_item_ids: list[int] = []
-    if hasattr(db, "execute"):
-        from sqlalchemy import select
-        from backend import models
+    from sqlalchemy import select
+    from backend import models
 
-        reverted_item_ids = sorted(
-            {
-                int(row_id)
-                for row_id in (
-                    await db.execute(
-                        select(models.InstallmentPaymentAllocation.installment_item_id).where(
-                            models.InstallmentPaymentAllocation.tenant_id == tenant_id,
-                            models.InstallmentPaymentAllocation.payment_id == payment_id,
-                        )
+    reverted_item_ids = sorted(
+        {
+            int(row_id)
+            for row_id in (
+                await db.execute(
+                    select(models.InstallmentPaymentAllocation.installment_item_id).where(
+                        models.InstallmentPaymentAllocation.tenant_id == tenant_id,
+                        models.InstallmentPaymentAllocation.payment_id == payment_id,
                     )
                 )
-                .scalars()
-                .all()
-            }
-        )
+            )
+            .scalars()
+            .all()
+        }
+    )
     details = f"Deleted payment #{payment_id}"
     if reverted_item_ids:
         details += f" (reverted installment items: {reverted_item_ids})"

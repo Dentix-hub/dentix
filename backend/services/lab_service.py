@@ -16,10 +16,10 @@ from sqlalchemy import and_, func, select
 
 from backend import models, schemas
 from backend.clinical.lab_fsm import (
-    allowed_next_states,
     apply_status_change,
     record_initial_status,
     resolve_lab_fsm_mode,
+    safe_allowed_next_states,
 )
 from backend.core.money import as_decimal, quantize_money
 
@@ -100,7 +100,7 @@ def format_lab_order_dict(
     order_dict["payment_status"] = payment_status
     order_dict["revision_count"] = int(getattr(order, "revision_count", 0) or 0)
     order_dict["allowed_next_states"] = (
-        None if fsm_mode == "off" else allowed_next_states(order.status)
+        None if fsm_mode == "off" else safe_allowed_next_states(order.status)
     )
     if patient_name is not None:
         order_dict["patient_name"] = patient_name

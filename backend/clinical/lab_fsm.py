@@ -6,6 +6,7 @@ the laboratories router, LabService, and import_service.
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,8 @@ from backend.services.lab_fsm_flags import (
     FEATURE_FLAG_LAB_FSM_ENFORCE,
 )
 from backend.utils.tenant_time import utc_now_naive
+
+logger = logging.getLogger(__name__)
 
 LabFsmMode = Literal["off", "warn_only", "enforce"]
 
@@ -109,6 +112,26 @@ def allowed_next_states(from_state: str | None) -> list[str]:
     return list(LAB_FSM_TRANSITIONS[normalize_status(from_state)])
 
 
+def safe_normalize_status(value: str | None) -> str | None:
+    """Normalize a stored status, returning ``None`` with a warning if unrecognized."""
+    try:
+        return normalize_status(value)
+    except ValueError:
+        logger.warning(
+            "Encountered unrecognized LabOrder status %r; treating as non-canonical",
+            value,
+        )
+        return None
+
+
+def safe_allowed_next_states(from_state: str | None) -> list[str] | None:
+    """Return allowed next states for a stored status, or ``None`` if unrecognized."""
+    canonical = safe_normalize_status(from_state)
+    if canonical is None:
+        return None
+    return list(LAB_FSM_TRANSITIONS[canonical])
+
+
 def validate_transition(
     from_state: str | None,
     to_state: str | None,
@@ -180,17 +203,23 @@ async def apply_status_change(
         order.status = to_state
         return None
 
-    from_state = normalize_status(order.status)
+    raw_from = safe_normalize_status(order.status)
     canonical_to = normalize_status(to_state)
-    if canonical_to == from_state:
-        return None
+    if raw_from is None:
+        raw_label = (str(order.status or "").strip() or "unknown")[:50]
+        from_state = raw_label
+        violations = [f"unknown_source_state:{raw_label}->{canonical_to}"]
+    else:
+        from_state = raw_from
+        if canonical_to == from_state:
+            return None
 
-    violations = validate_transition(
-        from_state,
-        canonical_to,
-        reason=reason,
-        is_revision=is_revision,
-    )
+        violations = validate_transition(
+            from_state,
+            canonical_to,
+            reason=reason,
+            is_revision=is_revision,
+        )
     if violations and mode == "enforce":
         raise LabFsmViolationError(from_state, canonical_to, violations)
 
@@ -264,22 +293,34 @@ async def record_initial_status(
     if mode == "off":
         return None
 
-    canonical = normalize_status(order.status)
-    order.status = canonical
+    canonical = safe_normalize_status(order.status)
+    if canonical is None:
+        if mode == "enforce":
+            canonical = normalize_status(order.status)
+        audit_to = (str(order.status or "").strip() or "unknown")[:50]
+        audit_meta: dict[str, object] = {
+            "fsm_violation": True,
+            "is_revision": False,
+            "violations": [f"unknown_initial_state:{audit_to}"],
+        }
+    else:
+        order.status = canonical
+        audit_to = canonical
+        audit_meta = {
+            "fsm_violation": False,
+            "is_revision": False,
+        }
     actor_id = getattr(user, "id", user)
     audit_row = models.StateTransitionAudit(
         tenant_id=order.tenant_id,
         entity_type="LAB_ORDER",
         entity_id=order.id,
         from_state=None,
-        to_state=canonical,
+        to_state=audit_to,
         triggered_by_user_id=actor_id,
         source=source,
         reason=None,
-        transition_metadata={
-            "fsm_violation": False,
-            "is_revision": False,
-        },
+        transition_metadata=audit_meta,
     )
     db.add(audit_row)
     return audit_row

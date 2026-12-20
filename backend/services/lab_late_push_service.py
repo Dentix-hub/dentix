@@ -18,7 +18,7 @@ from backend.clinical.lab_alerts import (
     LATE_LAB_STATUSES,
     upcoming_window_local_naive,
 )
-from backend.clinical.lab_fsm import normalize_status
+from backend.clinical.lab_fsm import safe_normalize_status
 from backend.crud.appointment import NON_CONFLICTING_STATUSES
 from backend.services.event_service import event_service
 from backend.services.feature_service import FeatureFlagService
@@ -113,7 +113,8 @@ async def schedule_due_lab_late_pushes(
         for order in orders:
             if order.id in seen_orders:
                 continue
-            if normalize_status(order.status) not in LATE_LAB_STATUSES:
+            normalized_status = safe_normalize_status(order.status)
+            if normalized_status is None or normalized_status not in LATE_LAB_STATUSES:
                 continue
             seen_orders.add(order.id)
 
