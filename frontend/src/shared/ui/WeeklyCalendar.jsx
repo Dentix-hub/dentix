@@ -49,7 +49,7 @@ const WeeklyCalendar = ({
                     <span
                         data-testid="calendar-late-lab-badge"
                         title={badgeLabel}
-                        className="inline-flex max-w-full items-center gap-1 truncate rounded bg-amber-100/95 px-1 py-0.5 text-[10px] font-bold text-amber-950"
+                        className="inline-flex max-w-full items-center gap-1 truncate rounded bg-amber-100/95 px-1 py-0.5 text-xs font-bold text-amber-950"
                     >
                         <FlaskConical size={10} className="shrink-0" aria-hidden="true" />
                         <span className="truncate">{badgeLabel}</span>
