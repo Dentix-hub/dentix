@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List, Optional
 from backend import models, schemas
@@ -26,10 +27,47 @@ router = APIRouter(
 get_super_admin = require_super_admin
 
 
+async def _ensure_managed_flags_registered(db: AsyncSession) -> None:
+    """Ensure built-in clinical flags that lack an initial seed row appear in SuperAdmin."""
+    managed = (
+        (
+            "clinical_treatment_plans",
+            "Enables structured clinical treatment plans and phases (required for plan_share_links)",
+        ),
+    )
+    keys = [k for k, _ in managed]
+    existing = set(
+        (
+            await db.execute(
+                select(models.FeatureFlag.key).where(models.FeatureFlag.key.in_(keys))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    missing = [(k, desc) for k, desc in managed if k not in existing]
+    if not missing:
+        return
+    try:
+        for key, desc in missing:
+            db.add(
+                models.FeatureFlag(
+                    key=key,
+                    description=desc,
+                    is_global_enabled=False,
+                    rollout_percentage=0,
+                )
+            )
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+
+
 @router.get("", response_model=List[schemas.FeatureFlag])
 async def get_all_flags(
     db: AsyncSession = Depends(get_async_db), current_user: models.User = Depends(get_super_admin)
 ):
+    await _ensure_managed_flags_registered(db)
     return await FeatureFlagService.get_all_flags(db)
 
 

@@ -58,3 +58,16 @@ def test_consolidated_super_admin_endpoints_enforce_403_for_admin_and_200_for_su
     assert client.get(endpoint, headers=admin_headers).status_code == 403
     ok = client.get(endpoint, headers=super_admin_headers)
     assert ok.status_code == 200, f"{endpoint}: {ok.status_code} {ok.text}"
+
+
+def test_super_admin_features_lists_clinical_treatment_plans_disabled_by_default(
+    client, super_admin_headers
+):
+    res = client.get("/api/v1/admin/features", headers=super_admin_headers)
+    assert res.status_code == 200
+    payload = res.json()
+    flags = payload.get("data", payload) if isinstance(payload, dict) else payload
+    match = next((f for f in flags if f.get("key") == "clinical_treatment_plans"), None)
+    assert match is not None
+    assert match["is_global_enabled"] is False
+    assert match["rollout_percentage"] == 0
