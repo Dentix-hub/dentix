@@ -2191,8 +2191,6 @@ def test_pg_lock_wait_bounded_within_request_deadline_and_releases_clinic_quota(
             adv_released.set()
 
         t_adv = threading.Thread(target=_hold_advisory_lock)
-        t_adv.start()
-        assert adv_acquired.wait(timeout=2.0)
 
         async def _verify_async_adv_timeout() -> None:
             app_async = create_async_engine(
@@ -2202,6 +2200,13 @@ def test_pg_lock_wait_bounded_within_request_deadline_and_releases_clinic_quota(
                 pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1)
             )
             try:
+                async with app_async.connect() as warm_app:
+                    await warm_app.execute(text("SELECT 1"))
+                async with sys_async.connect() as warm_sys:
+                    await warm_sys.execute(text("SELECT 1"))
+                t_adv.start()
+                assert await asyncio.to_thread(adv_acquired.wait, 2.0)
+
                 gw_locked = ProviderGateway(clock=lambda: fixed_now)
                 t_start = time.monotonic()
                 res_locked = await gw_locked.execute_async(
@@ -2897,6 +2902,9 @@ def test_pg_saturated_pool_and_post_transport_reconcile_respect_single_request_d
                 pool_timeout=10.0,
             )
             try:
+                async with app_async.connect() as warm_app:
+                    await warm_app.execute(text("SELECT 1"))
+
                 async_pool_held = asyncio.Event()
 
                 async def _hold_async_conn() -> None:
@@ -3051,6 +3059,9 @@ def test_pg_saturated_pool_and_post_transport_reconcile_respect_single_request_d
                 pg.sys_url.replace("postgresql://", "postgresql+asyncpg://", 1)
             )
             try:
+                async with sys_async.connect() as warm_sys:
+                    await warm_sys.execute(text("SELECT 1"))
+
                 async_lock_ready = asyncio.Event()
 
                 async def _hold_async_day_lock() -> None:
