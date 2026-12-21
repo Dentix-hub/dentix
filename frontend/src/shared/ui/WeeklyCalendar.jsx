@@ -36,7 +36,7 @@ const WeeklyCalendar = ({
     const renderEventContent = useCallback((eventInfo) => {
         const labAlerts = eventInfo.event.extendedProps?.labAlerts || [];
         const hasLateLab = labAlerts.length > 0;
-        const badgeLabel = t('labs.late_badge.short', 'شغل المعمل لسه عند المعمل');
+        const badgeLabel = t('labs.late_badge.title', 'شغل المعمل لسه عند المعمل');
         return (
             <div className="flex min-w-0 flex-col gap-0.5 overflow-hidden px-0.5 leading-tight">
                 <div className="flex min-w-0 items-center gap-1 truncate">
