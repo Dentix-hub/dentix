@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import PatientBilling from './PatientBilling';
 import * as clinicalChargesApi from '@/api/clinicalCharges';
 import * as rootApi from '@/api';
-import { usePatientPayments, useCreatePayment } from '@/hooks/usePatientDetails';
+import { usePatientPayments, useCreatePayment, useDeletePayment } from '@/hooks/usePatientDetails';
 import { financeKeys } from '@/features/finance/queryKeys';
 import enTranslations from '@/locales/en/translation.json';
 import arTranslations from '@/locales/ar/translation.json';
@@ -622,6 +622,35 @@ describe('PatientBilling Component - Account Adjustments & Role Gating', () => {
         fireEvent.click(within(voidDialog).getByRole('button', { name: 'Void' }));
         await waitFor(() => {
             expect(rootApi.voidPatientAccountAdjustment).toHaveBeenCalledWith(77, 'Duplicate');
+        });
+    });
+
+    it('invalidates patient installments and due installments when deleting a payment', async () => {
+        rootApi.deletePayment.mockResolvedValue({ data: { deleted: true } });
+        const queryClient = new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        });
+        const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+        let deleteMut;
+
+        function Harness() {
+            deleteMut = useDeletePayment();
+            return null;
+        }
+
+        render(
+            <QueryClientProvider client={queryClient}>
+                <Harness />
+            </QueryClientProvider>,
+        );
+
+        await deleteMut.mutateAsync({ paymentId: 757, patientId: 101 });
+
+        expect(invalidateSpy).toHaveBeenCalledWith({
+            queryKey: ['patient-installments', '101'],
+        });
+        expect(invalidateSpy).toHaveBeenCalledWith({
+            queryKey: ['installments-due'],
         });
     });
 });

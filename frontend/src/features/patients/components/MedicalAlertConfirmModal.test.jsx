@@ -10,7 +10,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 describe('MedicalAlertSafetyBanner & MedicalAlertConfirmModal', () => {
-    it('renders BANNER alerts and mandatory limitation disclaimer', () => {
+    it('renders BANNER and CONFIRM alerts inline with confirm-required badge and mandatory disclaimer', () => {
         render(
             <MedicalAlertSafetyBanner
                 alerts={[
@@ -36,17 +36,24 @@ describe('MedicalAlertSafetyBanner & MedicalAlertConfirmModal', () => {
         expect(screen.getByTestId('medical-alert-banner-disclaimer')).toHaveTextContent(
             'عدم ظهور تنبيه لا يعني خلو المريض'
         );
+        expect(screen.getAllByText('drug_allergy').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getAllByText('blood_thinners_surgical').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getByText('يتطلب تأكيداً قبل الحفظ')).toBeInTheDocument();
         expect(screen.queryByTestId('medical-alert-confirm-item-blood_thinners_surgical')).not.toBeInTheDocument();
     });
 
-    it('returns null when there are no BANNER alerts', () => {
-        const { container } = render(
+    it('renders CONFIRM-only alerts inline with confirm-required badge and returns null when empty', () => {
+        const { rerender, container } = render(
             <MedicalAlertSafetyBanner
                 alerts={[
                     { alert_key: 'blood_thinners_surgical', severity: 'CONFIRM', procedure_ref: 'code:SURG_EXTRACTION' },
                 ]}
             />
         );
+        expect(screen.getByTestId('medical-alert-safety-banner')).toBeInTheDocument();
+        expect(screen.getByText('يتطلب تأكيداً قبل الحفظ')).toBeInTheDocument();
+
+        rerender(<MedicalAlertSafetyBanner alerts={[]} />);
         expect(container.firstChild).toBeNull();
     });
 

@@ -6,15 +6,15 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
-from backend.clinical.lab_fsm import normalize_status
+from backend.clinical.lab_fsm import safe_normalize_status
 from backend.utils.tenant_time import resolve_timezone
 
 
 def _safe_is_cancelled(status: Any) -> bool:
-    try:
-        return normalize_status(status) == "cancelled"
-    except ValueError:
+    normalized = safe_normalize_status(status)
+    if normalized is None:
         return str(status or "").strip().lower() == "cancelled"
+    return normalized == "cancelled"
 
 
 def _local_date_from_utc(value: datetime, tz) -> Any:

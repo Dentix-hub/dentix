@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import uuid
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -548,3 +549,146 @@ def test_upcoming_alerts_direct_async_helper_no_tenant_returns_empty():
         tenant_id = None
 
     assert asyncio.run(get_upcoming_late_lab_alerts(None, _FakeUser())) == []
+
+
+def test_upcoming_alerts_skips_unknown_legacy_status_without_500(
+    client, db_session, test_tenant, admin_user, admin_headers, monkeypatch
+):
+    from backend.clinical import lab_alerts
+
+    _enable_badge_flag(db_session, test_tenant.id, True)
+    _set_tenant_timezone(db_session, test_tenant.id, "Africa/Cairo")
+    fixed_now_utc = datetime(2026, 1, 15, 10, 0, tzinfo=timezone.utc)
+    appt_local = datetime(2026, 1, 15, 15, 0)
+
+    lab = _create_lab(db_session, test_tenant.id, name="Legacy Safe Lab")
+    patient = _make_patient(
+        tenant_id=test_tenant.id,
+        name="Mixed Status Patient",
+        phone="01055556666",
+        assigned_doctor_id=admin_user.id,
+    )
+    db_session.add(patient)
+    db_session.flush()
+    db_session.add_all(
+        [
+            models.Appointment(
+                tenant_id=test_tenant.id,
+                patient_id=patient.id,
+                doctor_id=admin_user.id,
+                date_time=appt_local,
+                status="Scheduled",
+            ),
+            models.LabOrder(
+                tenant_id=test_tenant.id,
+                patient_id=patient.id,
+                laboratory_id=lab.id,
+                doctor_id=admin_user.id,
+                work_type="Legacy Done Crown",
+                status="Done",
+            ),
+            models.LabOrder(
+                tenant_id=test_tenant.id,
+                patient_id=patient.id,
+                laboratory_id=lab.id,
+                doctor_id=admin_user.id,
+                work_type="Pending Valid Bridge",
+                status="pending",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    orig_fn = lab_alerts.upcoming_window_local_naive
+    monkeypatch.setattr(
+        lab_alerts,
+        "upcoming_window_local_naive",
+        lambda tz, *, now_utc=None, hours=24: orig_fn(
+            tz, now_utc=fixed_now_utc, hours=hours
+        ),
+    )
+
+    resp = client.get("/api/v1/lab-orders/alerts/upcoming", headers=admin_headers)
+    assert resp.status_code == 200
+    items = resp.json()["data"]
+    assert len(items) == 1
+    assert items[0]["work_type"] == "Pending Valid Bridge"
+    assert items[0]["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_lab_late_push_skips_unknown_legacy_status(
+    async_db_session,
+):
+    from backend.services.lab_late_push_service import schedule_due_lab_late_pushes
+
+    tenant = models.Tenant(
+        name="Legacy Push Clinic",
+        subscription_status="active",
+        plan="professional",
+        timezone="Africa/Cairo",
+        is_active=True,
+    )
+    async_db_session.add(tenant)
+    await async_db_session.flush()
+    doctor = models.User(
+        username=f"leg_doc_{uuid.uuid4().hex[:6]}",
+        hashed_password="x",
+        role="doctor",
+        tenant_id=tenant.id,
+        is_active=True,
+    )
+    patient = models.Patient(
+        tenant_id=tenant.id,
+        name="Legacy Push Patient",
+        phone="01077778888",
+    )
+    lab = models.Laboratory(tenant_id=tenant.id, name="Legacy Push Lab")
+    async_db_session.add_all([doctor, patient, lab])
+    await async_db_session.flush()
+    async_db_session.add_all(
+        [
+            models.Appointment(
+                tenant_id=tenant.id,
+                patient_id=patient.id,
+                doctor_id=doctor.id,
+                date_time=datetime(2026, 12, 20, 18, 0),
+                status="Scheduled",
+            ),
+            models.LabOrder(
+                tenant_id=tenant.id,
+                patient_id=patient.id,
+                laboratory_id=lab.id,
+                work_type="Legacy Done",
+                status="Done",
+            ),
+            models.LabOrder(
+                tenant_id=tenant.id,
+                patient_id=patient.id,
+                laboratory_id=lab.id,
+                work_type="Valid Late",
+                status="pending",
+            ),
+            models.FeatureFlag(
+                key="lab_late_badge",
+                description="lab late badge",
+                is_global_enabled=False,
+                rollout_percentage=0,
+            ),
+        ]
+    )
+    await async_db_session.flush()
+    async_db_session.add(
+        models.TenantFeature(
+            tenant_id=tenant.id,
+            feature_key="lab_late_badge",
+            is_enabled=True,
+        )
+    )
+    await async_db_session.commit()
+
+    emitted = await schedule_due_lab_late_pushes(
+        async_db_session,
+        now_utc=datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc),
+    )
+    assert emitted == 1

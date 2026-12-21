@@ -207,7 +207,9 @@ export function useCreatePayment() {
             for (const keyId of getNormalizedPatientKeys(context?.patientId ?? variables?.patient_id)) {
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'payments'] });
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId] });
+                queryClient.invalidateQueries({ queryKey: ['patient-installments', String(keyId)] });
             }
+            queryClient.invalidateQueries({ queryKey: ['installments-due'] });
             queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
             queryClient.invalidateQueries({ queryKey: financeKeys.all });
         },
@@ -250,7 +252,9 @@ export function useDeletePayment() {
             for (const keyId of getNormalizedPatientKeys(context?.patientId ?? variables?.patientId)) {
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'payments'] });
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId] });
+                queryClient.invalidateQueries({ queryKey: ['patient-installments', String(keyId)] });
             }
+            queryClient.invalidateQueries({ queryKey: ['installments-due'] });
             queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
             queryClient.invalidateQueries({ queryKey: financeKeys.all });
         },

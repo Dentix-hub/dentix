@@ -15,6 +15,8 @@ import { getPaymentMethodLabel } from '@/features/finance/utils/paymentMethods';
 import { Button, DentixMenu, DentixMenuItem, EmptyState, Input, Modal, TabGroup, toast } from '@/shared/ui';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 import { formatApiError } from '@/utils/formatApiError';
+import { DEFAULT_TENANT_TIMEZONE, formatClinicDate } from '@/utils/dateTime';
+import { useTenantStore } from '@/store/tenant.store';
 import PatientAccountAdjustmentModal from '../modals/PatientAccountAdjustmentModal';
 import PatientInstallmentsSection from '@/features/installments/PatientInstallmentsSection';
 
@@ -49,6 +51,7 @@ const PatientBilling = ({
     const { t } = useTranslation();
     const queryClient = useQueryClient();
     const { canAdjustPatientAccount } = useFinancePermissions();
+    const tenantTimezone = useTenantStore((state) => state.tenant?.timezone) || DEFAULT_TENANT_TIMEZONE;
     const [billingTab, setBillingTab] = useState('invoices');
     const [actionLoadingId, setActionLoadingId] = useState(null);
     const [adjustmentModalMode, setAdjustmentModalMode] = useState(null);
@@ -332,7 +335,7 @@ const PatientBilling = ({
                                     {charges.map(charge => (
                                         <tr key={charge.id} className="hover:bg-surface-hover/50 transition-colors">
                                             <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">
-                                                {charge.created_at ? new Date(charge.created_at).toLocaleDateString() : '-'}
+                                                {charge.created_at ? formatClinicDate(charge.created_at, { timeZone: tenantTimezone }) : '-'}
                                             </td>
                                             <td className="p-3.5 font-semibold text-text-primary tabular-nums">
                                                 #{charge.work_item_id}
@@ -411,7 +414,7 @@ const PatientBilling = ({
                             <tbody className="divide-y divide-border">
                                 {history.map(item => (
                                     <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
-                                        <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{new Date(item.date).toLocaleDateString()}</td>
+                                        <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{formatClinicDate(item.date, { timeZone: tenantTimezone })}</td>
                                         <td className="p-3.5 font-semibold text-text-primary">{item.procedure} <span className="text-xs font-normal text-text-muted tabular-nums">({fdiToPalmer(item.tooth_number) || ''})</span></td>
                                         <td className="p-3.5 font-semibold text-text-primary tabular-nums"><MoneyAmount value={item.cost} /></td>
                                         <td className="p-3.5 text-rose-600 dark:text-rose-400 tabular-nums">{item.discount > 0 ? <MoneyAmount value={item.discount} /> : '-'}</td>
@@ -449,7 +452,7 @@ const PatientBilling = ({
                                         <td className="p-3.5 whitespace-nowrap font-mono text-xs font-semibold text-text-secondary tabular-nums">
                                             #{item.receipt_number ?? item.id}
                                         </td>
-                                        <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{new Date(item.date).toLocaleDateString()}</td>
+                                        <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{formatClinicDate(item.date, { timeZone: tenantTimezone })}</td>
                                         <td className="p-3.5 font-semibold text-emerald-700 dark:text-emerald-400 text-base tabular-nums"><MoneyAmount value={item.amount} /></td>
                                         <td className="p-3.5 whitespace-nowrap text-xs font-medium text-text-secondary">
                                             <span className="inline-flex rounded-control border border-border bg-surface-subtle px-2 py-0.5">
@@ -538,7 +541,7 @@ const PatientBilling = ({
                                                 {row.counterparty_patient_name || '-'}
                                             </td>
                                             <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">
-                                                {row.date ? new Date(row.date).toLocaleDateString() : '-'}
+                                                {row.date ? formatClinicDate(row.date, { timeZone: tenantTimezone }) : '-'}
                                             </td>
                                             <td className="p-3.5 text-sm text-text-secondary">
                                                 {row.notes || '-'}

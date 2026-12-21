@@ -585,6 +585,7 @@ async def import_tenant_data(db: AsyncSession, tenant_id: int, backup_data: Dict
         normalize_status as normalize_lab_status,
         record_initial_status as record_initial_lab_status,
         resolve_lab_fsm_mode,
+        safe_normalize_status as safe_normalize_lab_status,
     )
 
     lab_fsm_mode = await resolve_lab_fsm_mode(db, tenant_id)
@@ -597,7 +598,16 @@ async def import_tenant_data(db: AsyncSession, tenant_id: int, backup_data: Dict
         )
         lo_data["doctor_id"] = id_maps["users"].get(lo_data.get("doctor_id"))
         lo_data["treatment_id"] = id_maps["treatments"].get(lo_data.get("treatment_id"))
-        lo_data["status"] = normalize_lab_status(lo_data.get("status"))
+        raw_status = lo_data.get("status")
+        normalized_status = safe_normalize_lab_status(raw_status)
+        if normalized_status is not None:
+            lo_data["status"] = normalized_status
+        elif lab_fsm_mode == "enforce":
+            lo_data["status"] = normalize_lab_status(raw_status)
+        else:
+            lo_data["status"] = (
+                str(raw_status).strip() if raw_status is not None else "pending"
+            ) or "pending"
         lo_data["order_date"] = parse_datetime(lo_data.get("order_date"))
         lo_data["delivery_date"] = parse_datetime(lo_data.get("delivery_date"))
         lo_data["received_date"] = parse_datetime(lo_data.get("received_date"))

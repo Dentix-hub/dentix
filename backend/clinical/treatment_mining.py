@@ -21,6 +21,7 @@ from sqlalchemy.orm import selectinload
 
 from backend import models
 from backend.clinical.catalog import ProcedureCode
+from backend.clinical.legacy_mapping import LEGACY_PROCEDURE_ALLOWLIST
 from backend.core.money import as_decimal, quantize_money
 from backend.crud.appointment import NON_CONFLICTING_STATUSES
 from backend.schemas.treatment_mining import OutreachCreateRequest, OutreachUpdateRequest
@@ -32,7 +33,6 @@ from backend.services.patient_access_service import (
 )
 from backend.services.tenant_time_service import get_tenant_timezone
 from backend.services.treatment_mining_flags import FEATURE_FLAG_TREATMENT_MINING
-from backend.services.treatment_plan_service import TreatmentPlanService
 from backend.utils.tenant_time import clinic_local_now_naive
 
 DEFAULT_DAYS_THRESHOLD = 14
@@ -134,44 +134,115 @@ def _serialize_outreach(row: models.TreatmentRecoveryOutreach) -> dict[str, Any]
     }
 
 
+_LEGACY_NAME_LOWER_TO_CANONICAL: dict[str, str] = {
+    name.strip().lower(): canon for name, canon in LEGACY_PROCEDURE_ALLOWLIST.items()
+}
+
+
 class _PriceResolver:
-    """Request-local memoized procedure price resolver."""
+    """Request-local bulk-preloaded procedure price resolver (zero per-candidate SQL)."""
 
     def __init__(self, db: AsyncSession, tenant_id: int) -> None:
         self.db = db
         self.tenant_id = tenant_id
-        self.plan_service = TreatmentPlanService(db, tenant_id)
+        self._preloaded = False
+        self._patient_price_list_ids: dict[int, int | None] = {}
+        self._clinic_default_list_id: int | None = None
+        self._price_list_items: dict[tuple[int, int], Decimal] = {}
+        self._procs_by_code: dict[str, list[models.Procedure]] = defaultdict(list)
+        self._procs_by_name_lower: dict[str, list[models.Procedure]] = defaultdict(list)
+        self._procs_by_canonical: dict[str, list[models.Procedure]] = defaultdict(list)
         self._cache: dict[tuple[int, str], Decimal] = {}
-        self._proc_code_cache: dict[str, Decimal] | None = None
 
-    async def _load_code_prices(self) -> dict[str, Decimal]:
-        if self._proc_code_cache is not None:
-            return self._proc_code_cache
-        stmt = (
+    async def preload(self, patient_price_list_ids: dict[int, int | None]) -> None:
+        self._patient_price_list_ids = dict(patient_price_list_ids)
+
+        # 1. Clinic active default price list (once)
+        stmt_def_list = (
+            select(models.PriceList.id)
+            .where(
+                models.PriceList.tenant_id == self.tenant_id,
+                models.PriceList.is_default == True,  # noqa: E712
+                models.PriceList.is_active == True,  # noqa: E712
+            )
+            .order_by(models.PriceList.id.asc())
+        )
+        self._clinic_default_list_id = (await self.db.execute(stmt_def_list)).scalars().first()
+
+        # 2. All tenant + global procedures (tenant-owned first, then global, ASC id)
+        stmt_procs = (
             select(models.Procedure)
             .where(
                 or_(
                     models.Procedure.tenant_id == self.tenant_id,
                     models.Procedure.tenant_id.is_(None),
-                ),
-                models.Procedure.code.isnot(None),
+                )
             )
-            .order_by(models.Procedure.id.asc())
+            .order_by(models.Procedure.tenant_id.is_(None), models.Procedure.id.asc())
         )
-        rows = (await self.db.execute(stmt)).scalars().all()
-        mapping: dict[str, Decimal] = {}
-        # Prefer tenant-owned procedure prices over global catalog entries.
-        for proc in rows:
+        procs = (await self.db.execute(stmt_procs)).scalars().all()
+
+        # 3. Clinic chart style mappings (custom procedure name -> canonical template)
+        stmt_styles = select(
+            models.ProcedureChartStyle.procedure_name,
+            models.ProcedureChartStyle.template,
+        ).where(models.ProcedureChartStyle.tenant_id == self.tenant_id)
+        chart_style_by_name_lower: dict[str, str] = {}
+        for proc_name, template in (await self.db.execute(stmt_styles)).all():
+            clean_name = str(proc_name or "").strip().lower()
+            clean_tpl = str(template or "").strip().upper()
+            if clean_name and clean_tpl and clean_tpl not in {"NONE", "MARKER"}:
+                chart_style_by_name_lower[clean_name] = clean_tpl
+
+        self._procs_by_code.clear()
+        self._procs_by_name_lower.clear()
+        self._procs_by_canonical.clear()
+        self._cache.clear()
+
+        for proc in procs:
             code_key = str(proc.code or "").strip().upper()
-            if not code_key or proc.price is None:
-                continue
-            price = quantize_money(as_decimal(proc.price))
-            if price <= Decimal("0.00"):
-                continue
-            if code_key not in mapping or proc.tenant_id == self.tenant_id:
-                mapping[code_key] = price
-        self._proc_code_cache = mapping
-        return mapping
+            if code_key:
+                self._procs_by_code[code_key].append(proc)
+            name_clean = str(proc.name or "").strip()
+            name_lower = name_clean.lower()
+            if name_lower:
+                self._procs_by_name_lower[name_lower].append(proc)
+            canon = (
+                LEGACY_PROCEDURE_ALLOWLIST.get(name_clean)
+                or _LEGACY_NAME_LOWER_TO_CANONICAL.get(name_lower)
+                or chart_style_by_name_lower.get(name_lower)
+            )
+            if canon:
+                self._procs_by_canonical[canon.upper()].append(proc)
+
+        # 4. Bulk-load all relevant price list items (once, tenant-scoped via PriceList join)
+        relevant_list_ids = {
+            int(pl_id)
+            for pl_id in self._patient_price_list_ids.values()
+            if pl_id is not None
+        }
+        if self._clinic_default_list_id is not None:
+            relevant_list_ids.add(int(self._clinic_default_list_id))
+
+        self._price_list_items.clear()
+        if relevant_list_ids:
+            stmt_pli = (
+                select(
+                    models.PriceListItem.price_list_id,
+                    models.PriceListItem.procedure_id,
+                    models.PriceListItem.final_price,
+                )
+                .join(models.PriceList, models.PriceListItem.price_list_id == models.PriceList.id)
+                .where(
+                    models.PriceList.tenant_id == self.tenant_id,
+                    models.PriceListItem.price_list_id.in_(sorted(relevant_list_ids)),
+                )
+            )
+            for pl_id, proc_id, final_price in (await self.db.execute(stmt_pli)).all():
+                if final_price is not None:
+                    self._price_list_items[(int(pl_id), int(proc_id))] = as_decimal(final_price)
+
+        self._preloaded = True
 
     async def resolve(self, patient_id: int, code: str | None) -> Decimal:
         clean = str(code or "").strip()
@@ -181,13 +252,52 @@ class _PriceResolver:
         if cache_key in self._cache:
             return self._cache[cache_key]
 
-        price = await self.plan_service.resolve_procedure_price(patient_id, clean)
-        if price is None or price <= Decimal("0.00"):
-            code_prices = await self._load_code_prices()
-            price = code_prices.get(clean.upper(), Decimal("0.00"))
-        quantized = quantize_money(max(Decimal("0.00"), as_decimal(price)))
-        self._cache[cache_key] = quantized
-        return quantized
+        if not self._preloaded:
+            await self.preload({})
+
+        upper_clean = clean.upper()
+        lower_clean = clean.lower()
+
+        candidates: list[models.Procedure] = []
+        seen_ids: set[int] = set()
+
+        def _append_all(items: list[models.Procedure] | tuple[models.Procedure, ...]) -> None:
+            for proc in items:
+                if proc.id not in seen_ids:
+                    seen_ids.add(proc.id)
+                    candidates.append(proc)
+
+        _append_all(self._procs_by_code.get(upper_clean, ()))
+        _append_all(self._procs_by_name_lower.get(lower_clean, ()))
+        _append_all(self._procs_by_canonical.get(upper_clean, ()))
+        mapped_canon = _LEGACY_NAME_LOWER_TO_CANONICAL.get(lower_clean)
+        if mapped_canon:
+            _append_all(self._procs_by_canonical.get(mapped_canon.upper(), ()))
+
+        patient_list_id = self._patient_price_list_ids.get(patient_id)
+        clinic_list_id = self._clinic_default_list_id
+
+        resolved = Decimal("0.00")
+        for proc in candidates:
+            fee: Decimal | None = None
+            if patient_list_id is not None:
+                fee = self._price_list_items.get((int(patient_list_id), int(proc.id)))
+            if (
+                fee is None
+                and clinic_list_id is not None
+                and clinic_list_id != patient_list_id
+            ):
+                fee = self._price_list_items.get((int(clinic_list_id), int(proc.id)))
+            if fee is None and proc.price is not None:
+                fee = as_decimal(proc.price)
+            if fee is not None:
+                quantized = quantize_money(fee)
+                if quantized > Decimal("0.00"):
+                    resolved = quantized
+                    break
+
+        self._cache[cache_key] = resolved
+        return resolved
 
 
 async def _patients_with_future_appointments(
@@ -479,7 +589,72 @@ async def evaluate_treatment_mining(
                 models.ClinicalWorkItem.status == "completed",
             )
         )
-        for wi, patient in (await db.execute(rct_stmt)).all():
+        # Fetch all candidate queries upfront, then bulk-preload pricing once.
+        rct_rows = (await db.execute(rct_stmt)).all()
+
+        # Rule 2: Stale proposed/planned treatment plan work items.
+        stale_stmt = (
+            select(models.ClinicalWorkItem, models.Patient)
+            .options(selectinload(models.ClinicalWorkItem.targets))
+            .join(models.Patient, models.ClinicalWorkItem.patient_id == models.Patient.id)
+            .where(
+                models.ClinicalWorkItem.tenant_id == tenant_id,
+                models.Patient.tenant_id == tenant_id,
+                models.Patient.is_deleted == False,  # noqa: E712
+                models.Patient.id.in_(visible_ids_subq),
+                models.ClinicalWorkItem.kind == "procedure",
+                models.ClinicalWorkItem.status.in_(("proposed", "planned")),
+            )
+        )
+        stale_rows = (await db.execute(stale_stmt)).all()
+
+        # Rule 3a: Active started work items with no future appointment.
+        active_stmt = (
+            select(models.ClinicalWorkItem, models.Patient)
+            .options(selectinload(models.ClinicalWorkItem.targets))
+            .join(models.Patient, models.ClinicalWorkItem.patient_id == models.Patient.id)
+            .where(
+                models.ClinicalWorkItem.tenant_id == tenant_id,
+                models.Patient.tenant_id == tenant_id,
+                models.Patient.is_deleted == False,  # noqa: E712
+                models.Patient.id.in_(visible_ids_subq),
+                models.ClinicalWorkItem.kind == "procedure",
+                models.ClinicalWorkItem.status == "active",
+            )
+        )
+        active_rows = (await db.execute(active_stmt)).all()
+
+        # Rule 3b: Open NextVisitRequest rows not already emitted via active work item.
+        nvr_stmt = (
+            select(models.NextVisitRequest, models.Patient, models.ClinicalWorkItem)
+            .join(models.Patient, models.NextVisitRequest.patient_id == models.Patient.id)
+            .outerjoin(
+                models.ClinicalWorkItem,
+                models.NextVisitRequest.work_item_id == models.ClinicalWorkItem.id,
+            )
+            .where(
+                models.NextVisitRequest.tenant_id == tenant_id,
+                models.Patient.tenant_id == tenant_id,
+                models.Patient.is_deleted == False,  # noqa: E712
+                models.Patient.id.in_(visible_ids_subq),
+                models.NextVisitRequest.status == "requested",
+            )
+        )
+        nvr_rows = (await db.execute(nvr_stmt)).all()
+
+        patient_price_list_ids: dict[int, int | None] = {}
+        for _, patient in rct_rows:
+            patient_price_list_ids[patient.id] = patient.default_price_list_id
+        for _, patient in stale_rows:
+            patient_price_list_ids[patient.id] = patient.default_price_list_id
+        for _, patient in active_rows:
+            patient_price_list_ids[patient.id] = patient.default_price_list_id
+        for _, patient, _ in nvr_rows:
+            patient_price_list_ids[patient.id] = patient.default_price_list_id
+
+        await price_resolver.preload(patient_price_list_ids)
+
+        for wi, patient in rct_rows:
             updated_utc = _as_aware_utc(wi.updated_at)
             if updated_utc is None or updated_utc > cutoff_utc:
                 continue
@@ -510,21 +685,7 @@ async def evaluate_treatment_mining(
                     }
                 )
 
-        # Rule 2: Stale proposed/planned treatment plan work items.
-        stale_stmt = (
-            select(models.ClinicalWorkItem, models.Patient)
-            .options(selectinload(models.ClinicalWorkItem.targets))
-            .join(models.Patient, models.ClinicalWorkItem.patient_id == models.Patient.id)
-            .where(
-                models.ClinicalWorkItem.tenant_id == tenant_id,
-                models.Patient.tenant_id == tenant_id,
-                models.Patient.is_deleted == False,  # noqa: E712
-                models.Patient.id.in_(visible_ids_subq),
-                models.ClinicalWorkItem.kind == "procedure",
-                models.ClinicalWorkItem.status.in_(("proposed", "planned")),
-            )
-        )
-        for wi, patient in (await db.execute(stale_stmt)).all():
+        for wi, patient in stale_rows:
             updated_utc = _as_aware_utc(wi.updated_at)
             if updated_utc is None or updated_utc > cutoff_utc:
                 continue
@@ -547,22 +708,8 @@ async def evaluate_treatment_mining(
                 }
             )
 
-        # Rule 3a: Active started work items with no future appointment.
-        active_stmt = (
-            select(models.ClinicalWorkItem, models.Patient)
-            .options(selectinload(models.ClinicalWorkItem.targets))
-            .join(models.Patient, models.ClinicalWorkItem.patient_id == models.Patient.id)
-            .where(
-                models.ClinicalWorkItem.tenant_id == tenant_id,
-                models.Patient.tenant_id == tenant_id,
-                models.Patient.is_deleted == False,  # noqa: E712
-                models.Patient.id.in_(visible_ids_subq),
-                models.ClinicalWorkItem.kind == "procedure",
-                models.ClinicalWorkItem.status == "active",
-            )
-        )
         emitted_active_wi_ids: set[int] = set()
-        for wi, patient in (await db.execute(active_stmt)).all():
+        for wi, patient in active_rows:
             updated_utc = _as_aware_utc(wi.updated_at)
             if updated_utc is None or updated_utc > cutoff_utc:
                 continue
@@ -588,23 +735,7 @@ async def evaluate_treatment_mining(
                 }
             )
 
-        # Rule 3b: Open NextVisitRequest rows not already emitted via active work item.
-        nvr_stmt = (
-            select(models.NextVisitRequest, models.Patient, models.ClinicalWorkItem)
-            .join(models.Patient, models.NextVisitRequest.patient_id == models.Patient.id)
-            .outerjoin(
-                models.ClinicalWorkItem,
-                models.NextVisitRequest.work_item_id == models.ClinicalWorkItem.id,
-            )
-            .where(
-                models.NextVisitRequest.tenant_id == tenant_id,
-                models.Patient.tenant_id == tenant_id,
-                models.Patient.is_deleted == False,  # noqa: E712
-                models.Patient.id.in_(visible_ids_subq),
-                models.NextVisitRequest.status == "requested",
-            )
-        )
-        for nvr, patient, linked_wi in (await db.execute(nvr_stmt)).all():
+        for nvr, patient, linked_wi in nvr_rows:
             created_utc = _as_aware_utc(nvr.created_at)
             if created_utc is None or created_utc > cutoff_utc:
                 continue

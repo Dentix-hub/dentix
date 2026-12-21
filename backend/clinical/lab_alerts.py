@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend import models
-from backend.clinical.lab_fsm import normalize_status
+from backend.clinical.lab_fsm import safe_normalize_status
 from backend.crud.appointment import NON_CONFLICTING_STATUSES
 from backend.services.feature_service import FeatureFlagService
 from backend.services.lab_fsm_flags import FEATURE_FLAG_LAB_LATE_BADGE
@@ -113,8 +113,8 @@ async def get_upcoming_late_lab_alerts(
 
     late_orders_by_patient: dict[int, list[tuple[models.LabOrder, str]]] = defaultdict(list)
     for order in orders:
-        normalized_status = normalize_status(order.status)
-        if normalized_status in LATE_LAB_STATUSES:
+        normalized_status = safe_normalize_status(order.status)
+        if normalized_status is not None and normalized_status in LATE_LAB_STATUSES:
             late_orders_by_patient[order.patient_id].append((order, normalized_status))
 
     if not late_orders_by_patient:

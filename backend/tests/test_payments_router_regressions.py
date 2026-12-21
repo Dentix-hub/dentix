@@ -6,9 +6,20 @@ from fastapi import HTTPException
 from backend.routers import payments
 
 
+class _EmptyResult:
+    def scalars(self):
+        return self
+
+    def all(self):
+        return []
+
+
 class FakeDb:
     def __init__(self):
         self.rolled_back = False
+
+    async def execute(self, *args, **kwargs):
+        return _EmptyResult()
 
     async def rollback(self):
         self.rolled_back = True

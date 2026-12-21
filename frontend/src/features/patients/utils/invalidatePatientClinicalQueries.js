@@ -56,6 +56,8 @@ export const invalidatePatientClinicalQueries = (queryClient, patientId, predica
     if (hasNumericPid) {
         invalidate(['patient', pidNum, 'payments']);
     }
+    invalidate(['patient-installments', pid]);
+    invalidate(['installments-due']);
 
     // 5. Patient Teeth status
     invalidate(queryKeys.patientTeeth(pid));

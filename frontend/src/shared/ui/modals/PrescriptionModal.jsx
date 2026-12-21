@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Star, Plus, Trash2 } from 'lucide-react';
 import logger from '@/utils/logger';
@@ -20,9 +20,15 @@ export default function PrescriptionModal({ isOpen, onClose, onPrint, patient = 
     const [confirmModalAlerts, setConfirmModalAlerts] = useState([]);
     const [pendingPrintPayload, setPendingPrintPayload] = useState(null);
     const [isConfirmingAlert, setIsConfirmingAlert] = useState(false);
+    const hadDrugInputRef = useRef(false);
+
+    const drugNamesKey = JSON.stringify(
+        drugs.map((d) => (d?.name || '').trim()).filter(Boolean)
+    );
 
     useEffect(() => {
         if (isOpen) {
+            hadDrugInputRef.current = false;
             setValidationError('');
             setConfirmModalAlerts([]);
             setPendingPrintPayload(null);
@@ -43,6 +49,37 @@ export default function PrescriptionModal({ isOpen, onClose, onPrint, patient = 
             }
         }
     }, [isOpen, patient?.id, patient?.medical_alert?.has_alert]);
+
+    useEffect(() => {
+        if (!isOpen || !patient?.id || !patient?.medical_alert?.has_alert) {
+            return undefined;
+        }
+        const drugNames = JSON.parse(drugNamesKey);
+        if (drugNames.length === 0 && !hadDrugInputRef.current) {
+            return undefined;
+        }
+        hadDrugInputRef.current = drugNames.length > 0;
+        let cancelled = false;
+        const timer = setTimeout(() => {
+            evaluateMedicalAlerts({
+                patient_id: Number(patient.id),
+                context: 'prescription',
+                drug_names: drugNames,
+            })
+                .then((res) => {
+                    if (cancelled) return;
+                    const payload = res?.data || res;
+                    setMedicalAlerts(payload?.enabled && Array.isArray(payload.alerts) ? payload.alerts : []);
+                })
+                .catch(() => {
+                    // Keep existing alerts on transient errors.
+                });
+        }, 300);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [isOpen, patient?.id, patient?.medical_alert?.has_alert, drugNamesKey]);
 
     const loadSavedMeds = async () => {
         try {

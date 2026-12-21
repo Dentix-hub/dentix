@@ -290,6 +290,35 @@ def test_plan_share_security_minimization_hmac_snapshot_and_gate(
     still_locked = client.get(f"/api/v1/public/plan-share/{gated_token}", headers={"X-Share-Phone-Last4": "7766"})
     assert still_locked.status_code == 429
 
+    # After lockout expires, failed_gate_attempts resets to grant a fresh 5-attempt window.
+    gated_link = db_session.query(models.TreatmentPlanShareLink).filter_by(
+        token_hash=hash_share_token(gated_token)
+    ).one()
+    gated_link.locked_until = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db_session.commit()
+
+    first_retry = client.get(f"/api/v1/public/plan-share/{gated_token}", headers={"X-Share-Phone-Last4": "0000"})
+    assert first_retry.status_code == 403
+    db_session.refresh(gated_link)
+    assert gated_link.failed_gate_attempts == 1
+    assert gated_link.locked_until is None
+
+    for _ in range(3):
+        bad_retry = client.get(f"/api/v1/public/plan-share/{gated_token}", headers={"X-Share-Phone-Last4": "0000"})
+        assert bad_retry.status_code == 403
+    relocked = client.get(f"/api/v1/public/plan-share/{gated_token}", headers={"X-Share-Phone-Last4": "0000"})
+    assert relocked.status_code == 429
+
+    # After lockout expires again, valid code unlocks and clears counter/lockout.
+    gated_link.locked_until = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db_session.commit()
+    unlocked_after_expiry = client.get(f"/api/v1/public/plan-share/{gated_token}", headers={"X-Share-Phone-Last4": "7766"})
+    assert unlocked_after_expiry.status_code == 200
+    assert unlocked_after_expiry.json()["data"]["gate_required"] is False
+    db_session.refresh(gated_link)
+    assert gated_link.failed_gate_attempts == 0
+    assert gated_link.locked_until is None
+
     # Fresh gated link succeeds with valid last-4 digits.
     r_gated2 = client.post(
         f"/api/v1/plan-share/plans/{plan.id}",

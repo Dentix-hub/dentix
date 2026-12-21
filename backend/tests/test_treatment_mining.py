@@ -574,3 +574,68 @@ def test_postgres_migration_roundtrip_and_rls_isolation(monkeypatch):
             conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
             conn.execute(text(f'DROP ROLE IF EXISTS "{app_role}"'))
         root_engine.dispose()
+
+
+def test_mining_bounded_sql_queries_and_unpriced_global_seed_does_not_shadow(
+    client, db_session, test_tenant, admin_headers
+):
+    from sqlalchemy import event
+
+    _set_flag(db_session, test_tenant.id, FEATURE_FLAG_TREATMENT_MINING, True)
+    _set_flag(db_session, test_tenant.id, FEATURE_FLAG_CLINICAL_NATIVE_WRITES, True)
+
+    # Lower-ID unpriced global seed procedure for PROS_CROWN must NOT shadow a priced clinic procedure.
+    unpriced_global = models.Procedure(
+        tenant_id=None,
+        code="PROS_CROWN",
+        name="Crown Seed Unpriced",
+        price=Decimal("0.00"),
+    )
+    priced_clinic = models.Procedure(
+        tenant_id=test_tenant.id,
+        code=None,
+        name="تاج زيركون – Zirconia Crown",
+        price=Decimal("3500.00"),
+    )
+    db_session.add_all([unpriced_global, priced_clinic])
+    db_session.flush()
+
+    old_ts = datetime.now(timezone.utc) - timedelta(days=30)
+    for idx in range(18):
+        p = _make_patient(
+            db_session,
+            tenant_id=test_tenant.id,
+            name=f"Mining Perf Patient {idx}",
+            phone=f"01055550{idx:03d}",
+        )
+        _make_work_item(
+            db_session,
+            tenant_id=test_tenant.id,
+            patient_id=p.id,
+            code="ENDO_RCT",
+            status="completed",
+            tooth_key=str(11 + (idx % 6)),
+            updated_at=old_ts,
+        )
+    db_session.commit()
+
+    from backend.database import async_engine
+
+    executed_queries = []
+
+    def _count_query(conn, cursor, statement, parameters, context, executemany):
+        executed_queries.append(statement)
+
+    event.listen(async_engine.sync_engine, "before_cursor_execute", _count_query)
+    try:
+        res = client.get("/api/v1/treatment-mining/summary", headers=admin_headers)
+    finally:
+        event.remove(async_engine.sync_engine, "before_cursor_execute", _count_query)
+
+    assert res.status_code == 200, res.text
+    summary = res.json()["data"]
+    assert summary["candidates_count"] == 18
+    assert summary["patients_count"] == 18
+    assert summary["parked_value_egp"] == "63000.00"
+    assert len(executed_queries) <= 20, f"Expected O(1) SQL queries, saw {len(executed_queries)}"
+
