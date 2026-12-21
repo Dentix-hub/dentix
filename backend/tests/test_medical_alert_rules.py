@@ -625,3 +625,21 @@ def test_safe_dental_drugs_zero_false_positive_confirm_in_pregnancy():
         assert not any(a.severity == "CONFIRM" for a in alerts), f"False CONFIRM for safe drug {drug}: {alerts}"
         assert any(a.severity == "BANNER" and a.alert_key == "pregnancy_restricted_drug" for a in alerts)
 
+
+def test_remaining_root_restoration_does_not_trigger_surgical_alert():
+    non_surgical = evaluate_medical_alert_rules(
+        medical_history="بياخد ماريفان",
+        context="procedure",
+        procedure_name="بناء جذر متبقي (Post & Core)",
+    )
+    assert not any(a.alert_key == "blood_thinners_surgical" and a.severity == "CONFIRM" for a in non_surgical)
+
+    for surgical_name in ("إزالة جذر متبقي", "خلع جدر متبقي"):
+        alerts = evaluate_medical_alert_rules(
+            medical_history="بياخد ماريفان",
+            context="procedure",
+            procedure_name=surgical_name,
+        )
+        assert any(a.alert_key == "blood_thinners_surgical" and a.severity == "CONFIRM" for a in alerts)
+
+

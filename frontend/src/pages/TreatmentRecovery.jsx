@@ -104,7 +104,7 @@ function getStatusVariant(status) {
         case 'contacted':
             return 'warning';
         case 'dismissed':
-            return 'secondary';
+            return 'neutral';
         default:
             return 'primary';
     }
@@ -117,7 +117,7 @@ function getPriorityVariant(tier) {
         case 'medium':
             return 'warning';
         default:
-            return 'secondary';
+            return 'neutral';
     }
 }
 
