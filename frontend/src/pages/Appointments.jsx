@@ -75,6 +75,7 @@ import { formatApiError } from '@/utils/formatApiError';
 
 const STATUS_OPTIONS = [
     'Scheduled',
+    'Confirmed',
     'Waiting',
     'In-Chair',
     'Completed',
@@ -111,8 +112,10 @@ const getStatusLabel = (t, status) => {
             return t('appointments.status.postponed');
         case 'No Show':
             return t('appointments.status.no_show');
-        default:
+        case 'Cancelled':
             return t('appointments.status.cancelled');
+        default:
+            return status || t('appointments.status.cancelled');
     }
 };
 
@@ -983,6 +986,18 @@ function AppointmentList({
     const [statusFilter, setStatusFilter] = useState('all');
     const [dateFilter, setDateFilter] = useState('');
 
+    const filterStatusOptions = useMemo(() => {
+        const seen = new Set(STATUS_OPTIONS);
+        const extras = [];
+        for (const appt of appointments) {
+            if (appt?.status && !seen.has(appt.status)) {
+                seen.add(appt.status);
+                extras.push(appt.status);
+            }
+        }
+        return [...STATUS_OPTIONS, ...extras];
+    }, [appointments]);
+
     const filteredAppointments = useMemo(() => {
         const q = searchTerm.trim().toLowerCase();
         return appointments.filter((appt) => {
@@ -1034,14 +1049,9 @@ function AppointmentList({
                     className="min-h-10 rounded-control border border-border bg-input px-3 py-2 text-xs font-semibold text-text-primary outline-none focus:border-focus focus:ring-1 focus:ring-focus"
                 >
                     <option value="all">{t('appointments.list.all_statuses', 'All Statuses')}</option>
-                    {STATUS_OPTIONS.map((status) => (
+                    {filterStatusOptions.map((status) => (
                         <option key={status} value={status}>
-                            {status === 'Scheduled' ? t('appointments.status.scheduled') :
-                                status === 'Waiting' ? t('appointments.status.waiting') :
-                                    status === 'In-Chair' ? t('appointments.status.in_chair') :
-                                        status === 'Completed' ? t('appointments.status.completed') :
-                                            status === 'Postponed' ? t('appointments.status.postponed') :
-                                                status === 'No Show' ? t('appointments.status.no_show') : t('appointments.status.cancelled')}
+                            {getStatusLabel(t, status)}
                         </option>
                     ))}
                 </select>

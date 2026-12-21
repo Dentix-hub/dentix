@@ -382,4 +382,31 @@ describe('Appointments Page', () => {
             mockAppointments.pop();
         }
     });
+
+    it('includes Confirmed in list status filter and filters matching appointments', () => {
+        mockAppointments.push({
+            id: 240,
+            patient_id: 101,
+            patient_name: 'Patient A',
+            doctor_name: 'Dr. Smith',
+            status: 'Confirmed',
+            date_time: '2026-12-22T10:00:00',
+            notes: 'Confirmed list filter test',
+        });
+        try {
+            searchParamsState.current = new URLSearchParams('view=list');
+            render(<Appointments />);
+
+            const statusFilter = screen.getByLabelText('appointments.table.status');
+            const confirmedOption = within(statusFilter).getByRole('option', { name: 'Confirmed' });
+            expect(confirmedOption).toHaveValue('Confirmed');
+
+            fireEvent.change(statusFilter, { target: { value: 'Confirmed' } });
+
+            expect(screen.getAllByText('Confirmed list filter test').length).toBeGreaterThan(0);
+            expect(screen.queryByText('Filling')).not.toBeInTheDocument();
+        } finally {
+            mockAppointments.pop();
+        }
+    });
 });
