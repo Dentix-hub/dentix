@@ -109,6 +109,12 @@ export default function SharePlanModal({ isOpen, onClose, plan }) {
 
     if (!plan) return null;
 
+    const totalItems = Array.isArray(plan.phases)
+        ? plan.phases.reduce((sum, ph) => sum + (Array.isArray(ph?.items) ? ph.items.length : 0), 0)
+        : null;
+    const hasZeroEstimate = plan.plan_estimated_total !== undefined && Number(plan.plan_estimated_total || 0) <= 0;
+    const showEmptyPlanWarning = (totalItems !== null && totalItems === 0) || hasZeroEstimate;
+
     return (
         <Modal
             isOpen={isOpen}
@@ -126,6 +132,19 @@ export default function SharePlanModal({ isOpen, onClose, plan }) {
                         'يعرض الرابط الاسم الأول، اسم العيادة، أسماء الإجراءات والأسنان والتكلفة وجدول الأقساط فقط — بدون هاتف أو تاريخ مرضي أو أشعة أو ملاحظات داخلية.'
                     )}
                 </p>
+
+                {showEmptyPlanWarning && (
+                    <div
+                        role="note"
+                        data-testid="share-plan-zero-warning"
+                        className="rounded-card border border-amber-200 bg-amber-50 p-3 text-xs font-medium text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200"
+                    >
+                        {t(
+                            'plan_share.empty_plan_warning',
+                            'تنبيه: هذه الخطة لا تحتوي على إجراءات مسعّرة بعد (التقدير 0 ج.م). يُفضّل إضافة إجراءات قبل مشاركتها مع المريض.'
+                        )}
+                    </div>
+                )}
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Input

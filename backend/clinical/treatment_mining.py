@@ -64,6 +64,92 @@ LEGACY_PENDING_STATUSES = (
     "proposed",
 )
 
+PROCEDURE_LABELS_AR: dict[str, str] = {
+    ProcedureCode.PROS_CROWN.value: "تركيبة / طربوش",
+    ProcedureCode.PROS_BRIDGE.value: "جسر ثابت",
+    ProcedureCode.ENDO_RCT.value: "علاج عصب",
+    ProcedureCode.REST_COMPOSITE.value: "حشو تجميلي",
+    ProcedureCode.IMPLANT_FIXTURE.value: "زراعة سن",
+    ProcedureCode.IMPLANT_CROWN.value: "تركيبة فوق زراعة",
+    ProcedureCode.SURG_EXTRACTION.value: "خلع",
+    ProcedureCode.PROS_DENTURE.value: "طقم أسنان",
+}
+
+PROCEDURE_LABELS_EN: dict[str, str] = {
+    ProcedureCode.PROS_CROWN.value: "Crown Restoration",
+    ProcedureCode.PROS_BRIDGE.value: "Fixed Bridge",
+    ProcedureCode.ENDO_RCT.value: "Root Canal Treatment",
+    ProcedureCode.REST_COMPOSITE.value: "Composite Restoration",
+    ProcedureCode.IMPLANT_FIXTURE.value: "Implant Fixture",
+    ProcedureCode.IMPLANT_CROWN.value: "Implant Crown",
+    ProcedureCode.SURG_EXTRACTION.value: "Extraction",
+    ProcedureCode.PROS_DENTURE.value: "Removable Denture",
+}
+
+RULE_URGENCY_POINTS: dict[str, int] = {
+    RULE_STARTED_NO_NEXT_VISIT: 35,
+    RULE_RCT_NO_CROWN: 30,
+    RULE_STALE_PLAN_ITEM: 20,
+    RULE_LEGACY_PENDING: 15,
+}
+
+
+def resolve_procedure_labels(procedure_code: str | None) -> tuple[str, str]:
+    raw = str(procedure_code or "").strip()
+    if not raw:
+        return ("إجراء علاجي", "Dental Procedure")
+    upper = raw.upper()
+    ar = PROCEDURE_LABELS_AR.get(upper, raw)
+    en = PROCEDURE_LABELS_EN.get(upper, raw)
+    return (ar, en)
+
+
+def compute_candidate_priority_score(
+    *,
+    rule_key: str,
+    days_elapsed: int,
+    estimated_value: Decimal,
+    has_phone: bool,
+    outreach_status: str,
+) -> tuple[int, str]:
+    """Return (priority_score 0..100, priority_tier 'high'|'medium'|'low')."""
+    score = RULE_URGENCY_POINTS.get(rule_key, 15)
+
+    # Recency warmth curve (14-60d converts best; older decays smoothly)
+    if days_elapsed <= 30:
+        score += 35
+    elif days_elapsed <= 60:
+        score += 30
+    elif days_elapsed <= 90:
+        score += 22
+    elif days_elapsed <= 180:
+        score += 14
+    else:
+        score += 6
+
+    # Revenue value weight (0..20)
+    val = as_decimal(estimated_value)
+    if val >= Decimal("3000"):
+        score += 20
+    elif val >= Decimal("1500"):
+        score += 16
+    elif val >= Decimal("800"):
+        score += 12
+    elif val >= Decimal("300"):
+        score += 8
+    elif val > Decimal("0"):
+        score += 4
+
+    # Contactability & outreach freshness (0..10)
+    if has_phone:
+        score += 6
+    if outreach_status == "pending":
+        score += 4
+
+    score = max(0, min(100, int(score)))
+    tier = "high" if score >= 75 else ("medium" if score >= 50 else "low")
+    return score, tier
+
 
 def _as_aware_utc(dt: datetime | None) -> datetime | None:
     if dt is None:
@@ -874,9 +960,22 @@ async def evaluate_treatment_mining(
             by_rule_counts[item["rule_key"]] += 1
             by_rule_totals[item["rule_key"]] += est_dec
 
+        label_ar, label_en = resolve_procedure_labels(item.get("procedure_code"))
+        priority_score, priority_tier = compute_candidate_priority_score(
+            rule_key=item["rule_key"],
+            days_elapsed=item["days_elapsed"],
+            estimated_value=est_dec,
+            has_phone=bool((item.get("patient_phone") or "").strip()),
+            outreach_status=outreach_status,
+        )
+
         enriched.append(
             {
                 **item,
+                "procedure_label_ar": label_ar,
+                "procedure_label_en": label_en,
+                "priority_score": priority_score,
+                "priority_tier": priority_tier,
                 "estimated_value": _fmt_money(est_dec),
                 "outreach_status": outreach_status,
                 "outreach": _serialize_outreach(outreach) if outreach is not None else None,
@@ -924,7 +1023,7 @@ async def evaluate_treatment_mining(
         filtered = [c for c in filtered if c["outreach_status"] == status_filter]
 
     filtered.sort(
-        key=lambda c: (-float(c["estimated_value"]), -c["days_elapsed"], c["patient_id"])
+        key=lambda c: (-c["priority_score"], -float(c["estimated_value"]), c["days_elapsed"], c["patient_id"])
     )
     return {"summary": summary, "candidates": filtered}
 

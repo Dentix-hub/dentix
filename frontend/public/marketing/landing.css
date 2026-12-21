@@ -2554,7 +2554,8 @@ body.is-footer-visible .chapter-dock {
     right: 0;
     max-width: none;
     width: 100%;
-    justify-content: safe center;
+    justify-content: flex-start;
+    scroll-padding-inline: 12px;
     border-radius: 0;
     border-inline: 0;
     border-top: 0;

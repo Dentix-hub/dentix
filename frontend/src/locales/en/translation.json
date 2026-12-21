@@ -642,6 +642,7 @@
             "load_error": "Failed to load lab orders",
             "add_order": "New Lab Order",
             "table": {
+                "order_id": "Order #",
                 "date": "Date",
                 "delivery_date": "Delivery Date",
                 "lab": "Lab",
@@ -2100,11 +2101,20 @@
         },
         "template": {
             "label": "WhatsApp message template (editable)",
-            "placeholders": "Available placeholders: {patient_name} and {procedure}"
+            "placeholders": "Available placeholders: {patient_name} and {procedure}",
+            "reset_default": "Reset default"
         },
         "filters": {
             "rules": "Filter by rule",
-            "status": "Outreach status"
+            "status": "Outreach status",
+            "search_placeholder": "Search by patient name, phone, or procedure...",
+            "group_by_patient": "Group by patient",
+            "show_individual": "Show per procedure"
+        },
+        "priority": {
+            "high": "High priority",
+            "medium": "Medium priority",
+            "low": "Low priority"
         },
         "rules": {
             "all": "All rules",
@@ -2124,7 +2134,9 @@
         },
         "row": {
             "tooth": "Tooth {{tooth}}",
-            "days_elapsed": "{{days}} days ago"
+            "days_elapsed": "{{days}} days ago",
+            "no_phone": "No phone",
+            "items_count": "{{count}} procedures"
         },
         "actions": {
             "whatsapp": "WhatsApp",
@@ -5131,6 +5143,9 @@
         "cancel_plan": "Cancel Plan",
         "cancel_confirm_title": "Confirm Plan Cancellation",
         "cancel_confirm_desc": "Are you sure you want to cancel this installment plan? Previous payments will be preserved and unpaid installments will be cancelled.",
+        "show_cancelled": "Show cancelled plans ({{count}})",
+        "hide_cancelled": "Hide cancelled plans ({{count}})",
+        "no_active_plans": "No active installment plans right now.",
         "col_due_date": "Due Date",
         "col_amount": "Amount",
         "col_paid": "Paid",
@@ -5169,6 +5184,7 @@
         "share_btn": "Share",
         "modal_title": "Share Treatment Plan with Patient",
         "privacy_summary": "The link shows only first name, clinic name, procedure names, teeth, cost, and installment schedule — no phone number, medical history, X-rays, or internal notes.",
+        "empty_plan_warning": "Note: This plan has no priced procedures yet (0 EGP estimate). Consider adding procedures before sharing with the patient.",
         "expiry_label": "Expiry (Days)",
         "require_last4_label": "Protect with last 4 digits of phone",
         "generate_btn": "Generate Share Link",
