@@ -47,11 +47,14 @@ from .clinical import (
     TreatmentSessionCreate,
     TreatmentSession,
     ToothProcedureItem,
+    MultiToothItem,
+    MultiToothTreatmentCreate,
     ToothMultiProcedureCreate,
     ToothFindingItem,
     ToothFindingCreate,
     ToothSymptomCreate,
     ToothClinicalRecordResponse,
+    MultiToothTreatmentResponse,
 )
 
 # Clinical Treatment Plans (Slice G9a & G9b)
@@ -379,6 +382,10 @@ __all__ = [
     "ToothStatus",
     "TreatmentBase",
     "TreatmentCreate",
+    "ToothProcedureItem",
+    "MultiToothItem",
+    "MultiToothTreatmentCreate",
+    "MultiToothTreatmentResponse",
     "Treatment",
     "ProcedureBase",
     "ProcedureCreate",

@@ -12,7 +12,7 @@ import { formatTreatmentNotesForDisplay, isInternalLabLinkNote } from '@/utils/f
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
 import { getMaterials, getStockSummary } from '@/api/inventory';
-import { getLaboratories, getPatientLabOrders, createLabPayment, updateLabOrder, evaluateMedicalAlerts, confirmMedicalAlert } from '@/api';
+import { getLaboratories, getPatientLabOrders, createLabPayment, createMultiToothTreatment, updateLabOrder, evaluateMedicalAlerts, confirmMedicalAlert } from '@/api';
 import MedicalAlertSafetyBanner from '@/features/patients/components/MedicalAlertSafetyBanner';
 import MedicalAlertConfirmModal from '@/features/patients/components/MedicalAlertConfirmModal';
 import TrackSessionModal from '@/features/inventory/components/TrackSessionModal';
@@ -47,6 +47,7 @@ export default function QuickTreatmentSheet({
     isOpen,
     onClose,
     onSave,
+    onSaveMultiTooth = null,
     onOpenDetails,
     onOpenCareSessions,
     initialData,
@@ -129,6 +130,7 @@ export default function QuickTreatmentSheet({
     const [paymentNotes, setPaymentNotes] = useState('');
     const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
     const [paymentError, setPaymentError] = useState('');
+    const [labOrderMode, setLabOrderMode] = useState('combined');
 
     // Phase 1B medical alert evaluation & confirmation state (flag-gated server-side)
     const [medicalAlerts, setMedicalAlerts] = useState([]);
@@ -256,6 +258,12 @@ export default function QuickTreatmentSheet({
     }, [isIsolatedToothPicker, selectedTeeth, treatment?.selectedTeeth, treatment?.toothKeys, treatment?.tooth_number, initialData?.selectedTeeth]);
 
     const isMultiTooth = !isEditing && effectiveTeeth.length > 1;
+    const combinedFdiTeeth = useMemo(() => {
+        const teeth = effectiveTeeth
+            .map((tk) => String(palmerToFdi(tk) || tk || '').trim())
+            .filter(Boolean);
+        return Array.from(new Set(teeth)).sort((a, b) => Number(a) - Number(b));
+    }, [effectiveTeeth]);
 
     const effectiveSurfacesByTooth = useMemo(() => {
         if (isIsolatedToothPicker) {
@@ -353,6 +361,7 @@ export default function QuickTreatmentSheet({
         setPaymentAmount('');
         setPaymentNotes('');
         setPaymentError('');
+        setLabOrderMode('combined');
 
         // Only preserve an explicit condition choice if one was explicitly passed in initialData;
         // do NOT treat incidental initial diagnosis or parent selectedToothCondition as an explicit write.
@@ -418,16 +427,43 @@ export default function QuickTreatmentSheet({
         const workItemId = treatment?.work_item_id || treatment?.clinical_work_item_id;
         const noteMatch = String(treatment?.notes || '').match(/Link:LabOrder:(\d+)/);
         const noteOrderId = noteMatch ? noteMatch[1] : null;
-        return activeOrders.find((o) => (
+        const exactMatch = activeOrders.find((o) => (
             (treatmentId != null && String(o.treatment_id) === String(treatmentId))
             || (workItemId != null && String(o.work_item_id) === String(workItemId))
             || (noteOrderId != null && String(o.id) === noteOrderId)
-        )) || null;
+        ));
+        if (exactMatch) return exactMatch;
+
+        if (
+            treatmentId != null
+            && treatment?.lab_choice !== 'in_clinic'
+            && treatment?.tooth_number
+        ) {
+            const targetTooth = String(palmerToFdi(treatment.tooth_number) || treatment.tooth_number).trim();
+            const procName = String(treatment?.procedure || '').trim().toLowerCase();
+            if (targetTooth && procName) {
+                return activeOrders.find((o) => {
+                    const tokens = String(o.tooth_number || '')
+                        .split(',')
+                        .map((tok) => tok.trim())
+                        .filter(Boolean);
+                    return (
+                        tokens.length > 1
+                        && tokens.includes(targetTooth)
+                        && String(o.work_type || '').trim().toLowerCase() === procName
+                    );
+                }) || null;
+            }
+        }
+        return null;
     }, [
         treatment?.id,
         treatment?.work_item_id,
         treatment?.clinical_work_item_id,
         treatment?.notes,
+        treatment?.lab_choice,
+        treatment?.tooth_number,
+        treatment?.procedure,
         patientLabOrdersList,
     ]);
 
@@ -896,6 +932,104 @@ export default function QuickTreatmentSheet({
                     } else {
                         handleSaveError(error, forceSkipStock);
                     }
+                }
+                return;
+            }
+
+            // Multi-tooth combined prosthetic lab order (single LabOrder spanning all selected teeth)
+            if (
+                isProsthetic
+                && labData.laboratory_id
+                && labData.laboratory_id !== 'in_clinic'
+                && labOrderMode === 'combined'
+            ) {
+                const seenToothNums = new Set();
+                const teethItems = [];
+                for (const toothKey of effectiveTeeth) {
+                    const toothFdiNum = Number(palmerToFdi(toothKey) || toothKey);
+                    if (!Number.isFinite(toothFdiNum) || seenToothNums.has(toothFdiNum)) continue;
+                    seenToothNums.add(toothFdiNum);
+                    const toothSurfaces = getSurfacesForTooth(toothKey);
+                    teethItems.push({
+                        tooth_number: toothFdiNum,
+                        surfaces: toothSurfaces.length > 0 ? toothSurfaces : undefined,
+                        surface: toothSurfaces.length > 0 ? toothSurfaces.join('') : undefined,
+                        target_kind: toothSurfaces.length > 0 ? 'surface' : (cleanTreatment.target_kind || 'tooth'),
+                    });
+                }
+
+                const basePayload = buildTreatmentPayload(
+                    {
+                        ...cleanTreatment,
+                        status: currentStatus,
+                    },
+                    {
+                        consumedMaterials,
+                        procedures: safeProcedures,
+                        isEditing: false,
+                        forceSkipStock,
+                    },
+                );
+
+                const deliveryDateValue = labData.delivery_date
+                    ? (String(labData.delivery_date).includes('T') ? labData.delivery_date : `${labData.delivery_date}T00:00:00`)
+                    : undefined;
+
+                const multiToothPayload = {
+                    patient_id: Number(patient?.id || cleanTreatment.patient_id),
+                    teeth: teethItems,
+                    procedure: basePayload.procedure,
+                    diagnosis: basePayload.diagnosis || '',
+                    cost: basePayload.cost,
+                    discount: basePayload.discount,
+                    doctor_id: basePayload.doctor_id || undefined,
+                    canal_count: basePayload.canal_count,
+                    canal_lengths: basePayload.canal_lengths || undefined,
+                    sessions: basePayload.sessions || undefined,
+                    complications: basePayload.complications || undefined,
+                    notes: basePayload.notes || undefined,
+                    status: basePayload.status,
+                    consumedMaterials: basePayload.consumedMaterials,
+                    skip_stock_check: basePayload.skip_stock_check,
+                    price_list_id: basePayload.price_list_id || undefined,
+                    ...(isNativeWritesEnabled ? {
+                        lab_choice: 'external_lab',
+                        idempotency_key: requestKeyFor(`multi_${combinedFdiTeeth.join('_')}`),
+                    } : {}),
+                    lab_order: {
+                        laboratory_id: parseInt(labData.laboratory_id, 10),
+                        work_type: basePayload.procedure,
+                        tooth_number: combinedFdiTeeth.join(', '),
+                        ...(labData.shade ? { shade: labData.shade } : {}),
+                        ...(labData.material ? { material: labData.material } : {}),
+                        ...(deliveryDateValue ? { delivery_date: deliveryDateValue } : {}),
+                        ...(labData.notes ? { notes: labData.notes } : {}),
+                        cost: parseFloat(labData.cost) || 0,
+                        paid_now: parseFloat(labData.paid_now) || 0,
+                        price_to_patient: 0,
+                    },
+                    ...(explicitToothCondition ? { explicit_tooth_condition: explicitToothCondition } : {}),
+                };
+
+                try {
+                    setLinkError(null);
+                    if (typeof onSaveMultiTooth === 'function') {
+                        await onSaveMultiTooth(multiToothPayload, { skipToast: true, skipRefetch: true, keepSheetOpen: true });
+                    } else {
+                        await createMultiToothTreatment(multiToothPayload);
+                    }
+                    if (typeof onRefetch === 'function') {
+                        await onRefetch();
+                    }
+                    toast.success(
+                        t('quick_treatment_sheet.multi_save_combined_lab_success', 'تم حفظ الإجراءات لـ {{count}} أسنان في طلب معمل واحد مجمع', {
+                            count: teethItems.length,
+                        })
+                    );
+                    onSelectionChange?.([]);
+                    onClose?.();
+                } catch (error) {
+                    handleSaveError(error, forceSkipStock);
                 }
                 return;
             }
@@ -1523,6 +1657,10 @@ export default function QuickTreatmentSheet({
                             paymentError={paymentError}
                             setPaymentError={setPaymentError}
                             handleRecordLabPayment={handleRecordLabPayment}
+                            isMultiTooth={isMultiTooth}
+                            selectedTeethFdi={combinedFdiTeeth}
+                            labOrderMode={labOrderMode}
+                            setLabOrderMode={setLabOrderMode}
                             t={t}
                         />
                     )}
@@ -1741,6 +1879,7 @@ QuickTreatmentSheet.propTypes = {
     isOpen: PropTypes.bool.isRequired,
     onClose: PropTypes.func.isRequired,
     onSave: PropTypes.func.isRequired,
+    onSaveMultiTooth: PropTypes.func,
     onOpenDetails: PropTypes.func,
     initialData: PropTypes.object,
     isEditing: PropTypes.bool,

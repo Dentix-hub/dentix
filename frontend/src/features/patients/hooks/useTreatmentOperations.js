@@ -3,7 +3,7 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { invalidatePatientClinicalQueries } from '../utils/invalidatePatientClinicalQueries';
 import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
-import { createTreatment, updateTreatment, updateToothStatus, createLabOrder } from '@/api';
+import { createTreatment, createMultiToothTreatment, updateTreatment, updateToothStatus, createLabOrder } from '@/api';
 import { palmerToFdi } from '@/utils/toothUtils';
 import { formatApiError } from '@/utils/formatApiError';
 import { toast } from '@/shared/ui';
@@ -251,5 +251,91 @@ export const useTreatmentOperations = ({
         }
     }, [patientId, editingTreatmentId, refetchTeeth, refetchClinicalData, setIsTreatmentSheetOpen, setEditingTreatmentId, t]);
 
-    return { handleSaveTreatment, refetchClinicalData };
+    const handleSaveMultiToothTreatment = useCallback(async (data, options = {}) => {
+        const {
+            skipToast = false,
+            skipRefetch = false,
+            keepSheetOpen = false,
+        } = options;
+
+        try {
+            const payload = { ...data };
+            const conditionToUpdate = payload.explicit_tooth_condition;
+            delete payload.explicit_tooth_condition;
+            delete payload.prefill_source;
+            delete payload.materials_usage;
+            delete payload.raw_tooth_number;
+            delete payload.escalated_from_quick_sheet;
+            delete payload.escalation_error;
+
+            const res = await createMultiToothTreatment({
+                ...payload,
+                patient_id: parseInt(patientId, 10),
+            });
+            const savedResult = res?.data || res;
+
+            if (conditionToUpdate && Array.isArray(payload.teeth) && payload.teeth.length > 0) {
+                for (const toothItem of payload.teeth) {
+                    const fdiNumber = typeof toothItem.tooth_number === 'string'
+                        ? palmerToFdi(toothItem.tooth_number)
+                        : toothItem.tooth_number;
+                    if (!fdiNumber) continue;
+                    try {
+                        await updateToothStatus({
+                            patient_id: parseInt(patientId, 10),
+                            tooth_number: fdiNumber,
+                            condition: conditionToUpdate,
+                        });
+                    } catch (e) {
+                        logger.error("Failed to update tooth status", e);
+                        toast.error(t('patient_details.alerts.tooth_update_fail'));
+                    }
+                }
+                await refetchTeeth();
+            }
+
+            if (!keepSheetOpen) {
+                setIsTreatmentSheetOpen?.(false);
+                setEditingTreatmentId(null);
+            }
+            if (!skipRefetch) {
+                await refetchClinicalData();
+            }
+            if (!skipToast) {
+                toast.success(t('patient_details.alerts.treatment_save_success'));
+            }
+            return savedResult;
+        } catch (err) {
+            logger.error(err);
+            const res = err.response?.data;
+            const detail = res?.detail;
+            const envelope = res?.error;
+            const msg = envelope?.details?.message || envelope?.message || detail || res?.message;
+
+            const isConfirmOpen = (
+                detail?.code === "CONFIRM_OPEN_REQUIRED" ||
+                envelope?.details?.code === "CONFIRM_OPEN_REQUIRED" ||
+                (typeof msg === 'string' && msg.includes('CONFIRM_OPEN_REQUIRED'))
+            );
+            const isStockError = err.response?.status === 400 && (
+                (typeof detail === 'string' && (detail.includes('مخزون') || detail.includes('stock') || detail.includes('Insufficient'))) ||
+                (typeof msg === 'string' && (msg.includes('مخزون') || msg.includes('Insufficient')))
+            );
+            const isClinicalLink = (
+                (typeof detail === 'string' && detail.startsWith('CLINICAL_LINK_')) ||
+                (typeof msg === 'string' && msg.includes('CLINICAL_LINK_'))
+            );
+
+            if (isConfirmOpen || isStockError || isClinicalLink) {
+                throw err;
+            }
+
+            const finalMsg = formatApiError(err, t('patient_details.alerts.treatment_save_fail'));
+            toast.error(finalMsg);
+            err.alreadyNotified = true;
+            throw err;
+        }
+    }, [patientId, refetchTeeth, refetchClinicalData, setIsTreatmentSheetOpen, setEditingTreatmentId, t]);
+
+    return { handleSaveTreatment, handleSaveMultiToothTreatment, refetchClinicalData };
 };

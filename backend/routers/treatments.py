@@ -151,6 +151,23 @@ async def update_tooth_status(
 
 
 @router.post(
+    "/multi-tooth",
+    response_model=StandardResponse[schemas.MultiToothTreatmentResponse],
+    summary="Record multi-tooth treatment with optional single combined lab order",
+    description="Record one procedure across multiple teeth atomically with optional single combined prosthetic lab order.",
+)
+async def create_multi_tooth_treatment(
+    multi_data: schemas.MultiToothTreatmentCreate,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.TREATMENT_PLAN_WRITE)),
+):
+    await ensure_patient_visible(db, current_user, multi_data.patient_id)
+    treatment_svc = get_treatment_service(db, current_user.tenant_id, current_user)
+    result = await treatment_svc.create_multi_tooth_treatment(multi_data)
+    return success_response(data=result, message="Multi-tooth treatments recorded successfully")
+
+
+@router.post(
     "/multi-procedure",
     response_model=StandardResponse[schemas.ToothClinicalRecordResponse],
     summary="Record multi-procedure treatment on a tooth",

@@ -6,7 +6,7 @@ from typing import Optional, Literal
 from datetime import datetime
 from decimal import Decimal
 from .patient import PatientSummary
-from .laboratory import LabOrderCreate
+from .laboratory import LabOrder, LabOrderCreate
 from .procedure_chart_style import ProcedureChartStyleEmbedded
 from backend.core.money import NonNegativeMoney
 
@@ -292,6 +292,77 @@ class ToothProcedureItem(BaseModel):
         return self
 
 
+class MultiToothItem(BaseModel):
+    """Single tooth target within a multi-tooth treatment request."""
+    tooth_number: int
+    surface: Optional[str] = None
+    surfaces: Optional[list[str]] = None
+    target_kind: Optional[str] = None
+    idempotency_key: Optional[str] = Field(None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+
+    @model_validator(mode="after")
+    def validate_item_surfaces(self):
+        valid_surfaces = {"M", "D", "O", "I", "B", "L", "P"}
+        if self.surfaces:
+            normalized = []
+            for s in self.surfaces:
+                s_clean = s.strip().upper()
+                if s_clean not in valid_surfaces:
+                    raise ValueError(f"Invalid surface code '{s}'. Allowed: {sorted(valid_surfaces)}")
+                if s_clean not in normalized:
+                    normalized.append(s_clean)
+            self.surfaces = normalized
+            if not self.surface:
+                self.surface = "".join(sorted(normalized))
+            self.target_kind = "surface"
+        elif self.surface:
+            letters = [c.upper() for c in self.surface.replace(",", "").replace(" ", "").strip()]
+            for c in letters:
+                if c not in valid_surfaces:
+                    raise ValueError(f"Invalid surface code '{c}'. Allowed: {sorted(valid_surfaces)}")
+            self.surfaces = sorted(list(set(letters)))
+            self.surface = "".join(self.surfaces)
+            self.target_kind = "surface"
+        elif not self.target_kind:
+            self.target_kind = "tooth"
+        return self
+
+
+class MultiToothTreatmentCreate(BaseModel):
+    """Payload to record a single procedure across multiple teeth with an optional combined lab order."""
+    patient_id: int
+    teeth: list[MultiToothItem] = Field(..., min_length=1, max_length=32)
+    procedure: str = Field(..., min_length=1)
+    diagnosis: Optional[str] = ""
+    cost: NonNegativeMoney = Decimal("0.00")
+    discount: NonNegativeMoney = Decimal("0.00")
+    doctor_id: Optional[int] = None
+    date: Optional[datetime] = None
+    canal_count: Optional[int] = None
+    canal_lengths: Optional[str] = None
+    sessions: Optional[str] = None
+    complications: Optional[str] = None
+    notes: Optional[str] = None
+    status: str = "Done"
+    lab_choice: Optional[Literal["external_lab", "in_clinic"]] = None
+    lab_order: Optional[LabOrderCreate] = None
+    consumedMaterials: Optional[list[ConsumedMaterialItem]] = None
+    skip_stock_check: Optional[bool] = False
+    price_list_id: Optional[int] = None
+    idempotency_key: Optional[str] = Field(None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+
+    @model_validator(mode="after")
+    def validate_multi_tooth(self):
+        if not self.procedure.strip():
+            raise ValueError("Procedure name cannot be empty")
+        if self.discount > self.cost:
+            raise ValueError("discount cannot exceed procedure cost")
+        tooth_numbers = [item.tooth_number for item in self.teeth]
+        if len(set(tooth_numbers)) != len(tooth_numbers):
+            raise ValueError("لا يمكن تكرار نفس السن في نفس الطلب")
+        return self
+
+
 class ToothMultiProcedureCreate(BaseModel):
     """Payload to record multiple procedures and optional findings on a single tooth."""
     patient_id: int
@@ -402,6 +473,15 @@ class ToothClinicalRecordResponse(BaseModel):
     work_item_ids: list[int] = Field(default_factory=list)
     event_ids: list[int] = Field(default_factory=list)
     message: str = "Clinical record saved successfully"
+
+
+class MultiToothTreatmentResponse(BaseModel):
+    """Response returned when recording a procedure across multiple teeth atomically."""
+    patient_id: int
+    teeth: list[int] = Field(default_factory=list)
+    treatments: list[Treatment] = Field(default_factory=list)
+    lab_order: Optional[LabOrder] = None
+    message: str = "Multi-tooth treatments recorded successfully"
 
 
 class ProcedureBase(BaseModel):

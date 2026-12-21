@@ -61,8 +61,18 @@ const QuickTreatmentLabSection = ({
     paymentError,
     setPaymentError,
     handleRecordLabPayment,
+    isMultiTooth = false,
+    selectedTeethFdi = [],
+    labOrderMode = 'combined',
+    setLabOrderMode = null,
     t,
-}) => (
+}) => {
+    const teethCount = selectedTeethFdi.length;
+    const isCombinedMulti = isMultiTooth && labOrderMode === 'combined' && labData.laboratory_id && labData.laboratory_id !== 'in_clinic';
+    const isSeparateMulti = isMultiTooth && labOrderMode === 'separate' && labData.laboratory_id && labData.laboratory_id !== 'in_clinic';
+    const unitLabCost = parseFloat(labData.cost) || 0;
+
+    return (
     <div className="space-y-3 rounded-2xl border border-teal-200 bg-teal-50/50 p-4 dark:border-teal-900/50 dark:bg-teal-950/30">
         <div className="flex items-center justify-between">
             <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800 dark:text-teal-300">
@@ -108,6 +118,11 @@ const QuickTreatmentLabSection = ({
                 </div>
                 <div className="flex flex-wrap gap-2 text-xs text-slate-600 dark:text-slate-400">
                     {linkedLabOrder.work_type && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{linkedLabOrder.work_type}</span>}
+                    {linkedLabOrder.tooth_number && (
+                        <span className="rounded bg-slate-100 px-2 py-0.5 tabular-nums dark:bg-slate-800">
+                            {t('quick_treatment_sheet.lab_teeth_chip', 'الأسنان: {{teeth}}', { teeth: linkedLabOrder.tooth_number })}
+                        </span>
+                    )}
                     {linkedLabOrder.material && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{linkedLabOrder.material}</span>}
                     {linkedLabOrder.shade && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">Shade: {linkedLabOrder.shade}</span>}
                     {linkedLabOrder.delivery_date && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">Delivery: {linkedLabOrder.delivery_date}</span>}
@@ -296,10 +311,54 @@ const QuickTreatmentLabSection = ({
                 </div>
 
                 {labData.laboratory_id !== 'in_clinic' && (<>
+                {isMultiTooth && labData.laboratory_id && typeof setLabOrderMode === 'function' && (
+                    <div className="space-y-2 rounded-xl border border-teal-200/80 bg-white/80 p-2.5 dark:border-teal-900/50 dark:bg-slate-900/60">
+                        <div
+                            data-testid="lab-order-mode-toggle"
+                            className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-surface-subtle p-1"
+                        >
+                            <button
+                                type="button"
+                                data-testid="lab-order-mode-combined"
+                                aria-pressed={labOrderMode === 'combined'}
+                                onClick={() => setLabOrderMode('combined')}
+                                className={`rounded-md px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                                    labOrderMode === 'combined'
+                                        ? 'bg-teal-600 text-white shadow-xs'
+                                        : 'text-text-secondary hover:text-text-primary'
+                                }`}
+                            >
+                                {t('quick_treatment_sheet.lab_mode_combined', 'طلب واحد مجمع')}
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="lab-order-mode-separate"
+                                aria-pressed={labOrderMode === 'separate'}
+                                onClick={() => setLabOrderMode('separate')}
+                                className={`rounded-md px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                                    labOrderMode === 'separate'
+                                        ? 'bg-teal-600 text-white shadow-xs'
+                                        : 'text-text-secondary hover:text-text-primary'
+                                }`}
+                            >
+                                {t('quick_treatment_sheet.lab_mode_separate', 'طلب منفصل لكل سن')}
+                            </button>
+                        </div>
+                        <p className="text-xs text-teal-800 dark:text-teal-200">
+                            {labOrderMode === 'combined'
+                                ? t('quick_treatment_sheet.lab_mode_combined_hint', 'سيُرسل طلب معمل واحد شامل للأسنان: {{teeth}}', { teeth: selectedTeethFdi.join(', ') })
+                                : t('quick_treatment_sheet.lab_mode_separate_hint', 'سيُنشأ {{count}} طلبات معمل منفصلة (طلب لكل سن)', { count: teethCount })}
+                        </p>
+                    </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label htmlFor="quick-treatment-lab-cost" className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-300">
-                            {t('quick_treatment_sheet.lab_cost_label', 'تكلفة المعمل')}
+                            {isCombinedMulti
+                                ? t('quick_treatment_sheet.lab_cost_combined_label', 'إجمالي تكلفة المعمل للتركيبة ({{count}} وحدات)', { count: teethCount })
+                                : isSeparateMulti
+                                    ? t('quick_treatment_sheet.lab_cost_unit_label', 'تكلفة المعمل للسن الواحد')
+                                    : t('quick_treatment_sheet.lab_cost_label', 'تكلفة المعمل')}
                         </label>
                         <input
                             id="quick-treatment-lab-cost"
@@ -314,6 +373,11 @@ const QuickTreatmentLabSection = ({
                             placeholder="0.00"
                             className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
+                        {isSeparateMulti && unitLabCost > 0 && (
+                            <p className="mt-1 text-xs font-semibold text-teal-700 tabular-nums dark:text-teal-300">
+                                {teethCount} × {unitLabCost} = {Math.round(teethCount * unitLabCost * 100) / 100}
+                            </p>
+                        )}
                     </div>
                     {parseFloat(labData.cost) > 0 && (
                         <div>
@@ -414,6 +478,7 @@ const QuickTreatmentLabSection = ({
             </div>
         )}
     </div>
-);
+    );
+};
 
 export default QuickTreatmentLabSection;

@@ -22,6 +22,24 @@ def matching_procedure(first, second):
     return first_code is not None and first_code == second_code
 
 
+def parse_lab_order_teeth(tooth_number: str | None) -> set[str]:
+    """Parse a comma-separated lab order tooth_number string into stripped tokens."""
+    if not tooth_number:
+        return set()
+    return {tok.strip() for tok in str(tooth_number).split(",") if tok.strip()}
+
+
+def lab_order_matches_tooth(order_tooth_number: str | None, tooth_number: int | str | None) -> bool:
+    """Return True when a lab order applies to tooth_number (single or multi-tooth)."""
+    order_teeth = parse_lab_order_teeth(order_tooth_number)
+    if not order_teeth or tooth_number is None:
+        return True
+    target = str(tooth_number).strip()
+    if not target:
+        return True
+    return target in order_teeth
+
+
 async def validate_work_item_lab_link(db, *, tenant_id, work_item, order):
     if work_item.kind != 'procedure' or not matching_procedure(work_item.code, order.work_type):
         raise ValueError('إجراء طلب المعمل لا يطابق العلاج')
@@ -29,13 +47,14 @@ async def validate_work_item_lab_link(db, *, tenant_id, work_item, order):
         models.ClinicalWorkItemTarget.tenant_id == tenant_id,
         models.ClinicalWorkItemTarget.work_item_id == work_item.id,
     ))).scalars().all()
-    tooth_targets = {str(tooth) for tooth in targets if tooth}
-    if tooth_targets and order.tooth_number and str(order.tooth_number) not in tooth_targets:
+    tooth_targets = {str(tooth).strip() for tooth in targets if tooth and str(tooth).strip()}
+    order_teeth = parse_lab_order_teeth(order.tooth_number)
+    if tooth_targets and order_teeth and not (order_teeth.issubset(tooth_targets) or tooth_targets.issubset(order_teeth)):
         raise ValueError('سن طلب المعمل لا يطابق العلاج')
 
 
 def validate_treatment_lab_link(treatment, order):
     if not matching_procedure(treatment.procedure, order.work_type):
         raise ValueError('إجراء طلب المعمل لا يطابق العلاج')
-    if treatment.tooth_number is not None and order.tooth_number and str(treatment.tooth_number) != str(order.tooth_number):
+    if not lab_order_matches_tooth(order.tooth_number, treatment.tooth_number):
         raise ValueError('سن طلب المعمل لا يطابق العلاج')

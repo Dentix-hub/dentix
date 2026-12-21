@@ -12,6 +12,7 @@ vi.mock('@/api', () => ({
     createLabOrder: vi.fn(),
     updateLabOrder: vi.fn(),
     deleteLabOrder: vi.fn(),
+    createLabPayment: vi.fn(),
 }));
 
 vi.mock('@/shared/ui', async (importOriginal) => {
@@ -28,7 +29,11 @@ vi.mock('@/shared/ui', async (importOriginal) => {
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key, fallback) => (typeof fallback === 'string' ? fallback : key),
+        t: (key, fallback, options) => {
+            const template = typeof fallback === 'string' ? fallback : key;
+            if (!options || typeof options !== 'object') return template;
+            return template.replace(/\{\{(\w+)\}\}/g, (_, k) => (options[k] != null ? String(options[k]) : `{{${k}}}`));
+        },
     }),
 }));
 
@@ -436,5 +441,151 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
                 allowed_next_states: ['try_in', 'completed', 'cancelled'],
             }],
         });
+    });
+
+    it('shows Pay Lab button only for unpaid/partial active orders when canPayLab is true and hides otherwise', async () => {
+        const mockOrders = [
+            {
+                id: 801,
+                order_date: '2026-12-20',
+                laboratory_id: 1,
+                laboratory_name: 'Dental Art Lab',
+                work_type: 'Bridge',
+                tooth_number: '14, 15, 16',
+                status: 'in_progress',
+                payment_status: 'unpaid',
+                cost: 1200,
+                paid_amount: 0,
+                remaining_amount: 1200,
+                price_to_patient: 0,
+            },
+            {
+                id: 802,
+                order_date: '2026-12-20',
+                laboratory_id: 1,
+                laboratory_name: 'Dental Art Lab',
+                work_type: 'Crown',
+                tooth_number: '21',
+                status: 'completed',
+                payment_status: 'partial',
+                cost: 800,
+                paid_amount: 300,
+                remaining_amount: 500,
+                price_to_patient: 0,
+            },
+            {
+                id: 803,
+                order_date: '2026-12-20',
+                laboratory_id: 1,
+                laboratory_name: 'Dental Art Lab',
+                work_type: 'Crown',
+                tooth_number: '22',
+                status: 'completed',
+                payment_status: 'paid',
+                cost: 600,
+                paid_amount: 600,
+                remaining_amount: 0,
+                price_to_patient: 0,
+            },
+            {
+                id: 804,
+                order_date: '2026-12-20',
+                laboratory_id: 1,
+                laboratory_name: 'Dental Art Lab',
+                work_type: 'Crown',
+                tooth_number: '23',
+                status: 'cancelled',
+                payment_status: 'unpaid',
+                cost: 500,
+                paid_amount: 0,
+                remaining_amount: 0,
+                price_to_patient: 0,
+            },
+        ];
+
+        api.getPatientLabOrders.mockResolvedValue({ data: mockOrders });
+        const { unmount } = renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} canPayLab={true} />);
+
+        expect(await screen.findByTestId('lab-order-pay-btn-801')).toBeInTheDocument();
+        expect(screen.getByTestId('lab-order-pay-btn-802')).toBeInTheDocument();
+        expect(screen.queryByTestId('lab-order-pay-btn-803')).toBeNull();
+        expect(screen.queryByTestId('lab-order-pay-btn-804')).toBeNull();
+        expect(screen.getByTestId('lab-orders-prosthetics-cost')).toHaveTextContent('2600');
+        expect(screen.getByTestId('lab-orders-paid-remaining-summary')).toHaveTextContent('900');
+        expect(screen.getByTestId('lab-orders-paid-remaining-summary')).toHaveTextContent('1700');
+
+        unmount();
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} canPayLab={false} />);
+        expect(await screen.findByText('#801')).toBeInTheDocument();
+        expect(screen.queryByTestId('lab-order-pay-btn-801')).toBeNull();
+        expect(screen.queryByTestId('lab-order-pay-btn-802')).toBeNull();
+    });
+
+    it('opens lab payment modal, blocks overpay without alert, and updates order optimistically', async () => {
+        const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+        let resolveRefetch;
+        const initialOrder = {
+            id: 901,
+            order_date: '2026-12-20',
+            laboratory_id: 1,
+            laboratory_name: 'Dental Art Lab',
+            work_type: 'Bridge',
+            tooth_number: '14, 15, 16',
+            status: 'in_progress',
+            payment_status: 'unpaid',
+            cost: 1200,
+            paid_amount: 0,
+            remaining_amount: 1200,
+            price_to_patient: 0,
+        };
+        api.getPatientLabOrders
+            .mockResolvedValueOnce({ data: [initialOrder] })
+            .mockImplementation(() => new Promise((resolve) => {
+                resolveRefetch = resolve;
+            }));
+        api.createLabPayment.mockResolvedValueOnce({ data: { id: 55 } });
+
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} canPayLab={true} />);
+        fireEvent.click(await screen.findByTestId('lab-order-pay-btn-901'));
+
+        const modal = await screen.findByTestId('lab-order-payment-modal');
+        const amountInput = within(modal).getByLabelText(/المبلغ المدفوع/i);
+        expect(amountInput.value).toBe('1200');
+
+        // Overpay blocked inline without window.alert
+        fireEvent.change(amountInput, { target: { value: '1500' } });
+        fireEvent.submit(modal);
+        expect(alertSpy).not.toHaveBeenCalled();
+        expect(await within(modal).findByTestId('lab-payment-modal-error')).toHaveTextContent(
+            /المبلغ المدفوع يتجاوز المتبقي للطلب/i
+        );
+        expect(api.createLabPayment).not.toHaveBeenCalled();
+
+        // Partial payment succeeds and updates cache optimistically before refetch resolves
+        fireEvent.change(amountInput, { target: { value: '500' } });
+        fireEvent.change(within(modal).getByLabelText(/طريقة الدفع/i), { target: { value: 'Vodafone Cash' } });
+        fireEvent.change(within(modal).getByLabelText(/ملاحظات/i), { target: { value: 'دفعة أولى للجسر' } });
+        fireEvent.submit(modal);
+
+        await waitFor(() => {
+            expect(api.createLabPayment).toHaveBeenCalledWith(1, {
+                lab_order_id: 901,
+                amount: 500,
+                method: 'Vodafone Cash',
+                notes: 'دفعة أولى للجسر',
+            });
+        });
+        await waitFor(() => {
+            expect(screen.queryByTestId('lab-order-payment-modal')).not.toBeInTheDocument();
+        });
+        expect(screen.getByText('جزئي')).toBeInTheDocument();
+        expect(screen.getByText('500')).toBeInTheDocument();
+        expect(screen.getByTestId('lab-orders-paid-remaining-summary')).toHaveTextContent('500');
+        expect(screen.getByTestId('lab-orders-paid-remaining-summary')).toHaveTextContent('700');
+
+        resolveRefetch?.({
+            data: [{ ...initialOrder, paid_amount: 500, remaining_amount: 700, payment_status: 'partial' }],
+        });
+        alertSpy.mockRestore();
     });
 });

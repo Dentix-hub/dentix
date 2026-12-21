@@ -25,7 +25,8 @@ from backend import models, schemas
 from backend.services.pricing_service import get_pricing_service
 from backend.services.inventory_service import inventory_service
 from backend.utils.audit_logger import log_admin_action
-from backend.core.money import as_decimal, money_json_default
+from backend.core.money import as_decimal, money_json_default, quantize_money
+from backend.services.cache_service import invalidate_dashboard_cache
 
 logger = logging.getLogger(__name__)
 
@@ -724,6 +725,11 @@ class TreatmentService:
     async def _validate_lab_selection(self, data: schemas.TreatmentCreate, *, treatment_id: int | None = None):
         """Validate the rollout-gated combined treatment/lab input."""
         from backend.clinical.lab_choice import validate_lab_choice
+        from backend.clinical.lab_links import (
+            lab_order_matches_tooth,
+            matching_procedure,
+            parse_lab_order_teeth,
+        )
         from backend.clinical.catalog import CANONICAL_PROCEDURE_CODES
         from backend.core.permissions import Permission, has_permission
         from backend.services.feature_service import FeatureFlagService
@@ -745,6 +751,34 @@ class TreatmentService:
                 models.LabOrder.treatment_id == treatment_id,
                 or_(models.LabOrder.status.is_(None), models.LabOrder.status != "cancelled"),
             ).with_for_update())).scalars().first()
+            if existing is None and data.tooth_number is not None:
+                current_treatment = (await self.db.execute(select(models.Treatment).where(
+                    models.Treatment.id == treatment_id,
+                    models.Treatment.tenant_id == self.tenant_id,
+                ))).scalars().first()
+                if current_treatment and (
+                    current_treatment.lab_choice == "external_lab"
+                    or data.lab_choice == "external_lab"
+                ):
+                    target_tooth = str(data.tooth_number).strip()
+                    patient_orders_stmt = select(models.LabOrder).where(
+                        models.LabOrder.tenant_id == self.tenant_id,
+                        models.LabOrder.patient_id == data.patient_id,
+                        or_(models.LabOrder.status.is_(None), models.LabOrder.status != "cancelled"),
+                    ).order_by(models.LabOrder.id.desc())
+                    bind = self.db.bind or self.db.get_bind() if is_real_session else None
+                    if bind and bind.dialect.name == "postgresql":
+                        patient_orders_stmt = patient_orders_stmt.with_for_update()
+                    candidate_orders = (await self.db.execute(patient_orders_stmt)).scalars().all()
+                    for candidate in candidate_orders:
+                        teeth_tokens = parse_lab_order_teeth(candidate.tooth_number)
+                        if (
+                            len(teeth_tokens) > 1
+                            and target_tooth in teeth_tokens
+                            and matching_procedure(data.procedure, candidate.work_type)
+                        ):
+                            existing = candidate
+                            break
             if existing:
                 lab_id = (await self.db.execute(select(models.Laboratory.id).where(
                     models.Laboratory.id == existing.laboratory_id,
@@ -754,8 +788,8 @@ class TreatmentService:
                     raise HTTPException(status_code=422, detail="المعمل المرتبط بالعلاج غير صالح")
             if existing and (
                 existing.patient_id != data.patient_id
-                or (existing.tooth_number and existing.tooth_number != str(data.tooth_number))
-                or existing.work_type != data.procedure
+                or not lab_order_matches_tooth(existing.tooth_number, data.tooth_number)
+                or not matching_procedure(data.procedure, existing.work_type)
             ):
                 raise HTTPException(status_code=422, detail="بيانات طلب المعمل المرتبط لا تطابق العلاج")
         if existing and data.lab_choice == "in_clinic":
@@ -778,9 +812,9 @@ class TreatmentService:
                 raise HTTPException(status_code=422, detail="يوجد طلب معمل مرتبط بالفعل بهذا العلاج")
             if data.lab_order.patient_id not in (None, data.patient_id) or data.lab_order.treatment_id not in (None, treatment_id):
                 raise HTTPException(status_code=422, detail="بيانات طلب المعمل لا تطابق العلاج")
-            if data.lab_order.work_item_id is not None or data.lab_order.work_type != data.procedure:
+            if data.lab_order.work_item_id is not None or not matching_procedure(data.procedure, data.lab_order.work_type):
                 raise HTTPException(status_code=422, detail="إجراء طلب المعمل لا يطابق العلاج")
-            if data.lab_order.tooth_number is not None and str(data.lab_order.tooth_number) != str(data.tooth_number):
+            if not lab_order_matches_tooth(data.lab_order.tooth_number, data.tooth_number):
                 raise HTTPException(status_code=422, detail="سن طلب المعمل لا يطابق العلاج")
         return existing
 
@@ -970,6 +1004,328 @@ class TreatmentService:
             created_treatment.surfaces = surfaces
 
         return created_treatment
+
+    async def _format_lab_order_response(
+        self, order: models.LabOrder | None, *, patient_name: str | None = None
+    ) -> Optional[schemas.LabOrder]:
+        if order is None:
+            return None
+        from backend.clinical.lab_fsm import resolve_lab_fsm_mode
+        from backend.services.lab_service import format_lab_order_dict, get_order_payment_map
+
+        payment_map = await get_order_payment_map(self.db, self.tenant_id, [order.id])
+        fsm_mode = await resolve_lab_fsm_mode(self.db, self.tenant_id)
+        lab_name = (
+            await self.db.execute(
+                select(models.Laboratory.name).where(
+                    models.Laboratory.id == order.laboratory_id,
+                    models.Laboratory.tenant_id == self.tenant_id,
+                )
+            )
+        ).scalar_one_or_none()
+        order_dict = format_lab_order_dict(
+            order,
+            paid_amount=payment_map.get(order.id, Decimal("0.00")),
+            patient_name=patient_name,
+            laboratory_name=lab_name,
+            fsm_mode=fsm_mode,
+        )
+        return schemas.LabOrder.model_validate(order_dict)
+
+    async def create_multi_tooth_treatment(
+        self,
+        multi_data: schemas.MultiToothTreatmentCreate,
+    ) -> schemas.MultiToothTreatmentResponse:
+        """Record one procedure across multiple teeth atomically with an optional combined lab order."""
+        from backend import crud
+        from backend.clinical.catalog import CANONICAL_PROCEDURE_CODES
+        from backend.clinical.lab_choice import validate_lab_choice
+        from backend.clinical.lab_links import matching_procedure
+        from backend.core.permissions import Permission, has_permission
+        from backend.services.feature_service import FeatureFlagService
+        from backend.services.lab_service import LabService
+
+        multi_data = multi_data.model_copy(deep=True)
+        if multi_data.cost < 0 or multi_data.discount < 0:
+            raise HTTPException(status_code=422, detail="Treatment values cannot be negative")
+        if multi_data.discount > multi_data.cost:
+            raise HTTPException(status_code=422, detail="Discount cannot exceed treatment cost")
+        tooth_numbers = [item.tooth_number for item in multi_data.teeth]
+        if len(set(tooth_numbers)) != len(tooth_numbers):
+            raise HTTPException(status_code=422, detail="لا يمكن تكرار نفس السن في نفس الطلب")
+
+        patient = await crud.patient.get_patient(self.db, multi_data.patient_id, self.tenant_id)
+        if not patient:
+            raise HTTPException(status_code=404, detail="Patient not found")
+
+        is_real_session = isinstance(self.db, AsyncSession)
+        flag_fn = FeatureFlagService.is_feature_enabled
+        if not is_real_session and getattr(flag_fn, "__module__", "") == "backend.services.feature_service":
+            enabled = False
+        else:
+            enabled = await FeatureFlagService.is_feature_enabled(
+                self.db, "clinical_vnext_native_writes", self.tenant_id
+            )
+        if not enabled:
+            if multi_data.lab_choice is not None:
+                raise HTTPException(status_code=404, detail="ميزة اختيار المعمل غير مفعلة")
+        else:
+            procedure = (await self.db.execute(select(models.Procedure).where(
+                models.Procedure.name == multi_data.procedure,
+                or_(models.Procedure.tenant_id == self.tenant_id, models.Procedure.tenant_id.is_(None)),
+            ).order_by(models.Procedure.tenant_id.desc().nullslast()))).scalars().first()
+            category = procedure.category if procedure is not None else None
+            if category in {"معامل وتركيبات", "معامل وتركيبات خارجية"}:
+                category = "prosthodontic"
+            order_dump = multi_data.lab_order.model_dump(exclude_unset=True) if multi_data.lab_order is not None else None
+            procedure_code = procedure.code if procedure and procedure.code in CANONICAL_PROCEDURE_CODES else multi_data.procedure
+            validate_lab_choice(
+                procedure=procedure_code,
+                choice=multi_data.lab_choice,
+                lab_order=order_dump,
+                custom_category=category,
+            )
+
+        if multi_data.lab_order is not None:
+            if not has_permission(self.current_user.role, Permission.CLINICAL_WRITE):
+                raise HTTPException(status_code=403, detail="لا تملك صلاحية إنشاء طلب معمل")
+            if (
+                multi_data.lab_order.patient_id not in (None, multi_data.patient_id)
+                or multi_data.lab_order.treatment_id is not None
+                or multi_data.lab_order.work_item_id is not None
+            ):
+                raise HTTPException(status_code=422, detail="بيانات طلب المعمل لا تطابق العلاج")
+            if not matching_procedure(multi_data.procedure, multi_data.lab_order.work_type):
+                raise HTTPException(status_code=422, detail="إجراء طلب المعمل لا يطابق العلاج")
+            paid_now_d = quantize_money(as_decimal(getattr(multi_data.lab_order, "paid_now", 0)))
+            lab_cost_d = quantize_money(as_decimal(multi_data.lab_order.cost))
+            if paid_now_d > lab_cost_d:
+                raise HTTPException(status_code=422, detail="المبلغ المدفوع لا يمكن أن يتجاوز تكلفة الطلب")
+
+        base_key = multi_data.idempotency_key
+        request_fingerprint = None
+        derived_keys: list[Optional[str]] = [item.idempotency_key for item in multi_data.teeth]
+        if base_key:
+            raw_payload = multi_data.model_dump(mode="json", exclude={"idempotency_key"}, exclude_unset=True)
+            request_fingerprint = hashlib.sha256(
+                json.dumps(raw_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+            ).hexdigest()
+            derived_keys = [
+                base_key if idx == 0 else f"{base_key[:96]}_mt_{item.tooth_number}"
+                for idx, item in enumerate(multi_data.teeth)
+            ]
+            existing_first = await self._find_treatment_request(base_key, request_fingerprint, multi_data.patient_id)
+            if existing_first is not None:
+                existing_rows = (
+                    await self.db.execute(
+                        select(models.Treatment)
+                        .where(
+                            models.Treatment.tenant_id == self.tenant_id,
+                            models.Treatment.patient_id == multi_data.patient_id,
+                            models.Treatment.request_key.in_(derived_keys),
+                        )
+                        .options(selectinload(models.Treatment.treatment_sessions))
+                        .order_by(models.Treatment.id.asc())
+                    )
+                ).scalars().all()
+                existing_order = (
+                    await self.db.execute(
+                        select(models.LabOrder).where(
+                            models.LabOrder.tenant_id == self.tenant_id,
+                            models.LabOrder.treatment_id == existing_first.id,
+                            or_(models.LabOrder.status.is_(None), models.LabOrder.status != "cancelled"),
+                        ).order_by(models.LabOrder.id.desc())
+                    )
+                ).scalars().first()
+                formatted_existing_order = await self._format_lab_order_response(
+                    existing_order, patient_name=patient.name
+                )
+                return schemas.MultiToothTreatmentResponse(
+                    patient_id=multi_data.patient_id,
+                    teeth=sorted(tooth_numbers),
+                    treatments=[schemas.Treatment.model_validate(t) for t in existing_rows],
+                    lab_order=formatted_existing_order,
+                    message="Multi-tooth treatments recorded successfully",
+                )
+
+        # Up-front stock validation across all selected teeth (aggregated per material_id)
+        skip_stock = bool(multi_data.skip_stock_check)
+        if not skip_stock and multi_data.consumedMaterials:
+            totals_by_material: dict[int, float] = {}
+            tooth_count = len(multi_data.teeth)
+            for mat in multi_data.consumedMaterials:
+                totals_by_material[mat.material_id] = (
+                    totals_by_material.get(mat.material_id, 0.0) + (float(mat.quantity) * tooth_count)
+                )
+            aggregated = [
+                schemas.clinical.ConsumedMaterialItem(material_id=mat_id, quantity=qty)
+                for mat_id, qty in totals_by_material.items()
+            ]
+            await self.validate_treatment_stock(aggregated)
+
+        price_list_id = multi_data.price_list_id
+        template_for_price = schemas.TreatmentCreate(
+            patient_id=multi_data.patient_id,
+            tooth_number=multi_data.teeth[0].tooth_number,
+            procedure=multi_data.procedure,
+            cost=multi_data.cost,
+            discount=multi_data.discount,
+            price_list_id=price_list_id,
+        )
+        unit_price, price_snapshot = await self._calculate_price_and_snapshot(
+            template_for_price, price_list_id
+        )
+        doctor_id = multi_data.doctor_id if multi_data.doctor_id else self.current_user.id
+
+        if isinstance(self.db, AsyncSession):
+            connection = await self.db.connection()
+            if connection.dialect.name == "sqlite":
+                physical_transaction = await connection.run_sync(
+                    lambda sync_connection: sync_connection.connection.driver_connection.in_transaction
+                )
+                if not physical_transaction:
+                    await connection.exec_driver_sql("BEGIN")
+
+        created_treatments: List[models.Treatment] = []
+        per_tooth_meta: list[tuple[Optional[str], Optional[list[str]]]] = []
+        for idx, tooth_item in enumerate(multi_data.teeth):
+            item_notes = multi_data.notes
+            if tooth_item.surfaces:
+                surf_tag = f"[Surfaces: {', '.join(tooth_item.surfaces)}]"
+                if not item_notes:
+                    item_notes = surf_tag
+                elif "[Surface" not in item_notes:
+                    item_notes = f"{item_notes} {surf_tag}"
+            elif tooth_item.surface:
+                surf_tag = f"[Surface: {tooth_item.surface}]"
+                if not item_notes:
+                    item_notes = surf_tag
+                elif "[Surface" not in item_notes:
+                    item_notes = f"{item_notes} {surf_tag}"
+
+            single_data = schemas.TreatmentCreate(
+                patient_id=multi_data.patient_id,
+                tooth_number=tooth_item.tooth_number,
+                tooth_key=str(tooth_item.tooth_number),
+                diagnosis=multi_data.diagnosis or "",
+                procedure=multi_data.procedure,
+                lab_choice=multi_data.lab_choice,
+                lab_order=None,
+                doctor_id=doctor_id,
+                cost=multi_data.cost,
+                discount=multi_data.discount,
+                date=multi_data.date,
+                canal_count=multi_data.canal_count,
+                canal_lengths=multi_data.canal_lengths,
+                sessions=multi_data.sessions,
+                complications=multi_data.complications,
+                notes=item_notes,
+                status=multi_data.status,
+                surface=tooth_item.surface,
+                surfaces=tooth_item.surfaces,
+                target_kind=tooth_item.target_kind or ("surface" if tooth_item.surfaces else "tooth"),
+                consumedMaterials=multi_data.consumedMaterials,
+                skip_stock_check=skip_stock,
+                price_list_id=price_list_id,
+                idempotency_key=derived_keys[idx],
+            )
+            async with self.db.begin_nested():
+                created_t = await crud.billing.create_treatment(
+                    db=self.db,
+                    treatment=single_data,
+                    tenant_id=self.tenant_id,
+                    doctor_id=doctor_id,
+                    price_list_id=price_list_id,
+                    unit_price=unit_price,
+                    price_snapshot=price_snapshot,
+                    commit=False,
+                    request_fingerprint=request_fingerprint if base_key else None,
+                )
+            try:
+                async with self.db.begin_nested():
+                    await self._sync_clinical_work_item(created_t, surfaces=tooth_item.surfaces)
+            except Exception as exc:
+                logger.warning(
+                    "Skipping shadow clinical work item creation for treatment %s due to error: %s",
+                    created_t.id, exc, exc_info=True
+                )
+            if not skip_stock and multi_data.consumedMaterials:
+                await self.consume_treatment_stock(
+                    created_t.id,
+                    multi_data.consumedMaterials,
+                    patient_id=multi_data.patient_id,
+                )
+            await self.persist_treatment_material_usages(
+                created_t.id,
+                multi_data.consumedMaterials or [],
+                doctor_id=doctor_id,
+            )
+            log_admin_action(
+                db=self.db,
+                admin_user=self.current_user,
+                action="create",
+                entity_type="treatment",
+                entity_id=created_t.id,
+                details=f"Treatment '{multi_data.procedure}' (tooth {tooth_item.tooth_number}) for patient {multi_data.patient_id}",
+            )
+            created_treatments.append(created_t)
+            per_tooth_meta.append((tooth_item.surface, tooth_item.surfaces))
+
+        created_lab_order: Optional[models.LabOrder] = None
+        if multi_data.lab_order is not None:
+            combined_teeth = ", ".join(str(tn) for tn in sorted(set(tooth_numbers)))
+            order_data = multi_data.lab_order.model_copy(
+                update={
+                    "patient_id": multi_data.patient_id,
+                    "treatment_id": created_treatments[0].id,
+                    "tooth_number": combined_teeth,
+                    "price_to_patient": Decimal("0.00"),
+                }
+            )
+            try:
+                created_lab_order = await LabService(self.db, self.tenant_id).create_lab_order(
+                    order_data, doctor_id=doctor_id, commit=False
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422, detail="تعذر حفظ طلب المعمل، تحقق من بيانات المعمل والدفعة"
+                ) from exc
+
+        await self.db.commit()
+        invalidate_dashboard_cache(self.tenant_id)
+
+        created_ids = [t.id for t in created_treatments]
+        reloaded_treatments = (
+            await self.db.execute(
+                select(models.Treatment)
+                .where(models.Treatment.id.in_(created_ids))
+                .options(selectinload(models.Treatment.treatment_sessions))
+                .order_by(models.Treatment.id.asc())
+            )
+        ).scalars().all()
+        for idx, t in enumerate(reloaded_treatments):
+            t.consumedMaterials = multi_data.consumedMaterials or []
+            if idx < len(per_tooth_meta):
+                s_str, s_list = per_tooth_meta[idx]
+                if s_str:
+                    t.surface = s_str
+                if s_list:
+                    t.surfaces = s_list
+
+        formatted_lab_order = None
+        if created_lab_order is not None:
+            await self.db.refresh(created_lab_order)
+            formatted_lab_order = await self._format_lab_order_response(
+                created_lab_order, patient_name=patient.name
+            )
+
+        return schemas.MultiToothTreatmentResponse(
+            patient_id=multi_data.patient_id,
+            teeth=sorted(set(tooth_numbers)),
+            treatments=[schemas.Treatment.model_validate(t) for t in reloaded_treatments],
+            lab_order=formatted_lab_order,
+            message="Multi-tooth treatments recorded successfully",
+        )
 
     async def create_multi_procedure_treatment(
         self,
