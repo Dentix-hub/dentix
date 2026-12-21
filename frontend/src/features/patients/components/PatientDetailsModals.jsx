@@ -18,6 +18,7 @@ const PatientDetailsModals = ({
     setIsTreatmentSheetOpen,
     setEditingTreatmentId,
     handleSaveTreatment,
+    handleSaveMultiToothTreatment,
     refetchClinicalData,
     newTreatment,
     setNewTreatment,
@@ -79,6 +80,7 @@ const PatientDetailsModals = ({
                 setEditingTreatmentId(null);
             }}
             onSave={handleSaveTreatment}
+            onSaveMultiTooth={handleSaveMultiToothTreatment}
             onRefetch={refetchClinicalData}
             onOpenCareSessions={async () => {
                 setIsTreatmentSheetOpen(false);

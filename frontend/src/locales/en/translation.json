@@ -636,6 +636,7 @@
             "stats": {
                 "total_orders": "Total Lab Orders",
                 "prosthetics_cost": "Prosthetics Cost",
+                "paid_remaining": "Paid: {{paid}} · Remaining: {{remaining}}",
                 "pending": "Pending"
             },
             "title": "Lab Orders",
@@ -723,7 +724,23 @@
             "delete_success": "Lab order deleted successfully",
             "save_error": "An error occurred while saving",
             "save_success": "Lab order saved successfully",
-            "validation_error": "Please select lab and work type"
+            "validation_error": "Please select lab and work type",
+            "pay_lab_button": "Pay Lab",
+            "edit_order_aria": "Edit lab order #{{id}}",
+            "delete_order_aria": "Delete lab order #{{id}}",
+            "payment_modal": {
+                "title": "Pay Laboratory",
+                "remaining": "Remaining",
+                "amount_label": "Payment Amount",
+                "method_label": "Payment Method",
+                "notes_label": "Notes (optional)",
+                "notes_placeholder": "e.g. partial payment or full settlement",
+                "submit": "Confirm Payment",
+                "invalid_amount": "Please enter a valid amount greater than zero",
+                "overpay": "Payment amount exceeds order remaining balance",
+                "success": "Lab payment recorded successfully",
+                "error": "Failed to record lab payment"
+            }
         },
         "info_card": {
             "age_years": "{{age}} years",
@@ -4686,6 +4703,14 @@
         "total_cost_label": "Total ({{count}} teeth):",
         "save_all_button": "Save all ({{count}})",
         "multi_save_success": "Successfully saved treatments for {{count}} teeth",
+        "multi_save_combined_lab_success": "Saved {{count}} teeth with one combined lab order",
+        "lab_mode_combined": "Single combined order",
+        "lab_mode_separate": "Separate order per tooth",
+        "lab_mode_combined_hint": "One combined lab order will be sent for teeth: {{teeth}}",
+        "lab_mode_separate_hint": "{{count}} separate lab orders will be created (one per tooth)",
+        "lab_cost_combined_label": "Total lab cost for prosthesis ({{count}} units)",
+        "lab_cost_unit_label": "Lab cost per tooth",
+        "lab_teeth_chip": "Teeth: {{teeth}}",
         "whole_tooth_short": "Whole",
         "procedure_label": "Procedure",
         "price_list_label": "Price List",

@@ -11,6 +11,17 @@ import {
 import { isLabRequiredProcedure, mapLabOrderStatus } from '../domain';
 import LabHandoffSheet from '@/features/care-sessions/LabHandoffSheet';
 
+const labOrderMatchesTooth = (orderToothNumber, toothKey) => {
+    if (!orderToothNumber || toothKey == null) return false;
+    const target = String(toothKey).trim();
+    if (!target) return false;
+    return String(orderToothNumber)
+        .split(',')
+        .map((tok) => tok.trim())
+        .filter(Boolean)
+        .includes(target);
+};
+
 export default function ClinicalChartInspector({
     copy,
     title,
@@ -157,7 +168,7 @@ export default function ClinicalChartInspector({
                 (lo) =>
                     lo.treatment_id === id ||
                     (legacyWi?.lab_order_id && lo.id === legacyWi.lab_order_id) ||
-                    String(lo.tooth_number) === String(toothKey)
+                    labOrderMatchesTooth(lo.tooth_number, toothKey)
             );
             const labStatus = linkedLab
                 ? mapLabOrderStatus(linkedLab.status)
@@ -239,7 +250,7 @@ export default function ClinicalChartInspector({
                 return;
             }
             if (![...itemsMap.values()].some((it) => String(it.id) === String(id) || String(it.uniqueKey) === `wi-${id}` || String(it.uniqueKey) === `tr-${id}`)) {
-                const linkedLab = (labOrders || []).find((lo) => lo.work_item_id === id || lo.treatment_id === id || String(lo.tooth_number) === String(toothKey));
+                const linkedLab = (labOrders || []).find((lo) => lo.work_item_id === id || lo.treatment_id === id || labOrderMatchesTooth(lo.tooth_number, toothKey));
                 const labStatus = linkedLab ? mapLabOrderStatus(linkedLab.status) : (p.lab_status || (p.isLabReady ? 'lab_ready' : 'unmapped'));
                 const isLabReady = labStatus === 'lab_ready' || Boolean(p.isLabReady || p.lab_ready);
                 const shade = linkedLab?.shade || p.shade || null;

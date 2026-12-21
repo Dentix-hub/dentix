@@ -1,12 +1,13 @@
 import { useState, useCallback, useContext } from 'react';
 import { useQuery, QueryClientContext } from '@tanstack/react-query';
 import logger from '@/utils/logger';
-import { FlaskConical, CheckCircle, Clock, AlertCircle, Plus, Edit2, Trash2 } from 'lucide-react';
-import { getPatientLabOrders, getLaboratories, createLabOrder, updateLabOrder, deleteLabOrder, getPatientTreatments } from '@/api';
+import { FlaskConical, CheckCircle, Clock, AlertCircle, Plus, Edit2, Trash2, Banknote } from 'lucide-react';
+import { getPatientLabOrders, getLaboratories, createLabOrder, updateLabOrder, deleteLabOrder, createLabPayment, getPatientTreatments } from '@/api';
 import { useTranslation } from 'react-i18next';
 import { Button, ConfirmDialog, Modal, toast } from '@/shared/ui';
 import { formatApiError } from '@/utils/formatApiError';
 import { queryKeys } from '@/lib/queryClient';
+import { financeKeys } from '@/features/finance/queryKeys';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 import LabOrderStatusActions from './LabOrderStatusActions';
 
@@ -39,9 +40,26 @@ const INITIAL_LAB_ORDER = {
     notes: '',
 };
 
-const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
+const roundMoney = (val) => Math.round((Number(val) || 0) * 100) / 100;
+
+const getOrderRemaining = (order) => {
+    if (!order || order.status === 'cancelled') return 0;
+    if (order.remaining_amount != null) {
+        return Math.max(0, roundMoney(order.remaining_amount));
+    }
+    return Math.max(0, roundMoney((Number(order.cost) || 0) - (Number(order.paid_amount) || 0)));
+};
+
+const INITIAL_PAYMENT_FORM = {
+    amount: '',
+    method: 'Cash',
+    notes: '',
+};
+
+const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLab = undefined }) => {
     const { t } = useTranslation();
     const queryClient = useContext(QueryClientContext);
+    const allowLabPayment = canPayLab !== undefined ? Boolean(canPayLab) : !readOnly;
 
     const labOrdersQuery = useQuery({
         queryKey: ['patient', patientId, 'lab-orders'],
@@ -82,6 +100,10 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
     const [editingLabOrder, setEditingLabOrder] = useState(null);
     const [newLabOrder, setNewLabOrder] = useState(INITIAL_LAB_ORDER);
     const [deleteOrderId, setDeleteOrderId] = useState(null);
+    const [payingOrder, setPayingOrder] = useState(null);
+    const [paymentForm, setPaymentForm] = useState(INITIAL_PAYMENT_FORM);
+    const [paymentModalError, setPaymentModalError] = useState('');
+    const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
 
     const patchLabOrdersCache = useCallback((updater) => {
         if (!queryClient || !patientId) return false;
@@ -107,8 +129,83 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
         }
         queryClient.invalidateQueries({ queryKey: queryKeys.upcomingLabAlerts });
         queryClient.invalidateQueries({ queryKey: queryKeys.labs });
+        queryClient.invalidateQueries({ queryKey: financeKeys.all });
+        queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
         invalidatePatientClinicalQueries(queryClient, patientId);
     }, [queryClient, patientId]);
+
+    const handleOpenPaymentModal = (order) => {
+        const remaining = getOrderRemaining(order);
+        setPayingOrder(order);
+        setPaymentForm({
+            amount: remaining > 0 ? String(remaining) : '',
+            method: 'Cash',
+            notes: '',
+        });
+        setPaymentModalError('');
+    };
+
+    const handleSubmitLabPayment = async (e) => {
+        e?.preventDefault?.();
+        if (!payingOrder || isSubmittingPayment) return;
+        const remaining = getOrderRemaining(payingOrder);
+        const rawAmount = parseFloat(paymentForm.amount);
+        const amt = roundMoney(rawAmount);
+        if (!Number.isFinite(rawAmount) || amt <= 0) {
+            const msg = t('patientDetails.lab_orders.payment_modal.invalid_amount', 'يرجى إدخال مبلغ صحيح أكبر من الصفر');
+            setPaymentModalError(msg);
+            toast.error(msg);
+            return;
+        }
+        if (amt > remaining) {
+            const msg = t('patientDetails.lab_orders.payment_modal.overpay', 'المبلغ المدفوع يتجاوز المتبقي للطلب');
+            setPaymentModalError(msg);
+            toast.error(msg);
+            return;
+        }
+        setIsSubmittingPayment(true);
+        setPaymentModalError('');
+        try {
+            await createLabPayment(payingOrder.laboratory_id, {
+                lab_order_id: payingOrder.id,
+                amount: amt,
+                method: paymentForm.method,
+                notes: paymentForm.notes.trim() || undefined,
+            });
+            const targetId = payingOrder.id;
+            const costVal = roundMoney(payingOrder.cost);
+            const nextPaid = roundMoney((Number(payingOrder.paid_amount) || 0) + amt);
+            const nextRemaining = Math.max(0, roundMoney(costVal - nextPaid));
+            const nextPaymentStatus = nextRemaining <= 0 && costVal > 0 ? 'paid' : nextPaid > 0 ? 'partial' : 'unpaid';
+            const patched = patchLabOrdersCache((old) => {
+                const list = Array.isArray(old) ? old : [];
+                return list.map((item) => (
+                    item?.id === targetId
+                        ? {
+                            ...item,
+                            paid_amount: nextPaid,
+                            remaining_amount: nextRemaining,
+                            payment_status: nextPaymentStatus,
+                        }
+                        : item
+                ));
+            });
+            setPayingOrder(null);
+            setPaymentForm(INITIAL_PAYMENT_FORM);
+            toast.success(t('patientDetails.lab_orders.payment_modal.success', 'تم تسجيل دفعة المعمل بنجاح'));
+            invalidateLabQueries();
+            if (!patched) {
+                await reload();
+            }
+        } catch (err) {
+            const msg = formatApiError(err, t('patientDetails.lab_orders.payment_modal.error', 'فشل تسجيل دفعة المعمل'));
+            setPaymentModalError(msg);
+            toast.error(msg);
+            logger.error(err);
+        } finally {
+            setIsSubmittingPayment(false);
+        }
+    };
     const handleDeleteLabOrder = (orderId) => {
         setDeleteOrderId(orderId);
     };
@@ -264,11 +361,16 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
         return <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-700">{t('patientDetails.lab_orders.status_unpaid', 'غير مدفوع')}</span>;
     };
 
-    const totalProstheticsCost = Math.round(
-        labOrders
-            .filter((order) => order.status !== 'cancelled')
-            .reduce((acc, curr) => acc + (Number(curr.cost) || 0), 0) * 100
-    ) / 100;
+    const activeLabOrders = labOrders.filter((order) => order.status !== 'cancelled');
+    const totalProstheticsCost = roundMoney(
+        activeLabOrders.reduce((acc, curr) => acc + (Number(curr.cost) || 0), 0)
+    );
+    const totalProstheticsPaid = roundMoney(
+        activeLabOrders.reduce((acc, curr) => acc + (Number(curr.paid_amount) || 0), 0)
+    );
+    const totalProstheticsRemaining = roundMoney(
+        activeLabOrders.reduce((acc, curr) => acc + getOrderRemaining(curr), 0)
+    );
     const linkableTreatments = patientTreatments.filter((tr) => tr?.lab_choice !== 'in_clinic');
 
     if (loading && labOrders.length === 0) {
@@ -303,6 +405,12 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                     <p className="text-xs font-medium text-text-secondary mb-1">{t('patientDetails.lab_orders.stats.prosthetics_cost')}</p>
                     <p className="text-2xl font-bold text-text-primary tabular-nums" data-testid="lab-orders-prosthetics-cost">
                         {totalProstheticsCost}
+                    </p>
+                    <p className="mt-1 text-xs text-text-secondary tabular-nums" data-testid="lab-orders-paid-remaining-summary">
+                        {t('patientDetails.lab_orders.stats.paid_remaining', 'المدفوع: {{paid}} · المتبقي: {{remaining}}', {
+                            paid: totalProstheticsPaid,
+                            remaining: totalProstheticsRemaining,
+                        })}
                     </p>
                 </div>
                 <div className="p-4">
@@ -399,11 +507,23 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                                     <td className="p-3.5 font-semibold text-text-primary whitespace-nowrap tabular-nums">{order.cost ?? 0}</td>
                                     <td className="p-3.5 font-semibold text-text-secondary whitespace-nowrap tabular-nums">{order.paid_amount ?? 0}</td>
                                     <td className="p-3.5 font-semibold text-text-primary whitespace-nowrap tabular-nums">{order.price_to_patient}</td>
-                                    <td className="p-3.5 flex gap-1.5 whitespace-nowrap">
+                                    <td className="p-3.5 flex items-center gap-1.5 whitespace-nowrap">
+                                        {allowLabPayment && order.status !== 'cancelled' && Boolean(order.laboratory_id) && getOrderRemaining(order) > 0 && (
+                                            <button
+                                                type="button"
+                                                data-testid={`lab-order-pay-btn-${order.id}`}
+                                                onClick={() => handleOpenPaymentModal(order)}
+                                                className="inline-flex items-center gap-1 rounded-control border border-primary/30 bg-primary/10 px-2.5 py-1.5 text-xs font-bold text-primary hover:bg-primary/15 transition-colors"
+                                            >
+                                                <Banknote size={14} aria-hidden="true" />
+                                                <span>{t('patientDetails.lab_orders.pay_lab_button', 'دفع للمعمل')}</span>
+                                            </button>
+                                        )}
                                         {!readOnly && (
                                             <>
                                                 <button
                                                     type="button"
+                                                    aria-label={t('patientDetails.lab_orders.edit_order_aria', 'تعديل طلب المعمل #{{id}}', { id: order.id })}
                                                     onClick={() => {
                                                         setEditingLabOrder(order);
                                                         setNewLabOrder({
@@ -430,6 +550,7 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                                                 </button>
                                                 <button
                                                     type="button"
+                                                    aria-label={t('patientDetails.lab_orders.delete_order_aria', 'حذف طلب المعمل #{{id}}', { id: order.id })}
                                                     onClick={() => handleDeleteLabOrder(order.id)}
                                                     className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"
                                                 >
@@ -721,6 +842,139 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                         </Button>
                     </div>
                 </div>
+            </Modal>
+
+            <Modal
+                isOpen={payingOrder !== null}
+                onClose={() => {
+                    if (isSubmittingPayment) return;
+                    setPayingOrder(null);
+                    setPaymentModalError('');
+                }}
+                title={t('patientDetails.lab_orders.payment_modal.title', 'سداد حساب المعمل')}
+                size="sm"
+            >
+                {payingOrder && (() => {
+                    const payingCost = roundMoney(payingOrder.cost);
+                    const payingPaid = roundMoney(payingOrder.paid_amount);
+                    const payingRemaining = getOrderRemaining(payingOrder);
+                    return (
+                        <form onSubmit={handleSubmitLabPayment} data-testid="lab-order-payment-modal" className="space-y-4">
+                            <div className="rounded-control border border-border bg-surface-subtle/60 p-3 text-xs space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="font-bold text-text-primary">{payingOrder.laboratory_name}</span>
+                                    <span className="font-mono font-semibold text-text-muted tabular-nums">#{payingOrder.id}</span>
+                                </div>
+                                <div className="text-text-secondary">
+                                    <span>{payingOrder.work_type}</span>
+                                    {payingOrder.tooth_number && <span className="ms-1.5 tabular-nums">({payingOrder.tooth_number})</span>}
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                                <div className="rounded-control border border-border bg-surface-subtle/40 p-2">
+                                    <div className="text-text-secondary">{t('patientDetails.lab_orders.table.cost', 'تكلفة المعمل')}</div>
+                                    <div className="mt-0.5 font-bold text-text-primary tabular-nums">{payingCost}</div>
+                                </div>
+                                <div className="rounded-control border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/30 p-2">
+                                    <div className="text-emerald-700 dark:text-emerald-400">{t('patientDetails.lab_orders.table.paid', 'المدفوع')}</div>
+                                    <div className="mt-0.5 font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">{payingPaid}</div>
+                                </div>
+                                <div className="rounded-control border border-amber-200 dark:border-amber-900/50 bg-amber-50/50 dark:bg-amber-950/30 p-2">
+                                    <div className="text-amber-700 dark:text-amber-400">{t('patientDetails.lab_orders.payment_modal.remaining', 'المتبقي')}</div>
+                                    <div className="mt-0.5 font-bold text-amber-700 dark:text-amber-300 tabular-nums">{payingRemaining}</div>
+                                </div>
+                            </div>
+
+                            {paymentModalError && (
+                                <div
+                                    role="alert"
+                                    data-testid="lab-payment-modal-error"
+                                    className="flex items-center gap-2 rounded-control border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs font-semibold text-rose-700 dark:text-rose-300"
+                                >
+                                    <AlertCircle size={16} className="shrink-0" />
+                                    <span>{paymentModalError}</span>
+                                </div>
+                            )}
+
+                            <div>
+                                <label htmlFor="patient-lab-payment-amount" className="block text-sm font-medium text-text-primary mb-1">
+                                    {t('patientDetails.lab_orders.payment_modal.amount_label', 'المبلغ المدفوع')}
+                                </label>
+                                <input
+                                    id="patient-lab-payment-amount"
+                                    type="number"
+                                    step="0.01"
+                                    min="0.01"
+                                    max={payingRemaining}
+                                    value={paymentForm.amount}
+                                    onChange={(e) => {
+                                        setPaymentModalError('');
+                                        setPaymentForm((prev) => ({ ...prev, amount: e.target.value }));
+                                    }}
+                                    className="w-full p-2.5 bg-input text-text-primary border-border rounded-control outline-none focus:ring-2 focus:ring-primary/20 border focus:border-primary text-sm tabular-nums"
+                                    required
+                                />
+                            </div>
+
+                            <div>
+                                <label htmlFor="patient-lab-payment-method" className="block text-sm font-medium text-text-primary mb-1">
+                                    {t('patientDetails.lab_orders.payment_modal.method_label', 'طريقة الدفع')}
+                                </label>
+                                <select
+                                    id="patient-lab-payment-method"
+                                    value={paymentForm.method}
+                                    onChange={(e) => setPaymentForm((prev) => ({ ...prev, method: e.target.value }))}
+                                    className="w-full p-2.5 bg-input text-text-primary border-border rounded-control outline-none focus:ring-2 focus:ring-primary/20 border focus:border-primary text-sm"
+                                >
+                                    <option value="Cash">{t('labs.details.payments.methods.cash', 'نقدي')}</option>
+                                    <option value="Bank Transfer">{t('labs.details.payments.methods.bank_transfer', 'تحويل بنكي')}</option>
+                                    <option value="Vodafone Cash">{t('labs.details.payments.methods.vodafone_cash', 'فودافون كاش')}</option>
+                                    <option value="Cheque">{t('labs.details.payments.methods.cheque', 'شيك')}</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label htmlFor="patient-lab-payment-notes" className="block text-sm font-medium text-text-primary mb-1">
+                                    {t('patientDetails.lab_orders.payment_modal.notes_label', 'ملاحظات (اختياري)')}
+                                </label>
+                                <input
+                                    id="patient-lab-payment-notes"
+                                    type="text"
+                                    value={paymentForm.notes}
+                                    onChange={(e) => setPaymentForm((prev) => ({ ...prev, notes: e.target.value }))}
+                                    placeholder={t('patientDetails.lab_orders.payment_modal.notes_placeholder', 'مثال: دفعة جزئية أو تسوية الطلب')}
+                                    className="w-full p-2.5 bg-input text-text-primary border-border rounded-control outline-none focus:ring-2 focus:ring-primary/20 border focus:border-primary text-sm"
+                                />
+                            </div>
+
+                            <div className="flex gap-2.5 pt-2">
+                                <Button
+                                    type="button"
+                                    variant="secondary"
+                                    disabled={isSubmittingPayment}
+                                    onClick={() => {
+                                        setPayingOrder(null);
+                                        setPaymentModalError('');
+                                    }}
+                                    className="flex-1"
+                                >
+                                    {t('common.cancel', 'إلغاء')}
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    variant="primary"
+                                    isLoading={isSubmittingPayment}
+                                    className="flex-1"
+                                >
+                                    {isSubmittingPayment
+                                        ? t('common.saving', 'جاري الحفظ...')
+                                        : t('patientDetails.lab_orders.payment_modal.submit', 'تأكيد الدفع')}
+                                </Button>
+                            </div>
+                        </form>
+                    );
+                })()}
             </Modal>
 
             <ConfirmDialog

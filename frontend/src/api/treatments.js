@@ -12,6 +12,7 @@ export const deleteTreatmentSession = (treatmentId, sessionId) => api.delete(`/a
 
 // Clinical surface and multi-procedure endpoints (PR 1/2)
 export const createMultiProcedureTreatment = (data) => api.post('/api/v1/treatments/multi-procedure', data);
+export const createMultiToothTreatment = (data) => api.post('/api/v1/treatments/multi-tooth', data);
 export const recordToothFinding = (data) => api.post('/api/v1/treatments/finding', data);
 export const recordToothSymptom = (data) => api.post('/api/v1/treatments/symptom', data);
 export const getToothClinicalRecords = (patientId, toothStr) => api.get(`/api/v1/treatments/tooth/${patientId}/${toothStr}`);

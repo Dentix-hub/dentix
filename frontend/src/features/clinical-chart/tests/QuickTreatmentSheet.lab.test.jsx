@@ -4,6 +4,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import QuickTreatmentSheet from '../components/QuickTreatmentSheet';
 import * as api from '@/api';
 
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key, fallback, options) => {
+            const template = typeof fallback === 'string' ? fallback : key;
+            if (!options || typeof options !== 'object') return template;
+            return template.replace(/\{\{(\w+)\}\}/g, (_, k) => (options[k] != null ? String(options[k]) : `{{${k}}}`));
+        },
+        i18n: { language: 'ar', changeLanguage: vi.fn() },
+    }),
+}));
+
 vi.mock('@/api', () => ({
     getQuickProcedures: vi.fn(),
     getPriceLists: vi.fn(),
@@ -12,6 +23,9 @@ vi.mock('@/api', () => ({
     getPatientDiagnosisHistory: vi.fn(),
     getMaterialEstimates: vi.fn(),
     createLabPayment: vi.fn(),
+    createMultiToothTreatment: vi.fn(),
+    evaluateMedicalAlerts: vi.fn(),
+    confirmMedicalAlert: vi.fn(),
     getPatientTreatments: vi.fn(),
     getPatientLabOrders: vi.fn(),
     getPatientPayments: vi.fn(),
@@ -167,5 +181,149 @@ describe('QuickTreatmentSheet Lab Cost & Payment UI (L4)', () => {
             amount: 500,
             lab_order_id: 88,
         }));
+    });
+
+    it('defaults multi-tooth prosthetic to combined mode and saves one shared lab order via onSaveMultiTooth', async () => {
+        const onSave = vi.fn().mockResolvedValue(undefined);
+        const onSaveMultiTooth = vi.fn().mockResolvedValue({ data: { treatments: [], lab_order: { id: 301 } } });
+        const onClose = vi.fn();
+        const onSelectionChange = vi.fn();
+
+        renderSheet({
+            isNativeWritesEnabled: true,
+            selectedTeeth: ['16', '14', '15'],
+            initialData: {
+                patient_id: 10,
+                doctor_id: 2,
+                diagnosis: 'Missing tooth',
+                procedure: 'Bridge',
+                cost: '2000',
+                discount: '0',
+                status: 'Done',
+                consumedMaterials: [],
+            },
+            procedures: [
+                { id: 2, name: 'Bridge', category: 'prosthetics', price: 2000, requires_lab: true, suggestedMaterials: [] },
+            ],
+            onSave,
+            onSaveMultiTooth,
+            onClose,
+            onSelectionChange,
+        });
+
+        const labSelect = await screen.findByLabelText(/quick_treatment_sheet.lab_select|اختر المعمل/i);
+        fireEvent.change(labSelect, { target: { value: '1' } });
+
+        expect(await screen.findByTestId('lab-order-mode-toggle')).toBeInTheDocument();
+        expect(screen.getByTestId('lab-order-mode-combined')).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByText(/14, 15, 16/)).toBeInTheDocument();
+
+        const costInput = screen.getByLabelText(/إجمالي تكلفة المعمل للتركيبة/i);
+        fireEvent.change(costInput, { target: { value: '1800' } });
+        const paidNowInput = await screen.findByLabelText(/quick_treatment_sheet.paid_now_label|دفعت الآن/i);
+        fireEvent.change(paidNowInput, { target: { value: '600' } });
+
+        fireEvent.click(screen.getByTestId('quick-treatment-save-button'));
+
+        await waitFor(() => {
+            expect(onSaveMultiTooth).toHaveBeenCalledTimes(1);
+        });
+        expect(onSave).not.toHaveBeenCalled();
+        expect(onSaveMultiTooth.mock.calls[0][0]).toMatchObject({
+            patient_id: 10,
+            procedure: 'Bridge',
+            lab_choice: 'external_lab',
+            teeth: [
+                expect.objectContaining({ tooth_number: 16 }),
+                expect.objectContaining({ tooth_number: 14 }),
+                expect.objectContaining({ tooth_number: 15 }),
+            ],
+            lab_order: expect.objectContaining({
+                laboratory_id: 1,
+                work_type: 'Bridge',
+                tooth_number: '14, 15, 16',
+                cost: 1800,
+                paid_now: 600,
+                price_to_patient: 0,
+            }),
+        });
+        expect(onSelectionChange).toHaveBeenCalledWith([]);
+        expect(onClose).toHaveBeenCalled();
+    });
+
+    it('switches to separate mode and calls onSave once per tooth', async () => {
+        const onSave = vi.fn().mockResolvedValue(undefined);
+        const onSaveMultiTooth = vi.fn().mockResolvedValue(undefined);
+
+        renderSheet({
+            isNativeWritesEnabled: true,
+            selectedTeeth: ['14', '15', '16'],
+            initialData: {
+                patient_id: 10,
+                doctor_id: 2,
+                procedure: 'Bridge',
+                cost: '2000',
+                discount: '0',
+                status: 'Done',
+                consumedMaterials: [],
+            },
+            procedures: [
+                { id: 2, name: 'Bridge', category: 'prosthetics', price: 2000, requires_lab: true, suggestedMaterials: [] },
+            ],
+            onSave,
+            onSaveMultiTooth,
+        });
+
+        const labSelect = await screen.findByLabelText(/quick_treatment_sheet.lab_select|اختر المعمل/i);
+        fireEvent.change(labSelect, { target: { value: '1' } });
+        fireEvent.click(await screen.findByTestId('lab-order-mode-separate'));
+        fireEvent.click(screen.getByTestId('quick-treatment-save-button'));
+
+        await waitFor(() => {
+            expect(onSave).toHaveBeenCalledTimes(3);
+        });
+        expect(onSaveMultiTooth).not.toHaveBeenCalled();
+    });
+
+    it('matches shared multi-tooth lab order when editing sibling tooth 15', async () => {
+        const sharedOrder = {
+            id: 91,
+            treatment_id: 41,
+            laboratory_id: 1,
+            laboratory_name: 'Dental Art Lab',
+            work_type: 'Bridge',
+            tooth_number: '14, 15, 16',
+            cost: 1800,
+            paid_amount: 600,
+            remaining_amount: 1200,
+            payment_status: 'partial',
+            status: 'in_progress',
+        };
+        api.getPatientLabOrders.mockResolvedValue({ data: [sharedOrder] });
+
+        renderSheet({
+            isEditing: true,
+            initialData: {
+                id: 42,
+                patient_id: 10,
+                doctor_id: 2,
+                tooth_number: '15',
+                procedure: 'Bridge',
+                lab_choice: 'external_lab',
+                cost: '2000',
+                discount: '0',
+                status: 'Done',
+                consumedMaterials: [],
+            },
+            procedures: [
+                { id: 2, name: 'Bridge', category: 'prosthetics', price: 2000, requires_lab: true, suggestedMaterials: [] },
+            ],
+        });
+
+        expect(await screen.findByText('#91')).toBeInTheDocument();
+        expect(screen.getByText(/الأسنان: 14, 15, 16/)).toBeInTheDocument();
+        expect(screen.getByText('1800')).toBeInTheDocument();
+        expect(screen.getByText('1200')).toBeInTheDocument();
+        expect(screen.getByText('جزئي')).toBeInTheDocument();
     });
 });

@@ -636,6 +636,7 @@
             "stats": {
                 "total_orders": "إجمالي طلبات المعمل",
                 "prosthetics_cost": "تكلفة التركيبات",
+                "paid_remaining": "المدفوع: {{paid}} · المتبقي: {{remaining}}",
                 "pending": "طلبات معلقة"
             },
             "title": "طلبات المعمل",
@@ -723,7 +724,23 @@
             "delete_success": "تم حذف طلب المعمل بنجاح",
             "save_error": "حدث خطأ أثناء الحفظ",
             "save_success": "تم حفظ طلب المعمل بنجاح",
-            "validation_error": "يرجى اختيار المعمل ونوع العمل"
+            "validation_error": "يرجى اختيار المعمل ونوع العمل",
+            "pay_lab_button": "دفع للمعمل",
+            "edit_order_aria": "تعديل طلب المعمل #{{id}}",
+            "delete_order_aria": "حذف طلب المعمل #{{id}}",
+            "payment_modal": {
+                "title": "سداد حساب المعمل",
+                "remaining": "المتبقي",
+                "amount_label": "المبلغ المدفوع",
+                "method_label": "طريقة الدفع",
+                "notes_label": "ملاحظات (اختياري)",
+                "notes_placeholder": "مثال: دفعة جزئية أو تسوية الطلب",
+                "submit": "تأكيد الدفع",
+                "invalid_amount": "يرجى إدخال مبلغ صحيح أكبر من الصفر",
+                "overpay": "المبلغ المدفوع يتجاوز المتبقي للطلب",
+                "success": "تم تسجيل دفعة المعمل بنجاح",
+                "error": "فشل تسجيل دفعة المعمل"
+            }
         },
         "info_card": {
             "age_years": "{{age}} سنة",
@@ -4661,6 +4678,14 @@
         "total_cost_label": "الإجمالي ({{count}} أسنان):",
         "save_all_button": "حفظ للكل ({{count}})",
         "multi_save_success": "تم حفظ الإجراءات لـ {{count}} أسنان بنجاح",
+        "multi_save_combined_lab_success": "تم حفظ الإجراءات لـ {{count}} أسنان في طلب معمل واحد مجمع",
+        "lab_mode_combined": "طلب واحد مجمع",
+        "lab_mode_separate": "طلب منفصل لكل سن",
+        "lab_mode_combined_hint": "سيُرسل طلب معمل واحد شامل للأسنان: {{teeth}}",
+        "lab_mode_separate_hint": "سيُنشأ {{count}} طلبات معمل منفصلة (طلب لكل سن)",
+        "lab_cost_combined_label": "إجمالي تكلفة المعمل للتركيبة ({{count}} وحدات)",
+        "lab_cost_unit_label": "تكلفة المعمل للسن الواحد",
+        "lab_teeth_chip": "الأسنان: {{teeth}}",
         "whole_tooth_short": "كامل",
         "procedure_label": "الإجراء",
         "price_list_label": "قائمة الأسعار",

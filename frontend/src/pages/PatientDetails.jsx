@@ -668,7 +668,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         refetchWorkspace?.();
     }, [refetchTeeth, refetchWorkspace]);
 
-    const { handleSaveTreatment, refetchClinicalData } = useTreatmentOperations({
+    const { handleSaveTreatment, handleSaveMultiToothTreatment, refetchClinicalData } = useTreatmentOperations({
         patientId: id,
         refetchHistory,
         refetchTeeth: refetchAllTeeth,
@@ -1055,7 +1055,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                             />
                         )}
 
-                        {activeTab === 'labs' && canViewLabs && <LabOrdersTab patientId={id} treatments={history} readOnly={!canEditLabs} />}
+                        {activeTab === 'labs' && canViewLabs && <LabOrdersTab patientId={id} treatments={history} readOnly={!canEditLabs} canPayLab={canEditFinance} />}
                     </Suspense>
                 </div>
             </section>
@@ -1070,6 +1070,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                 setIsTreatmentSheetOpen={setIsTreatmentSheetOpen}
                 setEditingTreatmentId={setEditingTreatmentId}
                 handleSaveTreatment={handleSaveTreatment}
+                handleSaveMultiToothTreatment={handleSaveMultiToothTreatment}
                 refetchClinicalData={refetchClinicalData}
                 newTreatment={newTreatment}
                 setNewTreatment={setNewTreatment}
