@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import PatientInstallmentsSection from './PatientInstallmentsSection';
 
@@ -164,6 +164,11 @@ describe('PatientInstallmentsSection', () => {
         expect(await screen.findByTestId('installment-plan-12')).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole('button', { name: 'إلغاء الخطة' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByText('تأكيد إلغاء خطة الأقساط')).toBeInTheDocument();
+        expect(mockCancelInstallmentPlan).not.toHaveBeenCalled();
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'إلغاء الخطة' }));
 
         await waitFor(() => {
             expect(screen.queryByRole('button', { name: 'إلغاء الخطة' })).not.toBeInTheDocument();

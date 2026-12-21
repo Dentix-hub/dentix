@@ -253,6 +253,7 @@ async def delete_laboratory(
 async def get_lab_orders(
     laboratory_id: int = None,
     status: str = None,
+    patient_id: int | None = None,
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
@@ -274,6 +275,8 @@ async def get_lab_orders(
         stmt = stmt.where(models.LabOrder.laboratory_id == laboratory_id)
     if status:
         stmt = stmt.where(models.LabOrder.status == status)
+    if patient_id is not None:
+        stmt = stmt.where(models.LabOrder.patient_id == patient_id)
     stmt = stmt.order_by(models.LabOrder.order_date.desc())
     orders = (await db.execute(stmt)).scalars().all()
 

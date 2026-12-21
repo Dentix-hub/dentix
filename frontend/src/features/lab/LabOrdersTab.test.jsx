@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import LabOrdersTab from './LabOrdersTab';
@@ -386,5 +386,54 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
         expect(screen.getByTestId('lab-orders-prosthetics-cost')).toHaveTextContent('500');
         expect(screen.getAllByText('500').length).toBeGreaterThanOrEqual(2);
         resolveRefetch?.({ data: [] });
+    });
+
+    it('immediately updates order status from PUT response while background refetch is pending', async () => {
+        let resolveRefetch;
+        const initialOrder = {
+            id: 700,
+            order_date: '2026-12-21',
+            laboratory_name: 'Dental Art Lab',
+            work_type: 'Crown',
+            tooth_number: '16',
+            status: 'pending',
+            allowed_next_states: ['in_progress', 'completed', 'cancelled'],
+            payment_status: 'unpaid',
+            cost: 500,
+            paid_amount: 0,
+            price_to_patient: 800,
+        };
+        api.getPatientLabOrders
+            .mockResolvedValueOnce({ data: [initialOrder] })
+            .mockImplementation(() => new Promise((resolve) => {
+                resolveRefetch = resolve;
+            }));
+        api.updateLabOrder.mockResolvedValueOnce({
+            data: {
+                ...initialOrder,
+                status: 'in_progress',
+                allowed_next_states: ['try_in', 'completed', 'cancelled'],
+            },
+        });
+
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
+        const actions = await screen.findByTestId('lab-fsm-actions-700');
+        fireEvent.click(within(actions).getByRole('button', { name: 'إرسال للمعمل' }));
+
+        await waitFor(() => {
+            expect(api.updateLabOrder).toHaveBeenCalledWith(700, {
+                status: 'in_progress',
+                is_revision: false,
+            });
+        });
+        expect(await within(actions).findByRole('button', { name: 'بروفة' })).toBeInTheDocument();
+        expect(within(actions).queryByRole('button', { name: 'إرسال للمعمل' })).not.toBeInTheDocument();
+        resolveRefetch?.({
+            data: [{
+                ...initialOrder,
+                status: 'in_progress',
+                allowed_next_states: ['try_in', 'completed', 'cancelled'],
+            }],
+        });
     });
 });

@@ -18,10 +18,38 @@ export default function SharePlanModal({ isOpen, onClose, plan }) {
         queryKey: ['plan-share-links', plan?.id],
         queryFn: () => getPlanShareLinks(plan.id),
         enabled: Boolean(isOpen && plan?.id),
+        staleTime: 0,
+        refetchOnMount: 'always',
     });
 
     const payload = resp?.data || resp;
     const links = Array.isArray(payload?.links) ? payload.links : [];
+
+    const patchLinksCache = (transformLinks) => {
+        if (!plan?.id) return;
+        const key = ['plan-share-links', plan.id];
+        queryClient.setQueryData(key, (prev) => {
+            if (!prev || typeof prev !== 'object') {
+                return { enabled: true, links: transformLinks([]) };
+            }
+            if (prev.data && typeof prev.data === 'object' && Array.isArray(prev.data.links)) {
+                return {
+                    ...prev,
+                    data: {
+                        ...prev.data,
+                        links: transformLinks(prev.data.links),
+                    },
+                };
+            }
+            if (Array.isArray(prev.links)) {
+                return {
+                    ...prev,
+                    links: transformLinks(prev.links),
+                };
+            }
+            return { enabled: true, links: transformLinks([]) };
+        });
+    };
 
     const createMutation = useMutation({
         mutationFn: () =>
@@ -33,6 +61,22 @@ export default function SharePlanModal({ isOpen, onClose, plan }) {
             const created = res?.data || res;
             const url = `${window.location.origin}${created.share_path}`;
             setFreshUrl(url);
+            if (created?.id) {
+                patchLinksCache((list) => [
+                    {
+                        id: created.id,
+                        plan_id: created.plan_id ?? plan.id,
+                        expires_at: created.expires_at ?? null,
+                        revoked_at: null,
+                        require_phone_last4: Boolean(created.require_phone_last4),
+                        approved_at: null,
+                        is_approved_current: false,
+                        plan_changed_since_approval: false,
+                        audit_count: 0,
+                    },
+                    ...list.filter((lk) => lk?.id !== created.id),
+                ]);
+            }
             queryClient.invalidateQueries({ queryKey: ['plan-share-links', plan?.id] });
             toast.success(t('plan_share.link_created', 'تم إنشاء رابط المشاركة بنجاح'));
         },
@@ -41,7 +85,12 @@ export default function SharePlanModal({ isOpen, onClose, plan }) {
 
     const revokeMutation = useMutation({
         mutationFn: revokePlanShareLink,
-        onSuccess: () => {
+        onSuccess: (res, linkId) => {
+            const revoked = res?.data || res;
+            const revokedAt = revoked?.revoked_at || new Date().toISOString();
+            patchLinksCache((list) =>
+                list.map((lk) => (lk?.id === linkId ? { ...lk, revoked_at: revokedAt } : lk))
+            );
             queryClient.invalidateQueries({ queryKey: ['plan-share-links', plan?.id] });
             toast.success(t('plan_share.link_revoked', 'تم إلغاء رابط المشاركة'));
         },

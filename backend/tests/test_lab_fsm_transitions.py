@@ -886,3 +886,61 @@ async def test_unknown_legacy_status_tolerant_reads_transitions_and_import(
         await import_tenant_data(
             async_db_session, test_user.tenant_id, _payload("LegacyEnforce")
         )
+
+
+@pytest.mark.asyncio
+async def test_get_lab_orders_filters_by_patient_id_and_tenant(
+    async_db_session, test_user, test_patient
+):
+    other_patient = models.Patient(
+        name="Other Patient",
+        phone="01000009999",
+        tenant_id=test_user.tenant_id,
+    )
+    other_tenant = models.Tenant(
+        name="Isolated Lab Clinic",
+        subscription_status="active",
+        plan="professional",
+        is_active=True,
+    )
+    async_db_session.add_all([other_patient, other_tenant])
+    await async_db_session.flush()
+
+    cross_patient = models.Patient(
+        name="Cross Tenant Patient",
+        phone="01000008888",
+        tenant_id=other_tenant.id,
+    )
+    cross_lab = models.Laboratory(name="Cross Lab", tenant_id=other_tenant.id)
+    async_db_session.add_all([cross_patient, cross_lab])
+    await async_db_session.flush()
+
+    _, order_p1 = await _make_lab_and_order(async_db_session, test_user, test_patient)
+    _, order_p2 = await _make_lab_and_order(async_db_session, test_user, other_patient)
+    cross_order = models.LabOrder(
+        patient_id=cross_patient.id,
+        laboratory_id=cross_lab.id,
+        work_type="Crown",
+        cost=Decimal("400.00"),
+        price_to_patient=Decimal("0.00"),
+        status="pending",
+        tenant_id=other_tenant.id,
+    )
+    async_db_session.add(cross_order)
+    await async_db_session.flush()
+
+    filtered_p1 = await get_lab_orders(
+        patient_id=test_patient.id,
+        db=async_db_session,
+        current_user=test_user,
+    )
+    p1_ids = [item["id"] for item in filtered_p1["data"]]
+    assert p1_ids == [order_p1.id]
+    assert order_p2.id not in p1_ids
+
+    filtered_cross = await get_lab_orders(
+        patient_id=cross_patient.id,
+        db=async_db_session,
+        current_user=test_user,
+    )
+    assert filtered_cross["data"] == []

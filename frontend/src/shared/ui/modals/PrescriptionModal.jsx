@@ -20,66 +20,72 @@ export default function PrescriptionModal({ isOpen, onClose, onPrint, patient = 
     const [confirmModalAlerts, setConfirmModalAlerts] = useState([]);
     const [pendingPrintPayload, setPendingPrintPayload] = useState(null);
     const [isConfirmingAlert, setIsConfirmingAlert] = useState(false);
-    const hadDrugInputRef = useRef(false);
+    const evalSeqRef = useRef(0);
+    const isConfirmingRef = useRef(false);
 
     const drugNamesKey = JSON.stringify(
         drugs.map((d) => (d?.name || '').trim()).filter(Boolean)
     );
 
     useEffect(() => {
-        if (isOpen) {
-            hadDrugInputRef.current = false;
+        if (!isOpen) {
+            evalSeqRef.current += 1;
+            isConfirmingRef.current = false;
+            setDrugs([{ name: '', dose: '' }]);
+            setNotes('');
+            setShowSavedList(false);
             setValidationError('');
+            setMedicalAlerts([]);
             setConfirmModalAlerts([]);
             setPendingPrintPayload(null);
-            loadSavedMeds();
-            if (patient?.id && patient?.medical_alert?.has_alert) {
-                evaluateMedicalAlerts({
-                    patient_id: Number(patient.id),
-                    context: 'prescription',
-                    drug_names: [],
-                })
-                    .then((res) => {
-                        const payload = res?.data || res;
-                        setMedicalAlerts(payload?.enabled && Array.isArray(payload.alerts) ? payload.alerts : []);
-                    })
-                    .catch(() => setMedicalAlerts([]));
-            } else {
-                setMedicalAlerts([]);
-            }
+            return;
         }
-    }, [isOpen, patient?.id, patient?.medical_alert?.has_alert]);
+        setValidationError('');
+        setConfirmModalAlerts([]);
+        setPendingPrintPayload(null);
+        loadSavedMeds();
+    }, [isOpen]);
 
     useEffect(() => {
         if (!isOpen || !patient?.id || !patient?.medical_alert?.has_alert) {
+            evalSeqRef.current += 1;
+            setMedicalAlerts([]);
             return undefined;
         }
         const drugNames = JSON.parse(drugNamesKey);
-        if (drugNames.length === 0 && !hadDrugInputRef.current) {
-            return undefined;
-        }
-        hadDrugInputRef.current = drugNames.length > 0;
+        const seq = ++evalSeqRef.current;
         let cancelled = false;
-        const timer = setTimeout(() => {
+
+        const runEvaluate = () => {
             evaluateMedicalAlerts({
                 patient_id: Number(patient.id),
                 context: 'prescription',
                 drug_names: drugNames,
             })
                 .then((res) => {
-                    if (cancelled) return;
+                    if (cancelled || seq !== evalSeqRef.current) return;
                     const payload = res?.data || res;
                     setMedicalAlerts(payload?.enabled && Array.isArray(payload.alerts) ? payload.alerts : []);
                 })
                 .catch(() => {
-                    // Keep existing alerts on transient errors.
+                    if (cancelled || seq !== evalSeqRef.current) return;
+                    if (drugNames.length === 0) setMedicalAlerts([]);
                 });
-        }, 300);
+        };
+
+        if (drugNames.length === 0) {
+            runEvaluate();
+            return () => {
+                cancelled = true;
+            };
+        }
+
+        const timer = setTimeout(runEvaluate, 300);
         return () => {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [isOpen, patient?.id, patient?.medical_alert?.has_alert, drugNamesKey]);
+    }, [isOpen, patient?.id, patient?.medical_alert?.has_alert, patient?.medical_history, drugNamesKey]);
 
     const loadSavedMeds = async () => {
         try {
@@ -287,6 +293,8 @@ export default function PrescriptionModal({ isOpen, onClose, onPrint, patient = 
                     setConfirmModalAlerts([]);
                     return;
                 }
+                if (isConfirmingRef.current) return;
+                isConfirmingRef.current = true;
                 setIsConfirmingAlert(true);
                 try {
                     for (const alertItem of alertsToConfirm) {
@@ -305,6 +313,7 @@ export default function PrescriptionModal({ isOpen, onClose, onPrint, patient = 
                 } catch {
                     toast.error(t('medical_alerts.confirm_error', 'تعذّر تسجيل تأكيد التنبيه الطبي. يرجى المحاولة مرة أخرى.'));
                 } finally {
+                    isConfirmingRef.current = false;
                     setIsConfirmingAlert(false);
                 }
             }}

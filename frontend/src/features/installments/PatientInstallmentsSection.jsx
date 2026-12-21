@@ -10,7 +10,7 @@ import {
     getPatientInstallments,
 } from '@/api/installments';
 import { PAYMENT_METHODS } from '@/features/finance/utils/paymentMethods';
-import { Button, Input, Modal, toast } from '@/shared/ui';
+import { Button, ConfirmDialog, Input, Modal, toast } from '@/shared/ui';
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
 import { formatApiError } from '@/utils/formatApiError';
@@ -44,6 +44,7 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
     const [collectAmount, setCollectAmount] = useState('');
     const [collectMethod, setCollectMethod] = useState('cash');
     const [collectNotes, setCollectNotes] = useState('');
+    const [cancelTargetPlan, setCancelTargetPlan] = useState(null);
 
     const { data: resp } = useQuery({
         queryKey: ['patient-installments', String(patientId)],
@@ -255,7 +256,7 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
                                             variant="ghost"
                                             icon={Ban}
                                             disabled={cancelMutation.isPending}
-                                            onClick={() => cancelMutation.mutate(plan.id)}
+                                            onClick={() => setCancelTargetPlan(plan)}
                                         >
                                             {t('installments.cancel_plan', 'إلغاء الخطة')}
                                         </Button>
@@ -418,6 +419,22 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
                     </div>
                 </form>
             </Modal>
+
+            <ConfirmDialog
+                isOpen={Boolean(cancelTargetPlan)}
+                onClose={() => setCancelTargetPlan(null)}
+                onConfirm={() => {
+                    if (cancelTargetPlan?.id) {
+                        cancelMutation.mutate(cancelTargetPlan.id);
+                    }
+                    setCancelTargetPlan(null);
+                }}
+                title={t('installments.cancel_confirm_title', 'تأكيد إلغاء خطة الأقساط')}
+                message={t('installments.cancel_confirm_desc', 'هل أنت متأكد من إلغاء خطة الأقساط؟ سيتم الاحتفاظ بالدفعات السابقة وإلغاء الأقساط غير المدفوعة.')}
+                confirmText={t('installments.cancel_plan', 'إلغاء الخطة')}
+                cancelText={t('common.cancel', 'إلغاء')}
+                variant="danger"
+            />
         </section>
     );
 }
