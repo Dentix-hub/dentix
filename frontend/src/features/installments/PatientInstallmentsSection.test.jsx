@@ -175,4 +175,42 @@ describe('PatientInstallmentsSection', () => {
         });
         expect(screen.getByTestId('installment-plan-12')).toHaveTextContent('cancelled');
     });
+
+    it('collapses pre-existing cancelled plans by default and expands on toggle', async () => {
+        mockGetPatientInstallments.mockResolvedValueOnce({
+            data: {
+                enabled: true,
+                plans: [
+                    {
+                        id: 21,
+                        title: 'Active Plan',
+                        status: 'active',
+                        total_amount: '1000.00',
+                        paid_amount: '0.00',
+                        remaining_amount: '1000.00',
+                        items: [],
+                    },
+                    {
+                        id: 22,
+                        title: 'Old Cancelled Plan',
+                        status: 'cancelled',
+                        total_amount: '500.00',
+                        paid_amount: '0.00',
+                        remaining_amount: '500.00',
+                        items: [],
+                    },
+                ],
+            },
+        });
+
+        renderWithClient(<PatientInstallmentsSection patientId={5} defaultTotal={1000} />);
+        expect(await screen.findByTestId('installment-plan-21')).toBeInTheDocument();
+        expect(screen.queryByTestId('installment-plan-22')).not.toBeInTheDocument();
+
+        const toggleBtn = screen.getByTestId('toggle-cancelled-installments');
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(toggleBtn);
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByTestId('installment-plan-22')).toBeInTheDocument();
+    });
 });

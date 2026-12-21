@@ -639,3 +639,103 @@ def test_mining_bounded_sql_queries_and_unpriced_global_seed_does_not_shadow(
     assert summary["parked_value_egp"] == "63000.00"
     assert len(executed_queries) <= 12, f"Expected <=12 consolidated SQL queries, saw {len(executed_queries)}"
 
+
+def test_resolve_procedure_labels_and_priority_scoring():
+    from backend.clinical.treatment_mining import (
+        compute_candidate_priority_score,
+        resolve_procedure_labels,
+    )
+
+    assert resolve_procedure_labels("PROS_CROWN") == ("تركيبة / طربوش", "Crown Restoration")
+    assert resolve_procedure_labels("ENDO_RCT") == ("علاج عصب", "Root Canal Treatment")
+    assert resolve_procedure_labels("Custom Procedure") == ("Custom Procedure", "Custom Procedure")
+    assert resolve_procedure_labels("") == ("إجراء علاجي", "Dental Procedure")
+
+    recent_active_score, recent_tier = compute_candidate_priority_score(
+        rule_key="started_no_next_visit",
+        days_elapsed=25,
+        estimated_value=Decimal("1000.00"),
+        has_phone=True,
+        outreach_status="pending",
+    )
+    stale_old_score, stale_tier = compute_candidate_priority_score(
+        rule_key="stale_plan_item",
+        days_elapsed=220,
+        estimated_value=Decimal("1000.00"),
+        has_phone=True,
+        outreach_status="pending",
+    )
+    assert recent_active_score > stale_old_score
+    assert recent_tier == "high"
+    assert stale_tier in {"medium", "low"}
+
+    low_score, low_tier = compute_candidate_priority_score(
+        rule_key="legacy_pending_treatment",
+        days_elapsed=250,
+        estimated_value=Decimal("0.00"),
+        has_phone=False,
+        outreach_status="contacted",
+    )
+    assert low_score < 50
+    assert low_tier == "low"
+
+    no_phone_score, _ = compute_candidate_priority_score(
+        rule_key="rct_no_crown",
+        days_elapsed=40,
+        estimated_value=Decimal("1000.00"),
+        has_phone=False,
+        outreach_status="pending",
+    )
+    with_phone_score, _ = compute_candidate_priority_score(
+        rule_key="rct_no_crown",
+        days_elapsed=40,
+        estimated_value=Decimal("1000.00"),
+        has_phone=True,
+        outreach_status="pending",
+    )
+    assert with_phone_score - no_phone_score == 6
+
+
+def test_mining_candidates_include_human_labels_and_priority_fields(
+    client, db_session, test_tenant, admin_headers
+):
+    _set_flag(db_session, test_tenant.id, FEATURE_FLAG_TREATMENT_MINING, True)
+    _set_flag(db_session, test_tenant.id, FEATURE_FLAG_CLINICAL_NATIVE_WRITES, True)
+
+    crown_proc = models.Procedure(
+        tenant_id=test_tenant.id,
+        code="PROS_CROWN",
+        name="Crown",
+        price=Decimal("2500.00"),
+    )
+    db_session.add(crown_proc)
+    p = _make_patient(
+        db_session,
+        tenant_id=test_tenant.id,
+        name="Label Priority Patient",
+        phone="01099887766",
+    )
+    _make_work_item(
+        db_session,
+        tenant_id=test_tenant.id,
+        patient_id=p.id,
+        code="ENDO_RCT",
+        status="completed",
+        tooth_key="16",
+        updated_at=datetime.now(timezone.utc) - timedelta(days=28),
+    )
+    db_session.commit()
+
+    res = client.get("/api/v1/treatment-mining/candidates?status=active", headers=admin_headers)
+    assert res.status_code == 200, res.text
+    cands = res.json()["data"]["candidates"]
+    assert len(cands) == 1
+    cand = cands[0]
+    assert cand["procedure_code"] == "PROS_CROWN"
+    assert cand["procedure_label_ar"] == "تركيبة / طربوش"
+    assert cand["procedure_label_en"] == "Crown Restoration"
+    assert isinstance(cand["priority_score"], int)
+    assert 0 <= cand["priority_score"] <= 100
+    assert cand["priority_tier"] in {"high", "medium", "low"}
+
+

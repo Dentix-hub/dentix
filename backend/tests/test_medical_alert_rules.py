@@ -530,3 +530,98 @@ def test_postgres_medical_alert_confirmations_rls_append_only(monkeypatch):
             conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
             conn.execute(text(f'DROP ROLE IF EXISTS "{app_role}"'))
         root_engine.dispose()
+
+
+def test_egyptian_dental_golden_dataset_50_cases():
+    cases = [
+        ("BT1: Marevan AR + extraction", "بياخد ماريفان يومياً", "procedure", {"procedure_name": "خلع عادي"}, {"blood_thinners_surgical"}, set()),
+        ("BT2: Warfarin EN + implant", "On warfarin 5mg", "procedure", {"procedure_name": "Dental Implant"}, {"blood_thinners_surgical"}, set()),
+        ("BT3: Plavix AR + wisdom surgical", "مريض قلب وماشي على بلافيكس", "procedure", {"procedure_name": "خلع جراحي لضرس العقل"}, {"blood_thinners_surgical"}, set()),
+        ("BT4: Aspocid AR + root extraction", "بياخد أسبوسيد 75 للوقاية", "procedure", {"procedure_name": "خلع جدر متبقي"}, {"blood_thinners_surgical"}, set()),
+        ("BT5: Rivo AR + surgical", "باخد ريفو كل يوم", "procedure", {"procedure_name": "Surgical Extraction"}, {"blood_thinners_surgical"}, set()),
+        ("BT6: Eliquis + apicoectomy", "takes eliquis 5mg bid", "procedure", {"procedure_name": "Apicoectomy"}, {"blood_thinners_surgical"}, set()),
+        ("BT7: Clexane injection + extraction", "بتاخد حقن كلكسان يوميا", "procedure", {"procedure_name": "Extraction"}, {"blood_thinners_surgical"}, set()),
+        ("BT8: Colloquial Egyptian 'برشام سيولة'", "بياخد برشام سيولة بعد دعامة", "procedure", {"procedure_name": "خلع ضرس"}, {"blood_thinners_surgical"}, set()),
+        ("BT9: 'كونكور وماريفان' + simple extraction", "ضغط وبياخد كونكور وماريفان", "procedure", {"procedure_name": "خلع بسيط"}, {"blood_thinners_surgical"}, set()),
+        ("BT10: Common Egyptian spelling 'بلافكس' (no ي)", "ماشي على بلافكس 75", "procedure", {"procedure_name": "خلع عادي"}, {"blood_thinners_surgical"}, set()),
+        ("BT11: 'جوسبرين' + 'إزالة جذر'", "بياخد جوسبرين 81", "procedure", {"procedure_name": "إزالة جذر متبقي"}, {"blood_thinners_surgical"}, set()),
+        ("BT12: 'ريفو' + 'تطعيم عظمي' (bone graft)", "بياخد ريفو", "procedure", {"procedure_name": "تطعيم عظمي"}, {"blood_thinners_surgical"}, set()),
+        ("BT13: 'اسبرين اطفال' + 'قطع لثة' (gingivectomy)", "بتاخد اسبرين اطفال", "procedure", {"procedure_name": "قطع لثة"}, {"blood_thinners_surgical"}, set()),
+        ("BT14: 'مسيلات دم' plural + extraction", "يتناول مسيلات دم", "procedure", {"procedure_name": "خلع"}, {"blood_thinners_surgical"}, set()),
+        ("BT15: 'عنده سيولة في الدم' + extraction", "عنده سيولة في الدم", "procedure", {"procedure_name": "خلع عادي"}, {"blood_thinners_surgical"}, set()),
+        ("BT_NEG1: Marevan + composite filling", "بياخد ماريفان", "procedure", {"procedure_name": "حشو كومبوزيت"}, set(), set()),
+        ("BT_NEG2: Negated blood thinner + extraction", "لا يتناول أي أدوية سيولة ولا ماريفان", "procedure", {"procedure_name": "خلع عادي"}, set(), set()),
+        ("BT_NEG3: Negated English + extraction", "Denies blood thinners, no warfarin or aspirin", "procedure", {"procedure_name": "Simple Extraction"}, set(), set()),
+        ("BT_NEG4: 'مبياخدش أدوية سيولة' Egyptian colloquial", "مبياخدش أدوية سيولة", "procedure", {"procedure_name": "خلع عادي"}, set(), set()),
+        ("BT_NEG5: 'مش بياخد ماريفان'", "مش بياخد ماريفان", "procedure", {"procedure_name": "خلع عادي"}, set(), set()),
+        ("PR1: Pregnant AR + Brufen 600", "حامل في الشهر الخامس", "prescription", {"drug_names": ["بروفين 600"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR2: Pregnant AR + Cataflam 50", "حامل - الأسبوع 20", "prescription", {"drug_names": ["كاتافلام 50"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR3: Pregnant AR + Catafast", "حامل", "prescription", {"drug_names": ["Catafast 50mg"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR4: Pregnant AR + Flagyl", "حامل شهر تالت", "prescription", {"drug_names": ["فلاجيل 500"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR5: Pregnant AR + Amrizole", "حامل", "prescription", {"drug_names": ["امريزول 500"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR6: Pregnant AR + Ciprobay", "حامل", "prescription", {"drug_names": ["Ciprobay 500"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR7: Pregnant AR + Vibramycin", "حامل", "prescription", {"drug_names": ["Vibramycin 100"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR8: Pregnant AR + Ketolac", "حامل", "prescription", {"drug_names": ["كيتولاك"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR9: Pregnant AR + Bi-Alcofan", "حامل", "prescription", {"drug_names": ["باي الكوفان"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR10: Pregnant AR + Doxycost (Egyptian doxy brand)", "حامل", "prescription", {"drug_names": ["Doxycost 100"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR11: Pregnant AR + typo 'iboprofen 400'", "حامل", "prescription", {"drug_names": ["iboprofen 400"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR12: Pregnant AR + Spirazole Forte", "حامل", "prescription", {"drug_names": ["Spirazole Forte"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR13: Pregnant AR + Rodogyl", "حامل", "prescription", {"drug_names": ["Rodogyl"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR14: Pregnant AR + 'رودوجيل' AR", "حامل", "prescription", {"drug_names": ["رودوجيل"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR15: Pregnant AR + 'كتافلام' (no ا)", "حامل", "prescription", {"drug_names": ["كتافلام 50"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR16: Lactating AR 'بترضع' + Cipro", "بترضع طفل 4 شهور", "prescription", {"drug_names": ["سيبرو 500"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR17: 'حامل فى الرابع' + Brufen", "حامل فى الرابع", "prescription", {"drug_names": ["بروفين 400"]}, {"pregnancy_restricted_drug"}, set()),
+        ("PR_SAFE1: Pregnant + Panadol & Augmentin", "حامل في الشهر السادس", "prescription", {"drug_names": ["Panadol 500", "Augmentin 1g"]}, set(), {"pregnancy_restricted_drug"}),
+        ("PR_SAFE2: Pregnant + Amoxicillin AR", "حامل", "prescription", {"drug_names": ["أموكسيسيلين 500"]}, set(), {"pregnancy_restricted_drug"}),
+        ("PR_RAD1: Pregnant + Periapical X-ray", "حامل", "procedure", {"procedure_name": "أشعة سينية periapical"}, {"pregnancy_radiograph"}, set()),
+        ("PR_RAD2: Pregnant + Panorama", "حامل", "procedure", {"procedure_name": "أشعة بانوراما"}, {"pregnancy_radiograph"}, set()),
+        ("PR_RAD3: Pregnant + CBCT attachment", "حامل", "radiograph", {"attachment_purpose": "radiograph_cbct"}, {"pregnancy_radiograph"}, set()),
+        ("PR_NEG1: Not pregnant AR + Brufen", "غير حامل - لا يوجد حساسية", "prescription", {"drug_names": ["بروفين 600"]}, set(), set()),
+        ("PR_NEG2: 'مش حامل' + Brufen", "مش حامل ومفيش حساسية", "prescription", {"drug_names": ["بروفين 600"]}, set(), set()),
+        ("PR_NEG3: 'لا يوجد حمل' + Panorama", "لا يوجد حمل", "procedure", {"procedure_name": "بانوراما"}, set(), set()),
+        ("PR_NEG4: 'مفيش حمل ولا رضاعة'", "مفيش حمل ولا رضاعة", "prescription", {"drug_names": ["كاتافلام 50"]}, set(), set()),
+        ("AL1: Penicillin allergy + Rx", "حساسية بنسلين", "prescription", {"drug_names": ["Augmentin 1g"]}, set(), {"drug_allergy"}),
+        ("AL2: NKDA EN + Rx", "NKDA, healthy", "prescription", {"drug_names": ["Augmentin 1g"]}, set(), set()),
+        ("AL3: Negated allergy AR long clause", "المريض لا يعاني إطلاقاً من أي نوع من حساسية البنسلين", "prescription", {"drug_names": ["Augmentin 1g"]}, set(), set()),
+        ("AL4: Compound mixed: 'غير حامل، بس عندها حساسية بنسلين'", "غير حامل، بس عندها حساسية بنسلين", "prescription", {"drug_names": ["بروفين 600"]}, set(), {"drug_allergy"}),
+    ]
+    assert len(cases) == 50
+
+    failures = []
+    for name, mh, ctx, kw, exp_c, exp_b in cases:
+        res = evaluate_medical_alert_rules(medical_history=mh, context=ctx, **kw)
+        got_c = {a.alert_key for a in res if a.severity == "CONFIRM"}
+        got_b = {a.alert_key for a in res if a.severity == "BANNER"}
+        if got_c != exp_c or got_b != exp_b:
+            failures.append((name, exp_c, got_c, exp_b, got_b))
+
+    assert not failures, f"Golden dataset misses: {failures}"
+
+
+def test_safe_dental_drugs_zero_false_positive_confirm_in_pregnancy():
+    safe_drugs = [
+        "Panadol",
+        "Paracetamol",
+        "Augmentin",
+        "Amoxicillin",
+        "Hibiotic",
+        "Curam",
+        "Clindamycin",
+        "Dalacin",
+        "Azithromycin",
+        "Zithromax",
+        "Spiramycin",
+        "Erythromycin",
+        "Cephalexin",
+        "Cefadroxil",
+        "Omeprazole",
+    ]
+    for drug in safe_drugs:
+        alerts = evaluate_medical_alert_rules(
+            medical_history="حامل",
+            context="prescription",
+            drug_names=[drug],
+        )
+        assert not any(a.severity == "CONFIRM" for a in alerts), f"False CONFIRM for safe drug {drug}: {alerts}"
+        assert any(a.severity == "BANNER" and a.alert_key == "pregnancy_restricted_drug" for a in alerts)
+

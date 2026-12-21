@@ -340,6 +340,7 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                     <table className="w-full text-start">
                         <thead className="bg-surface-subtle text-text-secondary text-xs font-semibold">
                             <tr>
+                                <th className="p-3.5 text-start">{t('patientDetails.lab_orders.table.order_id', 'رقم الطلب')}</th>
                                 <th className="p-3.5 text-start">{t('patientDetails.lab_orders.table.date')}</th>
                                 <th className="p-3.5 text-start">{t('patientDetails.lab_orders.table.delivery_date', 'موعد الاستلام')}</th>
                                 <th className="p-3.5 text-start">{t('patientDetails.lab_orders.table.lab')}</th>
@@ -357,6 +358,7 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                         <tbody className="divide-y divide-border">
                             {labOrders.map(order => (
                                 <tr key={order.id} className="hover:bg-surface-hover/50 transition-colors">
+                                    <td className="p-3.5 whitespace-nowrap text-xs font-semibold text-text-muted tabular-nums">#{order.id}</td>
                                     <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{new Date(order.order_date).toLocaleDateString()}</td>
                                     <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{order.delivery_date ? new Date(order.delivery_date).toLocaleDateString() : '-'}</td>
                                     <td className="p-3.5 font-semibold text-text-primary whitespace-nowrap">{order.laboratory_name}</td>

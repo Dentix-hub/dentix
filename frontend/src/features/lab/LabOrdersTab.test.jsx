@@ -418,6 +418,7 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
 
         renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
         const actions = await screen.findByTestId('lab-fsm-actions-700');
+        expect(screen.getByText('#700')).toBeInTheDocument();
         fireEvent.click(within(actions).getByRole('button', { name: 'إرسال للمعمل' }));
 
         await waitFor(() => {

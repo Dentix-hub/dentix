@@ -75,6 +75,17 @@ SURGICAL_KEYWORDS: tuple[str, ...] = (
     "تنظيف عميق",
     "تنظيف تحت اللثة",
     "تنظيف اللثة العميق",
+    "إزالة جذر",
+    "ازالة جذر",
+    "جذر متبقي",
+    "جدر متبقي",
+    "تطعيم عظم",
+    "تطعيم عظمي",
+    "رفع جيب",
+    "قطع لثة",
+    "قطع اللثة",
+    "قص لثة",
+    "قص اللثة",
 )
 
 # Exported for dentist review (E3)
@@ -161,12 +172,18 @@ PREGNANCY_RESTRICTED_DRUG_PATTERNS: dict[str, tuple[str, ...]] = {
         "etoricoxib",
         "arcoxia",
         "indomethacin",
+        "rapidus",
+        "diclac",
         "ايبوبروفين",
+        "ابوبروفين",
         "بروفين",
         "ديكلوفيناك",
         "كاتافلام",
+        "كتافلام",
         "كاتافاست",
+        "كتافاست",
         "فولتارين",
+        "فولترين",
         "ديكلوفين",
         "انتيفلام",
         "روفيناك",
@@ -202,6 +219,8 @@ PREGNANCY_RESTRICTED_DRUG_PATTERNS: dict[str, tuple[str, ...]] = {
         "إندوميثاسين",
         "ميلوكسيكام",
         "سيليكوكسيب",
+        "رابيدوس",
+        "ديكلاك",
     ),
     "fluoroquinolones": (
         "ciprofloxacin",
@@ -239,13 +258,23 @@ PREGNANCY_RESTRICTED_DRUG_PATTERNS: dict[str, tuple[str, ...]] = {
         "fladazole",
         "metrozole",
         "elyzol",
+        "rodogyl",
+        "birodogyl",
+        "spirazole",
+        "spiradent",
         "ميترونيدازول",
+        "مترونيدازول",
         "فلاجيل",
         "امريزول",
         "أمريزول",
         "دوموزول",
         "فلادازول",
         "ميتروزول",
+        "رودوجيل",
+        "بيرودوجيل",
+        "سبيرزول",
+        "سبيرازول",
+        "سبيرادنت",
     ),
 }
 
@@ -323,6 +352,7 @@ FREE_TEXT_BLOOD_THINNER_KEYWORDS: tuple[str, ...] = (
     "ماريفان",
     "وارفارين",
     "بلافيكس",
+    "بلافكس",
     "كلوبيدوجريل",
     "إليكويس",
     "ابيكسابان",
@@ -331,14 +361,19 @@ FREE_TEXT_BLOOD_THINNER_KEYWORDS: tuple[str, ...] = (
     "براداكسا",
     "أسبوسيد",
     "أسبرين",
+    "اسبرين اطفال",
+    "أسبرين أطفال",
     "جوسبرين",
+    "ريفو",
     "كلكسان",
     "كليكسان",
     "هيبارين",
     "بريلينتا",
     "سيولة",
     "مسيل",
+    "مسيلات",
     "مضاد تجلط",
+    "مضادات التجلط",
     "مميع",
 )
 
@@ -392,6 +427,18 @@ _AR_NEGATION_MARKERS: tuple[str, ...] = (
     "لا شئ",
     "سالب",
     "سلبي",
+    "مبياخدش",
+    "ما بياخدش",
+    "مبتاخدش",
+    "ما بتاخدش",
+    "مبيخدش",
+    "مبتخدش",
+    "مبيعانيش",
+    "مبتعانيش",
+    "معندوش",
+    "ما عندوش",
+    "معندهاش",
+    "ما عندهاش",
 )
 
 
@@ -498,6 +545,39 @@ def _contains_any_keyword(text: str | None, keywords: Sequence[str]) -> bool:
     return False
 
 
+_ASCII_WORD_RE = re.compile(r"[a-z]{7,}")
+
+
+def _is_edit_distance_at_most_one(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la == lb:
+        diffs = 0
+        for ca, cb in zip(a, b):
+            if ca != cb:
+                diffs += 1
+                if diffs > 1:
+                    return False
+        return diffs == 1
+    if la > lb:
+        a, b = b, a
+        la, lb = lb, la
+    i = j = diffs = 0
+    while i < la and j < lb:
+        if a[i] == b[j]:
+            i += 1
+            j += 1
+        else:
+            diffs += 1
+            if diffs > 1:
+                return False
+            j += 1
+    return True
+
+
 def match_pregnancy_restricted_drug_classes(drug_names: Sequence[str]) -> tuple[str, ...]:
     """Return sorted unique drug classes restricted during pregnancy matched in ``drug_names``."""
     matched: set[str] = set()
@@ -505,11 +585,23 @@ def match_pregnancy_restricted_drug_classes(drug_names: Sequence[str]) -> tuple[
         norm = _normalize_match_text(raw_name)
         if not norm:
             continue
+        ascii_tokens = _ASCII_WORD_RE.findall(norm)
         for drug_class, patterns in PREGNANCY_RESTRICTED_DRUG_PATTERNS.items():
+            class_hit = False
             for pattern in patterns:
-                if _find_keyword_match_start(norm, _normalize_match_text(pattern)) is not None:
-                    matched.add(drug_class)
+                norm_pat = _normalize_match_text(pattern)
+                if _find_keyword_match_start(norm, norm_pat) is not None:
+                    class_hit = True
                     break
+            if not class_hit and ascii_tokens:
+                for pattern in patterns:
+                    norm_pat = _normalize_match_text(pattern)
+                    if norm_pat.isascii() and norm_pat.isalpha() and len(norm_pat) >= 7:
+                        if any(_is_edit_distance_at_most_one(tok, norm_pat) for tok in ascii_tokens):
+                            class_hit = True
+                            break
+            if class_hit:
+                matched.add(drug_class)
     return tuple(sorted(matched))
 
 
@@ -582,25 +674,31 @@ def evaluate_medical_alert_rules(
 
     # Rule 2: Pregnancy + radiograph / restricted drug classes -> CONFIRM (or screening BANNER)
     if "pregnancy" in kinds:
+        is_rad_purpose = is_radiograph_attachment_purpose(attachment_purpose) or (
+            bool(attachment_purpose)
+            and _contains_any_keyword(attachment_purpose, RADIOGRAPH_KEYWORDS)
+        )
         is_rad = (
             (context in {"procedure", "radiograph"})
             and (
                 is_radiograph_procedure(procedure_code)
                 or norm_cat in RADIOGRAPH_CATEGORIES
                 or _contains_any_keyword(procedure_name, RADIOGRAPH_KEYWORDS)
-                or is_radiograph_attachment_purpose(attachment_purpose)
+                or is_rad_purpose
             )
         )
         if is_rad:
-            rad_ref = (
-                f"purpose:{attachment_purpose}"
-                if is_radiograph_attachment_purpose(attachment_purpose)
-                else _build_procedure_ref(
+            if is_rad_purpose and attachment_purpose:
+                clean_purpose = re.sub(
+                    r"[^A-Za-z0-9:_,-]", "", str(attachment_purpose).strip()
+                )[:100]
+                rad_ref = f"purpose:{clean_purpose}" if clean_purpose else "cat:radiograph"
+            else:
+                rad_ref = _build_procedure_ref(
                     procedure_code=procedure_code,
                     procedure_id=procedure_id,
                     fallback="cat:radiograph",
                 )
-            )
             alerts.append(
                 MedicalAlertEvaluationItem(
                     alert_key="pregnancy_radiograph",

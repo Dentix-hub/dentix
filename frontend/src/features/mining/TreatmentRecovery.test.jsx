@@ -61,6 +61,10 @@ const SAMPLE_CANDIDATES = [
         work_item_id: 10,
         legacy_treatment_id: null,
         procedure_code: 'PROS_CROWN',
+        procedure_label_ar: 'تركيبة / طربوش',
+        procedure_label_en: 'Crown Restoration',
+        priority_score: 82,
+        priority_tier: 'high',
         tooth_key: '16',
         days_elapsed: 20,
         estimated_value: '3000.00',
@@ -95,6 +99,7 @@ describe('ParkedRevenueCard', () => {
 describe('TreatmentRecovery Page', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        window.localStorage.clear();
         mockRecordMutateAsync.mockResolvedValue({ data: { id: 1 } });
         mockUseCandidates.mockReturnValue({
             isLoading: false,
@@ -118,8 +123,9 @@ describe('TreatmentRecovery Page', () => {
 
         const waLink = screen.getByRole('link', { name: /واتساب/ });
         expect(waLink.getAttribute('href')).toBe(
-            `https://wa.me/201012345678?text=${encodeURIComponent('مرحباً Ahmed Hassan - PROS_CROWN')}`,
+            `https://wa.me/201012345678?text=${encodeURIComponent('مرحباً Ahmed Hassan - تركيبة / طربوش')}`,
         );
+        expect(waLink.getAttribute('href')).not.toContain('PROS_CROWN');
 
         fireEvent.click(screen.getByRole('button', { name: 'rct_no_crown' }));
         expect(mockUseCandidates).toHaveBeenLastCalledWith(
@@ -159,5 +165,109 @@ describe('TreatmentRecovery Page', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'إعادة المحاولة' }));
         expect(mockRefetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('groups multiple candidates per patient by default and toggles back to individual rows', () => {
+        mockUseCandidates.mockReturnValue({
+            isLoading: false,
+            isError: false,
+            refetch: vi.fn(),
+            data: {
+                summary: SAMPLE_SUMMARY,
+                candidates: [
+                    ...SAMPLE_CANDIDATES,
+                    {
+                        rule_key: 'started_no_next_visit',
+                        target_key: 'wi:11:tooth:26',
+                        patient_id: 7,
+                        patient_name: 'Ahmed Hassan',
+                        patient_phone: '01012345678',
+                        work_item_id: 11,
+                        legacy_treatment_id: null,
+                        procedure_code: 'ENDO_RCT',
+                        procedure_label_ar: 'علاج عصب',
+                        procedure_label_en: 'Root Canal Treatment',
+                        priority_score: 88,
+                        priority_tier: 'high',
+                        tooth_key: '26',
+                        days_elapsed: 25,
+                        estimated_value: '1500.00',
+                        outreach_status: 'pending',
+                        outreach: null,
+                    },
+                ],
+            },
+        });
+
+        render(
+            <MemoryRouter>
+                <TreatmentRecovery />
+            </MemoryRouter>,
+        );
+
+        expect(screen.getAllByText('Ahmed Hassan')).toHaveLength(1);
+        const waHref = screen.getByRole('link', { name: /واتساب/ }).getAttribute('href');
+        const decoded = decodeURIComponent(waHref || '');
+        expect(decoded).toContain('تركيبة / طربوش');
+        expect(decoded).toContain('علاج عصب');
+        expect(decoded).not.toContain('PROS_CROWN');
+        expect(decoded).not.toContain('ENDO_RCT');
+
+        fireEvent.click(screen.getByTestId('toggle-group-by-patient'));
+        expect(screen.getAllByText('Ahmed Hassan')).toHaveLength(2);
+    });
+
+    it('filters candidates by search input and persists/resets custom WhatsApp template', () => {
+        mockUseCandidates.mockReturnValue({
+            isLoading: false,
+            isError: false,
+            refetch: vi.fn(),
+            data: {
+                summary: SAMPLE_SUMMARY,
+                candidates: [
+                    ...SAMPLE_CANDIDATES,
+                    {
+                        rule_key: 'started_no_next_visit',
+                        target_key: 'wi:20',
+                        patient_id: 9,
+                        patient_name: 'Mona Ali',
+                        patient_phone: '01099998888',
+                        work_item_id: 20,
+                        legacy_treatment_id: null,
+                        procedure_code: 'ENDO_RCT',
+                        tooth_key: '36',
+                        days_elapsed: 30,
+                        estimated_value: '900.00',
+                        outreach_status: 'pending',
+                        outreach: null,
+                    },
+                ],
+            },
+        });
+
+        const { unmount } = render(
+            <MemoryRouter>
+                <TreatmentRecovery />
+            </MemoryRouter>,
+        );
+
+        fireEvent.change(screen.getByTestId('mining-search-input'), { target: { value: 'Mona' } });
+        expect(screen.getByText('Mona Ali')).toBeInTheDocument();
+        expect(screen.queryByText('Ahmed Hassan')).not.toBeInTheDocument();
+
+        const templateBox = screen.getByLabelText(/قالب رسالة واتساب/);
+        fireEvent.change(templateBox, { target: { value: 'تذكير مخصص: {patient_name} - {procedure}' } });
+        unmount();
+
+        render(
+            <MemoryRouter>
+                <TreatmentRecovery />
+            </MemoryRouter>,
+        );
+        expect(screen.getByLabelText(/قالب رسالة واتساب/)).toHaveValue(
+            'تذكير مخصص: {patient_name} - {procedure}',
+        );
+        fireEvent.click(screen.getByTestId('reset-wa-template'));
+        expect(screen.getByLabelText(/قالب رسالة واتساب/).value).toContain('أهلاً {patient_name}');
     });
 });

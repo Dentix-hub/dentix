@@ -100,12 +100,12 @@ const TreatmentPlansCard = memo(({
     const attachedWorkItemIds = new Set((activePhase?.items || []).map((it) => it.work_item_id));
     const availableCandidates = candidates.filter((c) => !attachedWorkItemIds.has(c.id));
 
-    const isPlanExpanded = (planId) => expandedPlans[planId] ?? true;
+    const isPlanExpanded = (planId, status) => expandedPlans[planId] ?? (status !== 'cancelled');
 
-    const togglePlanExpanded = (planId) => {
+    const togglePlanExpanded = (planId, status) => {
         setExpandedPlans((prev) => ({
             ...prev,
-            [planId]: !(prev[planId] ?? true),
+            [planId]: !(prev[planId] ?? (status !== 'cancelled')),
         }));
     };
 
@@ -463,8 +463,8 @@ const TreatmentPlansCard = memo(({
                                 <PlanCard
                                     key={plan.id}
                                     plan={plan}
-                                    isExpanded={isPlanExpanded(plan.id)}
-                                    onToggleExpand={() => togglePlanExpanded(plan.id)}
+                                    isExpanded={isPlanExpanded(plan.id, plan.status)}
+                                    onToggleExpand={() => togglePlanExpanded(plan.id, plan.status)}
                                     canModifyPlan={plan.status === 'draft' || plan.status === 'proposed'}
                                     activeOverlayPlanId={activeOverlayPlanId}
                                     activeOverlayPhaseId={activeOverlayPhaseId}

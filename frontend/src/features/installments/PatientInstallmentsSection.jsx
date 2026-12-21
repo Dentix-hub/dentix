@@ -45,6 +45,7 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
     const [collectMethod, setCollectMethod] = useState('cash');
     const [collectNotes, setCollectNotes] = useState('');
     const [cancelTargetPlan, setCancelTargetPlan] = useState(null);
+    const [showCancelled, setShowCancelled] = useState(false);
 
     const { data: resp } = useQuery({
         queryKey: ['patient-installments', String(patientId)],
@@ -146,6 +147,7 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
                 })
             );
             toast.success(t('installments.cancelled_success', 'تم إلغاء جدول الأقساط مع الاحتفاظ بالدفعات السابقة'));
+            setShowCancelled(true);
             invalidateAll();
         },
         onError: (err) => toast.error(formatApiError(err, t('installments.action_error', 'تعذّر تنفيذ العملية'))),
@@ -224,9 +226,10 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
                 <p className="py-4 text-center text-sm text-text-secondary">
                     {t('installments.empty', 'لا توجد خطط أقساط مسجلة لهذا المريض.')}
                 </p>
-            ) : (
-                <div className="space-y-4">
-                    {plans.map((plan) => (
+            ) : (() => {
+                const activePlans = plans.filter((p) => p.status !== 'cancelled');
+                const cancelledPlans = plans.filter((p) => p.status === 'cancelled');
+                const renderPlanCard = (plan) => (
                         <div
                             key={plan.id}
                             data-testid={`installment-plan-${plan.id}`}
@@ -313,9 +316,39 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
                                 </table>
                             </div>
                         </div>
-                    ))}
-                </div>
-            )}
+                );
+                return (
+                    <div className="space-y-4">
+                        {activePlans.length === 0 && cancelledPlans.length > 0 && (
+                            <p className="py-2 text-xs text-text-secondary">
+                                {t('installments.no_active_plans', 'لا توجد خطط أقساط نشطة حالياً.')}
+                            </p>
+                        )}
+                        {activePlans.map(renderPlanCard)}
+                        {cancelledPlans.length > 0 && (
+                            <div className="space-y-3 border-t border-border pt-3">
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    data-testid="toggle-cancelled-installments"
+                                    aria-expanded={showCancelled}
+                                    onClick={() => setShowCancelled((prev) => !prev)}
+                                >
+                                    {showCancelled
+                                        ? t('installments.hide_cancelled', 'إخفاء الخطط الملغاة ({{count}})', { count: cancelledPlans.length })
+                                        : t('installments.show_cancelled', 'عرض الخطط الملغاة ({{count}})', { count: cancelledPlans.length })}
+                                </Button>
+                                {showCancelled && (
+                                    <div className="space-y-3">
+                                        {cancelledPlans.map(renderPlanCard)}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                );
+            })()}
 
             <Modal
                 isOpen={isSplitOpen}

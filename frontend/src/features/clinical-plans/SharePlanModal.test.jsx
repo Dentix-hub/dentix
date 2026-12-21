@@ -73,4 +73,33 @@ describe('SharePlanModal immediate cache updates', () => {
         });
         expect(await screen.findByText('ملغي')).toBeInTheDocument();
     });
+
+    it('shows warning note for empty or zero-estimate plans and hides it for priced plans', async () => {
+        mockGetPlanShareLinks.mockResolvedValue({ data: { enabled: true, links: [] } });
+
+        const { rerender } = renderWithClient(
+            <SharePlanModal
+                isOpen
+                onClose={vi.fn()}
+                plan={{ id: 8, title: 'Empty Plan', phases: [], plan_estimated_total: 0 }}
+            />
+        );
+        expect(await screen.findByTestId('share-plan-zero-warning')).toBeInTheDocument();
+
+        rerender(
+            <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+                <SharePlanModal
+                    isOpen
+                    onClose={vi.fn()}
+                    plan={{
+                        id: 9,
+                        title: 'Priced Plan',
+                        phases: [{ id: 1, items: [{ id: 1 }] }],
+                        plan_estimated_total: 1500,
+                    }}
+                />
+            </QueryClientProvider>
+        );
+        expect(screen.queryByTestId('share-plan-zero-warning')).not.toBeInTheDocument();
+    });
 });
