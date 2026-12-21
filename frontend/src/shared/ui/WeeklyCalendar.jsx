@@ -1,14 +1,21 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useCallback } from 'react';
 import FullCalendar from '@fullcalendar/react';
 import arLocale from '@fullcalendar/core/locales/ar';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import timeGridPlugin from '@fullcalendar/timegrid';
 import interactionPlugin from '@fullcalendar/interaction';
 import listPlugin from '@fullcalendar/list';
+import { FlaskConical } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import './WeeklyCalendar.css';
 
-const WeeklyCalendar = ({ appointments, onEventClick, onEventDrop, onSelectSlot }) => {
+const WeeklyCalendar = ({
+    appointments,
+    alertsByAppointmentId = null,
+    onEventClick,
+    onEventDrop,
+    onSelectSlot,
+}) => {
     const { t, i18n } = useTranslation();
     const isRtl = i18n.language?.startsWith('ar');
 
@@ -18,10 +25,39 @@ const WeeklyCalendar = ({ appointments, onEventClick, onEventDrop, onSelectSlot 
             title: appt.patient_name || t('appointments.table.patient'),
             start: appt.date_time,
             end: new Date(new Date(appt.date_time).getTime() + (appt.duration_minutes || 30) * 60000).toISOString(),
-            extendedProps: { ...appt },
+            extendedProps: {
+                ...appt,
+                labAlerts: alertsByAppointmentId?.get?.(appt.id) || [],
+            },
             className: `appt-status-${String(appt.status || 'scheduled').toLowerCase().replace(/\s+/g, '-')}`
         }));
-    }, [appointments, t]);
+    }, [appointments, alertsByAppointmentId, t]);
+
+    const renderEventContent = useCallback((eventInfo) => {
+        const labAlerts = eventInfo.event.extendedProps?.labAlerts || [];
+        const hasLateLab = labAlerts.length > 0;
+        const badgeLabel = t('labs.late_badge.title', 'شغل المعمل لسه عند المعمل');
+        return (
+            <div className="flex min-w-0 flex-col gap-0.5 overflow-hidden px-0.5 leading-tight">
+                <div className="flex min-w-0 items-center gap-1 truncate">
+                    {eventInfo.timeText ? (
+                        <span className="shrink-0 font-semibold tabular-nums">{eventInfo.timeText}</span>
+                    ) : null}
+                    <span className="truncate font-medium">{eventInfo.event.title}</span>
+                </div>
+                {hasLateLab ? (
+                    <span
+                        data-testid="calendar-late-lab-badge"
+                        title={badgeLabel}
+                        className="inline-flex max-w-full items-center gap-1 truncate rounded bg-amber-100/95 px-1 py-0.5 text-xs font-bold text-amber-950"
+                    >
+                        <FlaskConical size={10} className="shrink-0" aria-hidden="true" />
+                        <span className="truncate">{badgeLabel}</span>
+                    </span>
+                ) : null}
+            </div>
+        );
+    }, [t]);
 
     return (
         <div className="weekly-calendar-container animate-in fade-in duration-500 h-[65dvh] min-h-[420px] md:h-[700px]">
@@ -43,6 +79,7 @@ const WeeklyCalendar = ({ appointments, onEventClick, onEventDrop, onSelectSlot 
                     list: t('appointments.calendar.list', isRtl ? 'قائمة' : 'List'),
                 }}
                 events={events}
+                eventContent={renderEventContent}
                 editable={true}
                 selectable={true}
                 selectMirror={true}

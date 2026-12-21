@@ -92,4 +92,82 @@ describe('PatientInstallmentsSection', () => {
             }));
         });
     });
+
+    it('immediately updates plan status in cache on cancel without waiting for refetch', async () => {
+        mockGetPatientInstallments.mockResolvedValueOnce({
+            data: {
+                enabled: true,
+                plans: [
+                    {
+                        id: 12,
+                        title: 'Ortho Plan',
+                        status: 'active',
+                        total_amount: '2000.00',
+                        paid_amount: '500.00',
+                        remaining_amount: '1500.00',
+                        items: [
+                            {
+                                id: 201,
+                                sequence_no: 1,
+                                due_date: '2026-12-21',
+                                amount: '500.00',
+                                paid_amount: '500.00',
+                                remaining_amount: '0.00',
+                                status: 'paid',
+                            },
+                            {
+                                id: 202,
+                                sequence_no: 2,
+                                due_date: '2027-01-21',
+                                amount: '1500.00',
+                                paid_amount: '0.00',
+                                remaining_amount: '1500.00',
+                                status: 'pending',
+                            },
+                        ],
+                    },
+                ],
+            },
+        });
+        // Keep subsequent background refetch pending to prove immediate cache patch.
+        mockGetPatientInstallments.mockImplementation(() => new Promise(() => {}));
+        mockCancelInstallmentPlan.mockResolvedValue({
+            id: 12,
+            title: 'Ortho Plan',
+            status: 'cancelled',
+            total_amount: '2000.00',
+            paid_amount: '500.00',
+            remaining_amount: '1500.00',
+            items: [
+                {
+                    id: 201,
+                    sequence_no: 1,
+                    due_date: '2026-12-21',
+                    amount: '500.00',
+                    paid_amount: '500.00',
+                    remaining_amount: '0.00',
+                    status: 'paid',
+                },
+                {
+                    id: 202,
+                    sequence_no: 2,
+                    due_date: '2027-01-21',
+                    amount: '1500.00',
+                    paid_amount: '0.00',
+                    remaining_amount: '1500.00',
+                    status: 'cancelled',
+                },
+            ],
+        });
+
+        renderWithClient(<PatientInstallmentsSection patientId={5} defaultTotal={2000} />);
+        expect(await screen.findByTestId('installment-plan-12')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'إلغاء الخطة' }));
+
+        await waitFor(() => {
+            expect(screen.queryByRole('button', { name: 'إلغاء الخطة' })).not.toBeInTheDocument();
+        });
+        expect(screen.getByTestId('installment-plan-12')).toHaveTextContent('cancelled');
+    });
 });

@@ -98,6 +98,8 @@ describe('TreatmentRecovery Page', () => {
         mockRecordMutateAsync.mockResolvedValue({ data: { id: 1 } });
         mockUseCandidates.mockReturnValue({
             isLoading: false,
+            isError: false,
+            refetch: vi.fn(),
             data: { summary: SAMPLE_SUMMARY, candidates: SAMPLE_CANDIDATES },
         });
     });
@@ -135,5 +137,27 @@ describe('TreatmentRecovery Page', () => {
                 }),
             );
         });
+    });
+
+    it('renders retry state instead of disabled notice when query errors', () => {
+        const mockRefetch = vi.fn();
+        mockUseCandidates.mockReturnValue({
+            isLoading: false,
+            isError: true,
+            refetch: mockRefetch,
+            data: undefined,
+        });
+
+        render(
+            <MemoryRouter>
+                <TreatmentRecovery />
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByText('تعذر تحميل قائمة العلاجات المتوقفة')).toBeInTheDocument();
+        expect(screen.queryByText('محرك العلاجات المتوقفة غير مفعّل')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'إعادة المحاولة' }));
+        expect(mockRefetch).toHaveBeenCalledTimes(1);
     });
 });

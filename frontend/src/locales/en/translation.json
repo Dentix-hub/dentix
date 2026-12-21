@@ -2084,7 +2084,9 @@
             "disabled_desc": "Enable the treatment_mining flag for this clinic to start tracking parked revenue.",
             "approximate_notice": "This clinic uses legacy treatments only. Estimates are approximate and may under-count because Treatment.status defaults to Done.",
             "empty_title": "No matching cases right now",
-            "empty_desc": "Try adjusting the rule or status filter."
+            "empty_desc": "Try adjusting the rule or status filter.",
+            "error_title": "Failed to load treatment recovery list",
+            "error_desc": "A temporary error occurred while fetching data. Please try again."
         },
         "kpi": {
             "parked_value": "Parked value",

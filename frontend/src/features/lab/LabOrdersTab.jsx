@@ -168,8 +168,9 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                 }
                 await updateLabOrder(editingLabOrder.id, orderData);
             } else {
+                let mergedOptimistically = false;
                 const res = await createLabOrder(orderData);
-                const createdOrder = res?.data;
+                const createdOrder = res?.data?.data ?? res?.data;
                 if (createdOrder?.id && queryClient) {
                     const mergeOrder = (old) => {
                         const list = Array.isArray(old) ? old : [];
@@ -184,7 +185,17 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                     if (!Number.isNaN(pidNum) && pidNum !== patientId) {
                         queryClient.setQueryData(['patient', pidNum, 'lab-orders'], mergeOrder);
                     }
+                    mergedOptimistically = true;
                 }
+                setIsLabOrderModalOpen(false);
+                setNewLabOrder(INITIAL_LAB_ORDER);
+                setEditingLabOrder(null);
+                setModalError('');
+                invalidateLabQueries();
+                if (!mergedOptimistically) {
+                    await reload();
+                }
+                return;
             }
             setIsLabOrderModalOpen(false);
             setNewLabOrder(INITIAL_LAB_ORDER);
