@@ -493,17 +493,34 @@ async def list_plan_share_links(
         )
     ).scalars().all()
 
+    if not links:
+        return {"enabled": True, "links": []}
+
+    link_ids = [lk.id for lk in links]
+    audit_rows = (
+        await db.execute(
+            select(
+                models.ShareAccessAudit.share_link_id,
+                func.count(models.ShareAccessAudit.id),
+            )
+            .where(
+                models.ShareAccessAudit.tenant_id == current_user.tenant_id,
+                models.ShareAccessAudit.share_link_id.in_(link_ids),
+            )
+            .group_by(models.ShareAccessAudit.share_link_id)
+        )
+    ).all()
+    audit_counts = {int(lid): int(cnt or 0) for lid, cnt in audit_rows}
+    _, current_hash = await _build_minimized_snapshot(db, links[0])
+
     items: list[dict[str, Any]] = []
     for link in links:
-        audit_count = (
-            await db.execute(
-                select(func.count(models.ShareAccessAudit.id)).where(
-                    models.ShareAccessAudit.tenant_id == current_user.tenant_id,
-                    models.ShareAccessAudit.share_link_id == link.id,
-                )
-            )
-        ).scalar_one()
-        snap_payload, current_hash = await _build_minimized_snapshot(db, link)
+        is_approved_current = bool(
+            link.approved_at is not None and link.approved_snapshot_hash == current_hash
+        )
+        plan_changed_since_approval = bool(
+            link.approved_at is not None and link.approved_snapshot_hash != current_hash
+        )
         items.append(
             {
                 "id": link.id,
@@ -512,10 +529,10 @@ async def list_plan_share_links(
                 "revoked_at": _as_utc(link.revoked_at).isoformat() if link.revoked_at else None,
                 "require_phone_last4": bool(link.require_phone_last4),
                 "approved_at": _as_utc(link.approved_at).isoformat() if link.approved_at else None,
-                "is_approved_current": snap_payload["is_approved_current"],
-                "plan_changed_since_approval": snap_payload["plan_changed_since_approval"],
+                "is_approved_current": is_approved_current,
+                "plan_changed_since_approval": plan_changed_since_approval,
                 "current_snapshot_hash": current_hash,
-                "audit_count": int(audit_count or 0),
+                "audit_count": audit_counts.get(link.id, 0),
                 "created_at": _as_utc(link.created_at).isoformat() if link.created_at else None,
             }
         )

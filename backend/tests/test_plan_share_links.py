@@ -341,6 +341,54 @@ def test_plan_share_security_minimization_hmac_snapshot_and_gate(
     assert r_gated_app.json()["data"]["is_approved_current"] is True
 
 
+def test_list_plan_share_links_aggregates_counts_and_approval_without_n_plus_one(
+    client, db_session, test_tenant, admin_headers, monkeypatch
+):
+    monkeypatch.setenv("PLAN_SHARE_IP_HMAC_SECRET", "test-hmac-secret-outside-db")
+    _, plan, _, proc = _seed_plan(db_session, test_tenant.id)
+    _enable_plan_share(db_session, test_tenant.id)
+
+    link_a = client.post(
+        f"/api/v1/plan-share/plans/{plan.id}",
+        json={"expires_in_days": 7, "require_phone_last4": False},
+        headers=admin_headers,
+    ).json()["data"]
+    link_b = client.post(
+        f"/api/v1/plan-share/plans/{plan.id}",
+        json={"expires_in_days": 7, "require_phone_last4": False},
+        headers=admin_headers,
+    ).json()["data"]
+
+    # Link A: open + approve (2 audit events). Link B: open twice + revoke (3 audit events).
+    assert client.get(f"/api/v1/public/plan-share/{link_a['share_token']}").status_code == 200
+    assert client.post(f"/api/v1/public/plan-share/{link_a['share_token']}/approve", json={}).status_code == 200
+
+    assert client.get(f"/api/v1/public/plan-share/{link_b['share_token']}").status_code == 200
+    assert client.get(f"/api/v1/public/plan-share/{link_b['share_token']}").status_code == 200
+    assert client.post(f"/api/v1/plan-share/{link_b['id']}/revoke", headers=admin_headers).status_code == 200
+
+    listed = client.get(f"/api/v1/plan-share/plans/{plan.id}", headers=admin_headers)
+    assert listed.status_code == 200
+    by_id = {row["id"]: row for row in listed.json()["data"]["links"]}
+    assert by_id[link_a["id"]]["audit_count"] == 2
+    assert by_id[link_a["id"]]["is_approved_current"] is True
+    assert by_id[link_a["id"]]["plan_changed_since_approval"] is False
+    assert by_id[link_b["id"]]["audit_count"] == 3
+    assert by_id[link_b["id"]]["is_approved_current"] is False
+    assert by_id[link_b["id"]]["plan_changed_since_approval"] is False
+    assert by_id[link_b["id"]]["revoked_at"] is not None
+
+    # Mutate plan price: approved link A now reports plan_changed_since_approval=True.
+    proc.price = Decimal("1800.00")
+    db_session.commit()
+    listed_after = client.get(f"/api/v1/plan-share/plans/{plan.id}", headers=admin_headers)
+    by_id_after = {row["id"]: row for row in listed_after.json()["data"]["links"]}
+    assert by_id_after[link_a["id"]]["is_approved_current"] is False
+    assert by_id_after[link_a["id"]]["plan_changed_since_approval"] is True
+    assert by_id_after[link_b["id"]]["is_approved_current"] is False
+    assert by_id_after[link_b["id"]]["plan_changed_since_approval"] is False
+
+
 def test_postgres_plan_share_rls_append_only_and_system_lookup(monkeypatch):
     admin_url = os.getenv("TEST_DATABASE_URL")
     if not admin_url or not admin_url.startswith("postgresql"):

@@ -83,6 +83,20 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
     const [newLabOrder, setNewLabOrder] = useState(INITIAL_LAB_ORDER);
     const [deleteOrderId, setDeleteOrderId] = useState(null);
 
+    const patchLabOrdersCache = useCallback((updater) => {
+        if (!queryClient || !patientId) return false;
+        const pid = String(patientId);
+        const pidNum = Number(patientId);
+        queryClient.setQueryData(['patient', patientId, 'lab-orders'], updater);
+        if (pid !== patientId) {
+            queryClient.setQueryData(['patient', pid, 'lab-orders'], updater);
+        }
+        if (!Number.isNaN(pidNum) && pidNum !== patientId) {
+            queryClient.setQueryData(['patient', pidNum, 'lab-orders'], updater);
+        }
+        return true;
+    }, [queryClient, patientId]);
+
     const invalidateLabQueries = useCallback(() => {
         if (!queryClient || !patientId) return;
         const pid = String(patientId);
@@ -100,10 +114,18 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
     };
     const confirmDeleteLabOrder = async () => {
         if (!deleteOrderId) return;
+        const targetId = deleteOrderId;
         try {
-            await deleteLabOrder(deleteOrderId);
+            await deleteLabOrder(targetId);
+            const patched = patchLabOrdersCache((old) => {
+                const list = Array.isArray(old) ? old : [];
+                return list.filter((item) => item?.id !== targetId);
+            });
+            setDeleteOrderId(null);
             invalidateLabQueries();
-            await reload();
+            if (!patched) {
+                await reload();
+            }
         } catch (err) {
             toast.error(formatApiError(err, t('patientDetails.lab_orders.delete_failed')));
         }
@@ -145,6 +167,7 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
             if (newLabOrder.treatment_id) {
                 orderData.treatment_id = parseInt(newLabOrder.treatment_id, 10);
             }
+            let patchedOptimistically = false;
             if (editingLabOrder) {
                 const nextStatus = newLabOrder.status || 'pending';
                 const isStatusChanging = nextStatus !== editingLabOrder.status;
@@ -166,43 +189,34 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
                 if (isStatusChanging && String(newLabOrder.status_reason || '').trim()) {
                     orderData.status_reason = String(newLabOrder.status_reason).trim();
                 }
-                await updateLabOrder(editingLabOrder.id, orderData);
+                const res = await updateLabOrder(editingLabOrder.id, orderData);
+                const updatedOrder = res?.data?.data ?? res?.data;
+                if (updatedOrder?.id) {
+                    patchedOptimistically = patchLabOrdersCache((old) => {
+                        const list = Array.isArray(old) ? old : [];
+                        return list.map((item) => (
+                            item?.id === updatedOrder.id ? { ...item, ...updatedOrder } : item
+                        ));
+                    });
+                }
             } else {
-                let mergedOptimistically = false;
                 const res = await createLabOrder(orderData);
                 const createdOrder = res?.data?.data ?? res?.data;
-                if (createdOrder?.id && queryClient) {
-                    const mergeOrder = (old) => {
+                if (createdOrder?.id) {
+                    patchedOptimistically = patchLabOrdersCache((old) => {
                         const list = Array.isArray(old) ? old : [];
                         return [createdOrder, ...list.filter((item) => item?.id !== createdOrder.id)];
-                    };
-                    const pid = String(patientId);
-                    const pidNum = Number(patientId);
-                    queryClient.setQueryData(['patient', patientId, 'lab-orders'], mergeOrder);
-                    if (pid !== patientId) {
-                        queryClient.setQueryData(['patient', pid, 'lab-orders'], mergeOrder);
-                    }
-                    if (!Number.isNaN(pidNum) && pidNum !== patientId) {
-                        queryClient.setQueryData(['patient', pidNum, 'lab-orders'], mergeOrder);
-                    }
-                    mergedOptimistically = true;
+                    });
                 }
-                setIsLabOrderModalOpen(false);
-                setNewLabOrder(INITIAL_LAB_ORDER);
-                setEditingLabOrder(null);
-                setModalError('');
-                invalidateLabQueries();
-                if (!mergedOptimistically) {
-                    await reload();
-                }
-                return;
             }
             setIsLabOrderModalOpen(false);
             setNewLabOrder(INITIAL_LAB_ORDER);
             setEditingLabOrder(null);
             setModalError('');
             invalidateLabQueries();
-            await reload();
+            if (!patchedOptimistically) {
+                await reload();
+            }
         } catch (err) {
             const msg = formatApiError(err, t('patientDetails.lab_orders.save_error'));
             setModalError(msg);
@@ -214,9 +228,21 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false }) => {
     };
     const handleQuickStatusTransition = async (order, payload) => {
         try {
-            await updateLabOrder(order.id, payload);
+            const res = await updateLabOrder(order.id, payload);
+            const updatedOrder = res?.data?.data ?? res?.data;
+            let patched = false;
+            if (updatedOrder?.id) {
+                patched = patchLabOrdersCache((old) => {
+                    const list = Array.isArray(old) ? old : [];
+                    return list.map((item) => (
+                        item?.id === updatedOrder.id ? { ...item, ...updatedOrder } : item
+                    ));
+                });
+            }
             invalidateLabQueries();
-            await reload();
+            if (!patched) {
+                await reload();
+            }
         } catch (err) {
             toast.error(formatApiError(err, t('patientDetails.lab_orders.save_error')));
             logger.error(err);

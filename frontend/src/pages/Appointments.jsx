@@ -83,6 +83,39 @@ const STATUS_OPTIONS = [
     'Cancelled'
 ];
 
+const getBoardColumnId = (status) => {
+    if (status === 'Waiting' || status === 'Arrived') return 'Waiting';
+    if (status === 'In-Chair' || status === 'In Progress') return 'In-Chair';
+    if (status === 'Completed') return 'Completed';
+    if (status === 'Cancelled' || status === 'No Show') return 'Cancelled';
+    return 'Scheduled';
+};
+
+const getStatusLabel = (t, status) => {
+    switch (status) {
+        case 'Scheduled':
+            return t('appointments.status.scheduled');
+        case 'Confirmed':
+            return t('appointments.status.confirmed', 'Confirmed');
+        case 'Waiting':
+            return t('appointments.status.waiting');
+        case 'Arrived':
+            return t('appointments.status.arrived', 'Arrived');
+        case 'In-Chair':
+            return t('appointments.status.in_chair');
+        case 'In Progress':
+            return t('appointments.status.in_progress', 'In Progress');
+        case 'Completed':
+            return t('appointments.status.completed');
+        case 'Postponed':
+            return t('appointments.status.postponed');
+        case 'No Show':
+            return t('appointments.status.no_show');
+        default:
+            return t('appointments.status.cancelled');
+    }
+};
+
 const VALID_APPOINTMENT_VIEWS = ['calendar', 'list', 'board', 'follow-ups'];
 
 const normalizeViewParam = (param) => {
@@ -459,11 +492,14 @@ export default function Appointments() {
         const appointmentId = active.id;
         let targetColumnId = over.id;
         const overAppt = appointments.find(a => a.id === targetColumnId);
-        if (overAppt) targetColumnId = overAppt.status;
-        if (['Cancelled', 'No Show'].includes(targetColumnId)) targetColumnId = 'Cancelled';
+        if (overAppt) {
+            targetColumnId = getBoardColumnId(overAppt.status);
+        } else if (!columns.some(c => c.id === targetColumnId)) {
+            targetColumnId = getBoardColumnId(targetColumnId);
+        }
 
         const activeAppt = appointments.find(a => a.id === appointmentId);
-        if (activeAppt && activeAppt.status !== targetColumnId && columns.find(c => c.id === targetColumnId)) {
+        if (activeAppt && getBoardColumnId(activeAppt.status) !== targetColumnId && columns.find(c => c.id === targetColumnId)) {
             try {
                 await updateStatusMutation.mutateAsync({ id: appointmentId, status: targetColumnId });
                 toast.success(t('appointments.messages.update_success'));
@@ -473,9 +509,8 @@ export default function Appointments() {
         }
     }, [appointments, columns, t, updateStatusMutation]);
 
-    const getColumnAppointments = (status) => status === 'Cancelled'
-        ? appointments.filter(a => ['Cancelled', 'No Show'].includes(a.status))
-        : appointments.filter(a => a.status === status);
+    const getColumnAppointments = (status) =>
+        appointments.filter(a => getBoardColumnId(a.status) === status);
 
     const formatAppointmentDateTime = (value) => new Date(value).toLocaleString(
         i18n.language?.startsWith('ar') ? 'ar-EG' : 'en-US',
@@ -892,8 +927,11 @@ function ViewButton({ active, onClick, title, icon: Icon }) {
 
 const STATUS_DOT_CLASS = {
     Scheduled: 'bg-sky-500',
+    Confirmed: 'bg-sky-600',
     Waiting: 'bg-amber-500',
+    Arrived: 'bg-amber-600',
     'In-Chair': 'bg-teal-500',
+    'In Progress': 'bg-teal-600',
     Completed: 'bg-emerald-500',
     Postponed: 'bg-orange-500',
     'No Show': 'bg-rose-500',
@@ -902,6 +940,9 @@ const STATUS_DOT_CLASS = {
 
 function StatusSelect({ appt, t, onStatusChange, disabled = false, className = '' }) {
     const dotClass = STATUS_DOT_CLASS[appt.status] || 'bg-slate-400';
+    const options = STATUS_OPTIONS.includes(appt.status) || !appt.status
+        ? STATUS_OPTIONS
+        : [appt.status, ...STATUS_OPTIONS];
     return (
         <div className={`relative flex items-center ${className}`}>
             <span
@@ -916,14 +957,9 @@ function StatusSelect({ appt, t, onStatusChange, disabled = false, className = '
                 onPointerDown={(event) => event.stopPropagation()}
                 aria-label={t('appointments.table.change_status')}
             >
-                {STATUS_OPTIONS.map(status => (
+                {options.map(status => (
                     <option key={status} value={status}>
-                        {status === 'Scheduled' ? t('appointments.status.scheduled') :
-                            status === 'Waiting' ? t('appointments.status.waiting') :
-                                status === 'In-Chair' ? t('appointments.status.in_chair') :
-                                    status === 'Completed' ? t('appointments.status.completed') :
-                                        status === 'Postponed' ? t('appointments.status.postponed') :
-                                            status === 'No Show' ? t('appointments.status.no_show') : t('appointments.status.cancelled')}
+                        {getStatusLabel(t, status)}
                     </option>
                 ))}
             </select>

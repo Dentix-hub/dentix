@@ -89,6 +89,17 @@ vi.mock('@/shared/ui/WeeklyCalendar', () => ({
     ),
 }));
 
+const mockAlertsState = vi.hoisted(() => ({
+    current: new Map(),
+}));
+
+vi.mock('@/hooks/useUpcomingLabAlerts', () => ({
+    useUpcomingLabAlerts: () => ({
+        alertsByAppointmentId: mockAlertsState.current,
+        alerts: [],
+    }),
+}));
+
 const mockAppointments = [
     { id: 1, patient_id: 101, patient_name: 'Patient A', doctor_name: 'Dr. Smith', status: 'Scheduled', date_time: '2026-02-10T10:00:00', notes: 'Checkup' },
     { id: 2, patient_id: 102, patient_name: 'Patient B', doctor_name: 'Dr. Jones', status: 'Completed', date_time: '2026-02-10T11:00:00', notes: 'Filling' }
@@ -139,6 +150,7 @@ describe('Appointments Page', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         searchParamsState.current = new URLSearchParams();
+        mockAlertsState.current = new Map();
         mockUpdateMutateAsync.mockResolvedValue({ data: { success: true } });
     });
 
@@ -342,5 +354,32 @@ describe('Appointments Page', () => {
         });
         expect(searchParamsState.current.get('action')).toBeNull();
         expect(searchParamsState.current.get('view')).toBe('list');
+    });
+
+    it('renders Confirmed appointments with late-lab badge inside the Scheduled Board column', () => {
+        mockAppointments.push({
+            id: 239,
+            patient_id: 101,
+            patient_name: 'Patient A',
+            doctor_name: 'Dr. Smith',
+            status: 'Confirmed',
+            date_time: '2026-12-21T11:00:00',
+            notes: 'QA late-lab badge test',
+        });
+        mockAlertsState.current = new Map([
+            [239, [{ order_id: 24, work_type: 'Crown', status: 'in_progress', laboratory_name: 'Lab X' }]],
+        ]);
+        try {
+            searchParamsState.current = new URLSearchParams('view=board');
+            render(<Appointments />);
+            expect(screen.getByText('#239')).toBeInTheDocument();
+            expect(screen.getByText('QA late-lab badge test')).toBeInTheDocument();
+            expect(screen.getByTestId('late-lab-work-badge')).toBeInTheDocument();
+            const card = screen.getByText('#239').closest('article');
+            const statusSelect = within(card).getByLabelText('appointments.table.change_status');
+            expect(statusSelect).toHaveValue('Confirmed');
+        } finally {
+            mockAppointments.pop();
+        }
     });
 });

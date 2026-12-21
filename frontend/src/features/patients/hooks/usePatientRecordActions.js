@@ -81,12 +81,42 @@ export function usePatientRecordActions({
 
     const handleSavePatient = useCallback(async (updatedData) => {
         try {
-            await updatePatient(id, updatedData);
+            const res = await updatePatient(id, updatedData);
+            const updatedPatient = res?.data?.data ?? res?.data;
+            if (updatedPatient && typeof updatedPatient === 'object' && updatedPatient.id) {
+                const pidStr = String(id);
+                const pidNum = Number(id);
+                if (typeof queryClient?.setQueriesData === 'function') {
+                    queryClient.setQueriesData(
+                        {
+                            predicate: (query) => (
+                                Array.isArray(query.queryKey)
+                                && query.queryKey[0] === 'patient'
+                                && String(query.queryKey[1]) === pidStr
+                                && (query.queryKey.length === 2 || query.queryKey[2] === 'identity')
+                            ),
+                        },
+                        updatedPatient,
+                    );
+                } else if (typeof queryClient?.setQueryData === 'function') {
+                    queryClient.setQueryData(['patient', id], updatedPatient);
+                    if (pidStr !== id) {
+                        queryClient.setQueryData(['patient', pidStr], updatedPatient);
+                    }
+                    if (!Number.isNaN(pidNum) && pidNum !== id) {
+                        queryClient.setQueryData(['patient', pidNum], updatedPatient);
+                    }
+                }
+            }
             setIsEditPatientOpen(false);
             // Keep the patient header/list in sync immediately (not only after a reload).
             queryClient?.invalidateQueries?.({ queryKey: ['patient', id] });
             queryClient?.invalidateQueries?.({ queryKey: ['patients'] });
-            refetchPatient();
+            try {
+                await Promise.resolve(refetchPatient?.());
+            } catch {
+                // Save already succeeded; keep success toast if background refetch fails.
+            }
             toast.success(t('patients.update_success'));
         } catch (error) {
             const detail = error.response?.data?.detail;

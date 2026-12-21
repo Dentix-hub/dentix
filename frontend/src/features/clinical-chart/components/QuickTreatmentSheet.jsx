@@ -70,9 +70,15 @@ export default function QuickTreatmentSheet({
     const [isSaving, setIsSaving] = useState(false);
     const isSavingRef = useRef(false);
     const requestKeys = useRef(new Map());
+    const evalSeqRef = useRef(0);
+    const evaluatedSignatureRef = useRef('');
+    const isConfirmingAlertRef = useRef(false);
     useEffect(() => {
         if (!isOpen) {
             requestKeys.current.clear();
+            evalSeqRef.current += 1;
+            evaluatedSignatureRef.current = '';
+            isConfirmingAlertRef.current = false;
             setMedicalAlerts([]);
             setConfirmedAlertRefs(new Set());
             setIsAlertConfirmOpen(false);
@@ -154,13 +160,18 @@ export default function QuickTreatmentSheet({
         return chartBehavior?.paletteSwatch || null;
     }, [chartBehavior]);
 
+    const alertEvalSignature = `${patient?.id || ''}|${patient?.medical_history || ''}|${matchedProcedure?.id || ''}|${treatment?.procedure || ''}`;
+
     // Phase 1B: evaluate medical alerts only when sheet is open for a patient with an active alert flag.
     useEffect(() => {
         let cancelled = false;
         if (!isOpen || !patient?.id || !patient?.medical_alert?.has_alert) {
+            evalSeqRef.current += 1;
+            evaluatedSignatureRef.current = '';
             setMedicalAlerts([]);
             return undefined;
         }
+        const seq = ++evalSeqRef.current;
         evaluateMedicalAlerts({
             patient_id: Number(patient.id),
             context: 'procedure',
@@ -170,16 +181,18 @@ export default function QuickTreatmentSheet({
             procedure_category: matchedProcedure?.category || chartBehavior?.category || null,
         })
             .then((res) => {
-                if (cancelled) return;
+                if (cancelled || seq !== evalSeqRef.current) return;
                 const payload = res?.data || res;
                 if (payload?.enabled && Array.isArray(payload.alerts)) {
                     setMedicalAlerts(payload.alerts);
                 } else {
                     setMedicalAlerts([]);
                 }
+                evaluatedSignatureRef.current = alertEvalSignature;
             })
             .catch(() => {
-                if (!cancelled) setMedicalAlerts([]);
+                if (cancelled || seq !== evalSeqRef.current) return;
+                setMedicalAlerts([]);
             });
         return () => {
             cancelled = true;
@@ -188,6 +201,8 @@ export default function QuickTreatmentSheet({
         isOpen,
         patient?.id,
         patient?.medical_alert?.has_alert,
+        patient?.medical_history,
+        alertEvalSignature,
         matchedProcedure?.id,
         matchedProcedure?.canonical_code,
         matchedProcedure?.code,
@@ -764,7 +779,38 @@ export default function QuickTreatmentSheet({
             }
         }
 
-        if (unconfirmedConfirmAlerts.length > 0 && !e?.__medicalAlertConfirmed) {
+        let effectiveUnconfirmedAlerts = unconfirmedConfirmAlerts;
+        if (
+            patient?.id &&
+            patient?.medical_alert?.has_alert &&
+            !e?.__medicalAlertConfirmed &&
+            evaluatedSignatureRef.current !== alertEvalSignature
+        ) {
+            const evalSeq = ++evalSeqRef.current;
+            try {
+                const res = await evaluateMedicalAlerts({
+                    patient_id: Number(patient.id),
+                    context: 'procedure',
+                    procedure_id: matchedProcedure?.id ? Number(matchedProcedure.id) : null,
+                    procedure_code: matchedProcedure?.canonical_code || matchedProcedure?.code || null,
+                    procedure_name: treatment?.procedure || null,
+                    procedure_category: matchedProcedure?.category || chartBehavior?.category || null,
+                });
+                const payload = res?.data || res;
+                const freshAlerts = payload?.enabled && Array.isArray(payload.alerts) ? payload.alerts : [];
+                if (evalSeq === evalSeqRef.current) {
+                    setMedicalAlerts(freshAlerts);
+                    evaluatedSignatureRef.current = alertEvalSignature;
+                }
+                effectiveUnconfirmedAlerts = freshAlerts.filter(
+                    (a) => a?.severity === 'CONFIRM' && !confirmedAlertRefs.has(`${a.alert_key}|${a.procedure_ref}`)
+                );
+            } catch {
+                // Fail open gracefully on transient evaluation error.
+            }
+        }
+
+        if (effectiveUnconfirmedAlerts.length > 0 && !e?.__medicalAlertConfirmed) {
             pendingSaveSkipStockRef.current = Boolean(forceSkipStock);
             setIsAlertConfirmOpen(true);
             return;
@@ -992,9 +1038,6 @@ export default function QuickTreatmentSheet({
                             <span>{linkError}</span>
                         </div>
                     )}
-
-                    {/* Phase 1B Medical Alert Safety Banner (non-blocking BANNER alerts) */}
-                    <MedicalAlertSafetyBanner alerts={medicalAlerts} />
 
                     {/* Plan Item Chip when linking from treatment plan */}
                     {Boolean(treatment.clinical_work_item_id) && (
@@ -1321,6 +1364,9 @@ export default function QuickTreatmentSheet({
                                 </select>
                             )}
                         </div>
+
+                        {/* Phase 1B Medical Alert Safety Banner right beside the procedure selector */}
+                        <MedicalAlertSafetyBanner alerts={medicalAlerts} />
 
                         {/* Cost & Discount */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1658,6 +1704,8 @@ export default function QuickTreatmentSheet({
                         setIsAlertConfirmOpen(false);
                         return;
                     }
+                    if (isConfirmingAlertRef.current) return;
+                    isConfirmingAlertRef.current = true;
                     setIsConfirmingAlert(true);
                     try {
                         for (const alertItem of alertsToConfirm) {
@@ -1679,6 +1727,7 @@ export default function QuickTreatmentSheet({
                     } catch {
                         toast.error(t('medical_alerts.confirm_error', 'تعذّر تسجيل تأكيد التنبيه الطبي. يرجى المحاولة مرة أخرى.'));
                     } finally {
+                        isConfirmingAlertRef.current = false;
                         setIsConfirmingAlert(false);
                     }
                 }}
