@@ -637,5 +637,5 @@ def test_mining_bounded_sql_queries_and_unpriced_global_seed_does_not_shadow(
     assert summary["candidates_count"] == 18
     assert summary["patients_count"] == 18
     assert summary["parked_value_egp"] == "63000.00"
-    assert len(executed_queries) <= 20, f"Expected O(1) SQL queries, saw {len(executed_queries)}"
+    assert len(executed_queries) <= 12, f"Expected <=12 consolidated SQL queries, saw {len(executed_queries)}"
 

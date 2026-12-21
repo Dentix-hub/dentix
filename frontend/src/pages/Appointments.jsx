@@ -563,6 +563,7 @@ export default function Appointments() {
                 <div className="min-w-0 overflow-hidden rounded-card border border-border bg-surface p-3 sm:p-4">
                     <WeeklyCalendar
                         appointments={appointments}
+                        alertsByAppointmentId={alertsByAppointmentId}
                         onEventClick={handleOpenEdit}
                         onEventDrop={handleEventDrop}
                         onSelectSlot={handleSelectSlot}

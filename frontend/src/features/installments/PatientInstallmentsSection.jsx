@@ -55,6 +55,29 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
     const isEnabled = Boolean(payload?.enabled);
     const plans = Array.isArray(payload?.plans) ? payload.plans : [];
 
+    const patchInstallmentsCache = (transformPlans) => {
+        const key = ['patient-installments', String(patientId)];
+        queryClient.setQueryData(key, (prev) => {
+            if (!prev || typeof prev !== 'object') return prev;
+            if (prev.data && typeof prev.data === 'object' && Array.isArray(prev.data.plans)) {
+                return {
+                    ...prev,
+                    data: {
+                        ...prev.data,
+                        plans: transformPlans(prev.data.plans),
+                    },
+                };
+            }
+            if (Array.isArray(prev.plans)) {
+                return {
+                    ...prev,
+                    plans: transformPlans(prev.plans),
+                };
+            }
+            return prev;
+        });
+    };
+
     const invalidateAll = () => {
         queryClient.invalidateQueries({ queryKey: ['patient-installments', String(patientId)] });
         queryClient.invalidateQueries({ queryKey: ['installments-due'] });
@@ -65,7 +88,14 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
 
     const createMutation = useMutation({
         mutationFn: createInstallmentPlan,
-        onSuccess: () => {
+        onSuccess: (res) => {
+            const createdPlan = res?.data ?? res;
+            if (createdPlan?.id) {
+                patchInstallmentsCache((list) => [
+                    createdPlan,
+                    ...list.filter((plan) => plan?.id !== createdPlan.id),
+                ]);
+            }
             toast.success(t('installments.created_success', 'تم إنشاء جدول الأقساط بنجاح'));
             setIsSplitOpen(false);
             invalidateAll();
@@ -75,7 +105,14 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
 
     const collectMutation = useMutation({
         mutationFn: ({ planId, body }) => collectInstallmentPayment(planId, body),
-        onSuccess: () => {
+        onSuccess: (res) => {
+            const resPayload = res?.data ?? res;
+            const updatedPlan = resPayload?.plan;
+            if (updatedPlan?.id) {
+                patchInstallmentsCache((list) =>
+                    list.map((plan) => (plan?.id === updatedPlan.id ? updatedPlan : plan))
+                );
+            }
             toast.success(t('installments.collected_success', 'تم تحصيل القسط وتسجيل الدفعة بنجاح'));
             setCollectTarget(null);
             setCollectAmount('');
@@ -87,7 +124,26 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
 
     const cancelMutation = useMutation({
         mutationFn: cancelInstallmentPlan,
-        onSuccess: () => {
+        onSuccess: (res, planId) => {
+            const updatedPlan = res?.data ?? res;
+            patchInstallmentsCache((list) =>
+                list.map((plan) => {
+                    if (plan?.id !== (updatedPlan?.id ?? planId)) return plan;
+                    if (updatedPlan?.id && Array.isArray(updatedPlan.items)) {
+                        return updatedPlan;
+                    }
+                    return {
+                        ...plan,
+                        status: 'cancelled',
+                        items: Array.isArray(plan.items)
+                            ? plan.items.map((item) => ({
+                                ...item,
+                                status: item.status === 'paid' ? 'paid' : 'cancelled',
+                            }))
+                            : [],
+                    };
+                })
+            );
             toast.success(t('installments.cancelled_success', 'تم إلغاء جدول الأقساط مع الاحتفاظ بالدفعات السابقة'));
             invalidateAll();
         },

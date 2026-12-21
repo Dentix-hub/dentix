@@ -62,7 +62,7 @@ export default function TreatmentRecovery() {
         isArabic ? DEFAULT_TEMPLATE_AR : DEFAULT_TEMPLATE_EN,
     );
 
-    const { data, isLoading } = useTreatmentMiningCandidates({
+    const { data, isLoading, isError, refetch } = useTreatmentMiningCandidates({
         ruleKey: ruleFilter,
         status: statusFilter,
     });
@@ -123,6 +123,20 @@ export default function TreatmentRecovery() {
                     <SkeletonBox className="h-24 w-full rounded-card" />
                     <SkeletonBox className="h-64 w-full rounded-card" />
                 </div>
+            ) : isError ? (
+                <EmptyState
+                    title={t('mining.page.error_title', 'تعذر تحميل قائمة العلاجات المتوقفة')}
+                    description={t(
+                        'mining.page.error_desc',
+                        'حدث خطأ مؤقت أثناء جلب البيانات. حاول مرة أخرى.',
+                    )}
+                    icon={TrendingUp}
+                    action={(
+                        <Button type="button" onClick={() => refetch()}>
+                            {t('common.retry', 'إعادة المحاولة')}
+                        </Button>
+                    )}
+                />
             ) : !summary?.enabled ? (
                 <EmptyState
                     title={t('mining.page.disabled_title', 'محرك العلاجات المتوقفة غير مفعّل')}

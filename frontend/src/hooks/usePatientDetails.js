@@ -203,15 +203,21 @@ export function useCreatePayment() {
                 }
             }
         },
-        onSettled: (data, err, variables, context) => {
-            for (const keyId of getNormalizedPatientKeys(context?.patientId ?? variables?.patient_id)) {
+        onSettled: async (data, err, variables, context) => {
+            const normalizedKeys = getNormalizedPatientKeys(context?.patientId ?? variables?.patient_id);
+            const installmentIds = new Set();
+            for (const keyId of normalizedKeys) {
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'payments'] });
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId] });
-                queryClient.invalidateQueries({ queryKey: ['patient-installments', String(keyId)] });
+                installmentIds.add(String(keyId));
             }
+            const installmentRefetches = Array.from(installmentIds).map((strId) =>
+                queryClient.invalidateQueries({ queryKey: ['patient-installments', strId] })
+            );
             queryClient.invalidateQueries({ queryKey: ['installments-due'] });
             queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
             queryClient.invalidateQueries({ queryKey: financeKeys.all });
+            await Promise.all(installmentRefetches);
         },
     });
 }
@@ -248,15 +254,21 @@ export function useDeletePayment() {
                 }
             }
         },
-        onSettled: (data, err, variables, context) => {
-            for (const keyId of getNormalizedPatientKeys(context?.patientId ?? variables?.patientId)) {
+        onSettled: async (data, err, variables, context) => {
+            const normalizedKeys = getNormalizedPatientKeys(context?.patientId ?? variables?.patientId);
+            const installmentIds = new Set();
+            for (const keyId of normalizedKeys) {
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'payments'] });
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId] });
-                queryClient.invalidateQueries({ queryKey: ['patient-installments', String(keyId)] });
+                installmentIds.add(String(keyId));
             }
+            const installmentRefetches = Array.from(installmentIds).map((strId) =>
+                queryClient.invalidateQueries({ queryKey: ['patient-installments', strId] })
+            );
             queryClient.invalidateQueries({ queryKey: ['installments-due'] });
             queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
             queryClient.invalidateQueries({ queryKey: financeKeys.all });
+            await Promise.all(installmentRefetches);
         },
     });
 }

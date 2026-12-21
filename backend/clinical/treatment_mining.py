@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -157,21 +157,60 @@ class _PriceResolver:
     async def preload(self, patient_price_list_ids: dict[int, int | None]) -> None:
         self._patient_price_list_ids = dict(patient_price_list_ids)
 
-        # 1. Clinic active default price list (once)
-        stmt_def_list = (
-            select(models.PriceList.id)
-            .where(
-                models.PriceList.tenant_id == self.tenant_id,
-                models.PriceList.is_default == True,  # noqa: E712
-                models.PriceList.is_active == True,  # noqa: E712
+        # 1. Clinic active default price list + all relevant price list items (single query)
+        patient_list_ids = sorted(
+            {
+                int(pl_id)
+                for pl_id in self._patient_price_list_ids.values()
+                if pl_id is not None
+            }
+        )
+        default_filter = and_(
+            models.PriceList.is_default == True,  # noqa: E712
+            models.PriceList.is_active == True,  # noqa: E712
+        )
+        pl_where = (
+            or_(default_filter, models.PriceList.id.in_(patient_list_ids))
+            if patient_list_ids
+            else default_filter
+        )
+        stmt_lists_and_items = (
+            select(
+                models.PriceList.id,
+                models.PriceList.is_default,
+                models.PriceList.is_active,
+                models.PriceListItem,
             )
+            .outerjoin(
+                models.PriceListItem,
+                models.PriceListItem.price_list_id == models.PriceList.id,
+            )
+            .where(models.PriceList.tenant_id == self.tenant_id, pl_where)
             .order_by(models.PriceList.id.asc())
         )
-        self._clinic_default_list_id = (await self.db.execute(stmt_def_list)).scalars().first()
+        self._clinic_default_list_id = None
+        self._price_list_items.clear()
+        for pl_id, is_default, is_active, pli in (
+            await self.db.execute(stmt_lists_and_items)
+        ).all():
+            if is_default and is_active and self._clinic_default_list_id is None:
+                self._clinic_default_list_id = int(pl_id)
+            if pli is not None and pli.procedure_id is not None:
+                self._price_list_items[(int(pl_id), int(pli.procedure_id))] = as_decimal(
+                    pli.final_price
+                )
 
-        # 2. All tenant + global procedures (tenant-owned first, then global, ASC id)
-        stmt_procs = (
-            select(models.Procedure)
+        # 2. All tenant + global procedures joined with clinic chart style mappings (single query)
+        stmt_procs_and_styles = (
+            select(models.Procedure, models.ProcedureChartStyle.template)
+            .outerjoin(
+                models.ProcedureChartStyle,
+                and_(
+                    models.ProcedureChartStyle.tenant_id == self.tenant_id,
+                    func.lower(models.ProcedureChartStyle.procedure_name)
+                    == func.lower(models.Procedure.name),
+                ),
+            )
             .where(
                 or_(
                     models.Procedure.tenant_id == self.tenant_id,
@@ -180,26 +219,17 @@ class _PriceResolver:
             )
             .order_by(models.Procedure.tenant_id.is_(None), models.Procedure.id.asc())
         )
-        procs = (await self.db.execute(stmt_procs)).scalars().all()
-
-        # 3. Clinic chart style mappings (custom procedure name -> canonical template)
-        stmt_styles = select(
-            models.ProcedureChartStyle.procedure_name,
-            models.ProcedureChartStyle.template,
-        ).where(models.ProcedureChartStyle.tenant_id == self.tenant_id)
-        chart_style_by_name_lower: dict[str, str] = {}
-        for proc_name, template in (await self.db.execute(stmt_styles)).all():
-            clean_name = str(proc_name or "").strip().lower()
-            clean_tpl = str(template or "").strip().upper()
-            if clean_name and clean_tpl and clean_tpl not in {"NONE", "MARKER"}:
-                chart_style_by_name_lower[clean_name] = clean_tpl
 
         self._procs_by_code.clear()
         self._procs_by_name_lower.clear()
         self._procs_by_canonical.clear()
         self._cache.clear()
 
-        for proc in procs:
+        seen_proc_ids: set[int] = set()
+        for proc, template in (await self.db.execute(stmt_procs_and_styles)).all():
+            if proc.id in seen_proc_ids:
+                continue
+            seen_proc_ids.add(proc.id)
             code_key = str(proc.code or "").strip().upper()
             if code_key:
                 self._procs_by_code[code_key].append(proc)
@@ -207,40 +237,17 @@ class _PriceResolver:
             name_lower = name_clean.lower()
             if name_lower:
                 self._procs_by_name_lower[name_lower].append(proc)
+            clean_tpl = str(template or "").strip().upper()
+            style_canon = (
+                clean_tpl if clean_tpl and clean_tpl not in {"NONE", "MARKER"} else None
+            )
             canon = (
                 LEGACY_PROCEDURE_ALLOWLIST.get(name_clean)
                 or _LEGACY_NAME_LOWER_TO_CANONICAL.get(name_lower)
-                or chart_style_by_name_lower.get(name_lower)
+                or style_canon
             )
             if canon:
                 self._procs_by_canonical[canon.upper()].append(proc)
-
-        # 4. Bulk-load all relevant price list items (once, tenant-scoped via PriceList join)
-        relevant_list_ids = {
-            int(pl_id)
-            for pl_id in self._patient_price_list_ids.values()
-            if pl_id is not None
-        }
-        if self._clinic_default_list_id is not None:
-            relevant_list_ids.add(int(self._clinic_default_list_id))
-
-        self._price_list_items.clear()
-        if relevant_list_ids:
-            stmt_pli = (
-                select(
-                    models.PriceListItem.price_list_id,
-                    models.PriceListItem.procedure_id,
-                    models.PriceListItem.final_price,
-                )
-                .join(models.PriceList, models.PriceListItem.price_list_id == models.PriceList.id)
-                .where(
-                    models.PriceList.tenant_id == self.tenant_id,
-                    models.PriceListItem.price_list_id.in_(sorted(relevant_list_ids)),
-                )
-            )
-            for pl_id, proc_id, final_price in (await self.db.execute(stmt_pli)).all():
-                if final_price is not None:
-                    self._price_list_items[(int(pl_id), int(proc_id))] = as_decimal(final_price)
 
         self._preloaded = True
 
@@ -479,6 +486,46 @@ async def _sync_outreach_conversions(
         await db.commit()
 
 
+async def _resolve_mining_flags(
+    db: AsyncSession,
+    tenant_id: int,
+) -> tuple[bool, bool]:
+    """Batch-resolve treatment_mining and clinical_vnext_native_writes in 1-2 queries."""
+    keys = (FEATURE_FLAG_TREATMENT_MINING, FEATURE_FLAG_CLINICAL_NATIVE_WRITES)
+    overrides_stmt = select(
+        models.TenantFeature.feature_key,
+        models.TenantFeature.is_enabled,
+    ).where(
+        models.TenantFeature.tenant_id == tenant_id,
+        models.TenantFeature.feature_key.in_(keys),
+    )
+    resolved: dict[str, bool] = {
+        str(k): bool(v) for k, v in (await db.execute(overrides_stmt)).all()
+    }
+    missing = [k for k in keys if k not in resolved]
+    if missing:
+        flags_stmt = select(
+            models.FeatureFlag.key,
+            models.FeatureFlag.is_global_enabled,
+            models.FeatureFlag.rollout_percentage,
+        ).where(models.FeatureFlag.key.in_(missing))
+        flags_by_key = {
+            str(k): (bool(is_global), int(rollout or 0))
+            for k, is_global, rollout in (await db.execute(flags_stmt)).all()
+        }
+        for key in missing:
+            flag_meta = flags_by_key.get(key)
+            if not flag_meta or not flag_meta[0]:
+                resolved[key] = False
+            else:
+                rollout_pct = flag_meta[1]
+                if 0 < rollout_pct < 100:
+                    resolved[key] = (tenant_id % 100) < rollout_pct
+                else:
+                    resolved[key] = True
+    return resolved[FEATURE_FLAG_TREATMENT_MINING], resolved[FEATURE_FLAG_CLINICAL_NATIVE_WRITES]
+
+
 async def evaluate_treatment_mining(
     db: AsyncSession,
     current_user: models.User,
@@ -497,9 +544,7 @@ async def evaluate_treatment_mining(
         }
 
     tenant_id = current_user.tenant_id
-    enabled = await FeatureFlagService.is_feature_enabled(
-        db, FEATURE_FLAG_TREATMENT_MINING, tenant_id
-    )
+    enabled, vnext_enabled = await _resolve_mining_flags(db, tenant_id)
     if not enabled:
         return {
             "summary": _empty_summary(days_threshold, attribution_window_days),
@@ -512,23 +557,28 @@ async def evaluate_treatment_mining(
     tz_name = await get_tenant_timezone(db, tenant_id)
     now_local = clinic_local_now_naive(tz_name, now_utc=now_aware)
 
-    visible_ids_subq = await visible_patient_ids_query(db, current_user)
+    # Admin/non-doctor roles see all non-deleted tenant patients; avoid redundant semi-join subquery.
+    visible_ids_subq = (
+        await visible_patient_ids_query(db, current_user)
+        if current_user.role == "doctor"
+        else None
+    )
     patients_with_future_appt = await _patients_with_future_appointments(
         db, tenant_id, now_local=now_local
     )
-    vnext_enabled = await FeatureFlagService.is_feature_enabled(
-        db, FEATURE_FLAG_CLINICAL_NATIVE_WRITES, tenant_id
-    )
+
+    outreach_filters = [
+        models.TreatmentRecoveryOutreach.tenant_id == tenant_id,
+        models.Patient.tenant_id == tenant_id,
+        models.Patient.is_deleted == False,  # noqa: E712
+    ]
+    if visible_ids_subq is not None:
+        outreach_filters.append(models.Patient.id.in_(visible_ids_subq))
 
     outreach_stmt = (
         select(models.TreatmentRecoveryOutreach)
         .join(models.Patient, models.TreatmentRecoveryOutreach.patient_id == models.Patient.id)
-        .where(
-            models.TreatmentRecoveryOutreach.tenant_id == tenant_id,
-            models.Patient.tenant_id == tenant_id,
-            models.Patient.is_deleted == False,  # noqa: E712
-            models.Patient.id.in_(visible_ids_subq),
-        )
+        .where(*outreach_filters)
         .order_by(models.TreatmentRecoveryOutreach.id.desc())
     )
     outreach_rows = (await db.execute(outreach_stmt)).scalars().all()
@@ -554,77 +604,76 @@ async def evaluate_treatment_mining(
         mode = "vnext"
         is_approximate = False
 
-        # Preload active crown/bridge targets by (patient_id, tooth_key).
-        crown_stmt = (
-            select(models.ClinicalWorkItem)
-            .options(selectinload(models.ClinicalWorkItem.targets))
-            .join(models.Patient, models.ClinicalWorkItem.patient_id == models.Patient.id)
-            .where(
-                models.ClinicalWorkItem.tenant_id == tenant_id,
-                models.Patient.tenant_id == tenant_id,
-                models.Patient.is_deleted == False,  # noqa: E712
-                models.Patient.id.in_(visible_ids_subq),
-                models.ClinicalWorkItem.kind == "procedure",
-                models.ClinicalWorkItem.code.in_(CROWN_FOLLOWUP_CODES),
-                models.ClinicalWorkItem.status.notin_(INACTIVE_WORK_ITEM_STATUSES),
+        # Single consolidated query for Crown/Bridge targets + Rules 1, 2, 3a (replaces 8 queries).
+        wi_filters = [
+            models.ClinicalWorkItem.tenant_id == tenant_id,
+            models.Patient.tenant_id == tenant_id,
+            models.Patient.is_deleted == False,  # noqa: E712
+            models.ClinicalWorkItem.kind == "procedure",
+            or_(
+                and_(
+                    models.ClinicalWorkItem.code.in_(CROWN_FOLLOWUP_CODES),
+                    models.ClinicalWorkItem.status.notin_(INACTIVE_WORK_ITEM_STATUSES),
+                ),
+                and_(
+                    models.ClinicalWorkItem.code == ProcedureCode.ENDO_RCT.value,
+                    models.ClinicalWorkItem.status == "completed",
+                ),
+                models.ClinicalWorkItem.status.in_(("proposed", "planned", "active")),
+            ),
+        ]
+        if visible_ids_subq is not None:
+            wi_filters.append(models.Patient.id.in_(visible_ids_subq))
+
+        wi_stmt = (
+            select(
+                models.ClinicalWorkItem,
+                models.Patient,
+                models.ClinicalWorkItemTarget.tooth_key,
             )
+            .join(models.Patient, models.ClinicalWorkItem.patient_id == models.Patient.id)
+            .outerjoin(
+                models.ClinicalWorkItemTarget,
+                models.ClinicalWorkItemTarget.work_item_id == models.ClinicalWorkItem.id,
+            )
+            .where(*wi_filters)
+            .order_by(models.ClinicalWorkItem.id.asc(), models.ClinicalWorkItemTarget.id.asc())
         )
+        wi_records: dict[int, tuple[models.ClinicalWorkItem, models.Patient, list[str]]] = {}
+        for wi, patient, tooth_key in (await db.execute(wi_stmt)).all():
+            rec = wi_records.get(wi.id)
+            if rec is None:
+                rec = (wi, patient, [])
+                wi_records[wi.id] = rec
+            if tooth_key:
+                rec[2].append(tooth_key)
+
         patients_tooth_has_crown: set[tuple[int, str]] = set()
-        for cwi in (await db.execute(crown_stmt)).scalars().all():
-            for tgt in cwi.targets or []:
-                patients_tooth_has_crown.add((cwi.patient_id, tgt.tooth_key))
+        rct_records: list[tuple[models.ClinicalWorkItem, models.Patient, list[str]]] = []
+        stale_records: list[tuple[models.ClinicalWorkItem, models.Patient, list[str]]] = []
+        active_records: list[tuple[models.ClinicalWorkItem, models.Patient, list[str]]] = []
 
-        # Rule 1: RCT completed without crown/bridge on same tooth & no future visit.
-        rct_stmt = (
-            select(models.ClinicalWorkItem, models.Patient)
-            .options(selectinload(models.ClinicalWorkItem.targets))
-            .join(models.Patient, models.ClinicalWorkItem.patient_id == models.Patient.id)
-            .where(
-                models.ClinicalWorkItem.tenant_id == tenant_id,
-                models.Patient.tenant_id == tenant_id,
-                models.Patient.is_deleted == False,  # noqa: E712
-                models.Patient.id.in_(visible_ids_subq),
-                models.ClinicalWorkItem.kind == "procedure",
-                models.ClinicalWorkItem.code == ProcedureCode.ENDO_RCT.value,
-                models.ClinicalWorkItem.status == "completed",
-            )
-        )
-        # Fetch all candidate queries upfront, then bulk-preload pricing once.
-        rct_rows = (await db.execute(rct_stmt)).all()
-
-        # Rule 2: Stale proposed/planned treatment plan work items.
-        stale_stmt = (
-            select(models.ClinicalWorkItem, models.Patient)
-            .options(selectinload(models.ClinicalWorkItem.targets))
-            .join(models.Patient, models.ClinicalWorkItem.patient_id == models.Patient.id)
-            .where(
-                models.ClinicalWorkItem.tenant_id == tenant_id,
-                models.Patient.tenant_id == tenant_id,
-                models.Patient.is_deleted == False,  # noqa: E712
-                models.Patient.id.in_(visible_ids_subq),
-                models.ClinicalWorkItem.kind == "procedure",
-                models.ClinicalWorkItem.status.in_(("proposed", "planned")),
-            )
-        )
-        stale_rows = (await db.execute(stale_stmt)).all()
-
-        # Rule 3a: Active started work items with no future appointment.
-        active_stmt = (
-            select(models.ClinicalWorkItem, models.Patient)
-            .options(selectinload(models.ClinicalWorkItem.targets))
-            .join(models.Patient, models.ClinicalWorkItem.patient_id == models.Patient.id)
-            .where(
-                models.ClinicalWorkItem.tenant_id == tenant_id,
-                models.Patient.tenant_id == tenant_id,
-                models.Patient.is_deleted == False,  # noqa: E712
-                models.Patient.id.in_(visible_ids_subq),
-                models.ClinicalWorkItem.kind == "procedure",
-                models.ClinicalWorkItem.status == "active",
-            )
-        )
-        active_rows = (await db.execute(active_stmt)).all()
+        for wi, patient, tooth_keys in wi_records.values():
+            if wi.code in CROWN_FOLLOWUP_CODES and wi.status not in INACTIVE_WORK_ITEM_STATUSES:
+                for tk in tooth_keys:
+                    patients_tooth_has_crown.add((wi.patient_id, tk))
+            if wi.code == ProcedureCode.ENDO_RCT.value and wi.status == "completed":
+                rct_records.append((wi, patient, tooth_keys))
+            if wi.status in ("proposed", "planned"):
+                stale_records.append((wi, patient, tooth_keys))
+            elif wi.status == "active":
+                active_records.append((wi, patient, tooth_keys))
 
         # Rule 3b: Open NextVisitRequest rows not already emitted via active work item.
+        nvr_filters = [
+            models.NextVisitRequest.tenant_id == tenant_id,
+            models.Patient.tenant_id == tenant_id,
+            models.Patient.is_deleted == False,  # noqa: E712
+            models.NextVisitRequest.status == "requested",
+        ]
+        if visible_ids_subq is not None:
+            nvr_filters.append(models.Patient.id.in_(visible_ids_subq))
+
         nvr_stmt = (
             select(models.NextVisitRequest, models.Patient, models.ClinicalWorkItem)
             .join(models.Patient, models.NextVisitRequest.patient_id == models.Patient.id)
@@ -632,64 +681,59 @@ async def evaluate_treatment_mining(
                 models.ClinicalWorkItem,
                 models.NextVisitRequest.work_item_id == models.ClinicalWorkItem.id,
             )
-            .where(
-                models.NextVisitRequest.tenant_id == tenant_id,
-                models.Patient.tenant_id == tenant_id,
-                models.Patient.is_deleted == False,  # noqa: E712
-                models.Patient.id.in_(visible_ids_subq),
-                models.NextVisitRequest.status == "requested",
-            )
+            .where(*nvr_filters)
         )
         nvr_rows = (await db.execute(nvr_stmt)).all()
 
         patient_price_list_ids: dict[int, int | None] = {}
-        for _, patient in rct_rows:
+        for _, patient, _ in rct_records:
             patient_price_list_ids[patient.id] = patient.default_price_list_id
-        for _, patient in stale_rows:
+        for _, patient, _ in stale_records:
             patient_price_list_ids[patient.id] = patient.default_price_list_id
-        for _, patient in active_rows:
+        for _, patient, _ in active_records:
             patient_price_list_ids[patient.id] = patient.default_price_list_id
         for _, patient, _ in nvr_rows:
             patient_price_list_ids[patient.id] = patient.default_price_list_id
 
-        await price_resolver.preload(patient_price_list_ids)
+        if patient_price_list_ids:
+            await price_resolver.preload(patient_price_list_ids)
 
-        for wi, patient in rct_rows:
+        for wi, patient, tooth_keys in rct_records:
             updated_utc = _as_aware_utc(wi.updated_at)
             if updated_utc is None or updated_utc > cutoff_utc:
                 continue
             if patient.id in patients_with_future_appt:
                 continue
             seen_teeth: set[str] = set()
-            for tgt in wi.targets or []:
-                if tgt.tooth_key in seen_teeth:
+            for tk in tooth_keys:
+                if tk in seen_teeth:
                     continue
-                seen_teeth.add(tgt.tooth_key)
-                if (patient.id, tgt.tooth_key) in patients_tooth_has_crown:
+                seen_teeth.add(tk)
+                if (patient.id, tk) in patients_tooth_has_crown:
                     continue
                 est = await price_resolver.resolve(patient.id, ProcedureCode.PROS_CROWN.value)
                 raw_candidates.append(
                     {
                         "rule_key": RULE_RCT_NO_CROWN,
-                        "target_key": f"wi:{wi.id}:tooth:{tgt.tooth_key}",
+                        "target_key": f"wi:{wi.id}:tooth:{tk}",
                         "patient_id": patient.id,
                         "patient_name": patient.name,
                         "patient_phone": patient.phone,
                         "work_item_id": wi.id,
                         "legacy_treatment_id": None,
                         "procedure_code": ProcedureCode.PROS_CROWN.value,
-                        "tooth_key": tgt.tooth_key,
+                        "tooth_key": tk,
                         "days_elapsed": max(0, (now_aware - updated_utc).days),
                         "estimated_value_decimal": est,
                         "is_approximate": False,
                     }
                 )
 
-        for wi, patient in stale_rows:
+        for wi, patient, tooth_keys in stale_records:
             updated_utc = _as_aware_utc(wi.updated_at)
             if updated_utc is None or updated_utc > cutoff_utc:
                 continue
-            tooth_key = wi.targets[0].tooth_key if wi.targets else None
+            tooth_key = tooth_keys[0] if tooth_keys else None
             est = await price_resolver.resolve(patient.id, wi.code)
             raw_candidates.append(
                 {
@@ -709,14 +753,14 @@ async def evaluate_treatment_mining(
             )
 
         emitted_active_wi_ids: set[int] = set()
-        for wi, patient in active_rows:
+        for wi, patient, tooth_keys in active_records:
             updated_utc = _as_aware_utc(wi.updated_at)
             if updated_utc is None or updated_utc > cutoff_utc:
                 continue
             if patient.id in patients_with_future_appt:
                 continue
             emitted_active_wi_ids.add(wi.id)
-            tooth_key = wi.targets[0].tooth_key if wi.targets else None
+            tooth_key = tooth_keys[0] if tooth_keys else None
             est = await price_resolver.resolve(patient.id, wi.code)
             raw_candidates.append(
                 {
@@ -768,20 +812,23 @@ async def evaluate_treatment_mining(
     else:
         mode = "legacy_fallback"
         is_approximate = True
+        legacy_filters = [
+            models.Treatment.tenant_id == tenant_id,
+            models.Patient.tenant_id == tenant_id,
+            models.Patient.is_deleted == False,  # noqa: E712
+            models.Treatment.is_deleted == False,  # noqa: E712
+            models.Treatment.date <= cutoff_naive,
+            func.coalesce(func.lower(models.Treatment.status), "").in_(
+                LEGACY_PENDING_STATUSES
+            ),
+        ]
+        if visible_ids_subq is not None:
+            legacy_filters.append(models.Patient.id.in_(visible_ids_subq))
+
         legacy_stmt = (
             select(models.Treatment, models.Patient)
             .join(models.Patient, models.Treatment.patient_id == models.Patient.id)
-            .where(
-                models.Treatment.tenant_id == tenant_id,
-                models.Patient.tenant_id == tenant_id,
-                models.Patient.is_deleted == False,  # noqa: E712
-                models.Patient.id.in_(visible_ids_subq),
-                models.Treatment.is_deleted == False,  # noqa: E712
-                models.Treatment.date <= cutoff_naive,
-                func.coalesce(func.lower(models.Treatment.status), "").in_(
-                    LEGACY_PENDING_STATUSES
-                ),
-            )
+            .where(*legacy_filters)
         )
         for tr, patient in (await db.execute(legacy_stmt)).all():
             if patient.id in patients_with_future_appt:
