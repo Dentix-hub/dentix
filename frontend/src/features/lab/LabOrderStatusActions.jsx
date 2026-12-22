@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import LabOrderStatusBadge, { normalizeLabOrderStatus } from './LabOrderStatusBadge';
 
 const FALLBACK_STATUS_OPTIONS = [
     { value: 'pending', key: 'patientDetails.lab_orders.status.pending', fallback: 'معلق' },
@@ -9,19 +11,6 @@ const FALLBACK_STATUS_OPTIONS = [
     { value: 'delivered', key: 'patientDetails.lab_orders.status.delivered', fallback: 'تم التسليم' },
     { value: 'cancelled', key: 'patientDetails.lab_orders.status.cancelled', fallback: 'ملغي' },
 ];
-
-const LEGACY_ALIAS_MAP = {
-    sent: 'in_progress',
-    sent_to_lab: 'in_progress',
-    ready: 'completed',
-    received: 'completed',
-};
-
-const normalizeStatus = (value) => {
-    if (!value) return 'pending';
-    const raw = String(value).trim().toLowerCase().replace(/[\s-]+/g, '_');
-    return LEGACY_ALIAS_MAP[raw] || raw || 'pending';
-};
 
 const buildActions = (fromState, allowedNextStates, t) => {
     const actions = [];
@@ -103,12 +92,12 @@ const buildActions = (fromState, allowedNextStates, t) => {
 };
 
 const VARIANT_CLASSES = {
-    primary: 'border-primary/30 bg-primary/10 text-primary hover:bg-primary/20',
-    info: 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-800/70 dark:bg-blue-950/40 dark:text-blue-300',
-    success: 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300',
-    warning: 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300',
-    danger: 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300',
-    neutral: 'border-border bg-surface-subtle text-text-primary hover:bg-surface-hover',
+    primary: 'border-primary/40 bg-surface text-primary-700 hover:bg-primary/10 dark:border-primary/50 dark:text-primary-300 dark:hover:bg-primary/20',
+    info: 'border-blue-300 bg-surface text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-950/50',
+    success: 'border-emerald-300 bg-surface text-emerald-700 hover:bg-emerald-50 dark:border-emerald-700 dark:text-emerald-300 dark:hover:bg-emerald-950/50',
+    warning: 'border-amber-300 bg-surface text-amber-800 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-300 dark:hover:bg-amber-950/50',
+    danger: 'border-rose-300 bg-surface text-rose-700 hover:bg-rose-50 dark:border-rose-700 dark:text-rose-300 dark:hover:bg-rose-950/50',
+    neutral: 'border-border bg-surface text-text-primary hover:bg-surface-hover',
 };
 
 const ACTIVE_RING = 'ring-2 ring-primary/50 font-bold';
@@ -124,6 +113,8 @@ const LabOrderStatusActions = ({
     order,
     mode = 'immediate',
     compact = false,
+    collapsible = false,
+    showSectionLabel = false,
     disabled = false,
     onTransition,
     value,
@@ -137,13 +128,14 @@ const LabOrderStatusActions = ({
     const { t: tHook } = useTranslation();
     const t = tProp || tHook;
 
+    const [isExpanded, setIsExpanded] = useState(false);
     const [pendingAction, setPendingAction] = useState(null);
     const [inlineReason, setInlineReason] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
     const allowedNext = order?.allowed_next_states;
     const isFsmEnabled = Array.isArray(allowedNext);
-    const currentStatus = normalizeStatus(order?.status);
+    const currentStatus = normalizeLabOrderStatus(order?.status);
 
     // Mode off fallback
     if (!isFsmEnabled) {
@@ -203,6 +195,9 @@ const LabOrderStatusActions = ({
                 status: action.status,
                 is_revision: action.isRevision,
             });
+            if (collapsible) {
+                setIsExpanded(false);
+            }
         } finally {
             setSubmitting(false);
         }
@@ -220,22 +215,25 @@ const LabOrderStatusActions = ({
             });
             setPendingAction(null);
             setInlineReason('');
+            if (collapsible) {
+                setIsExpanded(false);
+            }
         } finally {
             setSubmitting(false);
         }
     };
 
     if (mode === 'immediate') {
-        return (
-            <div className="space-y-1.5" data-testid={`lab-fsm-actions-${order.id}`}>
-                <div className="flex flex-wrap gap-1.5">
+        const actionsBody = (
+            <>
+                <div className="flex flex-wrap items-center gap-1.5">
                     {actions.map((action) => (
                         <button
                             key={action.key}
                             type="button"
                             disabled={disabled || submitting}
                             onClick={() => handleImmediateClick(action)}
-                            className={`rounded-control border font-medium transition-colors disabled:opacity-50 ${
+                            className={`rounded-md border font-medium whitespace-nowrap transition-colors disabled:opacity-50 ${
                                 compact ? 'px-2 py-1 text-xs' : 'min-h-9 px-2.5 py-1.5 text-xs'
                             } ${VARIANT_CLASSES[action.variant] || VARIANT_CLASSES.neutral}`}
                         >
@@ -274,12 +272,75 @@ const LabOrderStatusActions = ({
                         </button>
                     </div>
                 )}
+            </>
+        );
+
+        if (collapsible) {
+            return (
+                <div
+                    className="space-y-1.5"
+                    data-testid={`lab-fsm-actions-${order.id}`}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Escape' && isExpanded) {
+                            e.stopPropagation();
+                            setIsExpanded(false);
+                            setPendingAction(null);
+                            setInlineReason('');
+                        }
+                    }}
+                >
+                    <button
+                        type="button"
+                        data-testid={`lab-fsm-toggle-${order.id}`}
+                        aria-expanded={isExpanded}
+                        disabled={disabled || submitting}
+                        onClick={() => {
+                            if (isExpanded) {
+                                setIsExpanded(false);
+                                setPendingAction(null);
+                                setInlineReason('');
+                            } else {
+                                setIsExpanded(true);
+                            }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-semibold text-text-secondary whitespace-nowrap transition-colors hover:border-primary/40 hover:bg-surface-hover hover:text-primary disabled:opacity-50"
+                    >
+                        <span>{t('labs.fsm.change_status', 'تغيير الحالة')}</span>
+                        <ChevronDown
+                            size={12}
+                            className={`transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                            aria-hidden="true"
+                        />
+                    </button>
+                    {isExpanded && (
+                        <div className="min-w-max space-y-1.5 rounded-control border border-border bg-surface-subtle/90 p-2 shadow-low">
+                            <p className="text-[11px] font-semibold text-text-muted">
+                                {t('labs.fsm.transition_to', 'نقل إلى:')}
+                            </p>
+                            {actionsBody}
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        return (
+            <div
+                className={`space-y-1.5 ${showSectionLabel ? 'border-t border-border/70 pt-2' : ''}`}
+                data-testid={`lab-fsm-actions-${order.id}`}
+            >
+                {showSectionLabel && (
+                    <p className="text-[11px] font-semibold text-text-muted">
+                        {t('labs.fsm.transition_to', 'نقل إلى:')}
+                    </p>
+                )}
+                {actionsBody}
             </div>
         );
     }
 
     // Form mode
-    const selectedStatus = normalizeStatus(value ?? currentStatus);
+    const selectedStatus = normalizeLabOrderStatus(value ?? currentStatus);
     const activeAction = actions.find(
         (action) => action.status === selectedStatus && Boolean(action.isRevision) === Boolean(isRevisionValue),
     );
@@ -288,6 +349,10 @@ const LabOrderStatusActions = ({
 
     return (
         <div className="space-y-2" data-testid="lab-fsm-form-actions">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+                <span className="font-medium">{t('labs.fsm.current_status_label', 'الحالة الحالية:')}</span>
+                <LabOrderStatusBadge status={currentStatus} t={t} />
+            </div>
             <div className="flex flex-wrap gap-1.5">
                 <button
                     type="button"

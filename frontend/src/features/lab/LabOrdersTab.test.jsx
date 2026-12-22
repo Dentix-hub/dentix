@@ -424,6 +424,13 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
         renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
         const actions = await screen.findByTestId('lab-fsm-actions-700');
         expect(screen.getByText('#700')).toBeInTheDocument();
+        expect(screen.getByTestId('lab-order-current-status-700')).toHaveTextContent('معلق');
+        expect(within(actions).queryByRole('button', { name: 'إرسال للمعمل' })).not.toBeInTheDocument();
+
+        const toggleBtn = within(actions).getByTestId('lab-fsm-toggle-700');
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(toggleBtn);
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
         fireEvent.click(within(actions).getByRole('button', { name: 'إرسال للمعمل' }));
 
         await waitFor(() => {
@@ -432,6 +439,13 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
                 is_revision: false,
             });
         });
+        expect(await screen.findByTestId('lab-order-current-status-700')).toHaveTextContent('جاري');
+        await waitFor(() => {
+            expect(within(actions).getByTestId('lab-fsm-toggle-700')).toHaveAttribute('aria-expanded', 'false');
+        });
+        expect(within(actions).queryByRole('button', { name: 'إرسال للمعمل' })).not.toBeInTheDocument();
+
+        fireEvent.click(within(actions).getByTestId('lab-fsm-toggle-700'));
         expect(await within(actions).findByRole('button', { name: 'بروفة' })).toBeInTheDocument();
         expect(within(actions).queryByRole('button', { name: 'إرسال للمعمل' })).not.toBeInTheDocument();
         resolveRefetch?.({

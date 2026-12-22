@@ -2058,6 +2058,9 @@
         "fsm": {
             "terminal_state": "هذه الحالة نهائية ولا يمكن تغييرها",
             "keep_current": "الإبقاء على الحالية",
+            "change_status": "تغيير الحالة",
+            "transition_to": "نقل إلى:",
+            "current_status_label": "الحالة الحالية:",
             "reason_label": "سبب الإرجاع / التعديل",
             "reason_placeholder": "اكتب السبب بإيجاز...",
             "reason_required_hint": "السبب مطلوب لهذا الانتقال.",

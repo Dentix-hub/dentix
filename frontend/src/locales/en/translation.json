@@ -2058,6 +2058,9 @@
         "fsm": {
             "terminal_state": "This status is final and cannot be changed",
             "keep_current": "Keep current",
+            "change_status": "Change status",
+            "transition_to": "Move to:",
+            "current_status_label": "Current status:",
             "reason_label": "Return / modification reason",
             "reason_placeholder": "Write a brief reason...",
             "reason_required_hint": "A reason is required for this transition.",

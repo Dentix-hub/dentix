@@ -108,6 +108,7 @@ const LabOrdersSubTab = ({
                                     order={order}
                                     mode="immediate"
                                     compact
+                                    showSectionLabel
                                     onTransition={(payload) => onStatusTransition(order, payload)}
                                     t={t}
                                 />
@@ -176,15 +177,18 @@ const LabOrdersSubTab = ({
                                             )}
                                         </div>
                                     </td>
-                                    <td className="p-3">
-                                        <div className="flex flex-col items-start gap-1">
-                                            {renderOrderStatusChip(order)}
-                                            {renderPaymentStatusChip(order)}
+                                    <td className="p-3 align-top">
+                                        <div className="flex flex-col items-start gap-1.5">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                {renderOrderStatusChip(order)}
+                                                {renderPaymentStatusChip(order)}
+                                            </div>
                                             {onStatusTransition && Array.isArray(order.allowed_next_states) && (
                                                 <LabOrderStatusActions
                                                     order={order}
                                                     mode="immediate"
                                                     compact
+                                                    collapsible
                                                     onTransition={(payload) => onStatusTransition(order, payload)}
                                                     t={t}
                                                 />
