@@ -4,9 +4,11 @@ Email Service for sending password reset emails via Gmail SMTP.
 Production-ready with timeout protection, improved headers, and anti-enumeration safety.
 """
 
-import smtplib
-import os
+import html
 import logging
+import os
+import smtplib
+import uuid
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
@@ -63,6 +65,9 @@ def _resend_send(to_email: str, subject: str, text_body: str, html_body: str | N
         "subject": subject,
         "text": text_body,
         "reply_to": EMAIL_REPLY_TO,
+        "headers": {
+            "X-Entity-Ref-ID": str(uuid.uuid4()),
+        },
     }
     if html_body:
         payload["html"] = html_body
@@ -144,6 +149,101 @@ def send_plain_email(to_email: str, subject: str, text_body: str) -> bool:
         return False
 
 
+def _build_password_reset_bodies(
+    username: str,
+    reset_link: str,
+    support_email: str,
+) -> tuple[str, str]:
+    """Build executive, emoji-free, email-client-safe RTL Arabic reset bodies."""
+    safe_username = html.escape(username or "")
+    safe_reset_link = html.escape(reset_link, quote=True)
+    safe_support_email = html.escape(support_email, quote=True)
+
+    preheader = (
+        "استخدم هذا الرابط لإعادة تعيين كلمة المرور لحسابك في DENTIX "
+        "(صالح لمدة 15 دقيقة)."
+    )
+
+    html_body = f"""\
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <title>إعادة تعيين كلمة المرور - DENTIX</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #f8fafc; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; color: #334155; -webkit-font-smoothing: antialiased;">
+    <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; mso-hide: all; font-size: 1px; line-height: 1px; color: #f8fafc;">
+        {preheader}
+    </div>
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color: #f8fafc; width: 100%; border-collapse: collapse;">
+        <tr>
+            <td align="center" style="padding: 32px 16px;">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width: 560px; width: 100%; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; border-collapse: separate;">
+                    <tr>
+                        <td style="height: 4px; background-color: #0369a1; font-size: 0; line-height: 0;">&nbsp;</td>
+                    </tr>
+                    <tr>
+                        <td align="right" dir="rtl" style="padding: 28px 32px 20px 32px; border-bottom: 1px solid #e2e8f0;">
+                            <div style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 20px; font-weight: 700; color: #0369a1; letter-spacing: 1.5px; line-height: 1.2;">DENTIX</div>
+                            <div style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 12px; color: #64748b; margin-top: 4px; line-height: 1.4;">نظام إدارة عيادات الأسنان</div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td align="right" dir="rtl" style="padding: 28px 32px 24px 32px; text-align: right;">
+                            <h1 style="margin: 0 0 16px 0; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 20px; font-weight: 700; color: #0f172a; line-height: 1.4;">إعادة تعيين كلمة المرور</h1>
+                            <p style="margin: 0 0 12px 0; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 15px; color: #334155; line-height: 1.8;">مرحباً <strong style="color: #0f172a;"><bdi dir="auto">{safe_username}</bdi></strong>،</p>
+                            <p style="margin: 0 0 8px 0; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 15px; color: #334155; line-height: 1.8;">تلقّينا طلباً لإعادة تعيين كلمة المرور الخاصة بحسابك في DENTIX. اضغط على الزر أدناه لاختيار كلمة مرور جديدة:</p>
+                            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0;">
+                                <tr>
+                                    <td align="center" bgcolor="#0369a1" style="border-radius: 8px; background-color: #0369a1;">
+                                        <a href="{safe_reset_link}" target="_blank" rel="noopener noreferrer" style="display: inline-block; padding: 14px 32px; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 15px; font-weight: 600; color: #ffffff; text-decoration: none; border-radius: 8px; border: 1px solid #0369a1;">إعادة تعيين كلمة المرور</a>
+                                    </td>
+                                </tr>
+                            </table>
+                            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin: 0 0 24px 0; border-collapse: collapse;">
+                                <tr>
+                                    <td align="right" dir="rtl" style="background-color: #f8fafc; border-right: 3px solid #0369a1; padding: 12px 16px; border-radius: 6px;">
+                                        <p style="margin: 0 0 6px 0; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 13px; color: #0f172a; line-height: 1.7; font-weight: 600;">هذا الرابط صالح لمدة 15 دقيقة فقط ويُستخدم لمرة واحدة.</p>
+                                        <p style="margin: 0; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 13px; color: #475569; line-height: 1.7;">إذا لم تطلب إعادة تعيين كلمة المرور، يمكنك تجاهل هذه الرسالة بأمان ولن يتغير أي شيء في حسابك.</p>
+                                    </td>
+                                </tr>
+                            </table>
+                            <p style="margin: 0 0 6px 0; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 12px; color: #64748b; line-height: 1.6;">إذا لم يعمل الزر أعلاه، انسخ الرابط التالي والصقه في المتصفح:</p>
+                            <p dir="ltr" style="margin: 0; direction: ltr; text-align: left; word-break: break-all; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 12px; line-height: 1.6; color: #0369a1;">
+                                <a href="{safe_reset_link}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline; word-break: break-all;">{safe_reset_link}</a>
+                            </p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td align="right" dir="rtl" style="padding: 18px 32px; background-color: #f8fafc; border-top: 1px solid #e2e8f0; text-align: right;">
+                            <p style="margin: 0 0 4px 0; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 12px; font-weight: 600; color: #475569; line-height: 1.6;">DENTIX — نظام إدارة عيادات الأسنان</p>
+                            <p style="margin: 0; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 12px; color: #64748b; line-height: 1.6;">للدعم الفني: <a href="mailto:{safe_support_email}" style="color: #0369a1; text-decoration: none;">{safe_support_email}</a></p>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>
+"""
+
+    text_body = (
+        "إعادة تعيين كلمة المرور - DENTIX\n\n"
+        f"مرحباً {username}،\n\n"
+        "تلقّينا طلباً لإعادة تعيين كلمة المرور الخاصة بحسابك في DENTIX.\n\n"
+        "افتح الرابط التالي لاختيار كلمة مرور جديدة:\n"
+        f"{reset_link}\n\n"
+        "هذا الرابط صالح لمدة 15 دقيقة فقط ويُستخدم لمرة واحدة.\n"
+        "إذا لم تطلب إعادة تعيين كلمة المرور، يمكنك تجاهل هذه الرسالة بأمان ولن يتغير أي شيء في حسابك.\n\n"
+        f"DENTIX — نظام إدارة عيادات الأسنان | الدعم الفني: {support_email}\n"
+    )
+
+    return text_body, html_body
+
+
 def send_password_reset_email(to_email: str, reset_token_or_link: str, username: str, is_firebase_link: bool = False) -> bool:
     """
     Send password reset email with reset link.
@@ -176,60 +276,12 @@ def send_password_reset_email(to_email: str, reset_token_or_link: str, username:
     # Added: X-Mailer header (optional but helps deliverability)
     msg["X-Mailer"] = "DENTIX Password Reset Service"
 
-    # HTML email body - RTL Arabic preserved exactly
-    # Added: viewport meta for mobile email clients
-    html_body = f"""\
-<!DOCTYPE html>
-<html dir="rtl" lang="ar">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <title>إعادة تعيين كلمة المرور</title>
-    <style>
-        body {{ font-family: 'Segoe UI', Tahoma, sans-serif; background: #f4f4f4; padding: 20px; margin: 0; }}
-        .container {{ max-width: 500px; margin: auto; background: white; border-radius: 16px; padding: 40px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); }}
-        .logo {{ text-align: center; font-size: 24px; font-weight: bold; color: #0284c7; margin-bottom: 20px; }}
-        h2 {{ color: #1e293b; text-align: center; }}
-        p {{ color: #64748b; line-height: 1.8; }}
-        .btn {{ display: block; width: 100%; padding: 16px; background: linear-gradient(135deg, #0284c7, #0ea5e9); color: white; text-decoration: none; text-align: center; border-radius: 12px; font-weight: bold; font-size: 16px; margin: 20px 0; box-sizing: border-box; }}
-        .btn:hover {{ background: #0369a1; }}
-        .warning {{ color: #dc2626; font-size: 12px; }}
-        .footer {{ text-align: center; color: #94a3b8; font-size: 12px; margin-top: 30px; }}
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="logo">🏥 DENTIX</div>
-        <h2>إعادة تعيين كلمة المرور</h2>
-        <p>مرحباً <strong>{username}</strong>،</p>
-        <p>تلقينا طلباً لإعادة تعيين كلمة المرور الخاصة بك. اضغط على الزر أدناه لإنشاء كلمة مرور جديدة:</p>
-        <a href="{reset_link}" class="btn">إعادة تعيين كلمة المرور</a>
-        <p class="warning">⚠️ هذا الرابط صالح لمدة 15 دقيقة فقط.</p>
-        <p>إذا لم تطلب إعادة تعيين كلمة المرور، يمكنك تجاهل هذا البريد.</p>
-        <div class="footer">
-            <p>DENTIX Management System</p>
-        </div>
-    </div>
-</body>
-</html>
-"""
-
-    # Plain text alternative for email clients that don't support HTML
-    text_body = f"""\
-إعادة تعيين كلمة المرور - DENTIX
-
-مرحباً {username}،
-
-تلقينا طلباً لإعادة تعيين كلمة المرور الخاصة بك.
-
-اضغط على الرابط التالي لإنشاء كلمة مرور جديدة:
-{reset_link}
-
-⚠️ هذا الرابط صالح لمدة 15 دقيقة فقط.
-
-إذا لم تطلب إعادة تعيين كلمة المرور، يمكنك تجاهل هذا البريد.
-"""
+    support_email = EMAIL_REPLY_TO or EMAIL_FROM or "support@dentixs.app"
+    text_body, html_body = _build_password_reset_bodies(
+        username=username,
+        reset_link=reset_link,
+        support_email=support_email,
+    )
 
     # Attach plain text first, HTML second (email clients prefer last)
     msg.attach(MIMEText(text_body, "plain", "utf-8"))
