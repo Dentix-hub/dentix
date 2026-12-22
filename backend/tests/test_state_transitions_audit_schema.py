@@ -212,7 +212,7 @@ def test_postgres_migration_rls_append_only_and_bypassrls_purge_restore(monkeypa
         finally:
             engine.dispose()
 
-        command.upgrade(cfg, "f8a9b0c1d2e3")
+        command.upgrade(cfg, "a9b0c1d2e3f4")
         assert preflight.run_migration_health_check() is True
         _assert_zero_migration_drift(admin_url)
 

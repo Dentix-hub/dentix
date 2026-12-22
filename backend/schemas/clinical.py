@@ -150,6 +150,7 @@ class ToothStatus(ToothStatusBase):
 class TreatmentBase(BaseModel):
     patient_id: int
     tooth_number: Optional[int] = None
+    tooth_numbers: Optional[str] = None
     tooth_key: Optional[str] = None
     target_kind: Optional[str] = "tooth"
     surface: Optional[str] = None
@@ -195,6 +196,20 @@ class TreatmentBase(BaseModel):
             self.surfaces = sorted(list(set(letters)))
             self.surface = "".join(self.surfaces)
             self.target_kind = "surface"
+
+        if self.tooth_numbers is not None:
+            seen_teeth: set[str] = set()
+            normalized_teeth: list[str] = []
+            for raw in str(self.tooth_numbers).split(","):
+                tok = raw.strip()
+                if tok and tok not in seen_teeth:
+                    seen_teeth.add(tok)
+                    normalized_teeth.append(tok)
+            self.tooth_numbers = ", ".join(normalized_teeth) if normalized_teeth else None
+            if normalized_teeth and self.tooth_number is None and normalized_teeth[0].isdigit():
+                self.tooth_number = int(normalized_teeth[0])
+                if not self.tooth_key:
+                    self.tooth_key = normalized_teeth[0]
 
         if self.tooth_number is not None and not self.tooth_key:
             self.tooth_key = str(self.tooth_number)
@@ -346,6 +361,7 @@ class MultiToothTreatmentCreate(BaseModel):
     status: str = "Done"
     lab_choice: Optional[Literal["external_lab", "in_clinic"]] = None
     lab_order: Optional[LabOrderCreate] = None
+    combine_treatment: bool = True
     consumedMaterials: Optional[list[ConsumedMaterialItem]] = None
     skip_stock_check: Optional[bool] = False
     price_list_id: Optional[int] = None

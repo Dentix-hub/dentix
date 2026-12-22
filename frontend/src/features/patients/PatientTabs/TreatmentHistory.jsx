@@ -15,7 +15,7 @@ import {
     History,
     AlertTriangle,
 } from 'lucide-react';
-import { fdiToPalmer } from '@/utils/toothUtils';
+import { fdiToPalmer, formatTreatmentTeeth, parseTreatmentTeeth } from '@/utils/toothUtils';
 import { formatTreatmentNotesForDisplay } from '@/utils/formatClinicalNotes';
 import { useTranslation } from 'react-i18next';
 import ProcedureStatusControl from '@/features/clinical-chart/components/ProcedureStatusControl';
@@ -191,12 +191,16 @@ const TreatmentHistory = ({
 
     const availableWorkItems = (history || [])
         .filter((h) => Boolean(h.work_item_id))
-        .map((h) => ({
-            id: h.work_item_id,
-            code: h.procedure || h.procedure_code || 'PROC',
-            tooth_number: h.tooth_number,
-            display_label: `${h.procedure || 'Procedure'} ${h.tooth_number ? `(Tooth ${fdiToPalmer(h.tooth_number) || h.tooth_number})` : ''}`,
-        }));
+        .map((h) => {
+            const teethDisplay = formatTreatmentTeeth(h, { empty: '' });
+            return {
+                id: h.work_item_id,
+                code: h.procedure || h.procedure_code || 'PROC',
+                tooth_number: h.tooth_number,
+                tooth_numbers: h.tooth_numbers,
+                display_label: `${h.procedure || 'Procedure'} ${teethDisplay ? `(${teethDisplay})` : ''}`,
+            };
+        });
 
     const handleHistorySuccess = () => {
         queryClient.invalidateQueries({ queryKey: ['patient', patientId, 'care-sessions'] });
@@ -330,7 +334,17 @@ const TreatmentHistory = ({
                                         </td>
                                         <td className="block min-w-0 space-y-1 text-xs text-text-primary tabular-nums sm:table-cell sm:space-y-0 sm:p-3">
                                             <span className="block text-xs font-medium text-text-secondary sm:hidden">{t('patientDetails.treatment_history.tooth', 'Tooth')}</span>
-                                            {fdiToPalmer(item.tooth_number) || (item.tooth_number ? `T${item.tooth_number}` : '-')}
+                                            <div className="flex flex-wrap items-center gap-1">
+                                                <span>{formatTreatmentTeeth(item)}</span>
+                                                {parseTreatmentTeeth(item).length > 1 && (
+                                                    <span
+                                                        data-testid={`multi-teeth-badge-${item.id}`}
+                                                        className="inline-flex items-center rounded-md bg-blue-50 px-1.5 py-0.5 text-[11px] font-bold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                                                    >
+                                                        {t('patientDetails.treatment_history.multi_teeth_badge', '{{count}} أسنان', { count: parseTreatmentTeeth(item).length })}
+                                                    </span>
+                                                )}
+                                            </div>
                                         </td>
                                         <td className="block min-w-0 space-y-1 text-xs text-text-primary sm:table-cell sm:space-y-0 sm:p-3 col-span-2">
                                             <span className="block text-xs font-medium text-text-secondary sm:hidden">{t('patientDetails.treatment_history.diagnosis', 'Diagnosis')}</span>

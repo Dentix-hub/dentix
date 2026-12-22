@@ -434,7 +434,7 @@ def test_postgres_medical_alert_confirmations_rls_append_only(monkeypatch):
         assert preflight.run_migration_health_check() is True
 
         command.downgrade(cfg, "d5e6f7a8b9c0")
-        command.upgrade(cfg, "f8a9b0c1d2e3")
+        command.upgrade(cfg, "a9b0c1d2e3f4")
         assert preflight.run_migration_health_check() is True
 
         su_engine = create_engine(target_url, isolation_level="AUTOCOMMIT")

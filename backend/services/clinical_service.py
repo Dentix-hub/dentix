@@ -576,18 +576,26 @@ class ClinicalService:
 
         tooth_key = str(fdi_number)
 
-        # Treatments
+        # Treatments (including combined multi-tooth treatments whose tooth_numbers span this tooth)
         stmt_tr = (
             select(models.Treatment)
             .where(
                 models.Treatment.tenant_id == self.tenant_id,
                 models.Treatment.patient_id == patient_id,
-                models.Treatment.tooth_number == fdi_number,
+                or_(
+                    models.Treatment.tooth_number == fdi_number,
+                    models.Treatment.tooth_numbers.is_not(None),
+                ),
                 models.Treatment.is_deleted == False,  # noqa: E712
             )
             .order_by(models.Treatment.date.desc())
         )
-        treatments = (await self.db.execute(stmt_tr)).scalars().all()
+        candidate_treatments = (await self.db.execute(stmt_tr)).scalars().all()
+        treatments = [
+            tr
+            for tr in candidate_treatments
+            if tr.tooth_number == fdi_number or tooth_key in (tr.tooth_keys or [])
+        ]
 
         # Tooth Status
         stmt_ts = (
@@ -629,6 +637,8 @@ class ClinicalService:
                     "procedure": t.procedure,
                     "cost": float(t.cost),
                     "discount": float(t.discount),
+                    "tooth_number": t.tooth_number,
+                    "tooth_numbers": t.tooth_numbers,
                     "surface": t.surface,
                     "surfaces": t.surfaces,
                     "status": t.status,

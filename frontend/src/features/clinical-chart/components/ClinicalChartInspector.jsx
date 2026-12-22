@@ -9,6 +9,7 @@ import {
     LinkClinicalAttachmentModal,
 } from '@/features/clinical-attachments';
 import { isLabRequiredProcedure, mapLabOrderStatus } from '../domain';
+import { parseTreatmentTeeth, treatmentMatchesTooth } from '@/utils/toothUtils';
 import LabHandoffSheet from '@/features/care-sessions/LabHandoffSheet';
 
 const labOrderMatchesTooth = (orderToothNumber, toothKey) => {
@@ -70,7 +71,7 @@ export default function ClinicalChartInspector({
         const itemsMap = new Map();
         const representedLegacyIds = new Set();
         const treatmentsForTooth = (treatments || []).filter(
-            (tr) => tr.status !== 'cancelled' && String(tr.tooth_number) === toothKey
+            (tr) => tr.status !== 'cancelled' && treatmentMatchesTooth(tr, toothKey)
         );
         const treatmentsById = new Map(
             treatmentsForTooth.map((tr) => [String(tr.id), tr])
@@ -149,6 +150,7 @@ export default function ClinicalChartInspector({
                 itemsMap.set(linkedKey, {
                     ...existing,
                     treatmentId: id,
+                    toothNumbers: tr.tooth_numbers || null,
                     name: tr.procedure || existing.name,
                     surfaces: existing.surfaces?.length ? existing.surfaces : surfaces,
                     cost: tr.cost,
@@ -180,6 +182,7 @@ export default function ClinicalChartInspector({
             itemsMap.set(`tr-${id}`, {
                 id,
                 treatmentId: id,
+                toothNumbers: tr.tooth_numbers || null,
                 uniqueKey: `tr-${id}`,
                 sourceType: 'treatment',
                 kind: legacyWi?.kind || 'treatment',
@@ -441,6 +444,14 @@ export default function ClinicalChartInspector({
                                                 {item.surfaces && item.surfaces.length > 0 && (
                                                     <span className="inline-flex items-center rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                                                         {item.surfaces.join('')}
+                                                    </span>
+                                                )}
+                                                {parseTreatmentTeeth(item.toothNumbers).length > 1 && (
+                                                    <span
+                                                        data-testid={`inspector-multi-teeth-${item.id}`}
+                                                        className="inline-flex items-center rounded-md bg-blue-50 px-1.5 py-0.5 text-xs font-bold tabular-nums text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                                                    >
+                                                        {parseTreatmentTeeth(item.toothNumbers).join(', ')}
                                                     </span>
                                                 )}
                                                 {item.isLabReady && (

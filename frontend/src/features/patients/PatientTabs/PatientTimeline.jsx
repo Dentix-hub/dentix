@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CreditCard, CheckCircle2, Clock, FlaskConical, FileText } from 'lucide-react';
 import { formatTreatmentNotesForDisplay } from '@/utils/formatClinicalNotes';
+import { formatTreatmentTeeth } from '@/utils/toothUtils';
 
 const toValidDate = (value) => {
     if (!value) return null;
@@ -35,12 +36,14 @@ const PatientTimeline = ({ history = [], payments = [], labOrders = [], attachme
         const currencyLabel = t('print_invoice.currency_egp');
 
         history.forEach((h, i) => {
+            const teethLabel = formatTreatmentTeeth(h, { empty: '' });
+            const notesLabel = formatTreatmentNotesForDisplay(h.notes, t);
             items.push({
                 id: h.id ?? `h-${i}`,
                 date: toValidDate(h.date || h.created_at),
                 type: 'treatment',
                 title: h.procedure || h.procedure_name || t('patients.history.treatment'),
-                subtitle: formatTreatmentNotesForDisplay(h.notes, t),
+                subtitle: [teethLabel ? `(${teethLabel})` : '', notesLabel].filter(Boolean).join(' • '),
                 icon: CheckCircle2,
                 iconWellClass: ICON_WELL_STYLES.treatment,
             });

@@ -145,6 +145,7 @@ class InvoiceLineItem(BaseModel):
     procedure: Optional[str] = None
     diagnosis: Optional[str] = None
     tooth_number: Optional[int] = None
+    tooth_numbers: Optional[str] = None
     status: Optional[str] = None
     cost: NonNegativeMoney
     discount: NonNegativeMoney

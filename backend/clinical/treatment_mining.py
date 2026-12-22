@@ -933,7 +933,7 @@ async def evaluate_treatment_mining(
                     "work_item_id": None,
                     "legacy_treatment_id": tr.id,
                     "procedure_code": tr.procedure or tr.diagnosis or "",
-                    "tooth_key": str(tr.tooth_number) if tr.tooth_number is not None else None,
+                    "tooth_key": tr.tooth_numbers or (str(tr.tooth_number) if tr.tooth_number is not None else None),
                     "days_elapsed": max(0, (now_aware - tr_dt).days) if tr_dt else 0,
                     "estimated_value_decimal": est,
                     "is_approximate": True,

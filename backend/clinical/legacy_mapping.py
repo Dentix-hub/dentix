@@ -845,8 +845,35 @@ def map_legacy_treatment(
         )
 
     # 4. Target Mapping (Rule 3)
+    t_tooth_numbers = getattr(treatment, "tooth_numbers", None)
+    canonical_tooth_keys: list[str] = []
+    if t_tooth_numbers:
+        seen_tks: set[str] = set()
+        for raw_tok in str(t_tooth_numbers).split(","):
+            tok = raw_tok.strip()
+            if not tok:
+                continue
+            mapped_tk, tok_issue = map_legacy_tooth_notation(tok)
+            if mapped_tk and mapped_tk not in seen_tks:
+                seen_tks.add(mapped_tk)
+                canonical_tooth_keys.append(mapped_tk)
+            elif tok_issue:
+                issues.append(
+                    LegacyMappingIssue(
+                        code=tok_issue.code,
+                        message=tok_issue.message,
+                        source_kind="treatment",
+                        source_id=t_id,
+                        is_ambiguity=tok_issue.is_ambiguity,
+                        raw_value=tok_issue.raw_value,
+                    )
+                )
+
     canonical_tooth_key, tooth_issue = map_legacy_tooth_notation(t_tooth_number)
-    if (
+    if canonical_tooth_keys:
+        canonical_tooth_key = canonical_tooth_keys[0]
+        tooth_issue = None
+    elif (
         is_standalone_lab_treatment
         and tooth_issue
         and tooth_issue.code == "MISSING_TOOTH_TARGET"
@@ -872,6 +899,8 @@ def map_legacy_treatment(
     ):
         return None, None, tuple(issues)
 
+    resolved_tooth_keys = canonical_tooth_keys or [canonical_tooth_key]
+
     # Convert cost / discount to Decimal if present, preserving without lossy float conversion
     cost_dec: Decimal | None = None
     if t_cost is not None:
@@ -880,8 +909,9 @@ def map_legacy_treatment(
     if t_discount is not None:
         discount_dec = Decimal(str(t_discount))
 
+    tooth_identity = ",".join(resolved_tooth_keys)
     # Construct stable versioned key
-    work_item_identity = f"proc={canonical_procedure}:tooth={canonical_tooth_key}"
+    work_item_identity = f"proc={canonical_procedure}:tooth={tooth_identity}"
     work_item_key = generate_stable_mapping_key(
         draft_kind="clinical_work_item",
         source_kind="treatment",
@@ -891,7 +921,7 @@ def map_legacy_treatment(
         identity_payload=work_item_identity,
     )
 
-    event_identity = f"proc={canonical_procedure}:tooth={canonical_tooth_key}:status={canonical_status}"
+    event_identity = f"proc={canonical_procedure}:tooth={tooth_identity}:status={canonical_status}"
     event_key = generate_stable_mapping_key(
         draft_kind="clinical_event",
         source_kind="treatment",
@@ -901,22 +931,28 @@ def map_legacy_treatment(
         identity_payload=event_identity,
     )
 
-    wi_target = LegacyWorkItemTargetDraft(
-        tenant_id=effective_tenant_id,
-        target_kind="tooth",
-        tooth_key=canonical_tooth_key,
-        surface_code=None,
-        root_id=None,
-        canal_id=None,
+    wi_targets = tuple(
+        LegacyWorkItemTargetDraft(
+            tenant_id=effective_tenant_id,
+            target_kind="tooth",
+            tooth_key=tk,
+            surface_code=None,
+            root_id=None,
+            canal_id=None,
+        )
+        for tk in resolved_tooth_keys
     )
 
-    ev_target = LegacyEventTargetDraft(
-        tenant_id=effective_tenant_id,
-        target_kind="tooth",
-        tooth_key=canonical_tooth_key,
-        surface_code=None,
-        root_id=None,
-        canal_id=None,
+    ev_targets = tuple(
+        LegacyEventTargetDraft(
+            tenant_id=effective_tenant_id,
+            target_kind="tooth",
+            tooth_key=tk,
+            surface_code=None,
+            root_id=None,
+            canal_id=None,
+        )
+        for tk in resolved_tooth_keys
     )
 
     # Verbatim notes and free-text preservation (Rule 4, 9)
@@ -929,7 +965,7 @@ def map_legacy_treatment(
         status=canonical_status,
         notes=t_notes,
         created_by_user_id=t_doctor_id,
-        targets=(wi_target,),
+        targets=wi_targets,
         source_kind="treatment",
         source_id=t_id if t_id is not None else 0,
         raw_procedure=t_procedure,
@@ -954,6 +990,8 @@ def map_legacy_treatment(
         "sessions": t_sessions,
         "complications": t_complications,
     }
+    if len(resolved_tooth_keys) > 1:
+        event_payload_dict["tooth_keys"] = resolved_tooth_keys
     event_payload = MappingProxyType(event_payload_dict)
 
     event_draft = LegacyEventDraft(
@@ -965,7 +1003,7 @@ def map_legacy_treatment(
         actor_user_id=t_doctor_id,
         payload=event_payload,
         notes=t_notes,
-        targets=(ev_target,),
+        targets=ev_targets,
         source_kind="treatment",
         source_id=t_id if t_id is not None else 0,
     )

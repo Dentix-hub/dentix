@@ -1036,6 +1036,8 @@ describe('N3: Multi-tooth quick treatment apply', () => {
         // Total cost is 32 * 100 = 3200
         expect(screen.getByTestId('quick-treatment-total-cost-summary')).toHaveTextContent('3200');
 
+        // Prosthetics default to combined treatment; switch to separate mode to verify the 32-tooth sequential cap
+        fireEvent.click(screen.getByTestId('treatment-mode-separate'));
         fireEvent.click(screen.getByTestId('quick-treatment-save-button'));
 
         await waitFor(() => {

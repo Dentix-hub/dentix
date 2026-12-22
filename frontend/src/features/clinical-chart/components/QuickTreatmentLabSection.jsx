@@ -62,14 +62,15 @@ const QuickTreatmentLabSection = ({
     setPaymentError,
     handleRecordLabPayment,
     isMultiTooth = false,
+    isCombinedTreatment = false,
     selectedTeethFdi = [],
     labOrderMode = 'combined',
     setLabOrderMode = null,
     t,
 }) => {
     const teethCount = selectedTeethFdi.length;
-    const isCombinedMulti = isMultiTooth && labOrderMode === 'combined' && labData.laboratory_id && labData.laboratory_id !== 'in_clinic';
-    const isSeparateMulti = isMultiTooth && labOrderMode === 'separate' && labData.laboratory_id && labData.laboratory_id !== 'in_clinic';
+    const isCombinedMulti = (isCombinedTreatment || (isMultiTooth && labOrderMode === 'combined')) && labData.laboratory_id && labData.laboratory_id !== 'in_clinic';
+    const isSeparateMulti = isMultiTooth && !isCombinedTreatment && labOrderMode === 'separate' && labData.laboratory_id && labData.laboratory_id !== 'in_clinic';
     const unitLabCost = parseFloat(labData.cost) || 0;
 
     return (
@@ -311,7 +312,14 @@ const QuickTreatmentLabSection = ({
                 </div>
 
                 {labData.laboratory_id !== 'in_clinic' && (<>
-                {isMultiTooth && labData.laboratory_id && typeof setLabOrderMode === 'function' && (
+                {isCombinedTreatment && labData.laboratory_id ? (
+                    <div
+                        data-testid="lab-order-combined-auto-note"
+                        className="rounded-xl border border-teal-200/80 bg-white/80 p-2.5 text-xs font-medium text-teal-800 dark:border-teal-900/50 dark:bg-slate-900/60 dark:text-teal-200"
+                    >
+                        {t('quick_treatment_sheet.combined_lab_auto_note', 'طلب معمل واحد مجمع للأسنان: {{teeth}}', { teeth: selectedTeethFdi.join(', ') })}
+                    </div>
+                ) : isMultiTooth && labData.laboratory_id && typeof setLabOrderMode === 'function' && (
                     <div className="space-y-2 rounded-xl border border-teal-200/80 bg-white/80 p-2.5 dark:border-teal-900/50 dark:bg-slate-900/60">
                         <div
                             data-testid="lab-order-mode-toggle"

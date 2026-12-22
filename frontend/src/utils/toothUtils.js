@@ -73,6 +73,48 @@ export const toothToDisplay = (toothNumber, _isPediatric) => {
     return fdiToPalmer(toothNumber);
 };
 
+export const parseTreatmentTeeth = (itemOrValue) => {
+    if (itemOrValue == null) return [];
+    const rawSpan = typeof itemOrValue === 'object'
+        ? (itemOrValue.tooth_numbers ?? itemOrValue.tooth_number)
+        : itemOrValue;
+    if (rawSpan == null || rawSpan === '') return [];
+    const seen = new Set();
+    const teeth = [];
+    for (const part of String(rawSpan).split(',')) {
+        const tok = part.trim();
+        if (!tok) continue;
+        const fdi = palmerToFdi(tok) || (Number.isFinite(Number(tok)) ? Number(tok) : tok);
+        const key = String(fdi);
+        if (!seen.has(key)) {
+            seen.add(key);
+            teeth.push(key);
+        }
+    }
+    return teeth;
+};
+
+export const formatTreatmentTeeth = (itemOrValue, { notation = 'palmer', empty = '-' } = {}) => {
+    const teeth = parseTreatmentTeeth(itemOrValue);
+    if (teeth.length === 0) return empty;
+    if (notation === 'fdi') return teeth.join(', ');
+    return teeth
+        .map((tk) => {
+            const num = Number(tk);
+            if (!Number.isFinite(num)) return tk;
+            return fdiToPalmer(num) || `T${tk}`;
+        })
+        .join(', ');
+};
+
+export const treatmentMatchesTooth = (item, toothKey) => {
+    if (!item || toothKey == null || toothKey === '') return false;
+    const normalizedTarget = palmerToFdi(String(toothKey)) || String(toothKey).trim();
+    const targetStr = String(normalizedTarget).trim();
+    if (!targetStr) return false;
+    return parseTreatmentTeeth(item).includes(targetStr);
+};
+
 export const palmerToFdi = (palmer) => {
     if (!palmer || typeof palmer !== 'string') return null;
     const clean = palmer.toUpperCase().replace(/\s/g, '');

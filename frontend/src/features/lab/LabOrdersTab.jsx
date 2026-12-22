@@ -624,7 +624,7 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
                                         setNewLabOrder(prev => ({
                                             ...prev,
                                             treatment_id: val,
-                                            tooth_number: tr?.tooth_number ? String(tr.tooth_number) : prev.tooth_number,
+                                            tooth_number: tr?.tooth_numbers || (tr?.tooth_number ? String(tr.tooth_number) : prev.tooth_number),
                                             work_type: tr?.procedure || prev.work_type,
                                             price_to_patient: 0
                                         }));
@@ -635,7 +635,7 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
                                 <option value="">{t('patientDetails.lab_orders.modal.unlinked_option', 'طلب بدون ربط (طلب حر - Free text)')}</option>
                                 {linkableTreatments.map(tr => (
                                     <option key={tr.id} value={tr.id}>
-                                        #{tr.id} — {tr.procedure || 'Treatment'} {tr.tooth_number ? `(السن ${tr.tooth_number})` : ''}
+                                        #{tr.id} — {tr.procedure || 'Treatment'} {(tr.tooth_numbers || tr.tooth_number) ? `(${tr.tooth_numbers || tr.tooth_number})` : ''}
                                     </option>
                                 ))}
                             </select>

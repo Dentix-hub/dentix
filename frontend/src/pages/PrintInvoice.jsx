@@ -111,7 +111,7 @@ export default function PrintInvoice() {
                                 <td className="py-3 font-bold text-slate-800">
                                     {item.diagnosis} - {item.procedure}{' '}
                                     <span className="text-xs tabular-nums text-slate-500">
-                                        ({item.tooth_number || t('print_invoice.tooth_general')})
+                                        ({item.tooth_numbers || item.tooth_number || t('print_invoice.tooth_general')})
                                     </span>
                                 </td>
                                 <td className="py-3 tabular-nums text-slate-600">

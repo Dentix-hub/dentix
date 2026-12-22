@@ -397,7 +397,7 @@ def test_postgres_installments_rls_and_nobyassrls_cascade_delete(monkeypatch):
         assert preflight.run_migration_health_check() is True
 
         command.downgrade(cfg, "d8e9f0a1b2c3")
-        command.upgrade(cfg, "f8a9b0c1d2e3")
+        command.upgrade(cfg, "a9b0c1d2e3f4")
         assert preflight.run_migration_health_check() is True
 
         su_engine = create_engine(target_url, isolation_level="AUTOCOMMIT")

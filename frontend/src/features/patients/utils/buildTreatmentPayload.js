@@ -50,6 +50,9 @@ export function buildTreatmentPayload(
         patient_id: treatment.patient_id,
         doctor_id: treatment.doctor_id,
         tooth_number: palmerToFdi(treatment.tooth_number) || null,
+        ...(typeof treatment.tooth_numbers === 'string' && treatment.tooth_numbers.trim()
+            ? { tooth_numbers: treatment.tooth_numbers.trim() }
+            : {}),
         surface: surfaceStr,
         surfaces: surfaceList.length > 0 ? surfaceList : undefined,
         target_kind: targetKind,

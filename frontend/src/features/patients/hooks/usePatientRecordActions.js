@@ -181,6 +181,7 @@ export function usePatientRecordActions({
             cost: item.cost ?? '',
             discount: item.discount ?? '',
             tooth_number: item.tooth_number ? fdiToPalmer(item.tooth_number) : '',
+            tooth_numbers: item.tooth_numbers || '',
             surface: item.surface || initialSurfaces.join(''),
             surfaces: initialSurfaces,
             target_kind: item.target_kind || (initialSurfaces.length ? 'surface' : 'tooth'),

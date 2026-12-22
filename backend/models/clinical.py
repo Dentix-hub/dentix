@@ -171,6 +171,7 @@ class Treatment(Base):
     id = Column(Integer, primary_key=True, index=True)
     patient_id = Column(Integer, ForeignKey("patients.id"), index=True)
     tooth_number = Column(Integer, nullable=True)
+    tooth_numbers = Column(String(128), nullable=True)
     diagnosis = Column(String)
     procedure = Column(String)
     lab_choice = Column(String(24), nullable=True)
@@ -238,6 +239,23 @@ class Treatment(Base):
         self._surface = value
         if value and not getattr(self, "_surfaces", None):
             self._surfaces = [c for c in value.upper() if c in {"M", "D", "O", "I", "B", "L", "P"}]
+
+    @property
+    def tooth_keys(self) -> list[str]:
+        """Return deduplicated FDI tooth keys covering single or multi-tooth treatments."""
+        if self.tooth_numbers:
+            seen: set[str] = set()
+            tokens: list[str] = []
+            for raw in str(self.tooth_numbers).split(","):
+                tok = raw.strip()
+                if tok and tok not in seen:
+                    seen.add(tok)
+                    tokens.append(tok)
+            if tokens:
+                return tokens
+        if self.tooth_number is not None:
+            return [str(self.tooth_number)]
+        return []
 
     @property
     def tooth_key(self) -> Optional[str]:
