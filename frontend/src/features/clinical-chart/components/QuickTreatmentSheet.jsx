@@ -32,7 +32,6 @@ import {
     fdiToPalmer,
     parseTreatmentTeeth,
     BRIDGE_TARGET_ROLES,
-    sortTeethAnatomically,
     computeDefaultBridgeRoles,
     formatBridgePrescription,
 } from '@/utils/toothUtils';

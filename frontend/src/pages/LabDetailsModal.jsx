@@ -10,7 +10,8 @@ import { formatApiError } from '@/utils/formatApiError';
 import LabOverviewTab from './lab-details/LabOverviewTab';
 import LabOrdersSubTab from './lab-details/LabOrdersSubTab';
 import LabPaymentsSubTab from './lab-details/LabPaymentsSubTab';
-import LabOrderStatusBadge, { normalizeLabOrderStatus } from '@/features/lab/LabOrderStatusBadge';
+import LabOrderStatusBadge from '@/features/lab/LabOrderStatusBadge';
+import { normalizeLabOrderStatus } from '@/features/lab/labOrderStatusUtils';
 import {
     getLabStats,
     getLabOrders,

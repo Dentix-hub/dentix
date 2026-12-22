@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import LabOrderStatusBadge, { normalizeLabOrderStatus } from './LabOrderStatusBadge';
+import LabOrderStatusBadge from './LabOrderStatusBadge';
+import { normalizeLabOrderStatus } from './labOrderStatusUtils';
 
 const FALLBACK_STATUS_OPTIONS = [
     { value: 'pending', key: 'patientDetails.lab_orders.status.pending', fallback: 'معلق' },
@@ -303,7 +304,7 @@ const LabOrderStatusActions = ({
                                 setIsExpanded(true);
                             }
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-semibold text-text-secondary whitespace-nowrap transition-colors hover:border-primary/40 hover:bg-surface-hover hover:text-primary disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-xs font-semibold text-text-secondary whitespace-nowrap transition-colors hover:border-primary/40 hover:bg-surface-hover hover:text-primary disabled:opacity-50"
                     >
                         <span>{t('labs.fsm.change_status', 'تغيير الحالة')}</span>
                         <ChevronDown
@@ -314,7 +315,7 @@ const LabOrderStatusActions = ({
                     </button>
                     {isExpanded && (
                         <div className="min-w-max space-y-1.5 rounded-control border border-border bg-surface-subtle/90 p-2 shadow-low">
-                            <p className="text-[11px] font-semibold text-text-muted">
+                            <p className="text-xs font-semibold text-text-muted">
                                 {t('labs.fsm.transition_to', 'نقل إلى:')}
                             </p>
                             {actionsBody}
@@ -330,7 +331,7 @@ const LabOrderStatusActions = ({
                 data-testid={`lab-fsm-actions-${order.id}`}
             >
                 {showSectionLabel && (
-                    <p className="text-[11px] font-semibold text-text-muted">
+                    <p className="text-xs font-semibold text-text-muted">
                         {t('labs.fsm.transition_to', 'نقل إلى:')}
                     </p>
                 )}
