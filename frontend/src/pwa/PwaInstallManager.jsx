@@ -23,6 +23,7 @@ export function PwaInstallManager() {
   usePwaUpdateChecks(serviceWorkerRegistration);
   const {
     platform,
+    iosBrowser,
     canPrompt,
     inAppNoticeRelevant,
     androidPromptReady,
@@ -98,7 +99,7 @@ export function PwaInstallManager() {
 
   if (platform === 'ios' && iosInstructionsRelevant) {
     return (
-      <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] start-4 end-4 md:hidden
+      <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] start-4 end-4 md:start-auto md:end-4 md:w-80
                       bg-white dark:bg-gray-800 rounded-xl shadow-lg p-4 z-50
                       border border-gray-200 dark:border-gray-700"
            role="dialog"
@@ -109,7 +110,7 @@ export function PwaInstallManager() {
         <ol className="text-xs text-gray-500 dark:text-gray-400 space-y-2 mb-3 list-decimal ps-4">
           <li className="flex items-center gap-1">
             <Share size={12} className="inline flex-shrink-0" aria-hidden="true" />
-            {t('pwa.install.ios.step1')}
+            {t(iosBrowser && iosBrowser !== 'safari' ? 'pwa.install.ios.step1_browser' : 'pwa.install.ios.step1')}
           </li>
           <li>{t('pwa.install.ios.step2')}</li>
           <li>{t('pwa.install.ios.step3')}</li>
@@ -167,7 +168,7 @@ export function PwaInstallManager() {
 
   if (androidManualRelevant) {
     return (
-      <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] start-4 end-4 md:hidden
+      <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] start-4 end-4 md:start-auto md:end-4 md:w-80
                       bg-white dark:bg-gray-800 rounded-xl shadow-lg p-4 z-50
                       border border-gray-200 dark:border-gray-700"
            role="dialog"

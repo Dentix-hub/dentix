@@ -41,10 +41,51 @@ SMTP_PASSWORD = (
     or os.getenv("EMAIL_PASSWORD")
     or ""
 )
-APP_URL = os.getenv("APP_URL", "http://localhost:5173")
+APP_URL = (os.getenv("APP_URL") or os.getenv("FRONTEND_URL") or "http://localhost:5173").rstrip("/")
 
 # SMTP timeout in seconds
 SMTP_TIMEOUT = int(os.getenv("SMTP_TIMEOUT", "30"))
+
+# HTTPS email API (Resend). Used when RESEND_API_KEY is set; needed on hosts
+# that block outbound SMTP ports (e.g. Hugging Face free Spaces).
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
+EMAIL_FROM = os.getenv("EMAIL_FROM", "") or SMTP_USER or "support@dentixs.app"
+EMAIL_REPLY_TO = os.getenv("EMAIL_REPLY_TO", "") or "support@dentixs.app"
+
+
+def _resend_send(to_email: str, subject: str, text_body: str, html_body: str | None = None) -> bool:
+    import json
+    import urllib.request
+
+    payload = {
+        "from": f"DENTIX <{EMAIL_FROM}>",
+        "to": [to_email],
+        "subject": subject,
+        "text": text_body,
+        "reply_to": EMAIL_REPLY_TO,
+    }
+    if html_body:
+        payload["html"] = html_body
+    req = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {RESEND_API_KEY}",
+            "Content-Type": "application/json",
+            "User-Agent": "dentix/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=SMTP_TIMEOUT) as resp:
+            ok = 200 <= resp.status < 300
+        if ok:
+            logger.info("Email sent via API to %s", _mask_email(to_email))
+        return ok
+    except Exception as e:
+        status = getattr(e, "code", "")
+        logger.error("Email API send failed: %s %s", type(e).__name__, status)
+        return False
 
 
 def _smtp_deliver(msg) -> None:
@@ -73,6 +114,8 @@ def send_plain_email(to_email: str, subject: str, text_body: str) -> bool:
     Returns True only when the message was actually handed to the SMTP
     server; never logs recipient addresses or message content.
     """
+    if RESEND_API_KEY:
+        return _resend_send(to_email, subject, text_body)
     if not SMTP_USER or not SMTP_PASSWORD:
         logger.warning("SMTP not configured; cannot send email.")
         return False
@@ -106,7 +149,7 @@ def send_password_reset_email(to_email: str, reset_token_or_link: str, username:
     Send password reset email with reset link.
     Supports both legacy tokens and direct Firebase reset links.
     """
-    if not SMTP_USER or not SMTP_PASSWORD:
+    if not RESEND_API_KEY and (not SMTP_USER or not SMTP_PASSWORD):
         # Detailed Debugging
         logger.warning("SMTP Config Missing:")
         logger.warning(f"- SMTP_USER: {'Set' if SMTP_USER else 'MISSING'}")
@@ -191,6 +234,9 @@ def send_password_reset_email(to_email: str, reset_token_or_link: str, username:
     # Attach plain text first, HTML second (email clients prefer last)
     msg.attach(MIMEText(text_body, "plain", "utf-8"))
     msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+    if RESEND_API_KEY:
+        return _resend_send(to_email, "إعادة تعيين كلمة المرور - DENTIX", text_body, html_body)
 
     try:
         # Added: timeout parameter to prevent hanging on HuggingFace

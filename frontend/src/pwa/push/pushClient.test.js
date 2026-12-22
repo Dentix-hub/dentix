@@ -91,13 +91,35 @@ describe('push client (plan §12.4–12.5)', () => {
         expect(status.state).toBe(PUSH_SUPPORT_STATE.UNSUPPORTED);
     });
 
-    it('requires Home Screen install on iOS browser tabs', async () => {
+    it('requires Home Screen install on iOS browser tabs even when Notification and PushManager are absent', async () => {
         installPushEnvironment({
-            userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1',
+            userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Version/17.4 Mobile/15E148 Safari/604.1',
             standalone: false,
         });
+        delete window.Notification;
+        delete window.PushManager;
         const status = await evaluatePushStatus();
         expect(status.state).toBe(PUSH_SUPPORT_STATE.REQUIRES_INSTALL);
+    });
+
+    it('reports platform ios and browser_family safari when subscribing from an iOS standalone PWA', async () => {
+        installPushEnvironment({
+            permission: 'granted',
+            standalone: true,
+            userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148',
+            subscription: fakeSubscription('https://push.example/ios-sub'),
+        });
+        const result = await subscribeToPush();
+
+        expect(result.ok).toBe(true);
+        expect(apiMocks.registerPushSubscription).toHaveBeenCalledWith(
+            expect.objectContaining({
+                endpoint: 'https://push.example/ios-sub',
+                provider: 'web_push',
+                platform: 'ios',
+                browser_family: 'safari',
+            }),
+        );
     });
 
     it('reports denied without prompting', async () => {

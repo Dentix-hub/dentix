@@ -99,16 +99,40 @@ describe('PwaInstallManager platform-aware install UX', () => {
         expect(event.prompt).toHaveBeenCalledTimes(1);
     });
 
-    it('shows iOS Add to Home Screen instructions instead of a native prompt', () => {
+    it('shows iOS Add to Home Screen instructions instead of a native prompt and stays visible on iPad', () => {
         setUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile Safari/604.1');
         render(<PwaInstallManager />);
 
         act(() => {
             vi.advanceTimersByTime(ENGAGEMENT_MS);
         });
-        expect(screen.getByText('translated:pwa.install.ios.title')).toBeInTheDocument();
+        const dialog = screen.getByRole('dialog', { name: 'translated:pwa.install.ios.title' });
+        expect(dialog).toBeInTheDocument();
+        expect(dialog.className).not.toContain('md:hidden');
+        expect(screen.getByText('translated:pwa.install.ios.step1')).toBeInTheDocument();
         expect(screen.getByText('translated:pwa.install.ios.step2')).toBeInTheDocument();
         expect(screen.queryByText('translated:pwa.install.title')).not.toBeInTheDocument();
+    });
+
+    it('shows alternate browser guidance for Chrome on iOS (CriOS)', () => {
+        setUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 CriOS/122.0 Mobile/15E148 Safari/604.1');
+        render(<PwaInstallManager />);
+
+        act(() => {
+            vi.advanceTimersByTime(ENGAGEMENT_MS);
+        });
+        expect(screen.getByText('translated:pwa.install.ios.step1_browser')).toBeInTheDocument();
+    });
+
+    it('shows in-app browser notice card for generic iOS WKWebView user agents', () => {
+        setUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148');
+        render(<PwaInstallManager />);
+
+        act(() => {
+            vi.advanceTimersByTime(ENGAGEMENT_MS);
+        });
+        expect(screen.getByText('translated:pwa.in_app.title')).toBeInTheDocument();
+        expect(screen.queryByText('translated:pwa.install.ios.title')).not.toBeInTheDocument();
     });
 
     it('renders nothing when running standalone or after appinstalled', () => {
