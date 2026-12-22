@@ -227,20 +227,9 @@ self.addEventListener('push', (event) => {
         : NOTIFICATION_DEFAULTS.body;
 
     event.waitUntil((async () => {
-        // Foreground convergence (plan §13.1): when the app is focused, hand
-        // the push to the in-app notification center instead of duplicating
-        // it as a system notification.
-        const clientList = await self.clients.matchAll({
-            type: 'window',
-            includeUncontrolled: true,
-        });
-        const focused = clientList.find((client) => client.focused);
-        if (focused) {
-            focused.postMessage({ type: 'PUSH_RECEIVED', payload });
-            return;
-        }
-
-        await self.registration.showNotification(title, {
+        // Always show a visible notification: iOS WebKit strictly enforces
+        // userVisibleOnly and revokes push subscriptions after 3 silent pushes.
+        const showPromise = self.registration.showNotification(title, {
             body,
             lang: notification.lang || NOTIFICATION_DEFAULTS.lang,
             dir: notification.dir || NOTIFICATION_DEFAULTS.dir,
@@ -249,6 +238,20 @@ self.addEventListener('push', (event) => {
             tag: typeof notification.tag === 'string' ? notification.tag : 'dentix',
             data: { navigate: notification.navigate || null },
         });
+        // Foreground convergence (plan §13.1): also notify open windows so
+        // the in-app notification center stays in sync.
+        const notifyClientsPromise = self.clients.matchAll({
+            type: 'window',
+            includeUncontrolled: true,
+        }).then((clientList) => {
+            for (const client of clientList) {
+                if (typeof client.postMessage === 'function') {
+                    client.postMessage({ type: 'PUSH_RECEIVED', payload });
+                }
+            }
+        }).catch(() => {});
+
+        await Promise.all([showPromise, notifyClientsPromise]);
     })());
 });
 
@@ -263,7 +266,9 @@ self.addEventListener('notificationclick', (event) => {
         });
         for (const client of clientList) {
             if (targetPath && 'focus' in client) {
-                client.navigate(targetPath).catch(() => {});
+                if (typeof client.navigate === 'function') {
+                    client.navigate(targetPath).catch(() => {});
+                }
                 return client.focus();
             }
             if ('focus' in client) return client.focus();

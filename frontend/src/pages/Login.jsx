@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, Link, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { resolvePostLoginPath } from '@/auth/postLoginRedirect';
+import { isRunningAsPWA } from '@/utils/pwa';
 import AuthLayout from '@/components/auth/AuthLayout';
 import { Sun, Moon, Globe, Loader2, Eye, EyeOff } from 'lucide-react';
 
@@ -11,7 +12,7 @@ export default function Login({ isDarkMode, toggleDarkMode }) {
     const { t, i18n } = useTranslation();
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
-    const [rememberMe, setRememberMe] = useState(false);
+    const [rememberMe, setRememberMe] = useState(() => isRunningAsPWA());
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);

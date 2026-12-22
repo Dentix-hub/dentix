@@ -18,7 +18,7 @@ export default function AuthLayout({
     return (
         <div
             dir={isArabic ? 'rtl' : 'ltr'}
-            className="min-h-screen flex items-center justify-center bg-background px-4 py-8"
+            className="min-h-[100dvh] flex items-center justify-center bg-background px-4 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]"
         >
             <div className={`w-full max-w-md overflow-hidden rounded-card border border-border bg-surface shadow-medium ${className}`}>
                 <div className="h-1.5 w-full bg-primary-700" aria-hidden="true" />

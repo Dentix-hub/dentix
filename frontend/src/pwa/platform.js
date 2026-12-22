@@ -22,8 +22,25 @@ export function isIosInstallPlatform() {
     return detectPlatform() === 'ios';
 }
 
+export function detectIosBrowser() {
+    if (detectPlatform() !== 'ios') return null;
+    const ua = navigator.userAgent || '';
+    if (/CriOS\//.test(ua)) return 'chrome';
+    if (/EdgiOS\//.test(ua)) return 'edge';
+    if (/FxiOS\//.test(ua)) return 'firefox';
+    if (/Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua)) return 'safari';
+    return 'other';
+}
+
 export function isInAppBrowser() {
     if (typeof navigator === 'undefined') return false;
     const ua = navigator.userAgent || '';
-    return /FBAN|FBAV|Instagram|WhatsApp|Line|Snapchat|Telegram/i.test(ua);
+    if (/FBAN|FBAV|FB_IAB|Messenger|Instagram|WhatsApp|Line|Snapchat|Telegram|Twitter|LinkedInApp|BytedanceWebview|TikTok|GSA\//i.test(ua)) {
+        return true;
+    }
+    return detectPlatform() === 'ios'
+        && !isStandalone()
+        && /AppleWebKit/.test(ua)
+        && !/Safari\//.test(ua)
+        && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
 }

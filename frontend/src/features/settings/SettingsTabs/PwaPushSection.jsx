@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bell, BellOff } from 'lucide-react';
-import { Button } from '@/shared/ui';
+import { Button, toast } from '@/shared/ui';
 import {
     PUSH_SUPPORT_STATE,
     evaluatePushStatus,
@@ -31,7 +31,16 @@ export default function PwaPushSection() {
     const handleEnable = async () => {
         setBusy(true);
         try {
-            await subscribeToPush();
+            const result = await subscribeToPush();
+            if (result?.ok) {
+                toast.success(t('settings.push.enabled_toast'));
+            } else if (result?.reason === 'denied') {
+                toast.error(t('settings.push.permission_denied_toast'));
+            } else {
+                toast.error(t('settings.push.enable_error'));
+            }
+        } catch {
+            toast.error(t('settings.push.enable_error'));
         } finally {
             setBusy(false);
             refresh();
@@ -42,6 +51,9 @@ export default function PwaPushSection() {
         setBusy(true);
         try {
             await unsubscribeFromPush();
+            toast.success(t('settings.push.disabled_toast'));
+        } catch {
+            toast.error(t('settings.push.disable_error'));
         } finally {
             setBusy(false);
             refresh();

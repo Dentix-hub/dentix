@@ -56,16 +56,40 @@ function detectPlatform() {
 
 function detectBrowserFamily() {
     const ua = navigator.userAgent || '';
-    if (/Edg\//.test(ua)) return 'edge';
+    if (/Edg\/|EdgiOS\//.test(ua)) return 'edge';
     if (/SamsungBrowser/.test(ua)) return 'samsung';
-    if (/Chrome\//.test(ua)) return 'chrome';
-    if (/Firefox\//.test(ua)) return 'firefox';
-    if (/Safari\//.test(ua)) return 'safari';
+    if (/Chrome\/|CriOS\//.test(ua)) return 'chrome';
+    if (/Firefox\/|FxiOS\//.test(ua)) return 'firefox';
+    if (/Safari\/|AppleWebKit\//.test(ua)) return 'safari';
     return 'unknown';
+}
+
+function isStandaloneMode() {
+    return window.matchMedia?.('(display-mode: standalone)')?.matches === true
+        || window.navigator?.standalone === true;
 }
 
 async function getRegistration() {
     return navigator.serviceWorker.getRegistration();
+}
+
+async function getActiveRegistration(timeoutMs = 5000) {
+    const existingReg = await navigator.serviceWorker.getRegistration();
+    if (existingReg && (existingReg.active || (!existingReg.installing && !existingReg.waiting))) {
+        return existingReg;
+    }
+    if (!navigator.serviceWorker.ready) {
+        return existingReg || null;
+    }
+    let timerId;
+    const timeoutPromise = new Promise((resolve) => {
+        timerId = window.setTimeout(() => resolve(existingReg || null), timeoutMs);
+    });
+    try {
+        return (await Promise.race([navigator.serviceWorker.ready, timeoutPromise])) || existingReg || null;
+    } finally {
+        window.clearTimeout(timerId);
+    }
 }
 
 export function getPermissionState() {
@@ -77,21 +101,24 @@ export function getPermissionState() {
  * Evaluate the current installation's push status without prompting.
  */
 export async function evaluatePushStatus() {
-    if (!isPushSupported()) return { state: PUSH_SUPPORT_STATE.UNSUPPORTED };
-
-    const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches
-        || window.navigator.standalone === true;
-    if (detectPlatform() === 'ios' && !isStandalone) {
-        // iOS/iPadOS only deliver Web Push to installed Home Screen web apps.
-        return { state: PUSH_SUPPORT_STATE.REQUIRES_INSTALL };
-    }
-
-    if (Notification.permission === 'denied') {
-        return { state: PUSH_SUPPORT_STATE.PERMISSION_DENIED };
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !navigator.serviceWorker) {
+        return { state: PUSH_SUPPORT_STATE.UNSUPPORTED };
     }
     if (!getVapidPublicKey()) {
         logger.warn('[PUSH] VITE_VAPID_PUBLIC_KEY not configured.');
         return { state: PUSH_SUPPORT_STATE.UNSUPPORTED };
+    }
+
+    if (detectPlatform() === 'ios' && !isStandaloneMode()) {
+        // iOS/iPadOS only deliver Web Push to installed Home Screen web apps,
+        // and Safari browser tabs omit Notification/PushManager entirely.
+        return { state: PUSH_SUPPORT_STATE.REQUIRES_INSTALL };
+    }
+
+    if (!isPushSupported()) return { state: PUSH_SUPPORT_STATE.UNSUPPORTED };
+
+    if (Notification.permission === 'denied') {
+        return { state: PUSH_SUPPORT_STATE.PERMISSION_DENIED };
     }
 
     const registration = await getRegistration();
@@ -115,13 +142,16 @@ export async function evaluatePushStatus() {
  * MUST only be invoked from an explicit user gesture.
  */
 export async function subscribeToPush() {
+    if (typeof window !== 'undefined' && detectPlatform() === 'ios' && !isStandaloneMode()) {
+        return { ok: false, reason: PUSH_SUPPORT_STATE.REQUIRES_INSTALL };
+    }
     if (!isPushSupported()) return { ok: false, reason: PUSH_SUPPORT_STATE.UNSUPPORTED };
     if (!getVapidPublicKey()) return { ok: false, reason: PUSH_SUPPORT_STATE.UNSUPPORTED };
 
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') return { ok: false, reason: permission };
 
-    const registration = await getRegistration();
+    const registration = await getActiveRegistration();
     if (!registration) return { ok: false, reason: PUSH_SUPPORT_STATE.NOT_SUBSCRIBED };
 
     const existing = await registration.pushManager.getSubscription();
@@ -131,6 +161,9 @@ export async function subscribeToPush() {
     });
 
     const json = subscription.toJSON();
+    if (!json?.endpoint || !json?.keys?.p256dh || !json?.keys?.auth) {
+        return { ok: false, reason: 'invalid_subscription' };
+    }
     await registerPushSubscription({
         endpoint: json.endpoint,
         keys: {
