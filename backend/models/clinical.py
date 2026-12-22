@@ -14,7 +14,7 @@ from .base import (
     Index,
     datetime,
 )
-from sqlalchemy import Boolean, CheckConstraint, UniqueConstraint, column, func, text
+from sqlalchemy import Boolean, CheckConstraint, JSON, UniqueConstraint, column, func, text
 from rls.schemas import Permissive, ConditionArg, Command
 
 
@@ -174,6 +174,7 @@ class Treatment(Base):
     work_item_id = Column(Integer, ForeignKey("clinical_work_items.id", ondelete="SET NULL"), nullable=True)
     tooth_number = Column(Integer, nullable=True)
     tooth_numbers = Column(String(128), nullable=True)
+    target_roles = Column(JSON, nullable=True)
     diagnosis = Column(String)
     procedure = Column(String)
     lab_choice = Column(String(24), nullable=True)
@@ -401,6 +402,7 @@ class LabOrder(Base):
     )
     work_type = Column(String)
     tooth_number = Column(String, nullable=True)
+    tooth_prescription = Column(Text, nullable=True)
     shade = Column(String, nullable=True)
     material = Column(String, nullable=True)
     cost = Column(Numeric(14, 2), default=0.0)

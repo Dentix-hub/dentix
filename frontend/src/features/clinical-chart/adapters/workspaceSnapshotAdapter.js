@@ -2,8 +2,10 @@ import {
     createClinicalChartProjection,
     PROJECTION_DENTITIONS,
     PROJECTION_TARGET_KINDS,
+    PROJECTION_TARGET_ROLES,
     PROJECTION_VISUAL_PHASES,
 } from '../domain/clinicalChartProjection';
+import { sortTeethAnatomically } from '@/utils/toothUtils';
 import {
     FINDING_CODES,
     PROCEDURE_CODES,
@@ -23,6 +25,108 @@ import {
 const ALLOWED_FINDINGS = new Set(Object.values(FINDING_CODES));
 const ALLOWED_PROCEDURES = new Set(Object.values(PROCEDURE_CODES));
 const ALLOWED_LIFECYCLES = new Set(Object.values(TOOTH_LIFECYCLE_CODES));
+const ALLOWED_TARGET_ROLES = new Set(Object.values(PROJECTION_TARGET_ROLES));
+
+const normalizeTargetRole = (value) => {
+    if (value == null) return null;
+    const normalized = String(value).trim().toLowerCase();
+    return ALLOWED_TARGET_ROLES.has(normalized) ? normalized : null;
+};
+
+const resolveWorkItemPhase = (wi) => {
+    if (Object.values(PROJECTION_VISUAL_PHASES).includes(wi?.phase)) {
+        return wi.phase;
+    }
+    const status = String(wi?.status || '').trim().toLowerCase();
+    if (status === 'planned') return PROJECTION_VISUAL_PHASES.PLANNED;
+    if (status === 'in_progress' || status === 'active') return PROJECTION_VISUAL_PHASES.ACTIVE;
+    if (status === 'completed' || status === 'done') return PROJECTION_VISUAL_PHASES.COMPLETED;
+    return PROJECTION_VISUAL_PHASES.EXISTING;
+};
+
+const buildBridgeSpans = (snapshot, rawTeeth) => {
+    const spans = [];
+    const emittedIds = new Set();
+
+    // 1. Primary source: active PROS_BRIDGE work items
+    (snapshot?.work_items || []).forEach((wi) => {
+        if (!wi || wi.status === 'cancelled' || wi.status === 'superseded' || wi.status === 'entered_in_error') {
+            return;
+        }
+        if (String(wi.code || '').toUpperCase() !== PROCEDURE_CODES.PROS_BRIDGE) {
+            return;
+        }
+        const unitMap = new Map();
+        (wi.targets || []).forEach((target) => {
+            const tk = String(target?.tooth_key || target?.toothKey || '').trim();
+            if (!tk || !DENTAL_ANATOMY_REGISTRY[tk]) return;
+            const role = normalizeTargetRole(target?.target_role ?? target?.targetRole);
+            if (!unitMap.has(tk) || (role && !unitMap.get(tk).targetRole)) {
+                unitMap.set(tk, { toothKey: tk, targetRole: role });
+            }
+        });
+        if (unitMap.size < 2) return;
+        const orderedKeys = sortTeethAnatomically(Array.from(unitMap.keys()));
+        const bridgeId = `wi-${wi.id}`;
+        emittedIds.add(String(wi.id));
+        spans.push(Object.freeze({
+            bridgeId,
+            phase: resolveWorkItemPhase(wi),
+            styleColorKey: wi.style_color_key ?? wi.styleColorKey ?? null,
+            units: Object.freeze(orderedKeys.map((tk) => Object.freeze(unitMap.get(tk)))),
+        }));
+    });
+
+    // 2. Fallback source: projection-only fixtures populating rawTeeth[*].procedures
+    const visualSpanMap = new Map();
+    Object.entries(rawTeeth || {}).forEach(([toothKey, tooth]) => {
+        (tooth?.procedures || []).forEach((entry) => {
+            if (String(entry?.code || '').toUpperCase() !== PROCEDURE_CODES.PROS_BRIDGE) {
+                return;
+            }
+            const visualId = String(entry?.visual_id || entry?.visualId || '').trim();
+            if (!visualId) return;
+            const wiMatch = /^ve-wi-(\d+)$/.exec(visualId);
+            if (wiMatch && emittedIds.has(wiMatch[1])) return;
+
+            if (!visualSpanMap.has(visualId)) {
+                visualSpanMap.set(visualId, {
+                    bridgeId: visualId,
+                    phase: Object.values(PROJECTION_VISUAL_PHASES).includes(entry.phase)
+                        ? entry.phase
+                        : PROJECTION_VISUAL_PHASES.COMPLETED,
+                    styleColorKey: entry.style_color_key ?? entry.styleColorKey ?? null,
+                    unitMap: new Map(),
+                });
+            }
+            const bucket = visualSpanMap.get(visualId);
+            const rawTargets = Array.isArray(entry.targets) && entry.targets.length > 0
+                ? entry.targets
+                : [{ kind: 'tooth', tooth_key: toothKey }];
+            rawTargets.forEach((target) => {
+                const tk = String(target?.tooth_key || target?.toothKey || toothKey).trim();
+                if (!tk || !DENTAL_ANATOMY_REGISTRY[tk]) return;
+                const role = normalizeTargetRole(target?.target_role ?? target?.targetRole);
+                if (!bucket.unitMap.has(tk) || (role && !bucket.unitMap.get(tk).targetRole)) {
+                    bucket.unitMap.set(tk, { toothKey: tk, targetRole: role });
+                }
+            });
+        });
+    });
+
+    visualSpanMap.forEach((bucket) => {
+        if (bucket.unitMap.size < 2) return;
+        const orderedKeys = sortTeethAnatomically(Array.from(bucket.unitMap.keys()));
+        spans.push(Object.freeze({
+            bridgeId: bucket.bridgeId,
+            phase: bucket.phase,
+            styleColorKey: bucket.styleColorKey,
+            units: Object.freeze(orderedKeys.map((tk) => Object.freeze(bucket.unitMap.get(tk)))),
+        }));
+    });
+
+    return Object.freeze(spans);
+};
 
 /**
  * Maps a single visual target safely to the renderer contract.
@@ -57,6 +161,10 @@ const mapTarget = (target, defaultToothKey, reportInvalid = () => {}) => {
     }
     if (kind === PROJECTION_TARGET_KINDS.CANAL && (target?.canal_id || target?.canalId)) {
         base.canalId = String(target.canal_id || target.canalId);
+    }
+    const targetRole = normalizeTargetRole(target?.target_role ?? target?.targetRole);
+    if (targetRole) {
+        base.targetRole = targetRole;
     }
     return base;
 };
@@ -322,6 +430,8 @@ export const adaptWorkspaceSnapshotToRenderer = (snapshot, options = {}) => {
         anatomyDefinition: DENTAL_ANATOMY_REGISTRY,
     });
 
+    const bridgeSpans = buildBridgeSpans(snapshot, rawTeeth);
+
     const isReadOnly = Boolean(options.readOnly);
 
     // G12-M11: Derive per-tooth lab readiness indicator
@@ -345,7 +455,7 @@ export const adaptWorkspaceSnapshotToRenderer = (snapshot, options = {}) => {
     });
     (options.labOrders || []).forEach((lo) => {
         if (lo.status === 'completed' && lo.tooth_number) {
-            const teeth = String(lo.tooth_number).split(',').map((s) => s.trim());
+            const teeth = String(lo.tooth_number).split(',').map((s) => s.replace(/\([^)]*\)/g, '').trim());
             teeth.forEach((k) => {
                 if (k) {
                     labStatusByTooth[k] = {
@@ -370,6 +480,7 @@ export const adaptWorkspaceSnapshotToRenderer = (snapshot, options = {}) => {
             selectedSurfacesByTooth,
             planOverlay,
             labStatusByTooth,
+            bridgeSpans,
         },
         notationMode,
         interactionMode: isReadOnly ? CHART_INTERACTION_MODES.READ_ONLY : CHART_INTERACTION_MODES.EDIT,
@@ -408,6 +519,7 @@ export const adaptWorkspaceSnapshotToRenderer = (snapshot, options = {}) => {
     return Object.freeze({
         rendererInput,
         projection,
+        bridgeSpans,
         teethStatus: legacyTeethStatus,
         coverage,
         readMode,

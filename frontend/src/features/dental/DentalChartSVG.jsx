@@ -1,5 +1,6 @@
-import { memo, useId } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { resolvePaletteColor } from '@/features/clinical-chart/domain/procedureChartPalette';
 import { ROOT_VIEW_BOX, getRootGeometry } from '@/features/clinical-chart/rendering/rootGeometry';
 import { getSurfaceGeometry } from '@/features/clinical-chart/rendering/surfaceGeometry';
 import {
@@ -458,6 +459,163 @@ const SVGTooth = memo(function SVGTooth({
     );
 });
 
+const BridgeConnectorOverlay = memo(function BridgeConnectorOverlay({
+    arch,
+    archToothKeys,
+    bridgeSpans,
+    rowRef,
+}) {
+    const [measurement, setMeasurement] = useState(null);
+
+    const activeSpans = (Array.isArray(bridgeSpans) ? bridgeSpans : [])
+        .map((span) => {
+            const unitByKey = new Map(
+                (span?.units || []).map((u) => [String(u.toothKey), u])
+            );
+            const matched = [];
+            archToothKeys.forEach((tk, slotIndex) => {
+                if (!tk) return;
+                const key = String(tk);
+                if (unitByKey.has(key)) {
+                    matched.push({ ...unitByKey.get(key), toothKey: key, slotIndex });
+                }
+            });
+            return matched.length >= 2 ? { ...span, matched } : null;
+        })
+        .filter(Boolean);
+
+    const spanKey = activeSpans
+        .map((s) => `${s.bridgeId}:${s.matched.map((u) => `${u.toothKey}=${u.targetRole || ''}`).join(',')}`)
+        .join('|');
+
+    useEffect(() => {
+        if (activeSpans.length === 0) {
+            setMeasurement(null);
+            return undefined;
+        }
+        const measure = () => {
+            const container = rowRef.current;
+            if (!container) return;
+            const containerRect = container.getBoundingClientRect();
+            if (!containerRect || containerRect.width <= 0 || containerRect.height <= 0) {
+                setMeasurement(null);
+                return;
+            }
+            const centers = {};
+            activeSpans.forEach((span) => {
+                span.matched.forEach((u) => {
+                    if (centers[u.toothKey]) return;
+                    const el = container.querySelector(`svg[data-layer="crown"][data-tooth-key="${u.toothKey}"]`)
+                        || container.querySelector(`[data-tooth-key="${u.toothKey}"]`);
+                    if (!el) return;
+                    const rect = el.getBoundingClientRect();
+                    if (rect.width <= 0 && rect.height <= 0) return;
+                    centers[u.toothKey] = {
+                        x: rect.left + (rect.width / 2) - containerRect.left,
+                        y: rect.top + (rect.height / 2) - containerRect.top,
+                    };
+                });
+            });
+            setMeasurement({
+                width: containerRect.width,
+                height: containerRect.height,
+                centers,
+            });
+        };
+
+        measure();
+        if (typeof ResizeObserver === 'undefined' || !rowRef.current) {
+            return undefined;
+        }
+        const observer = new ResizeObserver(measure);
+        observer.observe(rowRef.current);
+        return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [spanKey, rowRef]);
+
+    if (activeSpans.length === 0) return null;
+
+    const totalSlots = Math.max(archToothKeys.length, 1);
+    const usePixels = Boolean(measurement && measurement.width > 0 && measurement.height > 0);
+    const viewBox = usePixels ? `0 0 ${measurement.width} ${measurement.height}` : '0 0 100 100';
+    const fallbackY = arch === 'upper' ? 35 : 65;
+
+    return (
+        <svg
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+            data-arch={arch}
+            data-layer="bridge-connectors"
+            preserveAspectRatio={usePixels ? undefined : 'none'}
+            viewBox={viewBox}
+        >
+            {activeSpans.map((span) => {
+                const isPending = span.phase === 'planned' || span.phase === 'active';
+                const palette = resolvePaletteColor(span.styleColorKey);
+                const stroke = palette?.stroke || (isPending ? '#9333ea' : '#6b21a8');
+                const points = span.matched.map((u) => {
+                    const measured = usePixels ? measurement.centers?.[u.toothKey] : null;
+                    if (measured) return { ...u, x: measured.x, y: measured.y };
+                    return {
+                        ...u,
+                        x: ((u.slotIndex + 0.5) / totalSlots) * 100,
+                        y: fallbackY,
+                    };
+                });
+                const polylinePoints = points.map((p) => `${p.x},${p.y}`).join(' ');
+                const r = usePixels ? 3.5 : 1.1;
+
+                return (
+                    <g
+                        data-bridge-id={span.bridgeId}
+                        data-bridge-teeth={span.matched.map((u) => u.toothKey).join(',')}
+                        data-phase={span.phase}
+                        key={span.bridgeId}
+                    >
+                        <polyline
+                            fill="none"
+                            opacity={isPending ? 0.72 : 0.88}
+                            points={polylinePoints}
+                            stroke={stroke}
+                            strokeDasharray={isPending ? (usePixels ? '5 3' : '2 1.2') : undefined}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={usePixels ? 2.6 : 0.9}
+                        />
+                        {points.map((p) => (
+                            <circle
+                                cx={p.x}
+                                cy={p.y}
+                                data-target-role={p.targetRole ?? undefined}
+                                fill={p.targetRole === 'pontic' ? '#ffffff' : stroke}
+                                key={p.toothKey}
+                                r={r}
+                                stroke={stroke}
+                                strokeWidth={usePixels ? 1.5 : 0.45}
+                            />
+                        ))}
+                    </g>
+                );
+            })}
+        </svg>
+    );
+});
+
+const ArchRowContainer = ({ arch, archToothKeys, bridgeSpans, className, dataAttrs, children }) => {
+    const rowRef = useRef(null);
+    return (
+        <div className={className} ref={rowRef} {...dataAttrs}>
+            {children}
+            <BridgeConnectorOverlay
+                arch={arch}
+                archToothKeys={archToothKeys}
+                bridgeSpans={bridgeSpans}
+                rowRef={rowRef}
+            />
+        </div>
+    );
+};
+
 export default memo(function DentalChartSVG({
     teethStatus,
     toothVisuals = {},
@@ -474,6 +632,7 @@ export default memo(function DentalChartSVG({
     notationMode = DEFAULT_CHART_NOTATION_MODE,
     planOverlay = null,
     labStatusByTooth = null,
+    bridgeSpans = [],
 }) {
     const { t, i18n } = useTranslation();
     const isRtl = Boolean(i18n?.language?.startsWith('ar'));
@@ -552,7 +711,15 @@ export default memo(function DentalChartSVG({
                                             ? t('dental_chart.primary_teeth', 'Primary teeth')
                                             : t('dental_chart.permanent_teeth', 'Permanent teeth')}
                                     </p>
-                                    <div className="relative flex justify-center gap-1">
+                                    <ArchRowContainer
+                                        arch={row.arch}
+                                        archToothKeys={[
+                                            ...row.left.map((item) => item?.toothKey ?? null),
+                                            ...row.right.map((item) => item?.toothKey ?? null),
+                                        ]}
+                                        bridgeSpans={bridgeSpans}
+                                        className="relative flex justify-center gap-1"
+                                    >
                                         <div className="absolute inset-y-0 start-1/2 w-0.5 bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
                                         <div className={`absolute inset-x-0 h-0.5 bg-slate-300 dark:bg-slate-700 ${row.arch === 'upper' ? 'bottom-0' : 'top-0'}`} aria-hidden="true" />
                                         {['left', 'right'].map((side) => (
@@ -568,13 +735,22 @@ export default memo(function DentalChartSVG({
                                                 ))}
                                             </div>
                                         ))}
-                                    </div>
+                                    </ArchRowContainer>
                                 </div>
                             ))}
                         </div>
                     ) : (
                     <div className="inline-flex flex-col gap-8 sm:gap-10">
-                        <div className="relative flex justify-center gap-1" data-arch="upper">
+                        <ArchRowContainer
+                            arch="upper"
+                            archToothKeys={[
+                                ...layout.upperScreenLeft.map((item) => item.toothKey),
+                                ...layout.upperScreenRight.map((item) => item.toothKey),
+                            ]}
+                            bridgeSpans={bridgeSpans}
+                            className="relative flex justify-center gap-1"
+                            dataAttrs={{ 'data-arch': 'upper' }}
+                        >
                             <div className="absolute inset-y-0 start-1/2 w-0.5 bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
                             <div className="absolute inset-x-0 bottom-0 h-0.5 bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
                             <div className="flex gap-0.5 px-1.5 pb-4 sm:px-2 2xl:gap-1 2xl:px-4">
@@ -584,9 +760,18 @@ export default memo(function DentalChartSVG({
                             <div className="flex gap-0.5 px-1.5 pb-4 sm:px-2 2xl:gap-1 2xl:px-4">
                                 {layout.upperScreenRight.map((tooth) => renderTooth(tooth, 'upper'))}
                             </div>
-                        </div>
+                        </ArchRowContainer>
 
-                        <div className="relative flex justify-center gap-1" data-arch="lower">
+                        <ArchRowContainer
+                            arch="lower"
+                            archToothKeys={[
+                                ...layout.lowerScreenLeft.map((item) => item.toothKey),
+                                ...layout.lowerScreenRight.map((item) => item.toothKey),
+                            ]}
+                            bridgeSpans={bridgeSpans}
+                            className="relative flex justify-center gap-1"
+                            dataAttrs={{ 'data-arch': 'lower' }}
+                        >
                             <div className="absolute inset-y-0 start-1/2 w-0.5 bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
                             <div className="absolute inset-x-0 top-0 h-0.5 bg-slate-300 dark:bg-slate-700" aria-hidden="true" />
                             <div className="flex gap-0.5 px-1.5 pt-4 pb-3 sm:px-2 2xl:gap-1 2xl:px-4">
@@ -596,7 +781,7 @@ export default memo(function DentalChartSVG({
                             <div className="flex gap-0.5 px-1.5 pt-4 pb-3 sm:px-2 2xl:gap-1 2xl:px-4">
                                 {layout.lowerScreenRight.map((tooth) => renderTooth(tooth, 'lower'))}
                             </div>
-                        </div>
+                        </ArchRowContainer>
                     </div>
                     )}
                 </div>

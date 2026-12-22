@@ -27,7 +27,15 @@ import { resolveProcedureSelection } from '@/features/patients/utils/resolveProc
 import { buildTreatmentPayload } from '@/features/patients/utils/buildTreatmentPayload';
 import { resolveEffectiveProcedureChartBehavior } from '@/features/clinical-chart/domain/procedureChartAppearance';
 import { supportsCombinedMultiTooth } from '@/features/clinical-chart/domain/catalogDefinitions';
-import { palmerToFdi, fdiToPalmer, parseTreatmentTeeth } from '@/utils/toothUtils';
+import {
+    palmerToFdi,
+    fdiToPalmer,
+    parseTreatmentTeeth,
+    BRIDGE_TARGET_ROLES,
+    sortTeethAnatomically,
+    computeDefaultBridgeRoles,
+    formatBridgePrescription,
+} from '@/utils/toothUtils';
 import {
     CLINICAL_SURFACES,
     TOOTH_CONDITIONS,
@@ -65,6 +73,7 @@ export default function QuickTreatmentSheet({
     setSelectedToothCondition = null,
     selectedTeeth = [],
     selectedSurfacesByTooth = {},
+    teethStatus = null,
     onSelectionChange,
     onRefetch,
 }) {
@@ -87,7 +96,11 @@ export default function QuickTreatmentSheet({
             evaluatedSignatureRef.current = '';
             isConfirmingAlertRef.current = false;
             userPickedTreatmentModeRef.current = false;
+            userEditedRolesRef.current = false;
             setPricingMode('per_unit');
+            setTargetRolesByTooth({});
+            setAddToothInput('');
+            setAddToothError('');
             setMedicalAlerts([]);
             setConfirmedAlertRefs(new Set());
             setIsAlertConfirmOpen(false);
@@ -141,7 +154,11 @@ export default function QuickTreatmentSheet({
     const [labOrderMode, setLabOrderMode] = useState('combined');
     const [treatmentMode, setTreatmentMode] = useState('separate');
     const [pricingMode, setPricingMode] = useState('per_unit');
+    const [targetRolesByTooth, setTargetRolesByTooth] = useState({});
+    const [addToothInput, setAddToothInput] = useState('');
+    const [addToothError, setAddToothError] = useState('');
     const userPickedTreatmentModeRef = useRef(false);
+    const userEditedRolesRef = useRef(false);
 
     // Phase 1B medical alert evaluation & confirmation state (flag-gated server-side)
     const [medicalAlerts, setMedicalAlerts] = useState([]);
@@ -273,20 +290,43 @@ export default function QuickTreatmentSheet({
         [treatment?.procedure, matchedProcedure, chartBehavior],
     );
 
+    const isBridgeProcedure = useMemo(() => {
+        const procName = String(treatment?.procedure || '');
+        const explicitCode =
+            matchedProcedure?.canonical_code
+            || matchedProcedure?.code
+            || chartBehavior?.effectiveTemplate
+            || chartBehavior?.canonicalCode
+            || null;
+        if (explicitCode === 'PROS_DENTURE' || /\bdenture\b|طقم/i.test(procName)) {
+            return false;
+        }
+        return explicitCode === 'PROS_BRIDGE' || /\bbridge\b|جسر|كوبري/i.test(procName);
+    }, [treatment?.procedure, matchedProcedure, chartBehavior]);
+
     const isMultiTooth = !isEditing && effectiveTeeth.length > 1;
     const isCombinedTreatment = isMultiTooth && supportsCombinedTreatment && treatmentMode === 'combined';
     const isLumpSumPricing = isCombinedTreatment && pricingMode === 'lump_sum';
     const editingCombinedTeeth = useMemo(
-        () => (isEditing ? parseTreatmentTeeth(treatment) : []),
+        () => (isEditing ? parseTreatmentTeeth(treatment).sort((a, b) => Number(a) - Number(b)) : []),
         [isEditing, treatment],
     );
-    const isEditingCombined = isEditing && editingCombinedTeeth.length > 1;
     const combinedFdiTeeth = useMemo(() => {
         const teeth = effectiveTeeth
             .map((tk) => String(palmerToFdi(tk) || tk || '').trim())
             .filter(Boolean);
         return Array.from(new Set(teeth)).sort((a, b) => Number(a) - Number(b));
     }, [effectiveTeeth]);
+    const activeBridgeTeeth = useMemo(() => {
+        if (!isBridgeProcedure) return [];
+        if (isCombinedTreatment) return combinedFdiTeeth;
+        if (isEditing && supportsCombinedTreatment && editingCombinedTeeth.length > 1) return editingCombinedTeeth;
+        return [];
+    }, [isBridgeProcedure, isCombinedTreatment, isEditing, supportsCombinedTreatment, combinedFdiTeeth, editingCombinedTeeth]);
+    const bridgePrescriptionPreview = useMemo(() => {
+        if (activeBridgeTeeth.length < 2) return '';
+        return formatBridgePrescription(activeBridgeTeeth, targetRolesByTooth);
+    }, [activeBridgeTeeth, targetRolesByTooth]);
 
     const effectiveSurfacesByTooth = useMemo(() => {
         if (isIsolatedToothPicker) {
@@ -395,6 +435,13 @@ export default function QuickTreatmentSheet({
         setLabOrderMode('combined');
         setPricingMode('per_unit');
         userPickedTreatmentModeRef.current = false;
+        const initialRoles = normalized?.target_roles && typeof normalized.target_roles === 'object'
+            ? { ...normalized.target_roles }
+            : {};
+        setTargetRolesByTooth(initialRoles);
+        userEditedRolesRef.current = Object.keys(initialRoles).length > 0;
+        setAddToothInput('');
+        setAddToothError('');
 
         // Only preserve an explicit condition choice if one was explicitly passed in initialData;
         // do NOT treat incidental initial diagnosis or parent selectedToothCondition as an explicit write.
@@ -464,6 +511,27 @@ export default function QuickTreatmentSheet({
         }
     }, [isCombinedTreatment]);
 
+    useEffect(() => {
+        if (!isOpen || activeBridgeTeeth.length < 2) return;
+        setTargetRolesByTooth((prev) => {
+            if (!userEditedRolesRef.current) {
+                return computeDefaultBridgeRoles(activeBridgeTeeth, teethStatus || {});
+            }
+            const defaults = computeDefaultBridgeRoles(activeBridgeTeeth, teethStatus || {});
+            const next = {};
+            let changed = Object.keys(prev).some((k) => !activeBridgeTeeth.includes(k));
+            activeBridgeTeeth.forEach((tk) => {
+                if (prev[tk]) {
+                    next[tk] = prev[tk];
+                } else {
+                    next[tk] = defaults[tk] || 'abutment';
+                    changed = true;
+                }
+            });
+            return changed ? next : prev;
+        });
+    }, [isOpen, activeBridgeTeeth, teethStatus]);
+
     // Find linked lab order for this treatment if editing.
     // Match by treatment link, native work item, or the legacy Link:LabOrder:<id> note token.
     const linkedLabOrder = useMemo(() => {
@@ -490,7 +558,7 @@ export default function QuickTreatmentSheet({
                 return activeOrders.find((o) => {
                     const tokens = String(o.tooth_number || '')
                         .split(',')
-                        .map((tok) => tok.trim())
+                        .map((tok) => tok.replace(/\([^)]*\)/g, '').trim())
                         .filter(Boolean);
                     return (
                         tokens.length > 1
@@ -945,6 +1013,21 @@ export default function QuickTreatmentSheet({
             if (isNativeWritesEnabled && !isEditing && !isMultiTooth) {
                 cleanTreatment.idempotency_key = requestKeyFor(treatment.tooth_number);
             }
+            if (isEditing && supportsCombinedTreatment) {
+                const surviving = parseTreatmentTeeth(cleanTreatment);
+                cleanTreatment.tooth_numbers = surviving.length > 1
+                    ? surviving.sort((a, b) => Number(a) - Number(b)).join(', ')
+                    : null;
+                if (isBridgeProcedure && surviving.length > 1) {
+                    const prunedRoles = {};
+                    surviving.forEach((tk) => {
+                        if (targetRolesByTooth[tk]) prunedRoles[tk] = targetRolesByTooth[tk];
+                    });
+                    cleanTreatment.target_roles = Object.keys(prunedRoles).length > 0 ? prunedRoles : null;
+                } else if (Object.prototype.hasOwnProperty.call(cleanTreatment, 'target_roles')) {
+                    cleanTreatment.target_roles = null;
+                }
+            }
 
             if (!isMultiTooth) {
                 const payload = buildTreatmentPayload(
@@ -982,6 +1065,12 @@ export default function QuickTreatmentSheet({
                 || (hasExternalLab && labOrderMode === 'combined')
             );
             if (shouldUseMultiToothEndpoint) {
+                const prunedBridgeRoles = {};
+                if (isCombinedTreatment && isBridgeProcedure) {
+                    combinedFdiTeeth.forEach((tk) => {
+                        if (targetRolesByTooth[tk]) prunedBridgeRoles[tk] = targetRolesByTooth[tk];
+                    });
+                }
                 const seenToothNums = new Set();
                 const teethItems = [];
                 for (const toothKey of effectiveTeeth) {
@@ -989,11 +1078,13 @@ export default function QuickTreatmentSheet({
                     if (!Number.isFinite(toothFdiNum) || seenToothNums.has(toothFdiNum)) continue;
                     seenToothNums.add(toothFdiNum);
                     const toothSurfaces = getSurfacesForTooth(toothKey);
+                    const assignedRole = prunedBridgeRoles[String(toothFdiNum)];
                     teethItems.push({
                         tooth_number: toothFdiNum,
                         surfaces: toothSurfaces.length > 0 ? toothSurfaces : undefined,
                         surface: toothSurfaces.length > 0 ? toothSurfaces.join('') : undefined,
                         target_kind: toothSurfaces.length > 0 ? 'surface' : (cleanTreatment.target_kind || 'tooth'),
+                        ...(assignedRole ? { target_role: assignedRole } : {}),
                     });
                 }
 
@@ -1025,6 +1116,7 @@ export default function QuickTreatmentSheet({
                     patient_id: Number(patient?.id || cleanTreatment.patient_id),
                     teeth: teethItems,
                     combine_treatment: isCombinedTreatment,
+                    ...(Object.keys(prunedBridgeRoles).length > 0 ? { target_roles: prunedBridgeRoles } : {}),
                     procedure: basePayload.procedure,
                     diagnosis: basePayload.diagnosis || '',
                     cost: payloadCost,
@@ -1367,6 +1459,50 @@ export default function QuickTreatmentSheet({
                                                 ? t('quick_treatment_sheet.treatment_mode_combined_hint', 'سيُسجَّل كعلاج واحد متصل للأسنان: {{teeth}}', { teeth: combinedFdiTeeth.join(', ') })
                                                 : t('quick_treatment_sheet.treatment_mode_separate_hint', 'سيُسجَّل {{count}} علاجات منفصلة (علاج لكل سن)', { count: effectiveTeeth.length })}
                                         </p>
+                                        {treatmentMode === 'combined' && isBridgeProcedure && combinedFdiTeeth.length >= 2 && (
+                                            <div
+                                                data-testid="bridge-role-picker"
+                                                className="space-y-1.5 border-t border-blue-200/70 pt-2 dark:border-blue-900/50"
+                                            >
+                                                <span className="block text-xs font-bold text-text-secondary">
+                                                    {t('quick_treatment_sheet.bridge_roles_label', 'أدوار أسنان الجسر')}
+                                                </span>
+                                                <div className="space-y-1">
+                                                    {combinedFdiTeeth.map((fdi) => {
+                                                        const activeRole = targetRolesByTooth[fdi] || 'abutment';
+                                                        return (
+                                                            <div key={fdi} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-2 py-1 dark:bg-slate-900">
+                                                                <span className="font-mono text-xs font-bold text-text-primary tabular-nums">{fdi}</span>
+                                                                <div className="flex items-center gap-1">
+                                                                    {BRIDGE_TARGET_ROLES.map((role) => (
+                                                                        <button
+                                                                            key={role}
+                                                                            type="button"
+                                                                            data-testid={`bridge-role-${fdi}-${role}`}
+                                                                            aria-pressed={activeRole === role}
+                                                                            onClick={() => {
+                                                                                userEditedRolesRef.current = true;
+                                                                                setTargetRolesByTooth((prev) => ({
+                                                                                    ...prev,
+                                                                                    [fdi]: role,
+                                                                                }));
+                                                                            }}
+                                                                            className={`rounded-md border px-2 py-0.5 text-xs font-semibold transition-colors ${
+                                                                                activeRole === role
+                                                                                    ? 'border-purple-600 bg-purple-600 text-white'
+                                                                                    : 'border-border bg-surface-subtle text-text-secondary hover:text-text-primary'
+                                                                            }`}
+                                                                        >
+                                                                            {t(`quick_treatment_sheet.bridge_role_${role}`, role)}
+                                                                        </button>
+                                                                    ))}
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
                                 ) : isProsthetic ? (
                                     <div
@@ -1381,14 +1517,64 @@ export default function QuickTreatmentSheet({
                                     </div>
                                 ) : null}
                             </>
-                        ) : isEditingCombined ? (
-                            <>
-                                <span
-                                    data-testid="quick-treatment-editing-combined-badge"
-                                    className="inline-flex items-center rounded-lg bg-blue-100 px-2.5 py-1 text-xs font-bold text-blue-800 dark:bg-blue-900/60 dark:text-blue-200"
-                                >
-                                    {t('quick_treatment_sheet.combined_teeth_badge', 'علاج مجمع ({{count}} أسنان)', { count: editingCombinedTeeth.length })}
-                                </span>
+                        ) : isEditing && supportsCombinedTreatment ? (
+                            <div className="w-full space-y-2 rounded-xl border border-blue-200/80 bg-blue-50/40 p-2.5 dark:border-blue-900/50 dark:bg-blue-950/20">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span
+                                        data-testid="quick-treatment-editing-combined-badge"
+                                        className="inline-flex items-center rounded-lg bg-blue-100 px-2.5 py-1 text-xs font-bold text-blue-800 dark:bg-blue-900/60 dark:text-blue-200"
+                                    >
+                                        {editingCombinedTeeth.length > 1
+                                            ? t('quick_treatment_sheet.combined_teeth_badge', 'علاج مجمع ({{count}} أسنان)', { count: editingCombinedTeeth.length })
+                                            : t('quick_treatment_sheet.edit_combined_teeth_label', 'أسنان العلاج المجمع')}
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                        <input
+                                            type="text"
+                                            data-testid="edit-combined-add-tooth-input"
+                                            value={addToothInput}
+                                            onChange={(e) => {
+                                                setAddToothInput(e.target.value);
+                                                setAddToothError('');
+                                            }}
+                                            placeholder={t('quick_treatment_sheet.add_tooth_placeholder', 'أضف سناً (مثل 17 أو UR7)')}
+                                            className="w-36 rounded-lg border border-border bg-surface px-2 py-1 text-xs font-mono text-text-primary outline-none focus:border-primary"
+                                        />
+                                        <button
+                                            type="button"
+                                            data-testid="edit-combined-add-tooth-btn"
+                                            onClick={() => {
+                                                const fdi = palmerToFdi(addToothInput.trim());
+                                                const fdiStr = fdi != null ? String(fdi) : '';
+                                                if (!fdiStr || !/^[1-8][1-8]$/.test(fdiStr)) {
+                                                    setAddToothError(t('quick_treatment_sheet.invalid_tooth_error', 'يرجى إدخال رقم سن صحيح'));
+                                                    return;
+                                                }
+                                                const nextTeeth = Array.from(new Set([...editingCombinedTeeth, fdiStr])).sort((a, b) => Number(a) - Number(b));
+                                                setTreatment((prev) => ({
+                                                    ...prev,
+                                                    tooth_number: fdiToPalmer(Number(nextTeeth[0])) || nextTeeth[0],
+                                                    tooth_numbers: nextTeeth.length > 1 ? nextTeeth.join(', ') : null,
+                                                }));
+                                                if (isBridgeProcedure) {
+                                                    setTargetRolesByTooth((prev) => {
+                                                        if (prev[fdiStr]) return prev;
+                                                        const defaults = computeDefaultBridgeRoles(nextTeeth, teethStatus || {});
+                                                        return { ...prev, [fdiStr]: defaults[fdiStr] || 'abutment' };
+                                                    });
+                                                }
+                                                setAddToothInput('');
+                                                setAddToothError('');
+                                            }}
+                                            className="rounded-lg bg-primary-700 px-2.5 py-1 text-xs font-bold text-white hover:bg-primary-800"
+                                        >
+                                            {t('quick_treatment_sheet.add_tooth_button', 'إضافة سن')}
+                                        </button>
+                                    </div>
+                                </div>
+                                {addToothError && (
+                                    <p className="text-xs font-semibold text-red-600 dark:text-red-400">{addToothError}</p>
+                                )}
                                 <div className="flex flex-wrap items-center gap-1.5" data-testid="quick-treatment-editing-combined-chips">
                                     {editingCombinedTeeth.map((fdi) => {
                                         const palmer = fdiToPalmer(Number(fdi));
@@ -1404,11 +1590,77 @@ export default function QuickTreatmentSheet({
                                                         ({palmer})
                                                     </span>
                                                 )}
+                                                {editingCombinedTeeth.length > 1 && (
+                                                    <button
+                                                        type="button"
+                                                        data-testid={`edit-combined-remove-tooth-${fdi}`}
+                                                        aria-label={t('quick_treatment_sheet.remove_tooth_aria', 'إزالة السن {{tooth}}', { tooth: fdi })}
+                                                        onClick={() => {
+                                                            const nextTeeth = editingCombinedTeeth.filter((tk) => tk !== fdi);
+                                                            if (nextTeeth.length === 0) return;
+                                                            setTreatment((prev) => ({
+                                                                ...prev,
+                                                                tooth_number: fdiToPalmer(Number(nextTeeth[0])) || nextTeeth[0],
+                                                                tooth_numbers: nextTeeth.length > 1 ? nextTeeth.join(', ') : null,
+                                                            }));
+                                                            setTargetRolesByTooth((prev) => {
+                                                                const next = { ...prev };
+                                                                delete next[fdi];
+                                                                return next;
+                                                            });
+                                                            userEditedRolesRef.current = true;
+                                                        }}
+                                                        className="ms-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full text-blue-700 hover:bg-blue-200 dark:text-blue-200 dark:hover:bg-blue-900"
+                                                    >
+                                                        ×
+                                                    </button>
+                                                )}
                                             </span>
                                         );
                                     })}
                                 </div>
-                            </>
+                                {isBridgeProcedure && editingCombinedTeeth.length >= 2 && (
+                                    <div data-testid="bridge-role-picker" className="space-y-1.5 border-t border-blue-200/70 pt-2 dark:border-blue-900/50">
+                                        <span className="block text-xs font-bold text-text-secondary">
+                                            {t('quick_treatment_sheet.bridge_roles_label', 'أدوار أسنان الجسر')}
+                                        </span>
+                                        <div className="space-y-1">
+                                            {editingCombinedTeeth.map((fdi) => {
+                                                const activeRole = targetRolesByTooth[fdi] || 'abutment';
+                                                return (
+                                                    <div key={fdi} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-2 py-1 dark:bg-slate-900">
+                                                        <span className="font-mono text-xs font-bold text-text-primary tabular-nums">{fdi}</span>
+                                                        <div className="flex items-center gap-1">
+                                                            {BRIDGE_TARGET_ROLES.map((role) => (
+                                                                <button
+                                                                    key={role}
+                                                                    type="button"
+                                                                    data-testid={`bridge-role-${fdi}-${role}`}
+                                                                    aria-pressed={activeRole === role}
+                                                                    onClick={() => {
+                                                                        userEditedRolesRef.current = true;
+                                                                        setTargetRolesByTooth((prev) => ({
+                                                                            ...prev,
+                                                                            [fdi]: role,
+                                                                        }));
+                                                                    }}
+                                                                    className={`rounded-md border px-2 py-0.5 text-xs font-semibold transition-colors ${
+                                                                        activeRole === role
+                                                                            ? 'border-purple-600 bg-purple-600 text-white'
+                                                                            : 'border-border bg-surface-subtle text-text-secondary hover:text-text-primary'
+                                                                    }`}
+                                                                >
+                                                                    {t(`quick_treatment_sheet.bridge_role_${role}`, role)}
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         ) : (
                             <>
                                 {treatment.tooth_number && (
@@ -1849,6 +2101,7 @@ export default function QuickTreatmentSheet({
                             isMultiTooth={isMultiTooth}
                             isCombinedTreatment={isCombinedTreatment}
                             selectedTeethFdi={combinedFdiTeeth}
+                            bridgePrescriptionPreview={bridgePrescriptionPreview}
                             labOrderMode={labOrderMode}
                             setLabOrderMode={setLabOrderMode}
                             t={t}
@@ -2104,6 +2357,7 @@ QuickTreatmentSheet.propTypes = {
     setSelectedToothCondition: PropTypes.func,
     selectedTeeth: PropTypes.arrayOf(PropTypes.oneOfType([PropTypes.string, PropTypes.number])),
     selectedSurfacesByTooth: PropTypes.object,
+    teethStatus: PropTypes.object,
     onSelectionChange: PropTypes.func,
     onRefetch: PropTypes.func,
 };

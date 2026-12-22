@@ -945,6 +945,7 @@ class TestTreatmentClinicalSyncUpdateDelete:
 
         # Mock execute returning empty because SQL filters by tenant_id == 1
         mock_res = MagicMock()
+        mock_res.scalar_one_or_none.return_value = None
         mock_res.scalars.return_value.all.return_value = []
         mock_db.execute = AsyncMock(return_value=mock_res)
 

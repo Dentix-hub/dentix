@@ -13,13 +13,25 @@ import { isLabRequiredProcedure, mapLabOrderStatus } from '../domain';
 import { parseTreatmentTeeth, treatmentMatchesTooth } from '@/utils/toothUtils';
 import LabHandoffSheet from '@/features/care-sessions/LabHandoffSheet';
 
+const BRIDGE_ROLE_LABELS_EN = Object.freeze({
+    abutment: 'Abutment',
+    pontic: 'Pontic',
+    retainer: 'Retainer',
+});
+
+const BRIDGE_ROLE_LABELS_AR = Object.freeze({
+    abutment: 'دعامة',
+    pontic: 'معوّض',
+    retainer: 'مثبّت',
+});
+
 const labOrderMatchesTooth = (orderToothNumber, toothKey) => {
     if (!orderToothNumber || toothKey == null) return false;
     const target = String(toothKey).trim();
     if (!target) return false;
     return String(orderToothNumber)
         .split(',')
-        .map((tok) => tok.trim())
+        .map((tok) => tok.replace(/\([^)]*\)/g, '').trim())
         .filter(Boolean)
         .includes(target);
 };
@@ -42,6 +54,7 @@ export default function ClinicalChartInspector({
     onCreateAttachmentLink = null,
     onDeleteAttachmentLink = null,
     onOpenLabHandoff = null,
+    isNativeComplete = false,
 }) {
     const translation = useTranslation();
     const t = (k, f, opts) => {
@@ -110,7 +123,7 @@ export default function ClinicalChartInspector({
                 || (treatmentId != null && lo.treatment_id != null && String(lo.treatment_id) === String(treatmentId))
                 || (explicitOrderId != null && String(lo.id) === String(explicitOrderId))
             ));
-            if (explicit) return explicit;
+            if (explicit || isNativeComplete) return explicit || null;
             if (!isLabRequiredProcedure(code)) return null;
             const normName = String(name || '').trim().toLowerCase();
             const normCode = String(code || '').trim().toLowerCase();
@@ -137,7 +150,7 @@ export default function ClinicalChartInspector({
                 (t) => String(t.tooth_key || t.toothKey) === toothKey
             );
             if (targetsThisTooth.length > 0 || (wi.tooth_number && String(wi.tooth_number) === toothKey)) {
-                const legacyMatch = /^legacy-(\d+)$/.exec(String(wi.id));
+                const legacyMatch = !isNativeComplete ? /^legacy-(\d+)$/.exec(String(wi.id)) : null;
                 if (legacyMatch && treatmentsById.has(legacyMatch[1])) {
                     // Defer to the matching treatment row so legacy_fallback work items do not duplicate tr-<id>.
                     legacyWorkItemByTreatmentId.set(legacyMatch[1], wi);
@@ -149,6 +162,15 @@ export default function ClinicalChartInspector({
 
                 const id = wi.id;
                 const surfaces = targetsThisTooth.filter((t) => t.surface_code).map((t) => t.surface_code);
+                const roleTarget = targetsThisTooth.find((t) => t.target_role || t.targetRole);
+                const targetRole = roleTarget?.target_role ?? roleTarget?.targetRole ?? null;
+                const spanTeeth = Array.from(
+                    new Set(
+                        (wi.targets || [])
+                            .map((t) => String(t.tooth_key || t.toothKey || '').trim())
+                            .filter(Boolean)
+                    )
+                );
                 const resolvedName = copy.legend?.[wi.code?.toLowerCase()] || copy[wi.code] || wi.code;
 
                 // G12-M10 & G12-M11: Lab status mapping & reflection
@@ -173,6 +195,8 @@ export default function ClinicalChartInspector({
                     name: resolvedName,
                     status: wi.status,
                     surfaces,
+                    targetRole,
+                    toothNumbers: spanTeeth.length > 1 ? spanTeeth.join(', ') : null,
                     notes: wi.notes,
                     labOrderId: linkedLab?.id || wi.lab_order_id || null,
                     labStatus,
@@ -205,7 +229,8 @@ export default function ClinicalChartInspector({
                 itemsMap.set(linkedKey, {
                     ...existing,
                     treatmentId: id,
-                    toothNumbers: tr.tooth_numbers || null,
+                    toothNumbers: existing.toothNumbers || tr.tooth_numbers || null,
+                    targetRole: existing.targetRole || tr.target_roles?.[toothKey] || null,
                     name: tr.procedure || existing.name,
                     surfaces: existing.surfaces?.length ? existing.surfaces : surfaces,
                     cost: tr.cost,
@@ -219,6 +244,7 @@ export default function ClinicalChartInspector({
                 });
                 return;
             }
+            if (isNativeComplete) return;
 
             const legacyWi = legacyWorkItemByTreatmentId.get(String(id));
             const itemCode = legacyWi?.code || tr.procedure || tr.code;
@@ -267,8 +293,11 @@ export default function ClinicalChartInspector({
             const source = /^(ve-wi-)(\d+)$/.exec(String(f.visualId || ''));
             if (source && itemsMap.has(`wi-${source[2]}`)) return;
             const surfaces = (f.targets || []).filter((t) => t.surfaceCode).map((t) => t.surfaceCode);
-            const isLegacyTs = /^ve-legacy-ts-(\d+)$/.test(String(f.visualId || ''));
-            if (isLegacyTs && f.code && [...itemsMap.values()].some((it) => it.code === f.code)) return;
+            const targetRole = (f.targets || []).find((t) => t.targetRole)?.targetRole ?? null;
+            if (!isNativeComplete) {
+                const isLegacyTs = /^ve-legacy-ts-(\d+)$/.test(String(f.visualId || ''));
+                if (isLegacyTs && f.code && [...itemsMap.values()].some((it) => it.code === f.code)) return;
+            }
             const isEventVisual = /^ve-ev-(\d+)$/.test(String(f.visualId || ''));
             if (
                 isEventVisual &&
@@ -287,6 +316,7 @@ export default function ClinicalChartInspector({
                     name: copy.legend?.[f.code?.toLowerCase()] || copy[f.code] || f.code,
                     status: f.phase || 'active',
                     surfaces,
+                    targetRole,
                     raw: f,
                 });
             }
@@ -297,12 +327,15 @@ export default function ClinicalChartInspector({
             const id = p.id ?? p.visualId ?? `${toothKey}-proc-${idx}`;
             // These IDs are emitted by the workspace projection, not row-number guesses.
             const nativeSource = /^ve-wi-(\d+)$/.exec(String(p.visualId || ''));
-            const legacySource = /^ve-legacy-wi-(\d+)$/.exec(String(p.visualId || ''));
             if (nativeSource && itemsMap.has(`wi-${nativeSource[1]}`)) return;
-            if (legacySource && representedLegacyIds.has(legacySource[1])) return;
             const surfaces = (p.targets || []).filter((t) => t.surfaceCode).map((t) => t.surfaceCode);
-            const isLegacyTs = /^ve-legacy-ts-(\d+)$/.test(String(p.visualId || ''));
-            if (isLegacyTs && p.code && [...itemsMap.values()].some((it) => it.code === p.code)) return;
+            const targetRole = (p.targets || []).find((t) => t.targetRole)?.targetRole ?? null;
+            if (!isNativeComplete) {
+                const legacySource = /^ve-legacy-wi-(\d+)$/.exec(String(p.visualId || ''));
+                if (legacySource && representedLegacyIds.has(legacySource[1])) return;
+                const isLegacyTs = /^ve-legacy-ts-(\d+)$/.test(String(p.visualId || ''));
+                if (isLegacyTs && p.code && [...itemsMap.values()].some((it) => it.code === p.code)) return;
+            }
             const isEventVisual = /^ve-ev-(\d+)$/.test(String(p.visualId || ''));
             if (
                 isEventVisual &&
@@ -334,6 +367,7 @@ export default function ClinicalChartInspector({
                     name: resolvedName,
                     status: p.phase || 'active',
                     surfaces,
+                    targetRole,
                     labOrderId: linkedLab?.id || p.lab_order_id || null,
                     labStatus,
                     isLabReady,
@@ -345,7 +379,7 @@ export default function ClinicalChartInspector({
         });
 
         return Array.from(itemsMap.values());
-    }, [toothKey, workItems, treatments, toothState, copy, activeLabOrders]);
+    }, [toothKey, workItems, treatments, toothState, copy, activeLabOrders, isNativeComplete]);
 
     const inspectConsequences = (item) => {
         const consequences = [];
@@ -520,6 +554,14 @@ export default function ClinicalChartInspector({
                                                         className="inline-flex items-center rounded-md bg-blue-50 px-1.5 py-0.5 text-xs font-bold tabular-nums text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
                                                     >
                                                         {parseTreatmentTeeth(item.toothNumbers).join(', ')}
+                                                    </span>
+                                                )}
+                                                {item.targetRole && (
+                                                    <span
+                                                        data-testid={`inspector-target-role-${item.id}`}
+                                                        className="inline-flex items-center rounded-md bg-purple-100 px-1.5 py-0.5 text-xs font-bold text-purple-800 dark:bg-purple-950/60 dark:text-purple-300"
+                                                    >
+                                                        {(isArabic ? BRIDGE_ROLE_LABELS_AR : BRIDGE_ROLE_LABELS_EN)[String(item.targetRole).toLowerCase()] || item.targetRole}
                                                     </span>
                                                 )}
                                                 {item.isLabReady && (
@@ -780,4 +822,5 @@ ClinicalChartInspector.propTypes = {
     onCreateAttachmentLink: PropTypes.func,
     onDeleteAttachmentLink: PropTypes.func,
     onOpenLabHandoff: PropTypes.func,
+    isNativeComplete: PropTypes.bool,
 };

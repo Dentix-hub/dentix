@@ -474,7 +474,7 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
                                         <span className="font-medium text-text-primary">{order.work_type}</span>
                                         {order.material && <span className="text-text-muted text-xs ms-1">({order.material})</span>}
                                     </td>
-                                    <td className="p-3.5 font-medium text-text-secondary whitespace-nowrap tabular-nums">{order.tooth_number || '-'}</td>
+                                    <td className="p-3.5 font-medium text-text-secondary whitespace-nowrap tabular-nums">{order.tooth_prescription || order.tooth_number || '-'}</td>
                                     <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary">{order.shade || '-'}</td>
                                     <td className="p-3.5 whitespace-nowrap">
                                         <div className="space-y-1.5">
@@ -867,7 +867,9 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
                                 </div>
                                 <div className="text-text-secondary">
                                     <span>{payingOrder.work_type}</span>
-                                    {payingOrder.tooth_number && <span className="ms-1.5 tabular-nums">({payingOrder.tooth_number})</span>}
+                                    {(payingOrder.tooth_prescription || payingOrder.tooth_number) && (
+                                        <span className="ms-1.5 tabular-nums">({payingOrder.tooth_prescription || payingOrder.tooth_number})</span>
+                                    )}
                                 </div>
                             </div>
 

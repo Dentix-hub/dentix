@@ -120,6 +120,7 @@ const PatientDetailsModals = ({
             setSelectedToothCondition={setSelectedToothCondition}
             selectedTeeth={selectedTeeth}
             selectedSurfacesByTooth={selectedSurfacesByTooth}
+            teethStatus={workspaceSnapshot?.teeth || null}
             onSelectionChange={setSelectedTeeth}
         />
 

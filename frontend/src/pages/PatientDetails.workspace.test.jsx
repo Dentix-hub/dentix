@@ -83,17 +83,21 @@ vi.mock('@/features/patients/hooks/useTreatmentOperations', () => ({
 }));
 
 const mockUsePatientClinicalWorkspace = vi.fn();
+const mockUsePatientTeeth = vi.fn();
 
 vi.mock('@/hooks/usePatientDetails', () => ({
     usePatient: () => ({
         data: { id: 123, name: 'Alice Patient', default_price_list_id: null },
         isLoading: false,
     }),
-    usePatientTeeth: () => ({
-        data: {},
-        isLoading: false,
-        refetch: vi.fn(),
-    }),
+    usePatientTeeth: (...args) => {
+        mockUsePatientTeeth(...args);
+        return {
+            data: {},
+            isLoading: false,
+            refetch: vi.fn(),
+        };
+    },
     usePatientClinicalWorkspace: (...args) => mockUsePatientClinicalWorkspace(...args),
     usePatientTreatments: (...args) => mockUsePatientTreatments(...args),
     usePatientPayments: () => ({
@@ -548,5 +552,51 @@ describe('PatientDetails Clinical Workspace Tab', () => {
         expect(screen.queryByText('patients.tabs.timeline')).not.toBeInTheDocument();
         expect(screen.queryByText('الجدول الزمني')).not.toBeInTheDocument();
         expect(screen.getByTestId('clinical-workspace-read-mode')).toBeInTheDocument();
+    });
+
+    it('skips legacy usePatientTeeth fetch when VNEXT_PRIMARY teeth coverage is COMPLETE without fallback warnings', () => {
+        mockUsePatientTeeth.mockClear();
+        mockUsePatientClinicalWorkspace.mockReturnValue({
+            data: {
+                schema_version: 1,
+                projection_id: 'cws-snap-complete',
+                patient_id: 123,
+                tenant_id: 1,
+                read_mode: 'VNEXT_PRIMARY',
+                coverage: { teeth: 'COMPLETE', treatments: 'COMPLETE', sessions: 'COMPLETE' },
+                warnings: [],
+                teeth: {},
+                work_items: [],
+            },
+            isLoading: false,
+            isError: false,
+            error: null,
+            refetch: vi.fn(),
+        });
+
+        renderPatientDetails();
+        expect(mockUsePatientTeeth).toHaveBeenLastCalledWith('123', false);
+
+        // FALLBACK_DATA_ACTIVE warning must re-enable legacy teeth fetch
+        mockUsePatientTeeth.mockClear();
+        mockUsePatientClinicalWorkspace.mockReturnValue({
+            data: {
+                schema_version: 1,
+                projection_id: 'cws-snap-fallback',
+                patient_id: 123,
+                tenant_id: 1,
+                read_mode: 'VNEXT_PRIMARY',
+                coverage: { teeth: 'COMPLETE', treatments: 'COMPLETE', sessions: 'COMPLETE' },
+                warnings: [{ code: 'FALLBACK_DATA_ACTIVE', message: 'Fallback active' }],
+                teeth: {},
+                work_items: [],
+            },
+            isLoading: false,
+            isError: false,
+            error: null,
+            refetch: vi.fn(),
+        });
+        renderPatientDetails();
+        expect(mockUsePatientTeeth).toHaveBeenLastCalledWith('123', true);
     });
 });

@@ -73,6 +73,15 @@ const LabOrdersTab = lazy(() => import('@/features/lab/LabOrdersTab'));
 
 const EMPTY_ARRAY = [];
 
+const isDomainNativeComplete = (snapshot, domain) => {
+    if (!snapshot || snapshot.read_mode !== 'VNEXT_PRIMARY') return false;
+    if (snapshot.coverage?.[domain] !== 'COMPLETE') return false;
+    const warnings = Array.isArray(snapshot.warnings) ? snapshot.warnings : [];
+    return !warnings.some(
+        (w) => w?.code === 'FALLBACK_DATA_ACTIVE' || w?.code === 'LEGACY_WRITE_COMPATIBILITY_ACTIVE'
+    );
+};
+
 const isNativeWritesDisabledError = (err) => {
     if (err?.response?.status !== 404) return false;
     const detail = err?.response?.data?.detail;
@@ -278,7 +287,6 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     const [editingTreatmentId, setEditingTreatmentId] = useState(null);
     const [selectedToothCondition, setSelectedToothCondition] = useState('Healthy');
 
-    const { data: teethStatus = {}, refetch: refetchTeeth } = usePatientTeeth(id, activeTab === 'chart' && canViewClinical);
     const {
         data: workspaceSnapshot,
         isLoading: workspaceLoading,
@@ -288,6 +296,12 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     } = usePatientClinicalWorkspace(id, {
         enabled: canViewClinical && (activeTab === 'chart' || isToothSelectModalOpen),
     });
+    const isTeethNativeComplete = isDomainNativeComplete(workspaceSnapshot, 'teeth');
+    const isTreatmentsNativeComplete = isDomainNativeComplete(workspaceSnapshot, 'treatments');
+    const { data: teethStatus = {}, refetch: refetchTeeth } = usePatientTeeth(
+        id,
+        activeTab === 'chart' && canViewClinical && !workspaceLoading && !isTeethNativeComplete
+    );
 
     const { data: tenantFeatures = EMPTY_ARRAY, isLoading: tenantFeaturesLoading, refetch: refetchTenantFeatures } = useTenantFeatures();
     const isTreatmentPlansEnabled = Array.isArray(tenantFeatures) && tenantFeatures.includes('clinical_treatment_plans');
@@ -686,9 +700,11 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     const { mutateAsync: deletePaymentMutate } = useDeletePayment();
 
     const refetchAllTeeth = useCallback(() => {
-        refetchTeeth();
+        if (!isTeethNativeComplete) {
+            refetchTeeth();
+        }
         refetchWorkspace?.();
-    }, [refetchTeeth, refetchWorkspace]);
+    }, [isTeethNativeComplete, refetchTeeth, refetchWorkspace]);
 
     const { handleSaveTreatment, handleSaveMultiToothTreatment, refetchClinicalData } = useTreatmentOperations({
         patientId: id,
@@ -1034,6 +1050,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                                 activeOverlayPhaseId={activeOverlayPhaseId}
                                 handlePerformPlanItem={handlePerformPlanItem}
                                 isNativeWritesEnabled={isNativeWritesEnabled}
+                                isNativeComplete={isTreatmentsNativeComplete}
                             />
                         )}
 

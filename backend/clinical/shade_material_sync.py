@@ -128,7 +128,11 @@ async def sync_lab_order_to_active_care_session_observations(
     if not order.tooth_number or not str(order.tooth_number).strip():
         valid_teeth = [None]
     else:
-        tokens = [t.strip() for t in str(order.tooth_number).split(",") if t.strip()]
+        tokens = [
+            cleaned
+            for t in str(order.tooth_number).split(",")
+            if (cleaned := t.split("(")[0].strip())
+        ]
         valid = [t for t in tokens if t in FDI_TOOTH_KEYS]
         valid_teeth = list(dict.fromkeys(valid))
 

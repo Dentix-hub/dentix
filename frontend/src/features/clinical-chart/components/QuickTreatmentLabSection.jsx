@@ -64,6 +64,7 @@ const QuickTreatmentLabSection = ({
     isMultiTooth = false,
     isCombinedTreatment = false,
     selectedTeethFdi = [],
+    bridgePrescriptionPreview = '',
     labOrderMode = 'combined',
     setLabOrderMode = null,
     t,
@@ -119,9 +120,9 @@ const QuickTreatmentLabSection = ({
                 </div>
                 <div className="flex flex-wrap gap-2 text-xs text-slate-600 dark:text-slate-400">
                     {linkedLabOrder.work_type && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{linkedLabOrder.work_type}</span>}
-                    {linkedLabOrder.tooth_number && (
+                    {(linkedLabOrder.tooth_prescription || linkedLabOrder.tooth_number) && (
                         <span className="rounded bg-slate-100 px-2 py-0.5 tabular-nums dark:bg-slate-800">
-                            {t('quick_treatment_sheet.lab_teeth_chip', 'الأسنان: {{teeth}}', { teeth: linkedLabOrder.tooth_number })}
+                            {t('quick_treatment_sheet.lab_teeth_chip', 'الأسنان: {{teeth}}', { teeth: linkedLabOrder.tooth_prescription || linkedLabOrder.tooth_number })}
                         </span>
                     )}
                     {linkedLabOrder.material && <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">{linkedLabOrder.material}</span>}
@@ -315,9 +316,19 @@ const QuickTreatmentLabSection = ({
                 {isCombinedTreatment && labData.laboratory_id ? (
                     <div
                         data-testid="lab-order-combined-auto-note"
-                        className="rounded-xl border border-teal-200/80 bg-white/80 p-2.5 text-xs font-medium text-teal-800 dark:border-teal-900/50 dark:bg-slate-900/60 dark:text-teal-200"
+                        className="space-y-1 rounded-xl border border-teal-200/80 bg-white/80 p-2.5 text-xs font-medium text-teal-800 dark:border-teal-900/50 dark:bg-slate-900/60 dark:text-teal-200"
                     >
-                        {t('quick_treatment_sheet.combined_lab_auto_note', 'طلب معمل واحد مجمع للأسنان: {{teeth}}', { teeth: selectedTeethFdi.join(', ') })}
+                        <div>
+                            {t('quick_treatment_sheet.combined_lab_auto_note', 'طلب معمل واحد مجمع للأسنان: {{teeth}}', { teeth: selectedTeethFdi.join(', ') })}
+                        </div>
+                        {bridgePrescriptionPreview && (
+                            <div
+                                data-testid="lab-bridge-prescription-preview"
+                                className="font-mono text-xs font-bold text-teal-900 dark:text-teal-100"
+                            >
+                                {t('quick_treatment_sheet.bridge_prescription_preview', 'وصفة الجسر: {{prescription}}', { prescription: bridgePrescriptionPreview })}
+                            </div>
+                        )}
                     </div>
                 ) : isMultiTooth && labData.laboratory_id && typeof setLabOrderMode === 'function' && (
                     <div className="space-y-2 rounded-xl border border-teal-200/80 bg-white/80 p-2.5 dark:border-teal-900/50 dark:bg-slate-900/60">

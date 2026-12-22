@@ -178,6 +178,7 @@ class LegacyWorkItemTargetDraft:
     surface_code: str | None = None
     root_id: str | None = None
     canal_id: str | None = None
+    target_role: str | None = None
 
 
 @dataclass(frozen=True)
@@ -216,6 +217,7 @@ class LegacyEventTargetDraft:
     surface_code: str | None = None
     root_id: str | None = None
     canal_id: str | None = None
+    target_role: str | None = None
 
 
 @dataclass(frozen=True)
@@ -931,6 +933,7 @@ def map_legacy_treatment(
         identity_payload=event_identity,
     )
 
+    tx_target_roles = getattr(treatment, "target_roles", None) or {}
     wi_targets = tuple(
         LegacyWorkItemTargetDraft(
             tenant_id=effective_tenant_id,
@@ -939,6 +942,7 @@ def map_legacy_treatment(
             surface_code=None,
             root_id=None,
             canal_id=None,
+            target_role=tx_target_roles.get(tk) if isinstance(tx_target_roles, dict) else None,
         )
         for tk in resolved_tooth_keys
     )
@@ -951,6 +955,7 @@ def map_legacy_treatment(
             surface_code=None,
             root_id=None,
             canal_id=None,
+            target_role=tx_target_roles.get(tk) if isinstance(tx_target_roles, dict) else None,
         )
         for tk in resolved_tooth_keys
     )

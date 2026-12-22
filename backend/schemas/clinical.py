@@ -147,10 +147,14 @@ class ToothStatus(ToothStatusBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+TargetRole = Literal["abutment", "pontic", "retainer"]
+
+
 class TreatmentBase(BaseModel):
     patient_id: int
     tooth_number: Optional[int] = None
     tooth_numbers: Optional[str] = None
+    target_roles: Optional[dict[str, TargetRole]] = None
     tooth_key: Optional[str] = None
     target_kind: Optional[str] = "tooth"
     surface: Optional[str] = None
@@ -218,6 +222,13 @@ class TreatmentBase(BaseModel):
                 self.tooth_number = int(self.tooth_key)
             except ValueError:
                 pass
+        if self.target_roles is not None:
+            cleaned_roles: dict[str, TargetRole] = {}
+            for k, v in self.target_roles.items():
+                k_clean = str(k).strip()
+                if k_clean and v is not None:
+                    cleaned_roles[k_clean] = v
+            self.target_roles = cleaned_roles or None
         return self
 
 
@@ -313,6 +324,7 @@ class MultiToothItem(BaseModel):
     surface: Optional[str] = None
     surfaces: Optional[list[str]] = None
     target_kind: Optional[str] = None
+    target_role: Optional[TargetRole] = None
     idempotency_key: Optional[str] = Field(None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
 
     @model_validator(mode="after")
@@ -362,6 +374,7 @@ class MultiToothTreatmentCreate(BaseModel):
     lab_choice: Optional[Literal["external_lab", "in_clinic"]] = None
     lab_order: Optional[LabOrderCreate] = None
     combine_treatment: bool = True
+    target_roles: Optional[dict[str, TargetRole]] = None
     consumedMaterials: Optional[list[ConsumedMaterialItem]] = None
     skip_stock_check: Optional[bool] = False
     price_list_id: Optional[int] = None

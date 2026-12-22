@@ -7,7 +7,9 @@ export const getBaseAnatomyOpacity = (toothVisual) => {
     return opacityValues.length > 0 ? Math.min(...opacityValues) : 1;
 };
 
-export const shouldHideNaturalRoots = (toothVisual) => toothVisual?.instructions?.some((instruction) => (
-    instruction.effect === 'implant-fixture'
-    && [PROJECTION_VISUAL_PHASES.EXISTING, PROJECTION_VISUAL_PHASES.COMPLETED].includes(instruction.phase)
-)) ?? false;
+export const shouldHideNaturalRoots = (toothVisual) => toothVisual?.instructions?.some((instruction) => {
+    const isRealized = [PROJECTION_VISUAL_PHASES.EXISTING, PROJECTION_VISUAL_PHASES.COMPLETED].includes(instruction.phase);
+    if (!isRealized) return false;
+    if (instruction.effect === 'implant-fixture') return true;
+    return instruction.effect === 'bridge-unit' && instruction.target?.targetRole === 'pontic';
+}) ?? false;

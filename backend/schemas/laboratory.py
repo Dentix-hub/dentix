@@ -102,6 +102,7 @@ class LabOrderBase(BaseModel):
     treatment_id: Optional[int] = None
     work_type: str
     tooth_number: Optional[str] = None
+    tooth_prescription: Optional[str] = None
     shade: Optional[str] = None
     material: Optional[str] = None
     cost: NonNegativeMoney = Decimal("0.00")
@@ -125,6 +126,7 @@ class LabHandoffCreate(BaseModel):
     laboratory_id: int
     work_type: Optional[str] = None
     tooth_number: Optional[str] = None
+    tooth_prescription: Optional[str] = None
     shade: Optional[str] = None
     material: Optional[str] = None
     cost: NonNegativeMoney = Decimal("0.00")
@@ -140,6 +142,7 @@ class LabOrderUpdate(BaseModel):
     treatment_id: Optional[int] = None
     work_type: Optional[str] = None
     tooth_number: Optional[str] = None
+    tooth_prescription: Optional[str] = None
     shade: Optional[str] = None
     material: Optional[str] = None
     cost: Optional[NonNegativeMoney] = None

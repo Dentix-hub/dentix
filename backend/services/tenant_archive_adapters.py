@@ -14,6 +14,7 @@ PRE_PHASE2_TREATMENT_FK_REVISIONS = PRE_TREATMENT_MINING_REVISIONS | {
     'd5e6f7a8b9c0', 'e6f7a8b9c0d1', 'd8e9f0a1b2c3',
     'e7f8a9b0c1d2', 'f8a9b0c1d2e3', 'a9b0c1d2e3f4',
 }
+PRE_PHASE2_TARGET_ROLE_REVISIONS = PRE_PHASE2_TREATMENT_FK_REVISIONS | {'20261222a001'}
 NEW_ATTACHMENT_DEFAULTS = {
     'storage_provider': 'legacy', 'storage_uuid': None, 'drive_original_id': None,
     'drive_thumbnail_id': None, 'original_size': None, 'original_sha256': None,
@@ -28,12 +29,14 @@ def adapt_archive_version(payload, revision):
     adapt_finance = revision in PRE_FINANCE_NUMBERING_REVISIONS
     adapt_lab_fsm = revision in PRE_LAB_FSM_REVISIONS
     adapt_treatment_fk = revision in PRE_PHASE2_TREATMENT_FK_REVISIONS
+    adapt_target_roles = revision in PRE_PHASE2_TARGET_ROLE_REVISIONS
     if (
         not adapt_attachments
         and not adapt_categories
         and not adapt_finance
         and not adapt_lab_fsm
         and not adapt_treatment_fk
+        and not adapt_target_roles
     ):
         return payload
     adapted = deepcopy(payload)
@@ -74,4 +77,17 @@ def adapt_archive_version(payload, revision):
             if isinstance(row, dict):
                 row.setdefault('tooth_numbers', None)
                 row.setdefault('work_item_id', None)
+    if adapt_target_roles and isinstance(data, dict):
+        for row in data.get('clinical_work_item_targets', []):
+            if isinstance(row, dict):
+                row.setdefault('target_role', None)
+        for row in data.get('clinical_event_targets', []):
+            if isinstance(row, dict):
+                row.setdefault('target_role', None)
+        for row in data.get('treatments', []):
+            if isinstance(row, dict):
+                row.setdefault('target_roles', None)
+        for row in data.get('lab_orders', []):
+            if isinstance(row, dict):
+                row.setdefault('tooth_prescription', None)
     return adapted

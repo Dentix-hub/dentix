@@ -333,6 +333,8 @@ async def update_treatment(
             treatment_dict.pop("lab_choice", None)
         if "tooth_numbers" not in treatment.model_fields_set:
             treatment_dict.pop("tooth_numbers", None)
+        if "target_roles" not in treatment.model_fields_set:
+            treatment_dict.pop("target_roles", None)
         # Preserve doctor_id if not provided in update
         if not treatment_dict.get("doctor_id") and db_treatment.doctor_id:
             treatment_dict["doctor_id"] = db_treatment.doctor_id

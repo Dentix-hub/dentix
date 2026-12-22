@@ -33,6 +33,7 @@ def _normalize_target(t: schemas.ClinicalTargetInput) -> dict:
         "surface_code": t.surface_code,
         "root_id": t.root_id,
         "canal_id": t.canal_id,
+        "target_role": getattr(t, "target_role", None),
     }
 from backend.clinical.catalog import (
     CANONICAL_CORRECTION_STATUSES,
@@ -298,6 +299,7 @@ class ClinicalCommandService:
                     surface_code=t.surface_code,
                     root_id=t.root_id,
                     canal_id=t.canal_id,
+                    target_role=getattr(t, "target_role", None),
                     created_at=now,
                 )
             )
@@ -346,6 +348,7 @@ class ClinicalCommandService:
                     surface_code=t.surface_code,
                     root_id=t.root_id,
                     canal_id=t.canal_id,
+                    target_role=getattr(t, "target_role", None),
                     created_at=now,
                 )
             )
@@ -845,9 +848,12 @@ class ClinicalCommandService:
             linked_code = linked.work_type if linked.work_type in CANONICAL_PROCEDURE_CODES else map_legacy_procedure(linked.work_type)[0]
             if linked_lab is None or linked_code != work_item.code:
                 raise HTTPException(status_code=422, detail="المعمل المرتبط بالعلاج غير صالح")
+            from backend.clinical.lab_links import parse_lab_order_teeth
+
             targets = payload.targets if payload.targets is not None else work_item.targets
             teeth = {str(t.tooth_key) for t in targets if t.tooth_key}
-            if linked.patient_id != patient_id or (linked.tooth_number and linked.tooth_number not in teeth):
+            linked_teeth = parse_lab_order_teeth(linked.tooth_number)
+            if linked.patient_id != patient_id or (linked_teeth and not (linked_teeth.issubset(teeth) or teeth.issubset(linked_teeth))):
                 raise HTTPException(status_code=422, detail="بيانات طلب المعمل المرتبط لا تطابق العلاج")
             if selected == "in_clinic" or payload.lab_order is not None:
                 raise HTTPException(status_code=422, detail="يجب تسوية طلب المعمل القائم قبل تغيير الاختيار")
@@ -912,6 +918,7 @@ class ClinicalCommandService:
                         surface_code=t.surface_code,
                         root_id=t.root_id,
                         canal_id=t.canal_id,
+                        target_role=getattr(t, "target_role", None),
                     )
                 except ValueError as e:
                     raise HTTPException(status_code=422, detail=str(e))
@@ -926,6 +933,7 @@ class ClinicalCommandService:
                         surface_code=t.surface_code,
                         root_id=t.root_id,
                         canal_id=t.canal_id,
+                        target_role=getattr(t, "target_role", None),
                         created_at=now,
                     )
                 )
@@ -956,6 +964,7 @@ class ClinicalCommandService:
                     surface_code=t.surface_code,
                     root_id=t.root_id,
                     canal_id=t.canal_id,
+                    target_role=getattr(t, "target_role", None),
                     created_at=now,
                 )
             )
@@ -1286,6 +1295,7 @@ class ClinicalCommandService:
                     surface_code=t.surface_code,
                     root_id=t.root_id,
                     canal_id=t.canal_id,
+                    target_role=getattr(t, "target_role", None),
                     created_at=now,
                 )
             )

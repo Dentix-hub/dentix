@@ -249,6 +249,7 @@ export const createClinicalChartRendererAdapter = (input) => {
             notationMode: normalizedInput.notationMode,
             planOverlay: normalizedInput.visualState.planOverlay || null,
             labStatusByTooth: normalizedInput.visualState.labStatusByTooth || null,
+            bridgeSpans: normalizedInput.visualState.bridgeSpans || [],
         }),
         intents: Object.freeze({
             toothSelected,

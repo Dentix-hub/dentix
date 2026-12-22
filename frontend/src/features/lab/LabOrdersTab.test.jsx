@@ -588,4 +588,27 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
         });
         alertSpy.mockRestore();
     });
+
+    it('displays tooth_prescription instead of bare tooth_number when present', async () => {
+        api.getPatientLabOrders.mockResolvedValue({
+            data: [{
+                id: 999,
+                order_date: '2026-12-22',
+                laboratory_id: 1,
+                laboratory_name: 'Dental Art Lab',
+                work_type: 'Fixed Bridge',
+                tooth_number: '14, 15, 16',
+                tooth_prescription: '14 (Abutment), 15 (Pontic), 16 (Abutment)',
+                status: 'in_progress',
+                payment_status: 'unpaid',
+                cost: 1500,
+                paid_amount: 0,
+                remaining_amount: 1500,
+                price_to_patient: 0,
+            }],
+        });
+
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} canPayLab={false} />);
+        expect(await screen.findByText('14 (Abutment), 15 (Pontic), 16 (Abutment)')).toBeInTheDocument();
+    });
 });

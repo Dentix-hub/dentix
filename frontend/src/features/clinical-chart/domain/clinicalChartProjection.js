@@ -26,6 +26,20 @@ export const PROJECTION_TARGET_KINDS = Object.freeze({
     CANAL: 'canal',
 });
 
+export const PROJECTION_TARGET_ROLES = Object.freeze({
+    ABUTMENT: 'abutment',
+    PONTIC: 'pontic',
+    RETAINER: 'retainer',
+});
+
+const ALLOWED_PROJECTION_TARGET_ROLES = new Set(Object.values(PROJECTION_TARGET_ROLES));
+
+const normalizeOptionalTargetRole = (value) => {
+    if (value == null) return null;
+    const normalized = String(value).trim().toLowerCase();
+    return ALLOWED_PROJECTION_TARGET_ROLES.has(normalized) ? normalized : null;
+};
+
 export const PROJECTION_VISUAL_PHASES = Object.freeze({
     EXISTING: 'existing',
     PLANNED: 'planned',
@@ -100,6 +114,9 @@ export const createProjectionTarget = (target, anatomyDefinition = DENTAL_ANATOM
     assertEnumValue('target.kind', kind, Object.values(PROJECTION_TARGET_KINDS));
     const toothKey = normalizeToothKey(target.toothKey, anatomyDefinition);
 
+    const targetRole = normalizeOptionalTargetRole(target.targetRole ?? target.target_role ?? null);
+    const roleFields = targetRole ? { targetRole } : {};
+
     if (kind === PROJECTION_TARGET_KINDS.SURFACE) {
         const surfaceCode = requireString('target.surfaceCode', target.surfaceCode).toUpperCase();
         const allowedSurfaceCodes = anatomyDefinition[toothKey].surfaceMap.surfaceCodes;
@@ -110,6 +127,7 @@ export const createProjectionTarget = (target, anatomyDefinition = DENTAL_ANATOM
             kind,
             toothKey,
             surfaceCode,
+            ...roleFields,
         });
     }
 
@@ -118,6 +136,7 @@ export const createProjectionTarget = (target, anatomyDefinition = DENTAL_ANATOM
             kind,
             toothKey,
             rootId: assertRootId(toothKey, target.rootId, anatomyDefinition),
+            ...roleFields,
         });
     }
 
@@ -129,10 +148,11 @@ export const createProjectionTarget = (target, anatomyDefinition = DENTAL_ANATOM
             canalId: target.canalId == null
                 ? null
                 : requireString('target.canalId', target.canalId),
+            ...roleFields,
         });
     }
 
-    return Object.freeze({ kind, toothKey });
+    return Object.freeze({ kind, toothKey, ...roleFields });
 };
 
 const createAnnotation = (annotation, fallbackId, anatomyDefinition) => {

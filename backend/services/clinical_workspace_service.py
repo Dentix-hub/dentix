@@ -432,6 +432,7 @@ class ClinicalWorkspaceService:
                             surface_code=target.surface_code,
                             root_id=target.root_id,
                             canal_id=target.canal_id,
+                            target_role=getattr(target, "target_role", None),
                         )
                         for target in ev_targets
                         if target.tooth_key in teeth_map
@@ -542,6 +543,7 @@ class ClinicalWorkspaceService:
                         surface_code=t.surface_code,
                         root_id=t.root_id,
                         canal_id=t.canal_id,
+                        target_role=getattr(t, "target_role", None),
                     )
                     for t in (wi.targets or [])
                 ]
@@ -964,6 +966,7 @@ class ClinicalWorkspaceService:
                             surface_code=t.surface_code,
                             root_id=t.root_id,
                             canal_id=t.canal_id,
+                            target_role=getattr(t, "target_role", None),
                         )
                         for t in wi_draft.targets
                     ]
