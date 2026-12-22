@@ -56,6 +56,28 @@ export const invalidatePatientClinicalQueries = (queryClient, patientId, predica
     if (hasNumericPid) {
         invalidate(['patient', pidNum, 'payments']);
     }
+    invalidate(['patient-clinical-charges', pid]);
+    if (hasNumericPid) {
+        invalidate(['patient-clinical-charges', pidNum]);
+    }
+    invalidate(['patient', pid, 'adjustments']);
+    if (hasNumericPid) {
+        invalidate(['patient', pidNum, 'adjustments']);
+    }
+    if (typeof queryClient.invalidateQueries === 'function') {
+        queryClient.invalidateQueries({
+            predicate: (query) => {
+                const key = query.queryKey;
+                const matchesIdentity = (
+                    Array.isArray(key)
+                    && key[0] === 'patient'
+                    && String(key[1]) === pid
+                    && (key.length === 2 || key[2] === 'identity')
+                );
+                return matchesIdentity && (predicate ? predicate(query) : true);
+            },
+        });
+    }
     invalidate(['patient-installments', pid]);
     invalidate(['installments-due']);
 

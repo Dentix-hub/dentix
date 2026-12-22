@@ -1372,6 +1372,7 @@
             "payment_save_fail": "فشل حفظ الدفع",
             "delete_treatment_confirm": "هل أنت متأكد من حذف هذا العلاج؟",
             "delete_treatment_fail": "فشل حذف العلاج",
+            "cannot_remove_visual_item": "لا يمكن حذف هذا العنصر المرئي مباشرة من المخطط.",
             "delete_payment_confirm": "هل أنت متأكد من حذف هذه الدفعة؟",
             "delete_payment_fail": "فشل حذف الدفعة",
             "rx_fail": "فشل حفظ/طباعة الروشتة",
@@ -3284,7 +3285,8 @@
             "rollout_percentage_label": "نسبة النشر (%)",
             "rollout_notice": "ملاحظة: هذه اللوحة مخصصة للتحكم في الإطلاق التدريجي للميزات البرمجية والتجريبية (Rollout Flags)، وليست بديلاً عن باقات الاشتراك التجاري.",
             "reset_inherit": "إعادة للتوريث",
-            "reset_inherit_success": "تمت إعادة ضبط التجاوز واستعادة التوريث بنجاح"
+            "reset_inherit_success": "تمت إعادة ضبط التجاوز واستعادة التوريث بنجاح",
+            "finance_read_phase2c_warning": "تحذير: يجب إبقاء هذه الميزة معطّلة حتى اكتمال المرحلة 2C لتكافؤ البيانات المالية."
         },
         "notifications": {
             "title": "إرسال إشعار جديد للنظام",
@@ -4827,6 +4829,7 @@
         "no_double_billing": "0 رسوم مكررة (R06)",
         "success_title": "العنوان",
         "success_detail": "تم إنشاء طلب المعمل وربطه بالجلسة بنجاح",
+        "success_detail_treatment": "تم إنشاء طلب المعمل #{{orderId}} وربطه بالعلاج #{{treatmentId}} دون احتساب رسوم مكررة.",
         "laboratory_label": "اختر معمل الأسنان",
         "choose_lab": "-- اختر المعمل --",
         "tooth_number": "رقم السن",

@@ -115,4 +115,23 @@ describe('FeatureManager flag wiring and optimistic updates', () => {
             });
         });
     });
+
+    it('renders finance-read Phase 2C warning only on clinical_vnext_finance_read flag', async () => {
+        apiMocks.apiGet.mockResolvedValue({
+            data: [
+                ...sampleFlags,
+                {
+                    id: 2,
+                    key: 'clinical_vnext_finance_read',
+                    description: 'Read clinical pending charges',
+                    is_global_enabled: false,
+                    rollout_percentage: 0,
+                },
+            ],
+        });
+
+        render(<FeatureManager tenants={[]} />);
+        expect(await screen.findByText('clinical_vnext_finance_read')).toBeInTheDocument();
+        expect(screen.getAllByTestId('finance-read-phase2c-warning')).toHaveLength(1);
+    });
 });

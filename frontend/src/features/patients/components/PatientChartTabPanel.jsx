@@ -70,6 +70,9 @@ const PatientChartTabPanel = ({
     handleRemoveWorkItemOrTreatment,
     handleStartRctSession,
     attachments,
+    attachmentLinks = [],
+    onCreateAttachmentLink = null,
+    onDeleteAttachmentLink = null,
     isTreatmentPlansEnabled,
     activeOverlayPlanId,
     activeOverlayPhaseId,
@@ -306,6 +309,9 @@ const PatientChartTabPanel = ({
                     onOpenRctWorkflow={() => setIsRctWorkflowOpen(true)}
                     patientId={id}
                     attachments={attachments}
+                    attachmentLinks={attachmentLinks}
+                    onCreateAttachmentLink={onCreateAttachmentLink}
+                    onDeleteAttachmentLink={onDeleteAttachmentLink}
                 />
                 )}
             </>

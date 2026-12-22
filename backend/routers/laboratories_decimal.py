@@ -3,7 +3,7 @@
 from importlib import import_module
 
 from fastapi import Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
@@ -92,18 +92,44 @@ async def get_lab_stats(
         models.LabOrder.laboratory_id == lab_id,
         models.LabOrder.tenant_id == current_user.tenant_id,
     )
-    total_orders = await db.scalar(select(func.count()).select_from(base_query_stmt.subquery())) or 0
+    total_orders = await db.scalar(
+        select(func.count()).select_from(
+            base_query_stmt.where(
+                or_(models.LabOrder.status.is_(None), models.LabOrder.status != "cancelled")
+            ).subquery()
+        )
+    ) or 0
     pending_orders = await db.scalar(select(func.count()).select_from(base_query_stmt.where(models.LabOrder.status == "pending").subquery())) or 0
     completed_orders = await db.scalar(select(func.count()).select_from(base_query_stmt.where(models.LabOrder.status == "completed").subquery())) or 0
     total_cost = as_decimal(await db.scalar(select(func.sum(models.LabOrder.cost)).where(
         models.LabOrder.laboratory_id == lab_id,
         models.LabOrder.tenant_id == current_user.tenant_id,
-        models.LabOrder.status != "cancelled",
+        or_(models.LabOrder.status.is_(None), models.LabOrder.status != "cancelled"),
     )))
-    total_revenue = as_decimal(await db.scalar(select(func.sum(models.LabOrder.price_to_patient)).where(
-        models.LabOrder.laboratory_id == lab_id,
-        models.LabOrder.tenant_id == current_user.tenant_id,
-    )))
+    patient_revenue = func.coalesce(
+        func.nullif(models.LabOrder.price_to_patient, 0),
+        models.Treatment.cost,
+        0,
+    )
+    total_revenue = as_decimal(
+        await db.scalar(
+            select(func.coalesce(func.sum(patient_revenue), 0))
+            .select_from(models.LabOrder)
+            .outerjoin(
+                models.Treatment,
+                and_(
+                    models.LabOrder.treatment_id == models.Treatment.id,
+                    models.Treatment.tenant_id == current_user.tenant_id,
+                    models.Treatment.is_deleted == False,  # noqa: E712
+                ),
+            )
+            .where(
+                models.LabOrder.laboratory_id == lab_id,
+                models.LabOrder.tenant_id == current_user.tenant_id,
+                or_(models.LabOrder.status.is_(None), models.LabOrder.status != "cancelled"),
+            )
+        )
+    )
     total_paid = as_decimal(await db.scalar(select(func.sum(models.LabPayment.amount)).where(
         models.LabPayment.laboratory_id == lab_id,
         models.LabPayment.tenant_id == current_user.tenant_id,

@@ -157,6 +157,10 @@ vi.mock('@/hooks/usePatientDetails', () => ({
         isLoading: false,
         refetch: vi.fn(),
     }),
+    usePatientClinicalAttachmentLinks: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
+    useCreateClinicalAttachmentLink: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useDeleteClinicalAttachmentLink: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    usePatientCareSessions: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
     useCreatePayment: () => ({ mutateAsync: vi.fn() }),
     useDeletePayment: () => ({ mutateAsync: vi.fn() }),
     useTenantFeatures: () => ({ data: mockTenantFeatures, isLoading: false }),
@@ -1272,6 +1276,46 @@ describe('N3: Multi-tooth quick treatment apply', () => {
         expect(onSave.mock.calls[0][0].consumedMaterials).toEqual([
             expect.objectContaining({ material_id: 301, quantity: 2 }),
         ]);
+    });
+
+    it('serializes non-empty canals into canal_lengths JSON and omits raw canals in buildTreatmentPayload', () => {
+        const payload = buildTreatmentPayload({
+            patient_id: 101,
+            procedure: 'Root Canal Treatment',
+            tooth_number: 'UR6',
+            cost: '800',
+            canal_count: '2',
+            canals: [
+                { name: 'MB', length: '21' },
+                { name: ' ', length: '' },
+                { name: 'DB', length: '19.5' },
+            ],
+        });
+
+        expect(payload).not.toHaveProperty('canals');
+        expect(JSON.parse(payload.canal_lengths)).toEqual([
+            { name: 'MB', length: '21' },
+            { name: 'DB', length: '19.5' },
+        ]);
+
+        const legacyTextPayload = buildTreatmentPayload({
+            patient_id: 101,
+            procedure: 'Root Canal Treatment',
+            tooth_number: 'UR6',
+            canals: [{ name: '', length: '' }],
+            canal_lengths: 'MB 20mm / DB 19mm',
+        });
+        expect(legacyTextPayload).not.toHaveProperty('canals');
+        expect(legacyTextPayload.canal_lengths).toBe('MB 20mm / DB 19mm');
+
+        const clearedJsonPayload = buildTreatmentPayload({
+            patient_id: 101,
+            procedure: 'Root Canal Treatment',
+            tooth_number: 'UR6',
+            canals: [{ name: '', length: '' }],
+            canal_lengths: JSON.stringify([{ name: 'MB', length: '20' }]),
+        });
+        expect(clearedJsonPayload.canal_lengths).toBeNull();
     });
 });
 

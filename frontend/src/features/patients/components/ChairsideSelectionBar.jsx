@@ -33,7 +33,9 @@ export default function ChairsideSelectionBar({
     onOpenRctWorkflow = null,
     patientId = null,
     attachments = [],
-    attachmentLinks = null,
+    attachmentLinks = [],
+    onCreateAttachmentLink = null,
+    onDeleteAttachmentLink = null,
     labOrders = [],
 }) {
     if (!selectedTeeth || selectedTeeth.length === 0) {
@@ -195,6 +197,8 @@ export default function ChairsideSelectionBar({
                 patientId={patientId}
                 attachments={attachments}
                 attachmentLinks={attachmentLinks}
+                onCreateAttachmentLink={onCreateAttachmentLink}
+                onDeleteAttachmentLink={onDeleteAttachmentLink}
                 activeCareSession={activeCareSession}
             />
         </div>
@@ -224,4 +228,8 @@ ChairsideSelectionBar.propTypes = {
     treatmentPlans: PropTypes.array,
     payments: PropTypes.array,
     handleRemoveWorkItemOrTreatment: PropTypes.func.isRequired,
+    attachments: PropTypes.array,
+    attachmentLinks: PropTypes.array,
+    onCreateAttachmentLink: PropTypes.func,
+    onDeleteAttachmentLink: PropTypes.func,
 };

@@ -192,6 +192,7 @@ class ClinicalWorkspaceService:
         native_teeth_status_with_truth: set[str] = set()
         native_covered_procedures: set[tuple[str, str]] = set()
         native_covered_surfaces: set[tuple[str, str, str]] = set()
+        native_covered_treatment_ids: set[int] = set()
         work_item_summaries: List[schemas.WorkspaceWorkItemSummary] = []
 
         initial_provenance = "native" if rollout_mode == "VNEXT_PRIMARY" else "legacy_fallback"
@@ -261,6 +262,21 @@ class ClinicalWorkspaceService:
                     e.id,
                 )
             )
+            active_native_work_item_ids = {
+                wi.id
+                for wi in active_native_work_items
+                if (wi.status or "").lower() != "cancelled"
+            }
+            for ev in active_native_events:
+                if ev.work_item_id and ev.work_item_id in active_native_work_item_ids:
+                    ev_payload = ev.payload or {}
+                    linked_tid = ev_payload.get("treatment_id") or ev_payload.get("legacy_treatment_id")
+                    if linked_tid is not None:
+                        try:
+                            native_covered_treatment_ids.add(int(linked_tid))
+                        except (ValueError, TypeError):
+                            pass
+
             linked_visual_events: dict[
                 tuple[int, str, str], models.ClinicalEvent
             ] = {}
@@ -758,9 +774,18 @@ class ClinicalWorkspaceService:
                 if style.template != "MARKER":
                     continue
 
-                raw_tooth = getattr(t, "tooth_number", None)
-                t_key, tooth_err = map_legacy_tooth_notation(raw_tooth)
-                if not t_key or tooth_err or t_key not in teeth_map:
+                raw_tooth_keys = list(getattr(t, "tooth_keys", None) or [])
+                if not raw_tooth_keys:
+                    raw_tooth = getattr(t, "tooth_number", None)
+                    if raw_tooth is not None:
+                        raw_tooth_keys = [raw_tooth]
+
+                valid_t_keys: list[str] = []
+                for rt in raw_tooth_keys:
+                    t_key, tooth_err = map_legacy_tooth_notation(rt)
+                    if t_key and not tooth_err and t_key in teeth_map and t_key not in valid_t_keys:
+                        valid_t_keys.append(t_key)
+                if not valid_t_keys:
                     continue
 
                 raw_surfs = getattr(t, "surfaces", None) or []
@@ -774,22 +799,24 @@ class ClinicalWorkspaceService:
                 c_status, _ = map_legacy_status(t_status)
                 phase = "completed" if c_status == "completed" else "planned"
 
-                marker_id = (
-                    f"marker-legacy-{t.id}"
-                    if getattr(t, "id", None)
-                    else f"marker-legacy-tooth-{t_key}"
-                )
-                marker = schemas.WorkspaceProcedureMarker(
-                    marker_id=marker_id,
-                    procedure_name=proc_name,
-                    color_key=style.color_key,
-                    tooth_key=t_key,
-                    surface_codes=valid_surfs,
-                    phase=phase,
-                    source_id=getattr(t, "id", None),
-                )
-                teeth_map[t_key].markers.append(marker)
-                has_fallback_truth = True
+                is_multi_marker = len(valid_t_keys) > 1
+                tid = getattr(t, "id", None)
+                for t_key in valid_t_keys:
+                    if tid:
+                        marker_id = f"marker-legacy-{tid}-{t_key}" if is_multi_marker else f"marker-legacy-{tid}"
+                    else:
+                        marker_id = f"marker-legacy-tooth-{t_key}"
+                    marker = schemas.WorkspaceProcedureMarker(
+                        marker_id=marker_id,
+                        procedure_name=proc_name,
+                        color_key=style.color_key,
+                        tooth_key=t_key,
+                        surface_codes=valid_surfs,
+                        phase=phase,
+                        source_id=tid,
+                    )
+                    teeth_map[t_key].markers.append(marker)
+                    has_fallback_truth = True
 
             for amb in list(batch.ambiguities) + list(batch.issues):
                 warnings.append(
@@ -893,17 +920,22 @@ class ClinicalWorkspaceService:
                             )
 
             # Treatments contribution
+            dedup_against_native = (
+                rollout_mode == "VNEXT_PRIMARY"
+                and effective_treatments_cov in ("UNCOVERED", "PARTIAL")
+            )
             if effective_treatments_cov in ("UNCOVERED", "PARTIAL"):
                 for wi_draft in batch.work_items:
-                    if effective_treatments_cov == "PARTIAL":
-                        is_covered = False
-                        for t in wi_draft.targets:
-                            if (t.tooth_key, wi_draft.code) in native_covered_procedures:
-                                is_covered = True
-                                break
-                            if t.surface_code and (t.tooth_key, t.surface_code, wi_draft.code) in native_covered_surfaces:
-                                is_covered = True
-                                break
+                    if dedup_against_native:
+                        is_covered = wi_draft.source_id in native_covered_treatment_ids
+                        if not is_covered:
+                            for t in wi_draft.targets:
+                                if (t.tooth_key, wi_draft.code) in native_covered_procedures:
+                                    is_covered = True
+                                    break
+                                if t.surface_code and (t.tooth_key, t.surface_code, wi_draft.code) in native_covered_surfaces:
+                                    is_covered = True
+                                    break
                         if is_covered:
                             continue
 
@@ -1033,9 +1065,10 @@ class ClinicalWorkspaceService:
                         appended_legacy_tooth_keys: set[str] = set()
                         for t in fallback_targets:
                             if t.tooth_key in teeth_map and (
-                                effective_treatments_cov == "UNCOVERED"
+                                not dedup_against_native
                                 or (
-                                    (t.tooth_key, wi_draft.code) not in native_covered_procedures
+                                    wi_draft.source_id not in native_covered_treatment_ids
+                                    and (t.tooth_key, wi_draft.code) not in native_covered_procedures
                                     and (not t.surface_code or (t.tooth_key, t.surface_code, wi_draft.code) not in native_covered_surfaces)
                                 )
                             ):

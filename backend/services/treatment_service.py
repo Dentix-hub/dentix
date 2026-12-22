@@ -505,15 +505,14 @@ class TreatmentService:
         if not self.tenant_id:
             return False
         from backend.services.feature_service import FeatureFlagService
-        is_shadow = await FeatureFlagService.is_feature_enabled(
-            self.db, "clinical_vnext_shadow", self.tenant_id
-        )
-        if is_shadow:
-            return True
-        is_primary = await FeatureFlagService.is_feature_enabled(
-            self.db, "clinical_vnext_primary", self.tenant_id
-        )
-        return is_primary
+        for flag_key in (
+            "clinical_vnext_shadow",
+            "clinical_vnext_primary",
+            "clinical_vnext_native_writes",
+        ):
+            if await FeatureFlagService.is_feature_enabled(self.db, flag_key, self.tenant_id):
+                return True
+        return False
 
     async def _link_existing_clinical_work_item(
         self,

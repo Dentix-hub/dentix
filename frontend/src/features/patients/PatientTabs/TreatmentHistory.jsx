@@ -25,7 +25,7 @@ import HistoricalCareSessionModal from '@/features/care-sessions/HistoricalCareS
 import CareSessionAddendumModal from '@/features/care-sessions/CareSessionAddendumModal';
 import VisitDocumentation from '@/features/care-sessions/VisitDocumentation';
 import CareObservationAmendmentModal from '@/features/care-sessions/CareObservationAmendmentModal';
-import { getPatientCareSessions } from '@/api/patients';
+import { usePatientCareSessions } from '@/hooks/usePatientDetails';
 import { usePatientClinicalWorkItems } from '../hooks/usePatientClinicalWorkItems';
 import { getDoctors } from '@/api/admin';
 import { useAuthStore } from '@/store/auth.store';
@@ -127,15 +127,11 @@ const TreatmentHistory = ({
     const doctors = doctorsQuery.data || [];
 
     // Fetch care sessions for patient (Defect 6 fix)
-    const { data: fetchedSessions = [] } = useQuery({
-        queryKey: ['patient', patientId, 'care-sessions'],
-        queryFn: async () => {
-            if (!patientId) return [];
-            const res = await getPatientCareSessions(patientId);
-            return res?.data?.data || res?.data || [];
-        },
-        enabled: Boolean(patientId && !propCareSessions && nativeWritesEnabled),
-    });
+    const { data: fetchedSessions = [] } = usePatientCareSessions(
+        patientId,
+        {},
+        { enabled: Boolean(patientId && !propCareSessions && nativeWritesEnabled) },
+    );
 
     const { data: workItems = [] } = usePatientClinicalWorkItems(patientId, nativeWritesEnabled);
 
@@ -363,6 +359,7 @@ const TreatmentHistory = ({
                                                     workItemId={item.work_item_id}
                                                     versionId={item.work_item_version_id}
                                                     currentStatus={item.status}
+                                                    disabled={!hasClinicalWritePermission || !nativeWritesEnabled}
                                                     compact
                                                 />
                                             ) : (

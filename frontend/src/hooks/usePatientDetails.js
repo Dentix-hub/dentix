@@ -573,7 +573,7 @@ export function usePatientCareSessions(patientId, params = {}, { enabled = true 
         queryKey: queryKeys.patientCareSessions(patientId, params),
         queryFn: async () => {
             const res = await getPatientCareSessions(patientId, params);
-            return res.data || [];
+            return res?.data?.data ?? res?.data ?? [];
         },
         enabled: !!patientId && enabled,
         staleTime: 30 * 1000,

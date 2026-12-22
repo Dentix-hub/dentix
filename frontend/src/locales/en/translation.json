@@ -1372,6 +1372,7 @@
             "payment_save_fail": "Failed to save payment",
             "delete_treatment_confirm": "Are you sure you want to delete this treatment?",
             "delete_treatment_fail": "Failed to delete treatment",
+            "cannot_remove_visual_item": "This visual item cannot be removed directly from the chart.",
             "delete_payment_confirm": "Are you sure you want to delete this payment?",
             "delete_payment_fail": "Failed to delete payment",
             "rx_fail": "Failed to save/print prescription",
@@ -3309,7 +3310,8 @@
             "rollout_percentage_label": "Rollout Percentage (%)",
             "rollout_notice": "Note: This panel controls technical and experimental rollout flags, separate from commercial subscription plans.",
             "reset_inherit": "Reset to Inherit",
-            "reset_inherit_success": "Override reset to inherit successfully"
+            "reset_inherit_success": "Override reset to inherit successfully",
+            "finance_read_phase2c_warning": "Warning: Keep this flag OFF until Phase 2C finance parity is completed."
         },
         "notifications": {
             "title": "Send New System Notification",
@@ -4827,6 +4829,7 @@
         "no_double_billing": "0 Duplicate Billing (R06)",
         "success_title": "Lab Order Dispatched Successfully!",
         "success_detail": "Lab order created and linked to session successfully",
+        "success_detail_treatment": "Lab Order #{{orderId}} linked to Treatment #{{treatmentId}}. Zero duplicate treatment charges created.",
         "laboratory_label": "Select Dental Laboratory",
         "choose_lab": "-- Select Laboratory --",
         "tooth_number": "Tooth Number",

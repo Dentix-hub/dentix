@@ -109,6 +109,10 @@ vi.mock('@/hooks/usePatientDetails', () => ({
         isLoading: false,
         refetch: vi.fn(),
     }),
+    usePatientClinicalAttachmentLinks: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
+    useCreateClinicalAttachmentLink: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useDeleteClinicalAttachmentLink: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    usePatientCareSessions: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
     useCreatePayment: () => ({ mutateAsync: vi.fn() }),
     useDeletePayment: () => ({ mutateAsync: vi.fn() }),
     useTenantFeatures: () => ({ data: mockTenantFeatures, isLoading: false }),
@@ -333,7 +337,12 @@ describe('CARD S11: Consequence-Aware Remove, Click-Budget & Giant Modal De-emph
 
             fireEvent.click(screen.getByTestId('remove-item-303'));
             expect(screen.getByTestId('consequence-warning-modal')).toBeInTheDocument();
-            expect(screen.getByTestId('consequence-payment-warning')).toBeInTheDocument();
+            const paymentWarning = screen.getByTestId('consequence-payment-warning');
+            expect(paymentWarning).toBeInTheDocument();
+            expect(paymentWarning.textContent).toContain('500');
+            expect(paymentWarning.textContent).not.toContain('1,000');
+            expect(paymentWarning.textContent).not.toContain('1000');
+            expect(paymentWarning.textContent).not.toContain('$');
 
             fireEvent.click(screen.getByTestId('confirm-consequence-remove-button'));
             expect(onRemoveItem).toHaveBeenCalledWith(
@@ -343,7 +352,7 @@ describe('CARD S11: Consequence-Aware Remove, Click-Budget & Giant Modal De-emph
             );
         });
 
-        it('removes item directly without modal when there are no plan or payment consequences', () => {
+        it('opens a clean confirmation modal before removing an unlinked item without consequences', () => {
             const onRemoveItem = vi.fn();
             render(
                 <ClinicalChartInspector
@@ -365,14 +374,20 @@ describe('CARD S11: Consequence-Aware Remove, Click-Budget & Giant Modal De-emph
             );
 
             fireEvent.click(screen.getByTestId('remove-item-404'));
-            // No warning modal is triggered for simple unlinked finding
-            expect(screen.queryByTestId('consequence-warning-modal')).not.toBeInTheDocument();
+            // Always confirm before removal, without showing amber consequence warnings.
+            expect(screen.getByTestId('consequence-warning-modal')).toBeInTheDocument();
+            expect(screen.queryByTestId('consequence-plan-warning')).not.toBeInTheDocument();
+            expect(screen.queryByTestId('consequence-payment-warning')).not.toBeInTheDocument();
+            expect(onRemoveItem).not.toHaveBeenCalled();
+
+            fireEvent.click(screen.getByTestId('confirm-consequence-remove-button'));
             expect(onRemoveItem).toHaveBeenCalledWith(
                 expect.objectContaining({
                     id: 404,
                     code: 'CARIES',
                 }),
             );
+            expect(screen.queryByTestId('consequence-warning-modal')).not.toBeInTheDocument();
         });
     });
 

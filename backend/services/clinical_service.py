@@ -20,7 +20,11 @@ class ClinicalService:
         stmt = (
             select(models.Treatment)
             .join(models.Patient)
-            .where(models.Patient.tenant_id == self.tenant_id)
+            .where(
+                models.Patient.tenant_id == self.tenant_id,
+                models.Patient.is_deleted == False,  # noqa: E712
+                models.Treatment.is_deleted == False,  # noqa: E712
+            )
         )
         if patient_ids is not None:
             stmt = stmt.where(models.Treatment.patient_id.in_(patient_ids))
@@ -92,7 +96,8 @@ class ClinicalService:
                 "work_type": o.work_type,
                 "status": o.status,
                 "cost": o.cost,
-                "due_date": str(o.due_date) if o.due_date else None,
+                "due_date": str(o.delivery_date) if o.delivery_date else None,
+                "delivery_date": str(o.delivery_date) if o.delivery_date else None,
             }
             for o in orders
         ]

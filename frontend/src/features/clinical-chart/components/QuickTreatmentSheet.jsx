@@ -8,7 +8,13 @@ import DentixBottomSheet from '@/shared/ui/DentixBottomSheet';
 import { toast } from '@/shared/ui';
 import logger from '@/utils/logger';
 import { formatApiError } from '@/utils/formatApiError';
-import { formatTreatmentNotesForDisplay, isInternalLabLinkNote } from '@/utils/formatClinicalNotes';
+import {
+    extractInlineLabLinkOrderId,
+    formatTreatmentNotesForDisplay,
+    isInternalLabLinkNote,
+    mergeNotesWithLabLinkToken,
+    stripInternalLabLinkToken,
+} from '@/utils/formatClinicalNotes';
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
 import { getMaterials, getStockSummary } from '@/api/inventory';
@@ -347,11 +353,19 @@ export default function QuickTreatmentSheet({
 
         const patientId = patient?.id || initialData?.patient_id;
         if (patientId) {
-            getPatientLabOrders(patientId).then((res) => {
-                setPatientLabOrdersList(Array.isArray(res?.data) ? res.data : []);
+            const fetchLabOrders = () => getPatientLabOrders(patientId).then((res) => (Array.isArray(res?.data) ? res.data : []));
+            const ordersPromise = typeof queryClient?.fetchQuery === 'function'
+                ? queryClient.fetchQuery({
+                    queryKey: ['patient', String(patientId), 'lab-orders'],
+                    queryFn: fetchLabOrders,
+                    staleTime: 30 * 1000,
+                })
+                : fetchLabOrders();
+            ordersPromise.then((orders) => {
+                setPatientLabOrdersList(Array.isArray(orders) ? orders : []);
             }).catch(() => {});
         }
-    }, [isOpen, patient?.id, initialData?.patient_id]);
+    }, [isOpen, patient?.id, initialData?.patient_id, queryClient]);
 
     // Reset and initialize data on open
     useEffect(() => {
@@ -1864,16 +1878,41 @@ export default function QuickTreatmentSheet({
                                 <FlaskConical size={14} className="shrink-0" aria-hidden="true" />
                                 <span>{formatTreatmentNotesForDisplay(treatment.notes, t)}</span>
                             </div>
-                        ) : (
-                            <textarea
-                                id="treatment-notes"
-                                aria-label="ملاحظات عامة"
-                                value={treatment.notes || ''}
-                                onChange={(e) => setTreatment((prev) => ({ ...prev, notes: e.target.value }))}
-                                placeholder="ملاحظات سريرية..."
-                                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white min-h-[60px]"
-                            />
-                        )}
+                        ) : (() => {
+                            const inlineLabOrderId = extractInlineLabLinkOrderId(treatment.notes);
+                            const visibleNotes = inlineLabOrderId
+                                ? stripInternalLabLinkToken(treatment.notes)
+                                : (treatment.notes || '');
+                            return (
+                                <div className="space-y-1.5">
+                                    {inlineLabOrderId && (
+                                        <div
+                                            data-testid="treatment-notes-lab-link-badge"
+                                            className="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-2.5 py-1.5 text-xs font-semibold text-teal-800 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200"
+                                        >
+                                            <FlaskConical size={14} className="shrink-0" aria-hidden="true" />
+                                            <span>{formatTreatmentNotesForDisplay(`Link:LabOrder:${inlineLabOrderId}`, t)}</span>
+                                        </div>
+                                    )}
+                                    <textarea
+                                        id="treatment-notes"
+                                        aria-label="ملاحظات عامة"
+                                        value={visibleNotes}
+                                        onChange={(e) => {
+                                            const nextVisible = e.target.value;
+                                            setTreatment((prev) => ({
+                                                ...prev,
+                                                notes: inlineLabOrderId
+                                                    ? mergeNotesWithLabLinkToken(nextVisible, inlineLabOrderId)
+                                                    : nextVisible,
+                                            }));
+                                        }}
+                                        placeholder="ملاحظات سريرية..."
+                                        className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white min-h-[60px]"
+                                    />
+                                </div>
+                            );
+                        })()}
                     </div>
 
                     {/* Inline validation or missing required lab guidance near Save */}

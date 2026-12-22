@@ -99,6 +99,9 @@ vi.mock('@/hooks/usePatientDetails', () => ({
         data: [],
         isLoading: false,
     }),
+    useCreateClinicalAttachmentLink: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useDeleteClinicalAttachmentLink: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    usePatientCareSessions: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
     usePatientLabOrders: () => ({
         data: [],
         isLoading: false,
