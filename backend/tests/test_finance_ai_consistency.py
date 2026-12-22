@@ -8,7 +8,6 @@ from sqlalchemy import select
 from backend import models, schemas
 from backend.ai.handlers.finance import FinanceHandler
 from backend.services.billing_service import BillingService
-from backend.services.finance_service import FinanceService
 
 
 def make_patient(patient_id: int, tenant_id: int, name: str):
@@ -62,25 +61,25 @@ async def test_missing_payment_date_is_materialized_as_utc_naive(async_db_sessio
 
 
 @pytest.mark.asyncio
-async def test_finance_service_does_not_attribute_admin_as_provider(async_db_session):
+async def test_billing_service_does_not_attribute_admin_as_provider(async_db_session):
     tenant_id = 153
     admin = models.User(
         id=1531,
-        username="finance_service_admin",
-        email="finance-service-admin@example.com",
+        username="billing_service_admin",
+        email="billing-service-admin@example.com",
         hashed_password="h",
         role="admin",
         tenant_id=tenant_id,
     )
     doctor = models.User(
         id=1532,
-        username="finance_service_doctor",
-        email="finance-service-doctor@example.com",
+        username="billing_service_doctor",
+        email="billing-service-doctor@example.com",
         hashed_password="h",
         role="doctor",
         tenant_id=tenant_id,
     )
-    patient = make_patient(1533, tenant_id, "Finance Service Patient")
+    patient = make_patient(1533, tenant_id, "Billing Service Patient")
     treatment = models.Treatment(
         id=1534,
         patient_id=patient.id,
@@ -96,17 +95,13 @@ async def test_finance_service_does_not_attribute_admin_as_provider(async_db_ses
     async_db_session.add_all([admin, doctor, patient, treatment])
     await async_db_session.commit()
 
-    result = await FinanceService(async_db_session, tenant_id).create_payment(
-        patient.name,
-        500.0,
-        user_id=admin.id,
+    payment = await BillingService(async_db_session, tenant_id).create_payment(
+        schemas.PaymentCreate(patient_id=patient.id, amount=500.0),
+        doctor_id=None,
+        commit=True,
     )
-    payment = (
-        await async_db_session.execute(
-            select(models.Payment).where(models.Payment.id == result["payment_id"])
-        )
-    ).scalar_one()
     assert payment.doctor_id == doctor.id
+    assert payment.doctor_id != admin.id
     assert payment.date is not None
 
 

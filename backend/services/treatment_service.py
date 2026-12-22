@@ -1657,79 +1657,6 @@ class TreatmentService:
             message="Multi-tooth treatments recorded successfully",
         )
 
-    async def create_multi_procedure_treatment(
-        self,
-        multi_data: schemas.ToothMultiProcedureCreate,
-    ) -> schemas.ToothClinicalRecordResponse:
-        """
-        Record multiple procedures on a single tooth in an atomic tenant-scoped transaction.
-        Calculates pricing snapshots, validates stock, consumes inventory, creates treatments,
-        and links ClinicalWorkItems/ClinicalEvents for Odontogram projection.
-        """
-        from fastapi import HTTPException
-        from backend import crud
-
-        patient = await crud.patient.get_patient(self.db, multi_data.patient_id, self.tenant_id)
-        if not patient:
-            raise HTTPException(status_code=404, detail="Patient not found")
-
-        # 1. Aggregate and validate all stock up-front
-        all_materials: List[schemas.clinical.ConsumedMaterialItem] = []
-        for proc in multi_data.procedures:
-            if not proc.skip_stock_check and proc.consumedMaterials:
-                all_materials.extend(proc.consumedMaterials)
-
-        if all_materials:
-            await self.validate_treatment_stock(all_materials)
-
-        created_treatments: List[models.Treatment] = []
-
-        # 2. Process each procedure
-        for proc in multi_data.procedures:
-            treatment_data = schemas.TreatmentCreate(
-                patient_id=multi_data.patient_id,
-                tooth_number=multi_data.tooth_number,
-                tooth_key=multi_data.tooth_key,
-                procedure=proc.procedure,
-                lab_choice=proc.lab_choice,
-                lab_order=proc.lab_order,
-                idempotency_key=proc.idempotency_key,
-                cost=proc.cost,
-                discount=proc.discount,
-                diagnosis=proc.diagnosis,
-                surface=proc.surface,
-                surfaces=proc.surfaces,
-                canal_count=proc.canal_count,
-                canal_lengths=proc.canal_lengths,
-                sessions=proc.sessions,
-                complications=proc.complications,
-                notes=proc.notes or multi_data.notes,
-                status=proc.status,
-                doctor_id=multi_data.doctor_id or self.current_user.id,
-                consumedMaterials=proc.consumedMaterials,
-                skip_stock_check=True,  # already validated
-                price_list_id=proc.price_list_id,
-            )
-
-            created = await self.create_treatment(treatment_data, commit=False)
-            created_treatments.append(created)
-
-        # 3. Commit all atomically
-        await self.db.commit()
-
-        # Refresh all created treatments
-        for t in created_treatments:
-            await self.db.refresh(t)
-
-        tooth_key = multi_data.tooth_key or str(multi_data.tooth_number)
-        return schemas.ToothClinicalRecordResponse(
-            patient_id=multi_data.patient_id,
-            tooth_number=multi_data.tooth_number,
-            tooth_key=tooth_key,
-            treatments=[schemas.Treatment.model_validate(t) for t in created_treatments],
-            message="Multi-procedure treatments recorded successfully",
-        )
-
     async def update_treatment(
         self,
         treatment_id: int,
@@ -2013,31 +1940,6 @@ class TreatmentService:
                 tenant_id=self.tenant_id,
             )
             self.db.add(usage)
-
-    async def add_session(self, session_data: schemas.clinical.TreatmentSessionCreate) -> models.TreatmentSession:
-        """Add a treatment session."""
-        from fastapi import HTTPException
-
-        # Verify treatment exists and belongs to tenant
-        stmt_t = select(models.Treatment).where(
-            models.Treatment.id == session_data.treatment_id,
-            models.Treatment.tenant_id == self.tenant_id,
-        )
-        treatment = (await self.db.execute(stmt_t)).scalars().first()
-        if not treatment:
-            raise HTTPException(status_code=404, detail="Treatment not found")
-
-        session = models.TreatmentSession(
-            treatment_id=session_data.treatment_id,
-            notes=session_data.notes,
-            session_date=session_data.session_date or datetime.now(timezone.utc),
-            next_session_date=session_data.next_session_date,
-            tenant_id=self.tenant_id
-        )
-        self.db.add(session)
-        await self.db.commit()
-        await self.db.refresh(session)
-        return session
 
 
 # Factory function

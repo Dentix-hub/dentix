@@ -1,8 +1,7 @@
 import pytest
-from unittest.mock import MagicMock, patch, AsyncMock
+from unittest.mock import MagicMock, AsyncMock
 from backend.models import Treatment
 from backend.services.pricing_service import PricingService
-from backend.services.ai.ai_price_context import AIPriceContext
 
 
 class TestPricingService:
@@ -99,52 +98,3 @@ class TestPricingService:
         assert share["total"] == 1000.0
         assert share["insurance_pays"] == 800.0
         assert share["patient_pays"] == 200.0
-
-
-class TestAIPriceContext:
-    """Tests for AI security context."""
-
-    @pytest.mark.asyncio
-    async def test_admin_sees_all_lists(self):
-        mock_db = AsyncMock()
-        user = MagicMock(role="admin", id=1)
-
-        with patch(
-            "backend.services.pricing_service.PricingService.get_available_price_lists",
-            new_callable=AsyncMock,
-            return_value=[],
-        ):
-            context = await AIPriceContext.from_user(mock_db, user, 1)
-            assert context.can_compare_prices
-            assert context.can_access_price_list(999)
-
-    @pytest.mark.asyncio
-    async def test_doctor_restricted_access(self):
-        """Doctor should verify allowed lists."""
-        mock_db = AsyncMock()
-        user = MagicMock(role="doctor", id=2)
-
-        # Mock available lists
-        pl1 = MagicMock(id=10)
-        pl2 = MagicMock(id=11)
-
-        with patch(
-            "backend.services.pricing_service.PricingService.get_available_price_lists",
-            new_callable=AsyncMock,
-            return_value=[pl1, pl2],
-        ):
-            context = await AIPriceContext.from_user(mock_db, user, 1)
-
-            assert not context.can_compare_prices
-            assert context.can_access_price_list(10)
-            assert not context.can_access_price_list(99)
-
-    def test_system_prompt_injection(self):
-        """System prompt should contain mandatory rules."""
-        context = AIPriceContext(
-            user_id=1, user_role="doctor", tenant_id=1, allowed_price_list_ids={1}
-        )
-        prompt = context.get_system_prompt_rules()
-        assert "PRICING RULES" in prompt
-        assert "NEVER compare prices" in prompt
-        assert "RESTRICTED" in prompt

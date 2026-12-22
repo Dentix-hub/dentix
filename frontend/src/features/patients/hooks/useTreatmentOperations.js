@@ -61,8 +61,6 @@ export const useTreatmentOperations = ({
             delete cleanData.prefill_source;
             delete cleanData.materials_usage;
             delete cleanData.raw_tooth_number;
-            delete cleanData.escalated_from_quick_sheet;
-            delete cleanData.escalation_error;
             delete cleanData.explicit_tooth_condition;
             const labOrderData = cleanData.lab_order;
             delete cleanData.lab_order;
@@ -265,8 +263,6 @@ export const useTreatmentOperations = ({
             delete payload.prefill_source;
             delete payload.materials_usage;
             delete payload.raw_tooth_number;
-            delete payload.escalated_from_quick_sheet;
-            delete payload.escalation_error;
 
             const res = await createMultiToothTreatment({
                 ...payload,

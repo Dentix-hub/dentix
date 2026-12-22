@@ -32,7 +32,6 @@ vi.mock('@/api', () => ({
     createLabOrder: vi.fn(),
     getLaboratories: (...args) => mockGetLaboratories(...args),
     getPatientLabOrders: vi.fn().mockResolvedValue({ data: [] }),
-    addTreatmentSession: vi.fn(),
     createLabPayment: vi.fn(),
     getSavedMedications: vi.fn().mockResolvedValue({ data: [] }),
 }));

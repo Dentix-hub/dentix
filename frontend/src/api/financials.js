@@ -51,9 +51,6 @@ export const getFinanceSummary = (start = null, end = null, patientId = null) =>
     return api.get('/api/v1/accounting/comprehensive-stats', { params });
 };
 
-// Compatibility alias while existing consumers migrate to the domain name.
-export const getComprehensiveStats = getFinanceSummary;
-
 export const getPatientsReport = (params) => api.get('/api/v1/accounting/patients-report', { params });
 export const getPatientReportDetails = (patientId, params) => api.get(`/api/v1/accounting/patient-report-details/${patientId}`, { params });
 

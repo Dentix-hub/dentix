@@ -7,35 +7,15 @@ import { Button } from '@/shared/ui';
 export const QuickTreatmentAdvancedSection = ({
     treatment,
     setTreatment,
-    currentStatus,
-    consumedMaterials,
-    effectiveTeeth,
-    effectiveSurfacesByTooth,
     showAdvanced,
     setShowAdvanced,
-    onClose,
-    onOpenDetails,
     t,
 }) => (
     <div>
         <button
             type="button"
             data-testid="quick-treatment-more-details-button"
-            onClick={() => {
-                if (typeof onOpenDetails === 'function') {
-                    onClose?.();
-                    onOpenDetails({
-                        ...treatment,
-                        status: currentStatus,
-                        consumedMaterials,
-                        selectedTeeth: effectiveTeeth,
-                        selectedSurfacesByTooth: effectiveSurfacesByTooth,
-                        escalated_from_quick_sheet: true,
-                    });
-                } else {
-                    setShowAdvanced(!showAdvanced);
-                }
-            }}
+            onClick={() => setShowAdvanced(!showAdvanced)}
             className="w-full py-2 text-xs text-blue-600 font-bold border border-blue-200 dark:border-blue-800 rounded-xl hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors flex items-center justify-center gap-1.5"
         >
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />

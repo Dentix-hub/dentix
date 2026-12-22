@@ -639,8 +639,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         });
     }, [effectiveSnapshot, id, isPediatric, handleModalToothSelect]);
 
-    const [localTeethStatus] = useState(null);
-    const effectiveTeethStatus = localTeethStatus ?? (workspaceSnapshot ? adaptedChart.teethStatus : teethStatus);
+    const effectiveTeethStatus = workspaceSnapshot ? adaptedChart.teethStatus : teethStatus;
     effectiveTeethStatusRef.current = effectiveTeethStatus;
 
     const { data: history = EMPTY_ARRAY, refetch: refetchHistory } = usePatientTreatments(

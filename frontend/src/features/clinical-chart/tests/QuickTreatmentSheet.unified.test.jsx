@@ -8,7 +8,6 @@ const getMaterials = vi.fn();
 const getActiveSessions = vi.fn();
 const getLaboratories = vi.fn();
 const getPatientLabOrders = vi.fn();
-const addTreatmentSession = vi.fn();
 
 vi.mock('@/api/inventory', () => ({
     getStockSummary: (...args) => getStockSummary(...args),
@@ -19,7 +18,6 @@ vi.mock('@/api/inventory', () => ({
 vi.mock('@/api', () => ({
     getLaboratories: (...args) => getLaboratories(...args),
     getPatientLabOrders: (...args) => getPatientLabOrders(...args),
-    addTreatmentSession: (...args) => addTreatmentSession(...args),
     createLabOrder: vi.fn(),
 }));
 
@@ -123,7 +121,6 @@ describe('QuickTreatmentSheet Unified Specification (D1–D4 & F1–F10)', () =>
         getActiveSessions.mockResolvedValue({ data: [] });
         getLaboratories.mockResolvedValue({ data: mockLabs });
         getPatientLabOrders.mockResolvedValue({ data: [] });
-        addTreatmentSession.mockResolvedValue({ data: { id: 1, notes: 'Session 1' } });
     });
 
     it('1. uses the canonical accessible bottom sheet dialog at max-w-3xl width', () => {
@@ -416,7 +413,6 @@ describe('QuickTreatmentSheet Unified Specification (D1–D4 & F1–F10)', () =>
 
         expect(screen.queryByRole('button', { name: 'إضافة جلسة' })).not.toBeInTheDocument();
         expect(screen.queryByPlaceholderText('ماذا تم في هذه الجلسة؟')).not.toBeInTheDocument();
-        expect(addTreatmentSession).not.toHaveBeenCalled();
     });
 
     it('14. reopening sheet in edit mode for prosthetic treatment without linked lab order displays lab section for retry', async () => {

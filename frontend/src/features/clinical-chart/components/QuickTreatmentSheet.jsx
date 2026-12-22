@@ -49,7 +49,6 @@ export default function QuickTreatmentSheet({
     onClose,
     onSave,
     onSaveMultiTooth = null,
-    onOpenDetails,
     onOpenCareSessions,
     initialData,
     isEditing = false,
@@ -425,13 +424,6 @@ export default function QuickTreatmentSheet({
             });
         } else {
             setConsumedMaterials(initialData?.consumedMaterials || []);
-        }
-
-        // Escalation error recovery
-        if (normalized?.escalation_error) {
-            setTimeout(() => {
-                handleSaveErrorRef.current?.(normalized.escalation_error, false);
-            }, 0);
         }
 
         return () => {
@@ -901,8 +893,6 @@ export default function QuickTreatmentSheet({
 
         try {
             const cleanTreatment = { ...treatment };
-            delete cleanTreatment.escalated_from_quick_sheet;
-            delete cleanTreatment.escalation_error;
             if (explicitToothCondition) {
                 cleanTreatment.explicit_tooth_condition = explicitToothCondition;
             }
@@ -961,21 +951,7 @@ export default function QuickTreatmentSheet({
                     await onSave(payload);
                     onClose?.();
                 } catch (error) {
-                    if (!isNativeWritesEnabled && typeof onOpenDetails === 'function') {
-                        onOpenDetails({
-                            ...cleanTreatment,
-                            cost: treatment.cost,
-                            status: currentStatus,
-                            consumedMaterials,
-                            selectedTeeth: effectiveTeeth,
-                            selectedSurfacesByTooth: effectiveSurfacesByTooth,
-                            escalated_from_quick_sheet: true,
-                            escalation_error: error,
-                        });
-                        onClose?.();
-                    } else {
-                        handleSaveError(error, forceSkipStock);
-                    }
+                    handleSaveError(error, forceSkipStock);
                 }
                 return;
             }
@@ -1817,14 +1793,8 @@ export default function QuickTreatmentSheet({
                     <QuickTreatmentAdvancedSection
                         treatment={treatment}
                         setTreatment={setTreatment}
-                        currentStatus={currentStatus}
-                        consumedMaterials={consumedMaterials}
-                        effectiveTeeth={effectiveTeeth}
-                        effectiveSurfacesByTooth={effectiveSurfacesByTooth}
                         showAdvanced={showAdvanced}
                         setShowAdvanced={setShowAdvanced}
-                        onClose={onClose}
-                        onOpenDetails={onOpenDetails}
                         t={t}
                     />
 
@@ -2086,7 +2056,6 @@ QuickTreatmentSheet.propTypes = {
     onClose: PropTypes.func.isRequired,
     onSave: PropTypes.func.isRequired,
     onSaveMultiTooth: PropTypes.func,
-    onOpenDetails: PropTypes.func,
     initialData: PropTypes.object,
     isEditing: PropTypes.bool,
     isNativeWritesEnabled: PropTypes.bool,

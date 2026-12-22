@@ -411,7 +411,6 @@ async def test_combined_in_clinic_bridge_update_delete_queries_and_invoice(
     async_db_session, test_user, test_patient, monkeypatch
 ):
     from backend.clinical.legacy_mapping import VerifiedPatientContext, map_legacy_treatment
-    from backend.services.clinical_service import ClinicalService
     from backend.services.invoice_service import InvoiceService
 
     monkeypatch.setattr(FeatureFlagService, "is_feature_enabled", AsyncMock(return_value=True))
@@ -435,12 +434,22 @@ async def test_combined_in_clinic_bridge_update_delete_queries_and_invoice(
     wi_id = combined.work_item_id
     assert wi_id is not None
 
-    # Clinical records lookup on tooth 15 finds the combined Bridge on 14, 15, 16
-    records_15 = await ClinicalService(
-        async_db_session, test_user.tenant_id, test_user.id
-    ).get_tooth_clinical_records(test_patient.id, "15")
-    assert len(records_15["treatments"]) == 1
-    assert records_15["treatments"][0]["tooth_numbers"] == "14, 15, 16"
+    # Combined treatment spans tooth 15 via tooth_keys on ORM row and ClinicalWorkItemTarget
+    combined_orm = (
+        await async_db_session.execute(
+            select(models.Treatment).where(models.Treatment.id == combined.id)
+        )
+    ).scalar_one()
+    assert "15" in combined_orm.tooth_keys
+    wi_targets_15 = (
+        await async_db_session.execute(
+            select(models.ClinicalWorkItemTarget.tooth_key).where(
+                models.ClinicalWorkItemTarget.work_item_id == wi_id,
+                models.ClinicalWorkItemTarget.tooth_key == "15",
+            )
+        )
+    ).scalars().all()
+    assert wi_targets_15 == ["15"]
 
     # Invoice returns 1 single line item with tooth_numbers
     invoice = await InvoiceService(async_db_session, test_user.tenant_id).get_patient_invoice(

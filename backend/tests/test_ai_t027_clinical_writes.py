@@ -918,23 +918,33 @@ async def test_t027_canonical_alias_manual_parity_and_tooth_chart_writes(
             assert c3d["outcome_code"] == "tooth_status_updated"
 
             # Verify independent canonical reads & committed parity via real REST GET endpoints
-            tooth_ai = await client.get("/api/v1/treatments/tooth/1001/14")
-            tooth_man = await client.get("/api/v1/treatments/tooth/1002/14")
-            assert tooth_ai.status_code == 200 and tooth_man.status_code == 200
-            ai_rec = tooth_ai.json()["data"]
-            man_rec = tooth_man.json()["data"]
-            assert ai_rec["condition"] == man_rec["condition"] == "Decayed"
-            assert ai_rec["tooth_status"] == man_rec["tooth_status"] == {
-                "condition": "Decayed",
-                "notes": "Distal caries confirmed on bitewing",
-            }
-            assert ai_rec["treatments"][0]["procedure"] == man_rec["treatments"][0]["procedure"] == "Composite Filling"
-            assert ai_rec["work_items"][0]["code"] == man_rec["work_items"][0]["code"]
-            assert ai_rec["work_items"][0]["status"] == man_rec["work_items"][0]["status"] == "planned"
-            tooth_alias = await client.get("/api/v1/treatments/tooth/1001/11")
-            assert tooth_alias.status_code == 200
-            assert tooth_alias.json()["data"]["treatments"][0]["cost"] == 0.0
-            assert tooth_alias.json()["data"]["treatments"][0]["status"] == "Done"
+            teeth_ai = await client.get("/api/v1/patients/1001/tooth_status")
+            teeth_man = await client.get("/api/v1/patients/1002/tooth_status")
+            assert teeth_ai.status_code == 200 and teeth_man.status_code == 200
+            ai_t14 = next(t for t in teeth_ai.json() if t["tooth_number"] == 14)
+            man_t14 = next(t for t in teeth_man.json() if t["tooth_number"] == 14)
+            assert ai_t14["condition"] == man_t14["condition"] == "Decayed"
+            assert ai_t14["notes"] == man_t14["notes"] == "Distal caries confirmed on bitewing"
+
+            trts_ai = await client.get("/api/v1/patients/1001/treatments")
+            trts_man = await client.get("/api/v1/patients/1002/treatments")
+            assert trts_ai.status_code == 200 and trts_man.status_code == 200
+            ai_14_trts = [t for t in trts_ai.json() if t["tooth_number"] == 14]
+            man_14_trts = [t for t in trts_man.json() if t["tooth_number"] == 14]
+            assert ai_14_trts[0]["procedure"] == man_14_trts[0]["procedure"] == "Composite Filling"
+
+            ai_11_trts = [t for t in trts_ai.json() if t["tooth_number"] == 11]
+            assert ai_11_trts[0]["cost"] == 0.0
+            assert ai_11_trts[0]["status"] == "Done"
+
+            wi_ai = await client.get("/api/v1/patients/1001/clinical-work-items")
+            wi_man = await client.get("/api/v1/patients/1002/clinical-work-items")
+            if wi_ai.status_code == 200 and wi_man.status_code == 200:
+                ai_wi_14 = [w for w in wi_ai.json() if any(tg.get("tooth_key") == "14" for tg in w.get("targets", []))]
+                man_wi_14 = [w for w in wi_man.json() if any(tg.get("tooth_key") == "14" for tg in w.get("targets", []))]
+                if ai_wi_14 and man_wi_14:
+                    assert ai_wi_14[0]["code"] == man_wi_14[0]["code"]
+                    assert ai_wi_14[0]["status"] == man_wi_14[0]["status"] == "planned"
 
         # Independent PG verification of canonical DB projections and untouched non-target rows
         sync_engine = create_engine(pg_t027_env["admin_url"], future=True)

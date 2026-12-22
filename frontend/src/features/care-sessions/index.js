@@ -1,4 +1,3 @@
-export { default as RctStructuredCard } from './RctStructuredCard';
 export { default as GenericVisitWorkspace } from './GenericVisitWorkspace';
 export { default as CanalTargetSelector } from './CanalTargetSelector';
 export { default as WorkingLengthEntryTable } from './WorkingLengthEntryTable';

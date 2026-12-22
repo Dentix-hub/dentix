@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import DentalChartSVG from './DentalChartSVG';
 import { CHART_NOTATION_MODES } from '@/features/clinical-chart/domain/chartNotation';
-import { getCrownGeometry } from '@/features/clinical-chart/rendering/crownGeometry';
 import {
     createClinicalChartProjection,
     resolveClinicalChartVisuals,
@@ -237,14 +236,6 @@ describe('DentalChartSVG live anatomical crown and root integration', () => {
             // Live chart must render exactly the single approved base crown path from TOOTH_PATHS
             expect(renderedPaths).toHaveLength(1);
             expect(renderedPaths[0]).toBe(APPROVED_CROWN_PATHS[toothKey]);
-
-            // Regression guard: must fail if reconnected to dental-v3-organic
-            const organicCrown = getCrownGeometry(toothKey);
-            if (organicCrown?.source === 'dental-v3-organic') {
-                Object.values(organicCrown.paths).forEach((organicPath) => {
-                    expect(renderedPaths[0]).not.toBe(organicPath);
-                });
-            }
         },
     );
 

@@ -3,7 +3,6 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import CanalTargetSelector from '@/features/care-sessions/CanalTargetSelector';
 import WorkingLengthEntryTable from '@/features/care-sessions/WorkingLengthEntryTable';
 import FinishCareSessionSheet from '@/features/care-sessions/FinishCareSessionSheet';
-import RctStructuredCard from '@/features/care-sessions/RctStructuredCard';
 import CareSessionActiveBanner from '@/features/care-sessions/CareSessionActiveBanner';
 
 describe('Slice S20: Chairside RCT Structured UI & Canal Targeting', () => {
@@ -287,126 +286,6 @@ describe('Slice S20: Chairside RCT Structured UI & Canal Targeting', () => {
                 });
                 expect(onClose).toHaveBeenCalled();
             });
-        });
-    });
-
-    describe('G10-M08: RctStructuredCard', () => {
-        const mockRctSession = {
-            id: 77,
-            status: 'in_progress',
-            steps: [
-                { id: 11, step_code: 'assessment', title: 'Clinical Assessment', status: 'completed' },
-                { id: 12, step_code: 'access', title: 'Access Cavity Preparation', status: 'in_progress' },
-                { id: 13, step_code: 'canal_measurement', title: 'Working Length Determination', status: 'pending' },
-                { id: 14, step_code: 'clean_shape', title: 'Cleaning & Shaping', status: 'pending' },
-                { id: 15, step_code: 'obturate', title: 'Canal Obturation', status: 'pending' },
-                { id: 16, step_code: 'restore', title: 'Coronal Seal', status: 'pending' },
-            ],
-            observations: [],
-        };
-
-        it('renders all canonical RCT workflow steps and step action buttons', () => {
-            const onUpdateStep = vi.fn();
-            render(
-                <RctStructuredCard
-                    session={mockRctSession}
-                    toothKey="46"
-                    onUpdateStepStatus={onUpdateStep}
-                    onSaveObservation={vi.fn()}
-                    onFinishSession={vi.fn()}
-                />
-            );
-
-            expect(screen.getByTestId('rct-structured-card')).toBeInTheDocument();
-            expect(screen.getByText(/Tooth 46/i)).toBeInTheDocument();
-
-            // All 6 steps rendered
-            expect(screen.getByTestId('rct-step-row-assessment')).toBeInTheDocument();
-            expect(screen.getByTestId('rct-step-row-access')).toBeInTheDocument();
-            expect(screen.getByTestId('rct-step-row-canal_measurement')).toBeInTheDocument();
-            expect(screen.getByTestId('rct-step-row-clean_shape')).toBeInTheDocument();
-            expect(screen.getByTestId('rct-step-row-obturate')).toBeInTheDocument();
-            expect(screen.getByTestId('rct-step-row-restore')).toBeInTheDocument();
-
-            // Complete button action
-            const completeBtn = screen.getByTestId('btn-complete-access');
-            fireEvent.click(completeBtn);
-            expect(onUpdateStep).toHaveBeenCalledWith(12, { status: 'completed' });
-        });
-
-        it('supports marking step as partial with remarks (G10-M05, G10-M15)', () => {
-            const onUpdateStep = vi.fn();
-            render(
-                <RctStructuredCard
-                    session={mockRctSession}
-                    toothKey="46"
-                    onUpdateStepStatus={onUpdateStep}
-                    onSaveObservation={vi.fn()}
-                    onFinishSession={vi.fn()}
-                />
-            );
-
-            // Click partial button on access step
-            const partialBtn = screen.getByTestId('btn-partial-access');
-            fireEvent.click(partialBtn);
-
-            // Shows inline partial prompt
-            expect(screen.getByTestId('partial-prompt-access')).toBeInTheDocument();
-
-            // Type note
-            const noteInput = screen.getByTestId('input-partial-note-access');
-            fireEvent.change(noteInput, { target: { value: 'Pulp chamber exposed, calcified orifice.' } });
-
-            // Confirm partial
-            const confirmBtn = screen.getByTestId('btn-confirm-partial-access');
-            fireEvent.click(confirmBtn);
-
-            expect(onUpdateStep).toHaveBeenCalledWith(12, {
-                status: 'partial',
-                notes: 'Pulp chamber exposed, calcified orifice.',
-            });
-        });
-
-        it('switches between Workflow Steps and Canals & Measurements tabs', () => {
-            render(
-                <RctStructuredCard
-                    session={mockRctSession}
-                    toothKey="46"
-                    onUpdateStepStatus={vi.fn()}
-                    onSaveObservation={vi.fn()}
-                    onFinishSession={vi.fn()}
-                />
-            );
-
-            // Click Canals tab
-            const canalsTab = screen.getByTestId('tab-rct-canals');
-            fireEvent.click(canalsTab);
-
-            expect(screen.getByTestId('canal-target-selector')).toBeInTheDocument();
-            expect(screen.getByTestId('working-length-table')).toBeInTheDocument();
-
-            // Switch back to Steps tab
-            const stepsTab = screen.getByTestId('tab-rct-steps');
-            fireEvent.click(stepsTab);
-
-            expect(screen.getByTestId('rct-steps-container')).toBeInTheDocument();
-        });
-
-        it('opens finish session sheet on clicking Finish Session button', () => {
-            render(
-                <RctStructuredCard
-                    session={mockRctSession}
-                    toothKey="46"
-                    onUpdateStepStatus={vi.fn()}
-                    onSaveObservation={vi.fn()}
-                    onFinishSession={vi.fn()}
-                />
-            );
-
-            const finishBtn = screen.getByTestId('btn-open-finish-sheet');
-            fireEvent.click(finishBtn);
-
-            expect(screen.getByTestId('finish-care-session-form')).toBeInTheDocument();
         });
     });
 
