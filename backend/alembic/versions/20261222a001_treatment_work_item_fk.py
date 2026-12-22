@@ -38,7 +38,7 @@ def upgrade():
         and ("work_item_id",) not in existing_fk_cols
     ):
         if bind.dialect.name == "sqlite":
-            with op.batch_alter_table("treatments") as batch_op:
+            with op.batch_alter_table("treatments", reflect_kwargs={"resolve_fks": False}) as batch_op:
                 batch_op.create_foreign_key(
                     FK_NAME,
                     "clinical_work_items",
@@ -72,17 +72,25 @@ def downgrade():
     if INDEX_NAME in existing_indexes:
         op.drop_index(INDEX_NAME, table_name="treatments")
 
-    existing_fks = {fk.get("name") for fk in inspector.get_foreign_keys("treatments")}
+    work_item_fk_names = [
+        fk["name"]
+        for fk in inspector.get_foreign_keys("treatments")
+        if fk.get("name")
+        and (
+            fk.get("name") == FK_NAME
+            or tuple(fk.get("constrained_columns") or ()) == ("work_item_id",)
+        )
+    ]
     cols = {c["name"] for c in inspector.get_columns("treatments")}
     if bind.dialect.name == "sqlite":
-        if FK_NAME in existing_fks or "work_item_id" in cols:
-            with op.batch_alter_table("treatments") as batch_op:
-                if FK_NAME in existing_fks:
-                    batch_op.drop_constraint(FK_NAME, type_="foreignkey")
+        if work_item_fk_names or "work_item_id" in cols:
+            with op.batch_alter_table("treatments", reflect_kwargs={"resolve_fks": False}) as batch_op:
+                for fk_name in work_item_fk_names:
+                    batch_op.drop_constraint(fk_name, type_="foreignkey")
                 if "work_item_id" in cols:
                     batch_op.drop_column("work_item_id")
     else:
-        if FK_NAME in existing_fks:
-            op.drop_constraint(FK_NAME, "treatments", type_="foreignkey")
+        for fk_name in work_item_fk_names:
+            op.drop_constraint(fk_name, "treatments", type_="foreignkey")
         if "work_item_id" in cols:
             op.drop_column("treatments", "work_item_id")

@@ -171,7 +171,15 @@ class Treatment(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     patient_id = Column(Integer, ForeignKey("patients.id"), index=True)
-    work_item_id = Column(Integer, ForeignKey("clinical_work_items.id", ondelete="SET NULL"), nullable=True)
+    work_item_id = Column(
+        Integer,
+        ForeignKey(
+            "clinical_work_items.id",
+            ondelete="SET NULL",
+            name="fk_treatments_work_item_id",
+        ),
+        nullable=True,
+    )
     tooth_number = Column(Integer, nullable=True)
     tooth_numbers = Column(String(128), nullable=True)
     target_roles = Column(JSON, nullable=True)

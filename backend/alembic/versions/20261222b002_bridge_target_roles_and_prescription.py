@@ -32,7 +32,7 @@ def upgrade():
             op.add_column(table_name, sa.Column("target_role", sa.String(24), nullable=True))
         if ck_name not in cks:
             if bind.dialect.name == "sqlite":
-                with op.batch_alter_table(table_name) as batch_op:
+                with op.batch_alter_table(table_name, reflect_kwargs={"resolve_fks": False}) as batch_op:
                     batch_op.create_check_constraint(ck_name, ROLE_CHECK_SQL)
             else:
                 op.create_check_constraint(ck_name, table_name, ROLE_CHECK_SQL)
@@ -73,7 +73,7 @@ def downgrade():
         cks = {ck.get("name") for ck in inspector.get_check_constraints(table_name)}
         if bind.dialect.name == "sqlite":
             if ck_name in cks or "target_role" in cols:
-                with op.batch_alter_table(table_name) as batch_op:
+                with op.batch_alter_table(table_name, reflect_kwargs={"resolve_fks": False}) as batch_op:
                     if ck_name in cks:
                         batch_op.drop_constraint(ck_name, type_="check")
                     if "target_role" in cols:

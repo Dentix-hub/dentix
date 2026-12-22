@@ -322,7 +322,7 @@ def test_postgres_processed_events_rls_and_unique_constraints(monkeypatch):
         assert preflight.run_migration_health_check() is True
 
         command.downgrade(cfg, "e6f7a8b9c0d1")
-        command.upgrade(cfg, "a9b0c1d2e3f4")
+        command.upgrade(cfg, "20261222b002")
         assert preflight.run_migration_health_check() is True
 
         su_engine = create_engine(target_url, isolation_level="AUTOCOMMIT")
