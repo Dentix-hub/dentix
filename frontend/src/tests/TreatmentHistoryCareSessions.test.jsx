@@ -252,4 +252,29 @@ describe('Slice S25 / Defects 4, 6, 7: TreatmentHistory with Real Care Sessions'
         // Clinician must see clinical manage button
         expect(screen.getByTestId('manage-follow-up-btn-501')).toBeInTheDocument();
     });
+
+    it('disables ProcedureStatusControl when native writes are disabled or user lacks write permission', () => {
+        const { rerender } = renderWithClient(
+            <TreatmentHistory
+                nativeWritesEnabled={false}
+                history={mockHistory}
+                patientId={1}
+                careSessions={mockCareSessions}
+            />
+        );
+        expect(screen.getByTestId('status-toggle-btn')).toBeDisabled();
+
+        useAuthStore.setState({ user: { id: 10, role: 'receptionist', permissions: [] } });
+        rerender(
+            <QueryClientProvider client={queryClient}>
+                <TreatmentHistory
+                    nativeWritesEnabled={true}
+                    history={mockHistory}
+                    patientId={1}
+                    careSessions={mockCareSessions}
+                />
+            </QueryClientProvider>
+        );
+        expect(screen.getByTestId('status-toggle-btn')).toBeDisabled();
+    });
 });

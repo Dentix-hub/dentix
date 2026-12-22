@@ -119,6 +119,7 @@ async def get_doctor_revenue(
             models.Treatment.doctor_id == doctor_id,
             models.Treatment.date >= start_date,
             models.Treatment.date <= end_date,
+            models.Treatment.is_deleted == False,  # noqa: E712
             models.Patient.is_deleted == False,  # noqa: E712
         )
     )
@@ -137,6 +138,7 @@ async def get_treatments(db: AsyncSession, patient_id: int, tenant_id: int):
         .join(models.Patient)
         .where(
             models.Treatment.patient_id == patient_id,
+            models.Treatment.is_deleted == False,  # noqa: E712
             models.Patient.tenant_id == tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
         )
@@ -304,7 +306,9 @@ async def update_treatment(
         select(models.Treatment)
         .join(models.Patient)
         .where(
-            models.Treatment.id == treatment_id, models.Patient.tenant_id == tenant_id
+            models.Treatment.id == treatment_id,
+            models.Treatment.is_deleted == False,  # noqa: E712
+            models.Patient.tenant_id == tenant_id,
         )
     )
     result = await db.execute(stmt)
@@ -318,6 +322,8 @@ async def update_treatment(
         treatment_dict.pop("idempotency_key", None)
         if "lab_choice" not in treatment.model_fields_set:
             treatment_dict.pop("lab_choice", None)
+        if "tooth_numbers" not in treatment.model_fields_set:
+            treatment_dict.pop("tooth_numbers", None)
         # Preserve doctor_id if not provided in update
         if not treatment_dict.get("doctor_id") and db_treatment.doctor_id:
             treatment_dict["doctor_id"] = db_treatment.doctor_id
@@ -671,6 +677,7 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
         .where(
             models.Patient.tenant_id == tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
+            models.Treatment.is_deleted == False,  # noqa: E712
         )
     )
     if doctor_id:

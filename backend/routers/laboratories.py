@@ -2,29 +2,22 @@
 
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from .. import models, schemas
 from ..cache import cache_response, invalidate_cache
-from backend.clinical.catalog import _PROCEDURE_DEFINITIONS
-from backend.clinical.lab_fsm import (
-    LabFsmViolationError,
-    apply_status_change,
-    record_initial_status,
-    resolve_lab_fsm_mode,
-)
+from backend.clinical.lab_fsm import resolve_lab_fsm_mode
 from backend.clinical.lab_alerts import get_upcoming_late_lab_alerts
 from backend.clinical.lab_performance import compute_lab_performance_metrics
 from backend.services.tenant_time_service import get_tenant_timezone
-from backend.core.money import as_decimal, quantize_money
 from backend.core.permissions import DOCTOR_ROLES, Permission, require_permission
 from backend.core.response import success_response
 from backend.database import get_async_db
-from backend.services.clinical_workspace_service import FEATURE_FLAG_CLINICAL_NATIVE_WRITES
-from backend.services.feature_service import FeatureFlagService
 from backend.services.lab_service import (
+    LabService,
+    LabServiceError,
     format_lab_order_dict,
     get_order_payment_map,
     get_unpaid_orders_count,
@@ -34,7 +27,6 @@ from backend.services.patient_access_service import (
     ensure_patient_visible,
     visible_patient_ids_query,
 )
-from backend.utils.audit_logger import log_admin_action
 from backend.services.cache_service import invalidate_dashboard_cache
 
 router = APIRouter()
@@ -134,11 +126,8 @@ async def create_laboratory(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
-    db_lab = models.Laboratory(**lab.model_dump(), tenant_id=current_user.tenant_id)
-    db.add(db_lab)
-    await db.commit()
+    db_lab = await LabService(db, current_user.tenant_id).create_laboratory(lab)
     invalidate_dashboard_cache(current_user.tenant_id)
-    await db.refresh(db_lab)
     invalidate_cache("_get_cached_laboratories")
     return success_response(db_lab)
 
@@ -207,21 +196,11 @@ async def update_laboratory(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
-    lab = (
-        await db.execute(
-            select(models.Laboratory).where(
-                models.Laboratory.id == lab_id,
-                models.Laboratory.tenant_id == current_user.tenant_id,
-            )
-        )
-    ).scalars().first()
-    if not lab:
-        raise HTTPException(status_code=404, detail="Laboratory not found")
-    for key, value in lab_update.model_dump(exclude_unset=True).items():
-        setattr(lab, key, value)
-    await db.commit()
+    try:
+        lab = await LabService(db, current_user.tenant_id).update_laboratory(lab_id, lab_update)
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     invalidate_dashboard_cache(current_user.tenant_id)
-    await db.refresh(lab)
     invalidate_cache("_get_cached_laboratories")
     return success_response(lab)
 
@@ -232,18 +211,10 @@ async def delete_laboratory(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
-    lab = (
-        await db.execute(
-            select(models.Laboratory).where(
-                models.Laboratory.id == lab_id,
-                models.Laboratory.tenant_id == current_user.tenant_id,
-            )
-        )
-    ).scalars().first()
-    if not lab:
-        raise HTTPException(status_code=404, detail="Laboratory not found")
-    await db.delete(lab)
-    await db.commit()
+    try:
+        await LabService(db, current_user.tenant_id).delete_laboratory(lab_id)
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     invalidate_dashboard_cache(current_user.tenant_id)
     invalidate_cache("_get_cached_laboratories")
     return success_response(message="Laboratory deleted successfully")
@@ -320,189 +291,32 @@ async def create_lab_order(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
 
-    lab = (
+    provider_id = await _resolve_lab_provider_id(db, current_user, patient)
+    try:
+        db_order, is_existing = await LabService(db, current_user.tenant_id).create_lab_order(
+            order, doctor_id=provider_id, commit=True, return_meta=True, source="router"
+        )
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    if not is_existing:
+        invalidate_dashboard_cache(current_user.tenant_id)
+
+    payment_map = await get_order_payment_map(db, current_user.tenant_id, [db_order.id])
+    lab_name = (
         await db.execute(
-            select(models.Laboratory).where(
-                models.Laboratory.id == order.laboratory_id,
+            select(models.Laboratory.name).where(
+                models.Laboratory.id == db_order.laboratory_id,
                 models.Laboratory.tenant_id == current_user.tenant_id,
             )
         )
-    ).scalars().first()
-    if not lab:
-        raise HTTPException(status_code=404, detail="Laboratory not found")
-
-    paid_now_d = quantize_money(as_decimal(getattr(order, "paid_now", 0)))
-    cost_d = quantize_money(as_decimal(order.cost))
-    if paid_now_d > 0 and paid_now_d > cost_d:
-        raise HTTPException(
-            status_code=400,
-            detail="المبلغ المدفوع لا يمكن أن يتجاوز تكلفة الطلب",
-        )
-
-    if order.work_item_id is not None:
-        if not await FeatureFlagService.is_feature_enabled(
-            db, FEATURE_FLAG_CLINICAL_NATIVE_WRITES, current_user.tenant_id
-        ):
-            raise HTTPException(
-                status_code=404,
-                detail="Clinical native writes are disabled",
-            )
-        work_item = (
-            await db.execute(
-                select(models.ClinicalWorkItem).where(
-                    models.ClinicalWorkItem.id == order.work_item_id,
-                    models.ClinicalWorkItem.tenant_id == current_user.tenant_id,
-                    models.ClinicalWorkItem.patient_id == order.patient_id,
-                )
-            )
-        ).scalars().first()
-        if not work_item:
-            raise HTTPException(status_code=404, detail="Clinical work item not found")
-        if work_item.lab_choice == "in_clinic":
-            raise HTTPException(status_code=422, detail="لا يمكن إضافة طلب معمل لعلاج داخل العيادة")
-        from backend.clinical.lab_links import validate_work_item_lab_link
-        try:
-            await validate_work_item_lab_link(db, tenant_id=current_user.tenant_id, work_item=work_item, order=order)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        # G12-M16: Handoff idempotency - return existing active lab order if present
-        stmt_existing = (
-            select(models.LabOrder)
-            .options(
-                selectinload(models.LabOrder.patient),
-                selectinload(models.LabOrder.laboratory),
-            )
-            .where(
-                models.LabOrder.tenant_id == current_user.tenant_id,
-                models.LabOrder.work_item_id == order.work_item_id,
-                models.LabOrder.status != "cancelled",
-            )
-            .order_by(models.LabOrder.id.desc())
-        )
-        existing_order = (await db.execute(stmt_existing)).scalars().first()
-        if existing_order:
-            payment_map = await get_order_payment_map(db, current_user.tenant_id, [existing_order.id])
-            result = format_lab_order_dict(
-                existing_order,
-                paid_amount=payment_map.get(existing_order.id, Decimal("0.00")),
-                patient_name=existing_order.patient.name if existing_order.patient else patient.name,
-                laboratory_name=existing_order.laboratory.name if existing_order.laboratory else lab.name,
-                is_existing=True,
-                fsm_mode=fsm_mode,
-            )
-            return success_response(result)
-
-    if order.treatment_id is not None:
-        treatment = (
-            await db.execute(
-                select(models.Treatment).where(
-                    models.Treatment.id == order.treatment_id,
-                    models.Treatment.tenant_id == current_user.tenant_id,
-                    models.Treatment.patient_id == order.patient_id,
-                    models.Treatment.is_deleted == False,  # noqa: E712
-                )
-            )
-        ).scalars().first()
-        if not treatment:
-            raise HTTPException(status_code=404, detail="Treatment not found")
-        if treatment.lab_choice == "in_clinic":
-            raise HTTPException(status_code=422, detail="لا يمكن إضافة طلب معمل لعلاج داخل العيادة")
-        from backend.clinical.lab_links import validate_treatment_lab_link
-        try:
-            validate_treatment_lab_link(treatment, order)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        # D3 / Step 2: Idempotency - return existing active non-cancelled lab order if present
-        stmt_existing = (
-            select(models.LabOrder)
-            .options(
-                selectinload(models.LabOrder.patient),
-                selectinload(models.LabOrder.laboratory),
-            )
-            .where(
-                models.LabOrder.tenant_id == current_user.tenant_id,
-                models.LabOrder.treatment_id == order.treatment_id,
-                models.LabOrder.status != "cancelled",
-            )
-            .order_by(models.LabOrder.id.desc())
-        )
-        existing_order = (await db.execute(stmt_existing)).scalars().first()
-        if existing_order:
-            payment_map = await get_order_payment_map(db, current_user.tenant_id, [existing_order.id])
-            result = format_lab_order_dict(
-                existing_order,
-                paid_amount=payment_map.get(existing_order.id, Decimal("0.00")),
-                patient_name=existing_order.patient.name if existing_order.patient else patient.name,
-                laboratory_name=existing_order.laboratory.name if existing_order.laboratory else lab.name,
-                is_existing=True,
-                fsm_mode=fsm_mode,
-            )
-            return success_response(result)
-
-    provider_id = await _resolve_lab_provider_id(db, current_user, patient)
-    db_order = models.LabOrder(
-        **order.model_dump(exclude={"paid_now"}),
-        tenant_id=current_user.tenant_id,
-        doctor_id=provider_id,
-    )
-    db.add(db_order)
-    await db.flush()
-    await record_initial_status(
-        db,
-        db_order,
-        user=current_user,
-        source="router",
-        mode=fsm_mode,
-    )
-
-    if paid_now_d > 0:
-        payment = models.LabPayment(
-            laboratory_id=order.laboratory_id,
-            lab_order_id=db_order.id,
-            amount=paid_now_d,
-            method="Cash",
-            notes=f"دفعة طلب معمل #{db_order.id}",
-            tenant_id=current_user.tenant_id,
-        )
-        db.add(payment)
-        await db.flush()
-
-    # G12-M08 & G12-M09 / R06 / D3: Decouple lab price from synthetic treatment creation.
-    # When linked to a clinical work item or existing treatment, create 0 synthetic treatments!
-    if order.work_item_id is None and order.treatment_id is None and db_order.price_to_patient and db_order.price_to_patient > 0:
-        tooth_num = None
-        if db_order.tooth_number:
-            try:
-                tooth_num = int(db_order.tooth_number.split(",")[0].strip())
-            except (ValueError, AttributeError):
-                pass
-        db.add(
-            models.Treatment(
-                patient_id=db_order.patient_id,
-                tooth_number=tooth_num,
-                diagnosis=f"تركيبة معملية - {lab.name}",
-                procedure=_get_lab_procedure_name(db_order.work_type, db_order.material),
-                doctor_id=provider_id,
-                cost=db_order.price_to_patient,
-                discount=0.0,
-                date=db_order.order_date,
-                notes=f"{TREATMENT_LINK_PREFIX}{db_order.id}",
-                tenant_id=current_user.tenant_id,
-            )
-        )
-
-    await db.commit()
-    invalidate_dashboard_cache(current_user.tenant_id)
-    await db.refresh(db_order)
-
+    ).scalar_one_or_none()
     result = format_lab_order_dict(
         db_order,
-        paid_amount=paid_now_d,
+        paid_amount=payment_map.get(db_order.id, Decimal("0.00")),
         patient_name=patient.name,
-        laboratory_name=lab.name,
-        is_existing=False,
+        laboratory_name=lab_name,
+        is_existing=is_existing,
         fsm_mode=fsm_mode,
     )
     return success_response(result)
@@ -522,7 +336,13 @@ async def get_lab_orders_stats(
             models.Patient.is_deleted == False,  # noqa: E712
         )
     )
-    total_orders = await db.scalar(select(func.count()).select_from(base_query_stmt.subquery())) or 0
+    total_orders = await db.scalar(
+        select(func.count()).select_from(
+            base_query_stmt.where(
+                or_(models.LabOrder.status.is_(None), models.LabOrder.status != "cancelled")
+            ).subquery()
+        )
+    ) or 0
     pending_orders = await db.scalar(
         select(func.count()).select_from(
             base_query_stmt.where(models.LabOrder.status == "pending").subquery()
@@ -564,12 +384,13 @@ async def get_lab_orders_stats(
             and_(
                 models.LabOrder.treatment_id == models.Treatment.id,
                 models.Treatment.tenant_id == current_user.tenant_id,
+                models.Treatment.is_deleted == False,  # noqa: E712
             ),
         )
         .where(
             models.LabOrder.tenant_id == current_user.tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
-            models.LabOrder.status != "cancelled",
+            or_(models.LabOrder.status.is_(None), models.LabOrder.status != "cancelled"),
         )
     ) or 0
     total_labs = await db.scalar(
@@ -646,193 +467,60 @@ async def update_lab_order(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
-    order_stmt = (
-        select(models.LabOrder)
-        .options(
-            selectinload(models.LabOrder.patient),
-            selectinload(models.LabOrder.laboratory),
-        )
-        .where(
-            models.LabOrder.id == order_id,
-            models.LabOrder.tenant_id == current_user.tenant_id,
-        )
-    )
-    bind = db.bind or db.get_bind()
-    if bind and bind.dialect.name == "postgresql":
-        # Serialize cost validation with payment creation/allocation on this order.
-        order_stmt = order_stmt.with_for_update(of=models.LabOrder).execution_options(populate_existing=True)
-    order = (await db.execute(order_stmt)).scalars().first()
-    if not order:
-        raise HTTPException(status_code=404, detail="Lab order not found")
-    await ensure_patient_visible(db, current_user, order.patient_id, detail="Lab order not found")
-
-    fsm_mode = await resolve_lab_fsm_mode(db, current_user.tenant_id)
-    update_data = order_update.model_dump(exclude_unset=True)
-    status_reason = update_data.pop("status_reason", None)
-    is_revision = bool(update_data.pop("is_revision", False))
-    # FSM exclusively manages received_date and revision_count.
-    update_data.pop("received_date", None)
-    update_data.pop("revision_count", None)
-    target_status = update_data.pop("status", None)
-    target_lab = None
-    if update_data.get("laboratory_id"):
-        target_lab = (
-            await db.execute(
-                select(models.Laboratory).where(
-                    models.Laboratory.id == update_data["laboratory_id"],
-                    models.Laboratory.tenant_id == current_user.tenant_id,
-                )
-            )
-        ).scalars().first()
-        if not target_lab:
-            raise HTTPException(status_code=404, detail="Laboratory not found")
-
-    if update_data.get("work_item_id") is not None:
-        if order.treatment_id is not None:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot link work item to a treatment lab order",
-            )
-        if not await FeatureFlagService.is_feature_enabled(
-            db, FEATURE_FLAG_CLINICAL_NATIVE_WRITES, current_user.tenant_id
-        ):
-            raise HTTPException(
-                status_code=404,
-                detail="Clinical native writes are disabled",
-            )
-        work_item = (
-            await db.execute(
-                select(models.ClinicalWorkItem).where(
-                    models.ClinicalWorkItem.id == update_data["work_item_id"],
-                    models.ClinicalWorkItem.tenant_id == current_user.tenant_id,
-                    models.ClinicalWorkItem.patient_id == order.patient_id,
-                )
-            )
-        ).scalars().first()
-        if not work_item:
-            raise HTTPException(status_code=404, detail="Clinical work item not found")
-
-    if update_data.get("treatment_id") is not None:
-        if order.work_item_id is not None or update_data.get("work_item_id") is not None:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot link treatment to a work item lab order",
-            )
-        treatment = (
-            await db.execute(
-                select(models.Treatment).where(
-                    models.Treatment.id == update_data["treatment_id"],
-                    models.Treatment.tenant_id == current_user.tenant_id,
-                    models.Treatment.patient_id == order.patient_id,
-                    models.Treatment.is_deleted == False,  # noqa: E712
-                )
-            )
-        ).scalars().first()
-        if not treatment:
-            raise HTTPException(status_code=404, detail="Treatment not found")
-
-        if update_data["treatment_id"] != order.treatment_id:
-            stmt_conflict = select(models.LabOrder).where(
+    existing = (
+        await db.execute(
+            select(models.LabOrder)
+            .options(selectinload(models.LabOrder.patient))
+            .where(
+                models.LabOrder.id == order_id,
                 models.LabOrder.tenant_id == current_user.tenant_id,
-                models.LabOrder.treatment_id == update_data["treatment_id"],
-                models.LabOrder.status != "cancelled",
-                models.LabOrder.id != order.id,
-            )
-            conflict = (await db.execute(stmt_conflict)).scalars().first()
-            if conflict:
-                raise HTTPException(
-                    status_code=409,
-                    detail="An active lab order already exists for this treatment",
-                )
-
-    if "cost" in update_data and update_data["cost"] is not None:
-        total_paid = await db.scalar(
-            select(func.coalesce(func.sum(models.LabPayment.amount), 0)).where(
-                models.LabPayment.tenant_id == current_user.tenant_id,
-                models.LabPayment.lab_order_id == order.id,
             )
         )
-        total_paid_d = quantize_money(as_decimal(total_paid))
-        new_cost_d = quantize_money(as_decimal(update_data["cost"]))
-        if new_cost_d < total_paid_d:
-            raise HTTPException(
-                status_code=400,
-                detail=f"لا يمكن تقليل تكلفة الطلب ({new_cost_d}) إلى أقل من المبلغ المدفوع بالفعل ({total_paid_d})",
-            )
-
-    if target_status is not None:
-        try:
-            await apply_status_change(
-                db,
-                order,
-                target_status,
-                user=current_user,
-                reason=status_reason,
-                is_revision=is_revision,
-                source="router",
-                mode=fsm_mode,
-            )
-        except LabFsmViolationError as exc:
-            raise HTTPException(status_code=422, detail=exc.detail) from exc
-
-    for key, value in update_data.items():
-        setattr(order, key, value)
+    ).scalars().first()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Lab order not found")
+    await ensure_patient_visible(db, current_user, existing.patient_id, detail="Lab order not found")
 
     valid_existing_provider = await _valid_provider_id(
-        db, current_user.tenant_id, order.doctor_id
+        db, current_user.tenant_id, existing.doctor_id
     )
-    if valid_existing_provider is None:
-        order.doctor_id = await _resolve_lab_provider_id(db, current_user, order.patient)
+    resolved_doctor_id = (
+        None
+        if valid_existing_provider is not None
+        else await _resolve_lab_provider_id(db, current_user, existing.patient)
+    )
 
-    # G12-M13: Sync shade/material updates to active care session observations
-    if order.work_item_id and ("shade" in update_data or "material" in update_data):
-        from backend.clinical.shade_material_sync import sync_lab_order_to_active_care_session_observations
-        await sync_lab_order_to_active_care_session_observations(
-            db, current_user.tenant_id, order, actor_user_id=current_user.id
+    try:
+        order = await LabService(db, current_user.tenant_id).update_lab_order(
+            order_id,
+            order_update,
+            actor_user_id=current_user.id,
+            current_user=current_user,
+            resolved_doctor_id=resolved_doctor_id,
+            source="router",
+            linked_treatment_stmt_fn=_linked_treatment_stmt,
         )
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
-    await db.flush()
-
-    linked_treatment = (
-        await db.execute(_linked_treatment_stmt(current_user.tenant_id, order_id))
-    ).scalars().first()
-    active_lab = target_lab or order.laboratory
-    patient_name = order.patient.name if order.patient else None
-    lab_name = active_lab.name if active_lab else None
-
-    if linked_treatment:
-        linked_treatment.cost = order.price_to_patient or 0
-        linked_treatment.procedure = _get_lab_procedure_name(order.work_type, order.material)
-        linked_treatment.doctor_id = order.doctor_id
-        if active_lab:
-            linked_treatment.diagnosis = f"تركيبة معملية - {active_lab.name}"
-    elif order.work_item_id is None and order.treatment_id is None and order.price_to_patient and order.price_to_patient > 0:
-        tooth_num = None
-        if order.tooth_number:
-            try:
-                tooth_num = int(order.tooth_number.split(",")[0].strip())
-            except (ValueError, AttributeError):
-                pass
-        db_lab_name = active_lab.name if active_lab else "معمل"
-        db.add(
-            models.Treatment(
-                patient_id=order.patient_id,
-                tooth_number=tooth_num,
-                diagnosis=f"تركيبة معملية - {db_lab_name}",
-                procedure=_get_lab_procedure_name(order.work_type, order.material),
-                doctor_id=order.doctor_id,
-                cost=order.price_to_patient,
-                discount=0.0,
-                date=order.order_date,
-                notes=f"{TREATMENT_LINK_PREFIX}{order_id}",
-                tenant_id=current_user.tenant_id,
+    invalidate_dashboard_cache(current_user.tenant_id)
+    fsm_mode = await resolve_lab_fsm_mode(db, current_user.tenant_id)
+    patient_name = (
+        await db.execute(
+            select(models.Patient.name).where(
+                models.Patient.id == order.patient_id,
+                models.Patient.tenant_id == current_user.tenant_id,
             )
         )
-
-    await db.commit()
-    invalidate_dashboard_cache(current_user.tenant_id)
-    await db.refresh(order)
-
+    ).scalar_one_or_none()
+    lab_name = (
+        await db.execute(
+            select(models.Laboratory.name).where(
+                models.Laboratory.id == order.laboratory_id,
+                models.Laboratory.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
     payment_map = await get_order_payment_map(db, current_user.tenant_id, [order.id])
     result = format_lab_order_dict(
         order,
@@ -862,20 +550,11 @@ async def delete_lab_order(
         raise HTTPException(status_code=404, detail="Lab order not found")
     await ensure_patient_visible(db, current_user, order.patient_id, detail="Lab order not found")
 
-    has_payments = await db.scalar(
-        select(func.count(models.LabPayment.id)).where(
-            models.LabPayment.tenant_id == current_user.tenant_id,
-            models.LabPayment.lab_order_id == order.id,
-        )
-    )
-    if has_payments and has_payments > 0:
-        raise HTTPException(
-            status_code=409,
-            detail="الطلب عليه دفعات، الغِ الطلب بدل حذفه",
-        )
-
-    from backend.services.lab_service import LabService
-    await LabService(db, current_user.tenant_id).delete_lab_order(order_id, current_user=current_user)
+    try:
+        await LabService(db, current_user.tenant_id).delete_lab_order(order_id, current_user=current_user)
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(message="Lab order deleted successfully")
 
 
@@ -948,7 +627,13 @@ async def get_lab_stats(
         models.LabOrder.laboratory_id == lab_id,
         models.LabOrder.tenant_id == current_user.tenant_id,
     )
-    total_orders = await db.scalar(select(func.count()).select_from(base_query_stmt.subquery())) or 0
+    total_orders = await db.scalar(
+        select(func.count()).select_from(
+            base_query_stmt.where(
+                or_(models.LabOrder.status.is_(None), models.LabOrder.status != "cancelled")
+            ).subquery()
+        )
+    ) or 0
     pending_orders = await db.scalar(
         select(func.count()).select_from(
             base_query_stmt.where(models.LabOrder.status == "pending").subquery()
@@ -1005,58 +690,11 @@ async def create_lab_payment(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.FINANCIAL_WRITE)),
 ):
-    lab = (
-        await db.execute(
-            select(models.Laboratory).where(
-                models.Laboratory.id == lab_id,
-                models.Laboratory.tenant_id == current_user.tenant_id,
-            )
-        )
-    ).scalars().first()
-    if not lab:
-        raise HTTPException(status_code=404, detail="Laboratory not found")
-
-    if payment.lab_order_id is not None:
-        stmt = select(models.LabOrder).where(
-            models.LabOrder.id == payment.lab_order_id,
-            models.LabOrder.tenant_id == current_user.tenant_id,
-        )
-        bind = db.bind or db.get_bind()
-        if bind and bind.dialect.name == "postgresql":
-            stmt = stmt.with_for_update().execution_options(populate_existing=True)
-
-        order = (await db.execute(stmt)).scalars().first()
-        if not order:
-            raise HTTPException(status_code=404, detail="طلب المعمل غير موجود")
-        if order.laboratory_id != lab_id:
-            raise HTTPException(status_code=400, detail="الطلب لا يتبع هذا المعمل")
-        if (order.status or "").lower() == "cancelled":
-            raise HTTPException(status_code=400, detail="لا يمكن تسجيل دفعة لطلب معمل ملغي")
-
-        existing_paid = await db.scalar(
-            select(func.coalesce(func.sum(models.LabPayment.amount), 0)).where(
-                models.LabPayment.tenant_id == current_user.tenant_id,
-                models.LabPayment.lab_order_id == order.id,
-            )
-        )
-        existing_paid_d = quantize_money(as_decimal(existing_paid))
-        order_cost_d = quantize_money(as_decimal(order.cost))
-        remaining_d = max(Decimal("0.00"), order_cost_d - existing_paid_d)
-
-        payment_amount_d = quantize_money(as_decimal(payment.amount))
-        if payment_amount_d > remaining_d:
-            raise HTTPException(
-                status_code=400,
-                detail=f"المبلغ المدفوع ({payment_amount_d}) يتجاوز المبلغ المتبقي للطلب ({remaining_d})",
-            )
-
-    payload = payment.model_dump()
-    payload["laboratory_id"] = lab_id
-    db_payment = models.LabPayment(**payload, tenant_id=current_user.tenant_id)
-    db.add(db_payment)
-    await db.commit()
+    try:
+        db_payment = await LabService(db, current_user.tenant_id).create_lab_payment(lab_id, payment)
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     invalidate_dashboard_cache(current_user.tenant_id)
-    await db.refresh(db_payment)
     return success_response(db_payment)
 
 
@@ -1087,81 +725,13 @@ async def allocate_lab_payment(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.FINANCIAL_WRITE)),
 ):
-    lab = (
-        await db.execute(
-            select(models.Laboratory).where(
-                models.Laboratory.id == lab_id,
-                models.Laboratory.tenant_id == current_user.tenant_id,
-            )
+    try:
+        payment = await LabService(db, current_user.tenant_id).allocate_payment(
+            lab_id, payment_id, payload.lab_order_id, current_user=current_user
         )
-    ).scalars().first()
-    if not lab:
-        raise HTTPException(status_code=404, detail="Laboratory not found")
-
-    stmt_pay = select(models.LabPayment).where(
-        models.LabPayment.id == payment_id,
-        models.LabPayment.laboratory_id == lab_id,
-        models.LabPayment.tenant_id == current_user.tenant_id,
-    )
-    bind = db.bind or db.get_bind()
-    if bind and bind.dialect.name == "postgresql":
-        stmt_pay = stmt_pay.with_for_update()
-
-    payment = (await db.execute(stmt_pay)).scalars().first()
-    if not payment:
-        raise HTTPException(status_code=404, detail="الدفعة غير موجودة")
-    if payment.lab_order_id is not None:
-        raise HTTPException(status_code=409, detail="الدفعة مرتبطة بطلب بالفعل")
-
-    stmt_order = select(models.LabOrder).where(
-        models.LabOrder.id == payload.lab_order_id,
-        models.LabOrder.tenant_id == current_user.tenant_id,
-    )
-    if bind and bind.dialect.name == "postgresql":
-        stmt_order = stmt_order.with_for_update().execution_options(populate_existing=True)
-
-    order = (await db.execute(stmt_order)).scalars().first()
-    if not order:
-        raise HTTPException(status_code=404, detail="طلب المعمل غير موجود")
-    if order.laboratory_id != lab_id:
-        raise HTTPException(status_code=400, detail="الطلب لا يتبع هذا المعمل")
-    if (order.status or "").lower() == "cancelled":
-        raise HTTPException(status_code=400, detail="لا يمكن ربط دفعة بطلب معمل ملغي")
-
-    existing_paid = await db.scalar(
-        select(func.coalesce(func.sum(models.LabPayment.amount), 0)).where(
-            models.LabPayment.tenant_id == current_user.tenant_id,
-            models.LabPayment.lab_order_id == order.id,
-        )
-    )
-    existing_paid_d = quantize_money(as_decimal(existing_paid))
-    order_cost_d = quantize_money(as_decimal(order.cost))
-    remaining_d = max(Decimal("0.00"), order_cost_d - existing_paid_d)
-
-    payment_amount_d = quantize_money(as_decimal(payment.amount))
-    if payment_amount_d > remaining_d:
-        raise HTTPException(
-            status_code=400,
-            detail=f"مبلغ الدفعة ({payment_amount_d}) يتجاوز المبلغ المتبقي للطلب ({remaining_d})",
-        )
-
-    payment.lab_order_id = payload.lab_order_id
-
-    log_admin_action(
-        db=db,
-        admin_user=current_user,
-        action="allocate",
-        entity_type="lab_payment",
-        entity_id=payment.id,
-        details=f"Allocated lab payment #{payment.id} to lab order #{order.id}",
-        old_value={"lab_order_id": None},
-        new_value={"lab_order_id": order.id},
-        tenant_id=current_user.tenant_id,
-    )
-
-    await db.commit()
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     invalidate_dashboard_cache(current_user.tenant_id)
-    await db.refresh(payment)
     return success_response(payment)
 
 
@@ -1172,50 +742,13 @@ async def deallocate_lab_payment(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.FINANCIAL_WRITE)),
 ):
-    lab = (
-        await db.execute(
-            select(models.Laboratory).where(
-                models.Laboratory.id == lab_id,
-                models.Laboratory.tenant_id == current_user.tenant_id,
-            )
+    try:
+        payment = await LabService(db, current_user.tenant_id).deallocate_payment(
+            lab_id, payment_id, current_user=current_user
         )
-    ).scalars().first()
-    if not lab:
-        raise HTTPException(status_code=404, detail="Laboratory not found")
-
-    stmt_pay = select(models.LabPayment).where(
-        models.LabPayment.id == payment_id,
-        models.LabPayment.laboratory_id == lab_id,
-        models.LabPayment.tenant_id == current_user.tenant_id,
-    )
-    bind = db.bind or db.get_bind()
-    if bind and bind.dialect.name == "postgresql":
-        stmt_pay = stmt_pay.with_for_update()
-
-    payment = (await db.execute(stmt_pay)).scalars().first()
-    if not payment:
-        raise HTTPException(status_code=404, detail="الدفعة غير موجودة")
-    if payment.lab_order_id is None:
-        raise HTTPException(status_code=404, detail="الدفعة غير مرتبطة بأي طلب")
-
-    old_order_id = payment.lab_order_id
-    payment.lab_order_id = None
-
-    log_admin_action(
-        db=db,
-        admin_user=current_user,
-        action="deallocate",
-        entity_type="lab_payment",
-        entity_id=payment.id,
-        details=f"Removed allocation to lab order #{old_order_id} from lab payment #{payment.id}",
-        old_value={"lab_order_id": old_order_id},
-        new_value={"lab_order_id": None},
-        tenant_id=current_user.tenant_id,
-    )
-
-    await db.commit()
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     invalidate_dashboard_cache(current_user.tenant_id)
-    await db.refresh(payment)
     return success_response(payment)
 
 
@@ -1230,25 +763,8 @@ async def create_clinical_lab_handoff(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
 ):
-    """
-    1-Tap Chairside Lab Handoff (Slice S28 / G12-M06).
-    Dispatches a lab order linked directly to a clinical work item.
-    - Decouples lab price from synthetic treatment creation (G12-M08, G12-M09, R06).
-      Creates exactly 0 synthetic Treatment rows!
-    - Enforces idempotency: repeated submissions return the existing order (G12-M16).
-    - Fails closed (404) when clinical_vnext_native_writes is disabled.
-    """
-    native_writes = await FeatureFlagService.is_feature_enabled(
-        db, FEATURE_FLAG_CLINICAL_NATIVE_WRITES, current_user.tenant_id
-    )
-    if not native_writes:
-        raise HTTPException(
-            status_code=404,
-            detail="Clinical native writes are disabled",
-        )
-
+    """1-Tap Chairside Lab Handoff (Slice S28 / G12-M06) delegated to LabService."""
     await ensure_patient_visible(db, current_user, patient_id)
-
     patient = (
         await db.execute(
             select(models.Patient).where(
@@ -1258,119 +774,32 @@ async def create_clinical_lab_handoff(
             )
         )
     ).scalars().first()
-    if not patient:
-        raise HTTPException(status_code=404, detail="Patient not found")
-
-    work_item = (
-        await db.execute(
-            select(models.ClinicalWorkItem)
-            .options(selectinload(models.ClinicalWorkItem.targets))
-            .where(
-                models.ClinicalWorkItem.id == work_item_id,
-                models.ClinicalWorkItem.tenant_id == current_user.tenant_id,
-                models.ClinicalWorkItem.patient_id == patient_id,
-            )
+    provider_id = await _resolve_lab_provider_id(db, current_user, patient) if patient else None
+    try:
+        db_order, is_existing, patient, lab = await LabService(
+            db, current_user.tenant_id
+        ).create_clinical_lab_handoff(
+            patient_id,
+            work_item_id,
+            payload,
+            current_user=current_user,
+            doctor_id=provider_id,
+            source="router",
         )
-    ).scalars().first()
-    if not work_item:
-        raise HTTPException(status_code=404, detail="Clinical work item not found")
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
-    lab = (
-        await db.execute(
-            select(models.Laboratory).where(
-                models.Laboratory.id == payload.laboratory_id,
-                models.Laboratory.tenant_id == current_user.tenant_id,
-            )
-        )
-    ).scalars().first()
-    if not lab:
-        raise HTTPException(status_code=404, detail="Laboratory not found")
+    if not is_existing:
+        invalidate_dashboard_cache(current_user.tenant_id)
+
     fsm_mode = await resolve_lab_fsm_mode(db, current_user.tenant_id)
-
-    # G12-M16: Handoff idempotency - return existing active lab order if present
-    stmt_existing = (
-        select(models.LabOrder)
-        .options(
-            selectinload(models.LabOrder.patient),
-            selectinload(models.LabOrder.laboratory),
-        )
-        .where(
-            models.LabOrder.tenant_id == current_user.tenant_id,
-            models.LabOrder.work_item_id == work_item_id,
-            models.LabOrder.status != "cancelled",
-        )
-        .order_by(models.LabOrder.id.desc())
-    )
-    existing_order = (await db.execute(stmt_existing)).scalars().first()
-    if existing_order:
-        payment_map = await get_order_payment_map(db, current_user.tenant_id, [existing_order.id])
-        result = format_lab_order_dict(
-            existing_order,
-            paid_amount=payment_map.get(existing_order.id, Decimal("0.00")),
-            patient_name=existing_order.patient.name if existing_order.patient else patient.name,
-            laboratory_name=existing_order.laboratory.name if existing_order.laboratory else lab.name,
-            is_existing=True,
-            fsm_mode=fsm_mode,
-        )
-        return success_response(result)
-
-    # Smart pre-population of tooth number and work type
-    tooth_number = payload.tooth_number
-    if not tooth_number and work_item.targets:
-        teeth = sorted({str(t.tooth_key) for t in work_item.targets if t.tooth_key})
-        tooth_number = ", ".join(teeth) if teeth else None
-
-    work_type = payload.work_type
-    if not work_type:
-        proc = _PROCEDURE_DEFINITIONS.get(work_item.code)
-        work_type = proc.display_name if proc else work_item.code
-
-    provider_id = await _resolve_lab_provider_id(db, current_user, patient)
-
-    db_order = models.LabOrder(
-        tenant_id=current_user.tenant_id,
-        patient_id=patient_id,
-        laboratory_id=payload.laboratory_id,
-        work_item_id=work_item_id,
-        work_type=work_type,
-        tooth_number=tooth_number,
-        shade=payload.shade,
-        material=payload.material,
-        cost=payload.cost,
-        price_to_patient=payload.price_to_patient,
-        status="pending",
-        notes=payload.notes,
-        delivery_date=payload.delivery_date,
-        doctor_id=provider_id,
-    )
-    db.add(db_order)
-    await db.flush()
-    await record_initial_status(
-        db,
-        db_order,
-        user=current_user,
-        source="router",
-        mode=fsm_mode,
-    )
-
-    # G12-M13: Sync shade/material updates to active care session observations
-    if db_order.shade or db_order.material:
-        from backend.clinical.shade_material_sync import sync_lab_order_to_active_care_session_observations
-        await sync_lab_order_to_active_care_session_observations(
-            db, current_user.tenant_id, db_order, actor_user_id=current_user.id
-        )
-
-    # G12-M08 & G12-M09 / R06: ZERO synthetic Treatment rows created!
-    await db.commit()
-    invalidate_dashboard_cache(current_user.tenant_id)
-    await db.refresh(db_order)
-
+    payment_map = await get_order_payment_map(db, current_user.tenant_id, [db_order.id])
     result = format_lab_order_dict(
         db_order,
-        paid_amount=Decimal("0.00"),
+        paid_amount=payment_map.get(db_order.id, Decimal("0.00")),
         patient_name=patient.name,
         laboratory_name=lab.name,
-        is_existing=False,
+        is_existing=is_existing,
         fsm_mode=fsm_mode,
     )
     return success_response(result)

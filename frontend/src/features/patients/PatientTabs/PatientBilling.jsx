@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowLeftRight, MoreVertical, Percent, Printer, RotateCcw, Trash2 } from 'lucide-react';
-import { fdiToPalmer } from '@/utils/toothUtils';
+import { formatTreatmentTeeth } from '@/utils/toothUtils';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -415,7 +415,7 @@ const PatientBilling = ({
                                 {history.map(item => (
                                     <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
                                         <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{formatClinicDate(item.date, { timeZone: tenantTimezone })}</td>
-                                        <td className="p-3.5 font-semibold text-text-primary">{item.procedure} <span className="text-xs font-normal text-text-muted tabular-nums">({fdiToPalmer(item.tooth_number) || ''})</span></td>
+                                        <td className="p-3.5 font-semibold text-text-primary">{item.procedure} {formatTreatmentTeeth(item, { empty: '' }) && <span className="text-xs font-normal text-text-muted tabular-nums">({formatTreatmentTeeth(item, { empty: '' })})</span>}</td>
                                         <td className="p-3.5 font-semibold text-text-primary tabular-nums"><MoneyAmount value={item.cost} /></td>
                                         <td className="p-3.5 text-rose-600 dark:text-rose-400 tabular-nums">{item.discount > 0 ? <MoneyAmount value={item.discount} /> : '-'}</td>
                                         <td className="p-3.5 font-semibold text-text-primary tabular-nums"><MoneyAmount value={item.cost - (item.discount || 0)} /></td>

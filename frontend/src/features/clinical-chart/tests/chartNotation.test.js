@@ -11,7 +11,17 @@ import {
     getChartNotationConfig,
     resolveToothNotation,
 } from '../domain/chartNotation';
-import { fdiToUniversal } from '../rendering/crownGeometry';
+
+const fdiToUniversalOracle = (toothKey) => {
+    const key = String(toothKey);
+    const quadrant = Number(key[0]);
+    const position = Number(key[1]);
+    if (quadrant === 1) return 9 - position;
+    if (quadrant === 2) return 8 + position;
+    if (quadrant === 3) return 25 - position;
+    if (quadrant === 4) return 24 + position;
+    return null;
+};
 
 const LEGACY_ADULT_SOURCE_IDS = Array.from({ length: 32 }, (_, index) => index + 1);
 const LEGACY_PRIMARY_SOURCE_IDS = [...'ABCDEFGHIJKLMNOPQRST'];
@@ -61,7 +71,7 @@ describe('A11 chart notation semantics', () => {
             expect(resolveToothNotation({
                 toothKey,
                 notationMode: CHART_NOTATION_MODES.UNIVERSAL,
-            }).label).toBe(String(fdiToUniversal(toothKey)));
+            }).label).toBe(String(fdiToUniversalOracle(toothKey)));
         });
     });
 

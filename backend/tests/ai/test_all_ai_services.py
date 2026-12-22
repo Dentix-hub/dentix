@@ -8,7 +8,6 @@ from backend.database import Base
 # Import Services
 from backend.services.analytics_service import AnalyticsService
 from backend.services.clinical_service import ClinicalService
-from backend.services.finance_service import FinanceService
 from backend.services.subscription_service import SubscriptionService
 from backend.services.knowledge_service import KnowledgeService
 
@@ -136,20 +135,6 @@ async def test_clinical_service(async_db_session, seed_data):
     # 3. Update Tooth
     res = await svc.update_tooth_status(seed_data, "11", "Decayed", "Test Note")
     assert res["fdi"] == 11
-
-
-@pytest.mark.asyncio
-async def test_finance_service(async_db_session, seed_data):
-    print("\nTesting FinanceService...")
-    svc = FinanceService(async_db_session, tenant_id=1)
-
-    # 1. Daily Revenue
-    res = await svc.get_daily_revenue()
-    assert "total_revenue" in res
-
-    # 2. Create Payment
-    res = await svc.create_payment("AI Test Patient", 100.0, user_id=1)
-    assert res["success"]
 
 
 @pytest.mark.asyncio

@@ -1,6 +1,7 @@
 import ProtectedImage from '@/features/clinical-attachments/components/ProtectedImage';
 import { useMemo, useState } from 'react';
 import PropTypes from 'prop-types';
+import { useTranslation } from 'react-i18next';
 import { Trash2, AlertTriangle, Camera, Eye, Plus, FlaskConical, CheckCircle } from 'lucide-react';
 import Modal from '@/shared/ui/Modal';
 import {
@@ -9,6 +10,7 @@ import {
     LinkClinicalAttachmentModal,
 } from '@/features/clinical-attachments';
 import { isLabRequiredProcedure, mapLabOrderStatus } from '../domain';
+import { parseTreatmentTeeth, treatmentMatchesTooth } from '@/utils/toothUtils';
 import LabHandoffSheet from '@/features/care-sessions/LabHandoffSheet';
 
 const labOrderMatchesTooth = (orderToothNumber, toothKey) => {
@@ -41,10 +43,24 @@ export default function ClinicalChartInspector({
     onDeleteAttachmentLink = null,
     onOpenLabHandoff = null,
 }) {
+    const translation = useTranslation();
+    const t = (k, f, opts) => {
+        if (typeof translation?.t === 'function') {
+            const res = translation.t(k, typeof f === 'string' ? (opts ? { defaultValue: f, ...opts } : f) : f);
+            if (res !== undefined && res !== null && res !== k) return res;
+        }
+        return typeof f === 'string' ? f : k;
+    };
+
     const hasSelection = Boolean(selection?.toothKey);
     const toothKey = selection?.toothKey ? String(selection.toothKey) : null;
     const findingsCount = toothState?.findings?.length ?? 0;
     const proceduresCount = toothState?.procedures?.length ?? 0;
+
+    const activeLabOrders = useMemo(
+        () => (labOrders || []).filter((lo) => lo && lo.status !== 'cancelled'),
+        [labOrders],
+    );
 
     const [pendingRemovalItem, setPendingRemovalItem] = useState(null);
     const [selectedImageForLightbox, setSelectedImageForLightbox] = useState(null);
@@ -70,7 +86,7 @@ export default function ClinicalChartInspector({
         const itemsMap = new Map();
         const representedLegacyIds = new Set();
         const treatmentsForTooth = (treatments || []).filter(
-            (tr) => tr.status !== 'cancelled' && String(tr.tooth_number) === toothKey
+            (tr) => tr.status !== 'cancelled' && treatmentMatchesTooth(tr, toothKey)
         );
         const treatmentsById = new Map(
             treatmentsForTooth.map((tr) => [String(tr.id), tr])
@@ -80,6 +96,36 @@ export default function ClinicalChartInspector({
         const sameSortedSurfaces = (a = [], b = []) => {
             const norm = (arr) => [...arr].map(String).sort().join(',');
             return norm(a) === norm(b);
+        };
+
+        const findLinkedLabOrder = ({
+            workItemId = null,
+            treatmentId = null,
+            explicitOrderId = null,
+            code = null,
+            name = null,
+        }) => {
+            const explicit = activeLabOrders.find((lo) => (
+                (workItemId != null && lo.work_item_id != null && String(lo.work_item_id) === String(workItemId))
+                || (treatmentId != null && lo.treatment_id != null && String(lo.treatment_id) === String(treatmentId))
+                || (explicitOrderId != null && String(lo.id) === String(explicitOrderId))
+            ));
+            if (explicit) return explicit;
+            if (!isLabRequiredProcedure(code)) return null;
+            const normName = String(name || '').trim().toLowerCase();
+            const normCode = String(code || '').trim().toLowerCase();
+            return activeLabOrders.find((lo) => {
+                if (lo.work_item_id != null || lo.treatment_id != null) return false;
+                if (!labOrderMatchesTooth(lo.tooth_number, toothKey)) return false;
+                const wt = String(lo.work_type || '').trim().toLowerCase();
+                if (!wt) return true;
+                if (normName && (wt === normName || wt.includes(normName) || normName.includes(wt))) return true;
+                if (normCode === 'pros_crown' && /crown|طربوش|تاج/.test(wt)) return true;
+                if (normCode === 'pros_bridge' && /bridge|جسر/.test(wt)) return true;
+                if (normCode === 'pros_denture' && /denture|طقم/.test(wt)) return true;
+                if (normCode === 'implant_crown' && /implant|crown|زراع|تاج|طربوش/.test(wt)) return true;
+                return false;
+            }) || null;
         };
 
         // 1. From workItems
@@ -103,9 +149,15 @@ export default function ClinicalChartInspector({
 
                 const id = wi.id;
                 const surfaces = targetsThisTooth.filter((t) => t.surface_code).map((t) => t.surface_code);
+                const resolvedName = copy.legend?.[wi.code?.toLowerCase()] || copy[wi.code] || wi.code;
 
                 // G12-M10 & G12-M11: Lab status mapping & reflection
-                const linkedLab = (labOrders || []).find((lo) => lo.work_item_id === id || lo.id === wi.lab_order_id);
+                const linkedLab = findLinkedLabOrder({
+                    workItemId: id,
+                    explicitOrderId: wi.lab_order_id,
+                    code: wi.code,
+                    name: resolvedName,
+                });
                 const labStatus = linkedLab ? mapLabOrderStatus(linkedLab.status) : (wi.lab_status || 'unmapped');
                 const isLabReady = labStatus === 'lab_ready' || Boolean(wi.lab_ready);
                 const shade = linkedLab?.shade || wi.shade || null;
@@ -118,7 +170,7 @@ export default function ClinicalChartInspector({
                     sourceType: 'work_item',
                     kind: wi.kind || 'procedure',
                     code: wi.code,
-                    name: copy.legend?.[wi.code?.toLowerCase()] || copy[wi.code] || wi.code,
+                    name: resolvedName,
                     status: wi.status,
                     surfaces,
                     notes: wi.notes,
@@ -142,13 +194,18 @@ export default function ClinicalChartInspector({
             const linkedKey = tr.work_item_id ? `wi-${tr.work_item_id}` : null;
             if (linkedKey && itemsMap.has(linkedKey)) {
                 const existing = itemsMap.get(linkedKey);
-                const linkedLab = (labOrders || []).find(
-                    (lo) => lo.work_item_id === existing.id || lo.treatment_id === id
-                );
+                const linkedLab = findLinkedLabOrder({
+                    workItemId: existing.id,
+                    treatmentId: id,
+                    explicitOrderId: existing.labOrderId,
+                    code: existing.code,
+                    name: tr.procedure || existing.name,
+                });
                 const mergedLabStatus = linkedLab ? mapLabOrderStatus(linkedLab.status) : existing.labStatus;
                 itemsMap.set(linkedKey, {
                     ...existing,
                     treatmentId: id,
+                    toothNumbers: tr.tooth_numbers || null,
                     name: tr.procedure || existing.name,
                     surfaces: existing.surfaces?.length ? existing.surfaces : surfaces,
                     cost: tr.cost,
@@ -164,12 +221,15 @@ export default function ClinicalChartInspector({
             }
 
             const legacyWi = legacyWorkItemByTreatmentId.get(String(id));
-            const linkedLab = (labOrders || []).find(
-                (lo) =>
-                    lo.treatment_id === id ||
-                    (legacyWi?.lab_order_id && lo.id === legacyWi.lab_order_id) ||
-                    labOrderMatchesTooth(lo.tooth_number, toothKey)
-            );
+            const itemCode = legacyWi?.code || tr.procedure || tr.code;
+            const itemName = tr.procedure || tr.code;
+            const linkedLab = findLinkedLabOrder({
+                workItemId: tr.work_item_id || null,
+                treatmentId: id,
+                explicitOrderId: legacyWi?.lab_order_id,
+                code: itemCode,
+                name: itemName,
+            });
             const labStatus = linkedLab
                 ? mapLabOrderStatus(linkedLab.status)
                 : (legacyWi?.lab_status || 'unmapped');
@@ -179,12 +239,14 @@ export default function ClinicalChartInspector({
 
             itemsMap.set(`tr-${id}`, {
                 id,
+                workItemId: tr.work_item_id || null,
                 treatmentId: id,
+                toothNumbers: tr.tooth_numbers || null,
                 uniqueKey: `tr-${id}`,
                 sourceType: 'treatment',
                 kind: legacyWi?.kind || 'treatment',
-                code: legacyWi?.code || tr.procedure || tr.code,
-                name: tr.procedure || tr.code,
+                code: itemCode,
+                name: itemName,
                 status: tr.status,
                 surfaces,
                 cost: tr.cost,
@@ -250,7 +312,14 @@ export default function ClinicalChartInspector({
                 return;
             }
             if (![...itemsMap.values()].some((it) => String(it.id) === String(id) || String(it.uniqueKey) === `wi-${id}` || String(it.uniqueKey) === `tr-${id}`)) {
-                const linkedLab = (labOrders || []).find((lo) => lo.work_item_id === id || lo.treatment_id === id || labOrderMatchesTooth(lo.tooth_number, toothKey));
+                const resolvedName = copy.legend?.[p.code?.toLowerCase()] || copy[p.code] || p.code;
+                const linkedLab = findLinkedLabOrder({
+                    workItemId: id,
+                    treatmentId: id,
+                    explicitOrderId: p.lab_order_id,
+                    code: p.code,
+                    name: resolvedName,
+                });
                 const labStatus = linkedLab ? mapLabOrderStatus(linkedLab.status) : (p.lab_status || (p.isLabReady ? 'lab_ready' : 'unmapped'));
                 const isLabReady = labStatus === 'lab_ready' || Boolean(p.isLabReady || p.lab_ready);
                 const shade = linkedLab?.shade || p.shade || null;
@@ -262,7 +331,7 @@ export default function ClinicalChartInspector({
                     sourceType: 'visual_procedure',
                     kind: 'procedure',
                     code: p.code,
-                    name: copy.legend?.[p.code?.toLowerCase()] || copy[p.code] || p.code,
+                    name: resolvedName,
                     status: p.phase || 'active',
                     surfaces,
                     labOrderId: linkedLab?.id || p.lab_order_id || null,
@@ -276,7 +345,7 @@ export default function ClinicalChartInspector({
         });
 
         return Array.from(itemsMap.values());
-    }, [toothKey, workItems, treatments, toothState, copy, labOrders]);
+    }, [toothKey, workItems, treatments, toothState, copy, activeLabOrders]);
 
     const inspectConsequences = (item) => {
         const consequences = [];
@@ -332,14 +401,20 @@ export default function ClinicalChartInspector({
                 String(p.work_item_id) === String(item.id) ||
                 (item.workItemId && String(p.work_item_id) === String(item.workItemId))
         );
-        const paidAmount = Number(item.paid || 0) + linkedPayments.reduce((acc, p) => acc + Number(p.amount || 0), 0);
+        const linkedPaymentsTotal = linkedPayments.reduce((acc, p) => acc + Number(p.amount || 0), 0);
+        const paidAmount = linkedPayments.length > 0
+            ? Math.max(Number(item.paid || 0), linkedPaymentsTotal)
+            : Number(item.paid || 0);
         const hasCompletedSessions = Number(item.sessions || 0) > 0 || item.status === 'Done' || item.status === 'completed';
 
         if (paidAmount > 0 || hasCompletedSessions) {
+            const formattedPaidAmount = Number.isFinite(paidAmount)
+                ? paidAmount.toLocaleString(isArabic ? 'ar-EG' : 'en-US')
+                : String(paidAmount);
             consequences.push({
                 type: 'payment_or_session',
                 title: copy.financialWarningTitle || 'Recorded Payments or Completed Sessions',
-                description: `This item has recorded financial payments ($${paidAmount}) or completed clinical sessions. Removing it may lead to billing or clinical audit discrepancies.`,
+                description: `This item has recorded financial payments (${formattedPaidAmount}) or completed clinical sessions. Removing it may lead to billing or clinical audit discrepancies.`,
                 paidAmount,
                 hasCompletedSessions,
             });
@@ -350,11 +425,7 @@ export default function ClinicalChartInspector({
 
     const handleInitiateRemove = (item) => {
         const consequences = inspectConsequences(item);
-        if (consequences.length > 0) {
-            setPendingRemovalItem({ item, consequences });
-        } else {
-            onRemoveItem?.(item);
-        }
+        setPendingRemovalItem({ item, consequences });
     };
 
     const handleConfirmRemoval = () => {
@@ -441,6 +512,14 @@ export default function ClinicalChartInspector({
                                                 {item.surfaces && item.surfaces.length > 0 && (
                                                     <span className="inline-flex items-center rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                                                         {item.surfaces.join('')}
+                                                    </span>
+                                                )}
+                                                {parseTreatmentTeeth(item.toothNumbers).length > 1 && (
+                                                    <span
+                                                        data-testid={`inspector-multi-teeth-${item.id}`}
+                                                        className="inline-flex items-center rounded-md bg-blue-50 px-1.5 py-0.5 text-xs font-bold tabular-nums text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                                                    >
+                                                        {parseTreatmentTeeth(item.toothNumbers).join(', ')}
                                                     </span>
                                                 )}
                                                 {item.isLabReady && (
@@ -574,29 +653,39 @@ export default function ClinicalChartInspector({
                 <Modal
                     isOpen={Boolean(pendingRemovalItem)}
                     onClose={() => setPendingRemovalItem(null)}
-                    title={copy.consequenceModalTitle || 'Warning: Removal Consequences'}
+                    title={
+                        pendingRemovalItem.consequences.length > 0
+                            ? (copy.consequenceModalTitle || 'Warning: Removal Consequences')
+                            : (copy.confirmRemovalTitle || 'Confirm Removal')
+                    }
                     className="max-w-md"
                 >
                     <div className="space-y-4 p-4" data-testid="consequence-warning-modal">
-                        <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-                            <AlertTriangle size={20} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                            <div className="min-w-0 flex-1">
-                                <p className="text-sm font-semibold">
-                                    {copy.consequenceModalLead || 'Removing this item will affect existing clinic records:'}
-                                </p>
-                                <ul className="mt-2 list-disc space-y-1.5 ps-4 text-xs">
-                                    {pendingRemovalItem.consequences.map((c, i) => (
-                                        <li
-                                            key={i}
-                                            data-testid={c.type === 'treatment_plan' ? 'consequence-plan-warning' : 'consequence-payment-warning'}
-                                        >
-                                            <strong className="font-semibold">{c.title}: </strong>
-                                            <span>{c.description}</span>
-                                        </li>
-                                    ))}
-                                </ul>
+                        {pendingRemovalItem.consequences.length > 0 ? (
+                            <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+                                <AlertTriangle size={20} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-sm font-semibold">
+                                        {copy.consequenceModalLead || 'Removing this item will affect existing clinic records:'}
+                                    </p>
+                                    <ul className="mt-2 list-disc space-y-1.5 ps-4 text-xs">
+                                        {pendingRemovalItem.consequences.map((c, i) => (
+                                            <li
+                                                key={i}
+                                                data-testid={c.type === 'treatment_plan' ? 'consequence-plan-warning' : 'consequence-payment-warning'}
+                                            >
+                                                <strong className="font-semibold">{c.title}: </strong>
+                                                <span>{c.description}</span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
                             </div>
-                        </div>
+                        ) : (
+                            <p className="text-sm text-slate-700 dark:text-slate-200">
+                                {copy.confirmRemovalLead || 'Are you sure you want to remove this item from the clinical chart?'}
+                            </p>
+                        )}
 
                         <p className="text-xs text-slate-500 dark:text-slate-400">
                             {copy.consequenceModalConfirmPrompt || 'Are you sure you want to proceed with removal? This action cannot be undone.'}
@@ -659,7 +748,7 @@ export default function ClinicalChartInspector({
                     patientId={patientId}
                     toothKey={toothKey}
                     workItem={activeLabHandoffItem}
-                    t={(k, f) => f || k}
+                    t={t}
                 />
             )}
         </aside>

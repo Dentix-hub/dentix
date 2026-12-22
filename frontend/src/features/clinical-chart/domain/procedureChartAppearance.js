@@ -276,6 +276,7 @@ export const resolveEffectiveProcedureChartBehavior = (proc) => {
         effectiveTemplate,
         effectiveRenderableCode,
         allowed_target_kinds,
+        allow_multiple_targets: Boolean(canonicalDef?.allow_multiple_targets),
         requires_lab,
         category,
         hasChartMapping,

@@ -14,7 +14,7 @@ import {
     Palette,
 } from 'lucide-react';
 import Modal from '@/shared/ui/Modal';
-import { getLaboratories, dispatchLabHandoff } from '@/api/labs';
+import { getLaboratories, dispatchLabHandoff, createLabOrder } from '@/api/labs';
 import { formatApiError } from '@/utils/formatApiError';
 
 const COMMON_SHADES = ['A1', 'A2', 'A3', 'A3.5', 'B1', 'B2', 'BL1'];
@@ -111,15 +111,23 @@ export default function LabHandoffSheet({
 
     const activeShade = customShade.trim() || shade;
     const activeMaterial = customMaterial.trim() || material;
-    const rawWorkItemId = workItem?.id ?? workItem?.work_item_id;
-    const resolvedWorkItemId =
-        rawWorkItemId !== null && rawWorkItemId !== undefined && Number.isInteger(Number(rawWorkItemId)) && Number(rawWorkItemId) > 0
-            ? Number(rawWorkItemId)
-            : null;
+    const toPositiveInt = (value) => {
+        if (value === null || value === undefined || value === '') return null;
+        const parsed = Number(value);
+        return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+    };
+    const isTreatmentSource = workItem?.sourceType === 'treatment';
+    const resolvedWorkItemId = toPositiveInt(
+        workItem?.workItemId ?? workItem?.work_item_id ?? (!isTreatmentSource ? workItem?.id : null)
+    );
+    const resolvedTreatmentId = toPositiveInt(
+        workItem?.treatmentId ?? workItem?.treatment_id ?? (isTreatmentSource ? workItem?.id : null)
+    );
+    const hasTargetLink = Boolean(resolvedWorkItemId || resolvedTreatmentId);
 
     const handleSubmit = async (e) => {
         if (e) e.preventDefault();
-        if (!resolvedWorkItemId) {
+        if (!hasTargetLink) {
             setErrorMessage(
                 t(
                     'lab_handoff.error_missing_work_item',
@@ -149,7 +157,14 @@ export default function LabHandoffSheet({
         };
 
         try {
-            const res = await dispatchLabHandoff(patientId, resolvedWorkItemId, payload);
+            const res = resolvedWorkItemId
+                ? await dispatchLabHandoff(patientId, resolvedWorkItemId, payload)
+                : await createLabOrder({
+                    ...payload,
+                    patient_id: Number(patientId),
+                    treatment_id: resolvedTreatmentId,
+                    price_to_patient: 0,
+                });
             const orderData = res?.data?.data || res?.data;
             setSuccessOrder(orderData);
             if (queryClient && patientId) {
@@ -226,11 +241,17 @@ export default function LabHandoffSheet({
                             <span>{t('lab_handoff.success_title', 'Lab Order Dispatched Successfully!')}</span>
                         </div>
                         <p className="text-xs">
-                            {t(
-                                'lab_handoff.success_detail',
-                                `Lab Order #${successOrder.id} linked to Work Item #${successOrder.work_item_id || workItem?.id}. Zero duplicate treatment charges created.`,
-                                { orderId: successOrder.id, workItemId: successOrder.work_item_id || workItem?.id }
-                            )}
+                            {successOrder.work_item_id || resolvedWorkItemId
+                                ? t(
+                                    'lab_handoff.success_detail',
+                                    `Lab Order #${successOrder.id} linked to Work Item #${successOrder.work_item_id || resolvedWorkItemId}. Zero duplicate treatment charges created.`,
+                                    { orderId: successOrder.id, workItemId: successOrder.work_item_id || resolvedWorkItemId }
+                                )
+                                : t(
+                                    'lab_handoff.success_detail_treatment',
+                                    `Lab Order #${successOrder.id} linked to Treatment #${successOrder.treatment_id || resolvedTreatmentId}. Zero duplicate treatment charges created.`,
+                                    { orderId: successOrder.id, treatmentId: successOrder.treatment_id || resolvedTreatmentId }
+                                )}
                         </p>
                         <div className="flex justify-end pt-2">
                             <button
@@ -467,7 +488,7 @@ export default function LabHandoffSheet({
                             </button>
                             <button
                                 type="submit"
-                                disabled={submitting || loadingLabs || !selectedLabId || !resolvedWorkItemId}
+                                disabled={submitting || loadingLabs || !selectedLabId || !hasTargetLink}
                                 data-testid="submit-lab-handoff"
                                 className="inline-flex items-center gap-2 rounded-control bg-teal-600 px-5 py-2 font-bold text-white shadow-low hover:bg-teal-700 disabled:opacity-50"
                             >

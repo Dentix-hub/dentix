@@ -1,16 +1,20 @@
 import { renderHook, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { usePatientRecordActions } from './usePatientRecordActions';
 import { toast } from '@/shared/ui';
 import { uploadAttachment } from '@/api';
 
+const mockDeleteTreatment = vi.fn();
+const mockUpdatePatientClinicalWorkItem = vi.fn();
+
 vi.mock('@/api', () => ({
     updatePatient: vi.fn(),
-    deleteTreatment: vi.fn(),
+    deleteTreatment: (...args) => mockDeleteTreatment(...args),
     uploadAttachment: vi.fn(),
     deleteAttachment: vi.fn(),
     createPrescription: vi.fn(),
-    updatePatientClinicalWorkItem: vi.fn(),
+    updatePatientClinicalWorkItem: (...args) => mockUpdatePatientClinicalWorkItem(...args),
 }));
 
 vi.mock('@/shared/ui', () => ({
@@ -185,5 +189,103 @@ describe('usePatientRecordActions - handleFileUpload', () => {
 
         expect(uploadAttachment).not.toHaveBeenCalled();
         expect(toast.error).not.toHaveBeenCalled();
+    });
+});
+
+describe('usePatientRecordActions.handleRemoveWorkItemOrTreatment', () => {
+    let queryClient;
+    let refetchHistory;
+    let refetchWorkspace;
+
+    const createWrapper = () => {
+        const Wrapper = ({ children }) => (
+            <QueryClientProvider client={queryClient}>
+                {children}
+            </QueryClientProvider>
+        );
+        Wrapper.displayName = 'QueryClientWrapper';
+        return Wrapper;
+    };
+
+    const renderActionsHook = () =>
+        renderHook(
+            () =>
+                usePatientRecordActions({
+                    id: '101',
+                    patient: { id: 101 },
+                    navigate: vi.fn(),
+                    t: (_k, fallback) => (typeof fallback === 'string' ? fallback : _k),
+                    refetchPatient: vi.fn(),
+                    refetchAttachments: vi.fn(),
+                    refetchHistory,
+                    refetchWorkspace,
+                    createPaymentMutate: vi.fn(),
+                    deletePaymentMutate: vi.fn(),
+                    setIsEditPatientOpen: vi.fn(),
+                    setIsPaymentModalOpen: vi.fn(),
+                    setIsTreatmentSheetOpen: vi.fn(),
+                    setIsRxModalOpen: vi.fn(),
+                    setEditingTreatmentId: vi.fn(),
+                    setNewTreatment: vi.fn(),
+                    getInitialTreatment: () => ({}),
+                }),
+            { wrapper: createWrapper() },
+        );
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        refetchHistory = vi.fn().mockResolvedValue({});
+        refetchWorkspace = vi.fn().mockResolvedValue({});
+        mockDeleteTreatment.mockResolvedValue({});
+        mockUpdatePatientClinicalWorkItem.mockResolvedValue({});
+    });
+
+    it('calls deleteTreatment with treatmentId for an enriched work_item linked to a treatment', async () => {
+        const { result } = renderActionsHook();
+        await act(async () => {
+            await result.current.handleRemoveWorkItemOrTreatment({
+                id: 12,
+                sourceType: 'work_item',
+                workItemId: 12,
+                treatmentId: 55,
+            });
+        });
+
+        expect(mockDeleteTreatment).toHaveBeenCalledWith(55);
+        expect(mockUpdatePatientClinicalWorkItem).not.toHaveBeenCalled();
+        expect(refetchHistory).toHaveBeenCalledTimes(1);
+        expect(refetchWorkspace).toHaveBeenCalledTimes(1);
+        expect(toast.success).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows error toast and does not fake success for ve-* visual-only items', async () => {
+        const { result } = renderActionsHook();
+        await act(async () => {
+            await result.current.handleRemoveWorkItemOrTreatment({
+                id: 've-legacy-ts-99',
+                sourceType: 'visual_finding',
+            });
+        });
+
+        expect(mockDeleteTreatment).not.toHaveBeenCalled();
+        expect(mockUpdatePatientClinicalWorkItem).not.toHaveBeenCalled();
+        expect(toast.error).toHaveBeenCalledTimes(1);
+        expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('cancels unlinked native work items via updatePatientClinicalWorkItem', async () => {
+        const { result } = renderActionsHook();
+        await act(async () => {
+            await result.current.handleRemoveWorkItemOrTreatment({
+                id: 77,
+                sourceType: 'work_item',
+                workItemId: 77,
+            });
+        });
+
+        expect(mockUpdatePatientClinicalWorkItem).toHaveBeenCalledWith('101', 77, { status: 'cancelled' });
+        expect(mockDeleteTreatment).not.toHaveBeenCalled();
+        expect(toast.success).toHaveBeenCalledTimes(1);
     });
 });

@@ -56,5 +56,10 @@ async def validate_work_item_lab_link(db, *, tenant_id, work_item, order):
 def validate_treatment_lab_link(treatment, order):
     if not matching_procedure(treatment.procedure, order.work_type):
         raise ValueError('إجراء طلب المعمل لا يطابق العلاج')
-    if not lab_order_matches_tooth(order.tooth_number, treatment.tooth_number):
+    tx_teeth = set(getattr(treatment, 'tooth_keys', None) or [])
+    order_teeth = parse_lab_order_teeth(order.tooth_number)
+    if tx_teeth and order_teeth:
+        if not (order_teeth.issubset(tx_teeth) or tx_teeth.issubset(order_teeth)):
+            raise ValueError('سن طلب المعمل لا يطابق العلاج')
+    elif not lab_order_matches_tooth(order.tooth_number, treatment.tooth_number):
         raise ValueError('سن طلب المعمل لا يطابق العلاج')

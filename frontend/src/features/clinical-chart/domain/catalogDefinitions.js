@@ -11,6 +11,7 @@ export const CANONICAL_PROCEDURES = [
         category: 'restorative',
         kind: 'procedure',
         allowed_target_kinds: ['surface'],
+        allow_multiple_targets: false,
         description: 'Direct composite resin restoration placed on specific tooth surfaces.',
     },
     {
@@ -20,6 +21,7 @@ export const CANONICAL_PROCEDURES = [
         category: 'endodontic',
         kind: 'procedure',
         allowed_target_kinds: ['tooth', 'root', 'canal'],
+        allow_multiple_targets: false,
         description: 'Complete root canal treatment encompassing tooth, root, and canal anatomical targets.',
     },
     {
@@ -29,6 +31,7 @@ export const CANONICAL_PROCEDURES = [
         category: 'prosthodontic',
         kind: 'procedure',
         allowed_target_kinds: ['tooth'],
+        allow_multiple_targets: false,
         requires_lab: true,
         description: 'Fixed single extra-coronal crown restoration targeting an individual tooth.',
     },
@@ -39,6 +42,7 @@ export const CANONICAL_PROCEDURES = [
         category: 'prosthodontic',
         kind: 'procedure',
         allowed_target_kinds: ['tooth'],
+        allow_multiple_targets: true,
         requires_lab: true,
         description: 'Fixed multi-unit partial denture (bridge) spanning multiple tooth targets.',
     },
@@ -49,6 +53,7 @@ export const CANONICAL_PROCEDURES = [
         category: 'implantology',
         kind: 'procedure',
         allowed_target_kinds: ['tooth', 'root'],
+        allow_multiple_targets: false,
         description: 'Endosseous dental implant fixture placed in tooth/root anatomical site.',
     },
     {
@@ -58,6 +63,7 @@ export const CANONICAL_PROCEDURES = [
         category: 'implantology',
         kind: 'procedure',
         allowed_target_kinds: ['tooth'],
+        allow_multiple_targets: false,
         requires_lab: true,
         description: 'Implant-supported prosthetic crown restoration targeting tooth position.',
     },
@@ -68,6 +74,7 @@ export const CANONICAL_PROCEDURES = [
         category: 'oral-surgery',
         kind: 'procedure',
         allowed_target_kinds: ['tooth'],
+        allow_multiple_targets: false,
         description: 'Surgical or non-surgical exodontia of a specific tooth.',
     },
     {
@@ -77,6 +84,7 @@ export const CANONICAL_PROCEDURES = [
         category: 'prosthodontic',
         kind: 'procedure',
         allowed_target_kinds: ['tooth'],
+        allow_multiple_targets: true,
         requires_lab: true,
         description: 'Removable partial or complete denture spanning multiple teeth.',
     },
@@ -85,6 +93,24 @@ export const CANONICAL_PROCEDURES = [
 export const CANONICAL_PROCEDURES_BY_CODE = new Map(
     CANONICAL_PROCEDURES.map((p) => [p.code, p])
 );
+
+/**
+ * Determine whether a procedure allows combining multiple teeth into one treatment/work item.
+ * Mirrors backend/clinical/catalog.py `allow_multiple_targets` (PROS_BRIDGE and PROS_DENTURE only).
+ */
+export function supportsCombinedMultiTooth(procedureName, matchedProcedure = null, chartBehavior = null) {
+    if (matchedProcedure?.allow_multiple_targets === true) return true;
+    const explicitCode =
+        matchedProcedure?.canonical_code
+        || matchedProcedure?.code
+        || chartBehavior?.effectiveTemplate
+        || chartBehavior?.canonicalCode
+        || null;
+    if (explicitCode && CANONICAL_PROCEDURES_BY_CODE.has(explicitCode)) {
+        return Boolean(CANONICAL_PROCEDURES_BY_CODE.get(explicitCode).allow_multiple_targets);
+    }
+    return /\b(bridge|denture)\b|جسر|كوبري|طقم/i.test(String(procedureName || ''));
+}
 
 export const CANONICAL_FINDINGS = [
     {

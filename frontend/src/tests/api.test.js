@@ -3,7 +3,7 @@ import {
     api, API_URL, login, registerClinic, getMe,
     getPatients, getPatient, createPatient, updatePatient, deletePatient,
     getAppointments, createAppointment,
-    createPayment, getFinancialStats, getDashboardStats,
+    createPayment, getDashboardStats,
     getProcedures, createProcedure,
     getExpenses, createExpense,
     getNotifications,
@@ -95,8 +95,6 @@ describe('API Module', () => {
         const data = { patient_id: 1, amount: 500 };
         await createPayment(data);
         expect(api.post).toHaveBeenCalledWith('/api/v1/payments', data);
-        await getFinancialStats();
-        expect(api.get).toHaveBeenCalledWith('/api/v1/expenses/stats');
         await getDashboardStats();
         expect(api.get).toHaveBeenCalledWith('/api/v1/stats/dashboard');
     });

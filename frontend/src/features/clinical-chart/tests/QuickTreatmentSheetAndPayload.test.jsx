@@ -157,6 +157,10 @@ vi.mock('@/hooks/usePatientDetails', () => ({
         isLoading: false,
         refetch: vi.fn(),
     }),
+    usePatientClinicalAttachmentLinks: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
+    useCreateClinicalAttachmentLink: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useDeleteClinicalAttachmentLink: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    usePatientCareSessions: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
     useCreatePayment: () => ({ mutateAsync: vi.fn() }),
     useDeletePayment: () => ({ mutateAsync: vi.fn() }),
     useTenantFeatures: () => ({ data: mockTenantFeatures, isLoading: false }),
@@ -414,7 +418,6 @@ describe('U4D #1: buildTreatmentPayload Golden Contract Parity (7 Input Shapes +
                     isOpen={true}
                     onClose={vi.fn()}
                     onSave={sheetSave}
-                    onOpenDetails={vi.fn()}
                     initialData={sharedInitialData}
                     procedures={mockProcedures}
                 />
@@ -470,7 +473,6 @@ describe('U4D #2–#4: QuickTreatmentSheet — Editing, BOM Visibility, Double-T
                 isOpen={true}
                 onClose={onClose}
                 onSave={onSave}
-                onOpenDetails={vi.fn()}
                 initialData={initialUnpriced}
                 procedures={mockProcedures}
             />,
@@ -526,7 +528,6 @@ describe('U4D #2–#4: QuickTreatmentSheet — Editing, BOM Visibility, Double-T
                 isOpen={true}
                 onClose={vi.fn()}
                 onSave={onSave}
-                onOpenDetails={vi.fn()}
                 initialData={{
                     date: '2026-10-21',
                     procedure: 'حشوة تجميلي خاص',
@@ -551,8 +552,7 @@ describe('U4D #2–#4: QuickTreatmentSheet — Editing, BOM Visibility, Double-T
         });
     });
 
-    it('3. "More details" invokes onOpenDetails preserving edited price, status, and resolved BOM materials', async () => {
-        const onOpenDetails = vi.fn();
+    it('3. "More details" toggles inline advanced canal/session/complication fields without leaving QuickTreatmentSheet', async () => {
         const onClose = vi.fn();
 
         render(
@@ -560,7 +560,6 @@ describe('U4D #2–#4: QuickTreatmentSheet — Editing, BOM Visibility, Double-T
                 isOpen={true}
                 onClose={onClose}
                 onSave={vi.fn()}
-                onOpenDetails={onOpenDetails}
                 initialData={{
                     date: '2026-10-21',
                     procedure: 'حشو كومبوزيت -- Composite Filling Class I',
@@ -580,69 +579,22 @@ describe('U4D #2–#4: QuickTreatmentSheet — Editing, BOM Visibility, Double-T
             expect(screen.getByTestId('quick-treatment-cost-input').value).toBe('550');
         });
 
-        // Clinician overrides price to 620 and sets status to Pending before clicking More details
-        fireEvent.change(screen.getByTestId('quick-treatment-cost-input'), {
-            target: { value: '620' },
-        });
-        fireEvent.click(screen.getByTestId('quick-treatment-status-Pending'));
-
+        expect(document.getElementById('treatment-canal-count')).toBeNull();
         fireEvent.click(screen.getByTestId('quick-treatment-more-details-button'));
 
-        expect(onClose).toHaveBeenCalled();
-        expect(onOpenDetails).toHaveBeenCalledWith(
-            expect.objectContaining({
-                procedure: 'حشو كومبوزيت -- Composite Filling Class I',
-                cost: '620',
-                status: 'Pending',
-                surfaces: ['M', 'O'],
-                escalated_from_quick_sheet: true,
-                consumedMaterials: expect.arrayContaining([
-                    expect.objectContaining({ material_id: 201, quantity: 1.5 }),
-                ]),
-            }),
-        );
+        expect(onClose).not.toHaveBeenCalled();
+        expect(document.getElementById('treatment-canal-count')).toBeInTheDocument();
     });
 
-    it.each([
-        [
-            'stock shortage error',
-            {
-                response: {
-                    status: 400,
-                    data: { detail: 'نقص في مخزون الكومبوزيت (Insufficient stock)' },
-                },
-                message: 'Stock shortage',
+    it('4. handles clinical link errors inline without closing the sheet', async () => {
+        const mockError = {
+            response: {
+                status: 422,
+                data: { detail: 'CLINICAL_LINK_TARGET_MISMATCH' },
             },
-        ],
-        [
-            'open-session conflict (CONFIRM_OPEN_REQUIRED)',
-            {
-                response: {
-                    status: 409,
-                    data: {
-                        detail: {
-                            code: 'CONFIRM_OPEN_REQUIRED',
-                            stock_item_id: 44,
-                            material_info: 'Composite Syringe',
-                        },
-                    },
-                },
-                message: 'CONFIRM_OPEN_REQUIRED',
-            },
-        ],
-        [
-            'clinical plan link error (CLINICAL_LINK_TARGET_MISMATCH)',
-            {
-                response: {
-                    status: 422,
-                    data: { detail: 'CLINICAL_LINK_TARGET_MISMATCH' },
-                },
-                message: 'CLINICAL_LINK_TARGET_MISMATCH',
-            },
-        ],
-    ])('4. escalates %s via onOpenDetails with preserved edits and original error', async (_label, mockError) => {
+            message: 'CLINICAL_LINK_TARGET_MISMATCH',
+        };
         const onSave = vi.fn().mockRejectedValue(mockError);
-        const onOpenDetails = vi.fn();
         const onClose = vi.fn();
 
         render(
@@ -650,7 +602,6 @@ describe('U4D #2–#4: QuickTreatmentSheet — Editing, BOM Visibility, Double-T
                 isOpen={true}
                 onClose={onClose}
                 onSave={onSave}
-                onOpenDetails={onOpenDetails}
                 initialData={{
                     date: '2026-10-21',
                     procedure: 'حشو كومبوزيت -- Composite Filling Class I',
@@ -664,24 +615,12 @@ describe('U4D #2–#4: QuickTreatmentSheet — Editing, BOM Visibility, Double-T
             />,
         );
 
-        // Edit price before saving
-        fireEvent.change(screen.getByTestId('quick-treatment-cost-input'), {
-            target: { value: '590' },
-        });
-
         fireEvent.click(screen.getByTestId('quick-treatment-save-button'));
 
         await waitFor(() => {
-            expect(onOpenDetails).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    cost: '590',
-                    status: 'Done',
-                    escalated_from_quick_sheet: true,
-                    escalation_error: mockError,
-                }),
-            );
+            expect(screen.getByTestId('clinical-link-error-banner')).toBeInTheDocument();
         });
-        expect(onClose).toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
     });
 });
 
@@ -782,7 +721,6 @@ describe('N3: Multi-tooth quick treatment apply', () => {
                         isOpen={true}
                         onClose={props.onClose || vi.fn()}
                         onSave={props.onSave || vi.fn()}
-                        onOpenDetails={props.onOpenDetails || vi.fn()}
                         onSelectionChange={props.onSelectionChange || vi.fn()}
                         initialData={props.initialData || {
                             tooth_number: 'UR6',
@@ -1036,6 +974,8 @@ describe('N3: Multi-tooth quick treatment apply', () => {
         // Total cost is 32 * 100 = 3200
         expect(screen.getByTestId('quick-treatment-total-cost-summary')).toHaveTextContent('3200');
 
+        // Prosthetics default to combined treatment; switch to separate mode to verify the 32-tooth sequential cap
+        fireEvent.click(screen.getByTestId('treatment-mode-separate'));
         fireEvent.click(screen.getByTestId('quick-treatment-save-button'));
 
         await waitFor(() => {
@@ -1336,6 +1276,46 @@ describe('N3: Multi-tooth quick treatment apply', () => {
         expect(onSave.mock.calls[0][0].consumedMaterials).toEqual([
             expect.objectContaining({ material_id: 301, quantity: 2 }),
         ]);
+    });
+
+    it('serializes non-empty canals into canal_lengths JSON and omits raw canals in buildTreatmentPayload', () => {
+        const payload = buildTreatmentPayload({
+            patient_id: 101,
+            procedure: 'Root Canal Treatment',
+            tooth_number: 'UR6',
+            cost: '800',
+            canal_count: '2',
+            canals: [
+                { name: 'MB', length: '21' },
+                { name: ' ', length: '' },
+                { name: 'DB', length: '19.5' },
+            ],
+        });
+
+        expect(payload).not.toHaveProperty('canals');
+        expect(JSON.parse(payload.canal_lengths)).toEqual([
+            { name: 'MB', length: '21' },
+            { name: 'DB', length: '19.5' },
+        ]);
+
+        const legacyTextPayload = buildTreatmentPayload({
+            patient_id: 101,
+            procedure: 'Root Canal Treatment',
+            tooth_number: 'UR6',
+            canals: [{ name: '', length: '' }],
+            canal_lengths: 'MB 20mm / DB 19mm',
+        });
+        expect(legacyTextPayload).not.toHaveProperty('canals');
+        expect(legacyTextPayload.canal_lengths).toBe('MB 20mm / DB 19mm');
+
+        const clearedJsonPayload = buildTreatmentPayload({
+            patient_id: 101,
+            procedure: 'Root Canal Treatment',
+            tooth_number: 'UR6',
+            canals: [{ name: '', length: '' }],
+            canal_lengths: JSON.stringify([{ name: 'MB', length: '20' }]),
+        });
+        expect(clearedJsonPayload.canal_lengths).toBeNull();
     });
 });
 

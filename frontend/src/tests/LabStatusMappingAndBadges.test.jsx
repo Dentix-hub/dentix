@@ -151,6 +151,51 @@ describe('Slice S29: Lab Status Mapping, Work-Item Badge Notification & Duplicat
             expect(metadata).toHaveTextContent('Porcelain');
             expect(metadata).toHaveTextContent(/Shade: A1/i);
         });
+
+        it('attaches completed crown lab order badge only to PROS_CROWN and never to REST_COMPOSITE on the same tooth', () => {
+            const mockToothState = {
+                findings: [],
+                procedures: [
+                    {
+                        id: 'proc-filling',
+                        code: 'REST_COMPOSITE',
+                        name: 'Composite Restoration',
+                        status: 'completed',
+                    },
+                    {
+                        id: 'proc-crown',
+                        code: 'PROS_CROWN',
+                        name: 'Crown Restoration',
+                        status: 'active',
+                    },
+                ],
+            };
+
+            const mockLabOrders = [
+                {
+                    id: 77,
+                    tooth_number: '16',
+                    work_type: 'Crown Restoration',
+                    status: 'completed',
+                    shade: 'A2',
+                    material: 'Zirconia',
+                },
+            ];
+
+            render(
+                <ClinicalChartInspector
+                    copy={mockCopy}
+                    selection={{ toothKey: '16' }}
+                    toothState={mockToothState}
+                    labOrders={mockLabOrders}
+                    patientId={42}
+                />
+            );
+
+            expect(screen.getByTestId('lab-status-badge-proc-crown')).toBeInTheDocument();
+            expect(screen.queryByTestId('lab-status-badge-proc-filling')).not.toBeInTheDocument();
+            expect(screen.queryByTestId('item-shade-material-proc-filling')).not.toBeInTheDocument();
+        });
     });
 
     describe('G12-M11: DentalChartSVG Tooth Lab Ready Badge', () => {

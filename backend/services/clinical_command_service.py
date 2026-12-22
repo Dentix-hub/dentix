@@ -1235,7 +1235,6 @@ class ClinicalCommandService:
                     legacy_tx.status = "Done"
                 elif target_status == "active":
                     legacy_tx.status = "In Progress"
-                legacy_tx.updated_at = now
                 legacy_treatment_status = legacy_tx.status
 
         # Create pending charge on transition to completed (unless linked to legacy treatment)
@@ -1772,17 +1771,28 @@ class ClinicalCommandService:
         legacy_tooth_statuses: List[schemas.ToothStatus] = []
 
         if tooth_num is not None:
+            from sqlalchemy import or_
+
             t_stmt = (
                 select(models.Treatment)
                 .options(selectinload(models.Treatment.treatment_sessions))
                 .where(
                     models.Treatment.tenant_id == self.tenant_id,
                     models.Treatment.patient_id == patient_id,
-                    models.Treatment.tooth_number == tooth_num,
+                    models.Treatment.is_deleted == False,  # noqa: E712
+                    or_(
+                        models.Treatment.tooth_number == tooth_num,
+                        models.Treatment.tooth_numbers.is_not(None),
+                    ),
                 )
                 .order_by(models.Treatment.id.asc())
             )
-            t_rows = (await self.db.execute(t_stmt)).scalars().all()
+            t_candidates = (await self.db.execute(t_stmt)).scalars().all()
+            t_rows = [
+                t
+                for t in t_candidates
+                if t.tooth_number == tooth_num or tooth_key in (t.tooth_keys or [])
+            ]
             legacy_treatments = [schemas.Treatment.model_validate(t) for t in t_rows]
 
             ts_stmt = (

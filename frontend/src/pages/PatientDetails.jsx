@@ -20,6 +20,9 @@ import {
     usePatientPayments,
     usePatientLabOrders,
     usePatientAttachments,
+    usePatientClinicalAttachmentLinks,
+    useCreateClinicalAttachmentLink,
+    useDeleteClinicalAttachmentLink,
     useCreatePayment,
     useDeletePayment,
     useTenantFeatures,
@@ -275,7 +278,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     const [editingTreatmentId, setEditingTreatmentId] = useState(null);
     const [selectedToothCondition, setSelectedToothCondition] = useState('Healthy');
 
-    const { data: teethStatus = {}, refetch: refetchTeeth } = usePatientTeeth(id, activeTab !== 'chart' || !canViewClinical);
+    const { data: teethStatus = {}, refetch: refetchTeeth } = usePatientTeeth(id, activeTab === 'chart' && canViewClinical);
     const {
         data: workspaceSnapshot,
         isLoading: workspaceLoading,
@@ -639,8 +642,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         });
     }, [effectiveSnapshot, id, isPediatric, handleModalToothSelect]);
 
-    const [localTeethStatus] = useState(null);
-    const effectiveTeethStatus = localTeethStatus ?? (workspaceSnapshot ? adaptedChart.teethStatus : teethStatus);
+    const effectiveTeethStatus = workspaceSnapshot ? adaptedChart.teethStatus : teethStatus;
     effectiveTeethStatusRef.current = effectiveTeethStatus;
 
     const { data: history = EMPTY_ARRAY, refetch: refetchHistory } = usePatientTreatments(
@@ -658,7 +660,27 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         isLoading: attachmentsLoading,
         refetch: refetchAttachments,
         isPollingStalled: isAttachmentsPollingStalled,
-    } = usePatientAttachments(id, activeTab === 'files');
+    } = usePatientAttachments(id, activeTab === 'files' || (activeTab === 'chart' && canViewClinical));
+    const {
+        data: attachmentLinks = EMPTY_ARRAY,
+        refetch: refetchAttachmentLinks,
+    } = usePatientClinicalAttachmentLinks(
+        id,
+        {},
+        { enabled: Boolean(id) && canViewClinical && activeTab === 'chart' },
+    );
+    const createAttachmentLinkMutation = useCreateClinicalAttachmentLink();
+    const deleteAttachmentLinkMutation = useDeleteClinicalAttachmentLink();
+    const handleCreateAttachmentLink = useCallback(async (payload) => {
+        if (!id) return;
+        await createAttachmentLinkMutation.mutateAsync({ patientId: id, data: payload });
+        await refetchAttachmentLinks?.();
+    }, [id, createAttachmentLinkMutation, refetchAttachmentLinks]);
+    const handleDeleteAttachmentLink = useCallback(async (linkId) => {
+        if (!id) return;
+        await deleteAttachmentLinkMutation.mutateAsync({ patientId: id, linkId });
+        await refetchAttachmentLinks?.();
+    }, [id, deleteAttachmentLinkMutation, refetchAttachmentLinks]);
 
     const { mutateAsync: createPaymentMutate } = useCreatePayment();
     const { mutateAsync: deletePaymentMutate } = useDeletePayment();
@@ -1004,6 +1026,9 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                                 handleRemoveWorkItemOrTreatment={handleRemoveWorkItemOrTreatment}
                                 handleStartRctSession={handleStartRctSession}
                                 attachments={attachments}
+                                attachmentLinks={attachmentLinks}
+                                onCreateAttachmentLink={handleCreateAttachmentLink}
+                                onDeleteAttachmentLink={handleDeleteAttachmentLink}
                                 isTreatmentPlansEnabled={isTreatmentPlansEnabled}
                                 activeOverlayPlanId={activeOverlayPlanId}
                                 activeOverlayPhaseId={activeOverlayPhaseId}

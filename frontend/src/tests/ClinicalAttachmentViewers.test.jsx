@@ -12,7 +12,6 @@ import LinkClinicalAttachmentModal from '../features/clinical-attachments/compon
 import ClinicalChartInspector from '../features/clinical-chart/components/ClinicalChartInspector';
 import { CLINICAL_CHART_COPY } from '../features/clinical-chart/components/clinicalChartWorkspaceCopy';
 import CareSessionActiveBanner from '../features/care-sessions/CareSessionActiveBanner';
-import RctStructuredCard from '../features/care-sessions/RctStructuredCard';
 import PatientFiles from '../features/patients/PatientTabs/PatientFiles';
 
 // Mock react-i18next
@@ -297,33 +296,6 @@ describe('Slice S24: Clinical Attachment Diagnostic Viewers (G15-M03..M05, M07..
             expect(screen.getByTestId('session-images-badge')).toBeInTheDocument();
             expect(screen.getByTestId('banner-session-images-strip')).toBeInTheDocument();
             expect(screen.getByTestId('banner-session-image-99')).toBeInTheDocument();
-        });
-
-        it('RctStructuredCard Images & X-Rays tab renders session images gallery', () => {
-            render(
-                <RctStructuredCard
-                    session={mockSession}
-                    toothKey="36"
-                    onUpdateStepStatus={vi.fn()}
-                    onSaveObservation={vi.fn()}
-                    onFinishSession={vi.fn()}
-                    attachments={mockAttachments}
-                    attachmentLinks={mockLinks}
-                />
-            );
-
-            const imagesTabBtn = screen.getByTestId('tab-rct-images');
-            expect(imagesTabBtn).toBeInTheDocument();
-            fireEvent.click(imagesTabBtn);
-
-            const grid = screen.getByTestId('session-images-grid');
-            expect(grid).toBeInTheDocument();
-            expect(screen.getByTestId('session-image-thumbnail-99')).toBeInTheDocument();
-            expect(screen.getByTestId('session-image-purpose-99')).toHaveTextContent('Working Length X-Ray');
-
-            // Clicking opens lightbox
-            fireEvent.click(screen.getByTestId('session-image-thumbnail-99'));
-            expect(screen.getByTestId('diagnostic-image-lightbox')).toBeInTheDocument();
         });
     });
 

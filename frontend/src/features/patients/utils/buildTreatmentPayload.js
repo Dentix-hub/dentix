@@ -45,23 +45,58 @@ export function buildTreatmentPayload(
     const surfaceStr = surfaceList.join('') || treatment.surface || null;
     const targetKind = surfaceList.length > 0 ? 'surface' : (treatment.target_kind || 'tooth');
 
+    const { canals, ...restTreatment } = treatment;
+    const hasCanalsField = Object.prototype.hasOwnProperty.call(treatment, 'canals');
+    const normalizedCanals = Array.isArray(canals)
+        ? canals
+            .map((canal) => ({
+                name: String(canal?.name ?? '').trim(),
+                length: String(canal?.length ?? '').trim(),
+            }))
+            .filter((canal) => canal.name !== '' || canal.length !== '')
+        : [];
+
+    let serializedCanalLengths;
+    if (normalizedCanals.length > 0) {
+        serializedCanalLengths = JSON.stringify(normalizedCanals);
+    } else if (hasCanalsField) {
+        const existingRaw = typeof treatment.canal_lengths === 'string'
+            ? treatment.canal_lengths.trim()
+            : '';
+        if (existingRaw) {
+            let isJsonArray = false;
+            try {
+                isJsonArray = Array.isArray(JSON.parse(existingRaw));
+            } catch {
+                isJsonArray = false;
+            }
+            serializedCanalLengths = isJsonArray ? null : existingRaw;
+        } else {
+            serializedCanalLengths = null;
+        }
+    }
+
     return {
-        ...treatment,
-        patient_id: treatment.patient_id,
-        doctor_id: treatment.doctor_id,
-        tooth_number: palmerToFdi(treatment.tooth_number) || null,
+        ...restTreatment,
+        patient_id: restTreatment.patient_id,
+        doctor_id: restTreatment.doctor_id,
+        tooth_number: palmerToFdi(restTreatment.tooth_number) || null,
+        ...(typeof restTreatment.tooth_numbers === 'string' && restTreatment.tooth_numbers.trim()
+            ? { tooth_numbers: restTreatment.tooth_numbers.trim() }
+            : {}),
         surface: surfaceStr,
         surfaces: surfaceList.length > 0 ? surfaceList : undefined,
         target_kind: targetKind,
-        clinical_work_item_id: !isEditing && treatment.clinical_work_item_id ? treatment.clinical_work_item_id : undefined,
-        procedure_id: safeProcedures.find((p) => p.name === treatment.procedure)?.id,
-        cost: parseFloat(treatment.cost) || 0,
-        discount: parseFloat(treatment.discount) || 0,
-        status: treatment.status || 'Done',
-        notes: treatment.notes,
-        canal_count: !isNaN(parseInt(treatment.canal_count)) ? parseInt(treatment.canal_count, 10) : null,
-        sessions: treatment.sessions,
-        complications: treatment.complications,
+        clinical_work_item_id: !isEditing && restTreatment.clinical_work_item_id ? restTreatment.clinical_work_item_id : undefined,
+        procedure_id: safeProcedures.find((p) => p.name === restTreatment.procedure)?.id,
+        cost: parseFloat(restTreatment.cost) || 0,
+        discount: parseFloat(restTreatment.discount) || 0,
+        status: restTreatment.status || 'Done',
+        notes: restTreatment.notes,
+        canal_count: !isNaN(parseInt(restTreatment.canal_count)) ? parseInt(restTreatment.canal_count, 10) : null,
+        ...(serializedCanalLengths !== undefined ? { canal_lengths: serializedCanalLengths } : {}),
+        sessions: restTreatment.sessions,
+        complications: restTreatment.complications,
         consumedMaterials: cleanedMaterials,
         skip_stock_check: forceSkipStock,
     };

@@ -1892,3 +1892,122 @@ async def test_later_event_condition_wins_over_older_completed_work_item(
         ).get_workspace_snapshot(101)
 
         assert snapshot.teeth["26"].condition == "Decayed"
+
+
+@pytest.mark.asyncio
+async def test_vnext_primary_uncovered_deduplicates_native_treatment(
+    workspace_test_engine,
+):
+    """VNEXT_PRIMARY with UNCOVERED coverage must not duplicate a native-linked treatment."""
+    with Session(workspace_test_engine) as session:
+        _enable_vnext_primary(session, tenant_id=1)
+        now = datetime(2026, 2, 10, 9, 0, tzinfo=timezone.utc)
+        session.add(
+            Treatment(
+                id=950,
+                tenant_id=1,
+                patient_id=101,
+                tooth_number=16,
+                procedure="Crown",
+                cost=500.0,
+                status="Done",
+                date=now,
+            )
+        )
+        session.add(
+            ClinicalWorkItem(
+                id=951,
+                tenant_id=1,
+                patient_id=101,
+                kind="procedure",
+                code="PROS_CROWN",
+                status="completed",
+                created_at=now,
+            )
+        )
+        session.add(
+            ClinicalWorkItemTarget(
+                tenant_id=1,
+                work_item_id=951,
+                target_kind="tooth",
+                tooth_key="16",
+            )
+        )
+        session.add(
+            ClinicalEvent(
+                id=952,
+                tenant_id=1,
+                patient_id=101,
+                work_item_id=951,
+                event_type="procedure_recorded",
+                payload={
+                    "kind": "procedure",
+                    "canonical_code": "PROS_CROWN",
+                    "treatment_id": 950,
+                },
+                occurred_at=now,
+                created_at=now,
+            )
+        )
+        session.add(
+            ClinicalEventTarget(
+                tenant_id=1,
+                event_id=952,
+                target_kind="tooth",
+                tooth_key="16",
+            )
+        )
+        session.commit()
+
+        snapshot = await ClinicalWorkspaceService(
+            AsyncSessionWrapper(session),
+            tenant_id=1,
+        ).get_workspace_snapshot(101)
+
+        assert snapshot.read_mode == "VNEXT_PRIMARY"
+        assert len(snapshot.work_items) == 1
+        assert snapshot.work_items[0].id == 951
+        assert len(snapshot.teeth["16"].procedures) == 1
+
+
+@pytest.mark.asyncio
+async def test_multi_tooth_marker_emits_marker_for_all_spanned_teeth(
+    workspace_test_engine,
+):
+    """Combined multi-tooth MARKER treatments emit markers on every valid spanned tooth."""
+    from backend.models import ProcedureChartStyle
+
+    with Session(workspace_test_engine) as session:
+        now = datetime(2026, 2, 11, 9, 0, tzinfo=timezone.utc)
+        session.add(
+            ProcedureChartStyle(
+                tenant_id=1,
+                procedure_name="Custom Splint",
+                template="MARKER",
+                color_key="blue",
+            )
+        )
+        session.add(
+            Treatment(
+                id=961,
+                tenant_id=1,
+                patient_id=101,
+                tooth_number=14,
+                tooth_numbers="14,15,16",
+                procedure="Custom Splint",
+                cost=300.0,
+                status="Done",
+                date=now,
+            )
+        )
+        session.commit()
+
+        snapshot = await ClinicalWorkspaceService(
+            AsyncSessionWrapper(session),
+            tenant_id=1,
+        ).get_workspace_snapshot(101)
+
+        for tk in ("14", "15", "16"):
+            marker_ids = [m.marker_id for m in snapshot.teeth[tk].markers]
+            assert f"marker-legacy-961-{tk}" in marker_ids
+

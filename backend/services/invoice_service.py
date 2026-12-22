@@ -97,6 +97,7 @@ class InvoiceService:
                     "procedure": treatment.procedure,
                     "diagnosis": treatment.diagnosis,
                     "tooth_number": treatment.tooth_number,
+                    "tooth_numbers": treatment.tooth_numbers,
                     "status": treatment.status,
                     "cost": cost,
                     "discount": discount,

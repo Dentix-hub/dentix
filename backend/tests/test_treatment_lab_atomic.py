@@ -80,26 +80,6 @@ async def test_direct_order_cannot_override_in_clinic_choice(async_db_session, t
 
 
 @pytest.mark.asyncio
-async def test_multi_procedure_failure_rolls_back_prior_treatment_order_and_payment(async_db_session, test_user, test_patient, monkeypatch):
-    monkeypatch.setattr(FeatureFlagService, 'is_feature_enabled', AsyncMock(return_value=True))
-    lab = models.Laboratory(name='Multi Lab', tenant_id=test_user.tenant_id)
-    async_db_session.add(lab)
-    await async_db_session.commit()
-    before = (await async_db_session.execute(select(func.count(models.Treatment.id)))).scalar_one()
-    payload = schemas.ToothMultiProcedureCreate(patient_id=test_patient.id, tooth_number=16, procedures=[
-        {'procedure': 'Crown', 'cost': '500', 'lab_choice': 'external_lab', 'lab_order': {'laboratory_id': lab.id, 'work_type': 'Crown', 'tooth_number': '16', 'cost': '200', 'paid_now': '50'}},
-        {'procedure': 'Crown', 'cost': '500'},
-    ])
-    with pytest.raises(HTTPException) as exc:
-        await TreatmentService(async_db_session, test_user.tenant_id, test_user).create_multi_procedure_treatment(payload)
-    assert exc.value.status_code == 422
-    await async_db_session.rollback()
-    assert (await async_db_session.execute(select(func.count(models.Treatment.id)))).scalar_one() == before
-    assert (await async_db_session.execute(select(func.count(models.LabOrder.id)))).scalar_one() == 0
-    assert (await async_db_session.execute(select(func.count(models.LabPayment.id)))).scalar_one() == 0
-
-
-@pytest.mark.asyncio
 async def test_direct_lab_order_rejects_mismatched_procedure(async_db_session, test_user, test_patient):
     from backend.routers.laboratories import create_lab_order
     from backend.services.lab_service import LabService

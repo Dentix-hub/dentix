@@ -8,7 +8,13 @@ import DentixBottomSheet from '@/shared/ui/DentixBottomSheet';
 import { toast } from '@/shared/ui';
 import logger from '@/utils/logger';
 import { formatApiError } from '@/utils/formatApiError';
-import { formatTreatmentNotesForDisplay, isInternalLabLinkNote } from '@/utils/formatClinicalNotes';
+import {
+    extractInlineLabLinkOrderId,
+    formatTreatmentNotesForDisplay,
+    isInternalLabLinkNote,
+    mergeNotesWithLabLinkToken,
+    stripInternalLabLinkToken,
+} from '@/utils/formatClinicalNotes';
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
 import { getMaterials, getStockSummary } from '@/api/inventory';
@@ -20,7 +26,8 @@ import { EnhancedMaterialConsumption } from '@/features/inventory/components/Enh
 import { resolveProcedureSelection } from '@/features/patients/utils/resolveProcedureSelection';
 import { buildTreatmentPayload } from '@/features/patients/utils/buildTreatmentPayload';
 import { resolveEffectiveProcedureChartBehavior } from '@/features/clinical-chart/domain/procedureChartAppearance';
-import { palmerToFdi, fdiToPalmer } from '@/utils/toothUtils';
+import { supportsCombinedMultiTooth } from '@/features/clinical-chart/domain/catalogDefinitions';
+import { palmerToFdi, fdiToPalmer, parseTreatmentTeeth } from '@/utils/toothUtils';
 import {
     CLINICAL_SURFACES,
     TOOTH_CONDITIONS,
@@ -48,7 +55,6 @@ export default function QuickTreatmentSheet({
     onClose,
     onSave,
     onSaveMultiTooth = null,
-    onOpenDetails,
     onOpenCareSessions,
     initialData,
     isEditing = false,
@@ -80,6 +86,8 @@ export default function QuickTreatmentSheet({
             evalSeqRef.current += 1;
             evaluatedSignatureRef.current = '';
             isConfirmingAlertRef.current = false;
+            userPickedTreatmentModeRef.current = false;
+            setPricingMode('per_unit');
             setMedicalAlerts([]);
             setConfirmedAlertRefs(new Set());
             setIsAlertConfirmOpen(false);
@@ -131,6 +139,9 @@ export default function QuickTreatmentSheet({
     const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
     const [paymentError, setPaymentError] = useState('');
     const [labOrderMode, setLabOrderMode] = useState('combined');
+    const [treatmentMode, setTreatmentMode] = useState('separate');
+    const [pricingMode, setPricingMode] = useState('per_unit');
+    const userPickedTreatmentModeRef = useRef(false);
 
     // Phase 1B medical alert evaluation & confirmation state (flag-gated server-side)
     const [medicalAlerts, setMedicalAlerts] = useState([]);
@@ -257,7 +268,19 @@ export default function QuickTreatmentSheet({
         return raw.slice(0, 32);
     }, [isIsolatedToothPicker, selectedTeeth, treatment?.selectedTeeth, treatment?.toothKeys, treatment?.tooth_number, initialData?.selectedTeeth]);
 
+    const supportsCombinedTreatment = useMemo(
+        () => supportsCombinedMultiTooth(treatment?.procedure, matchedProcedure, chartBehavior),
+        [treatment?.procedure, matchedProcedure, chartBehavior],
+    );
+
     const isMultiTooth = !isEditing && effectiveTeeth.length > 1;
+    const isCombinedTreatment = isMultiTooth && supportsCombinedTreatment && treatmentMode === 'combined';
+    const isLumpSumPricing = isCombinedTreatment && pricingMode === 'lump_sum';
+    const editingCombinedTeeth = useMemo(
+        () => (isEditing ? parseTreatmentTeeth(treatment) : []),
+        [isEditing, treatment],
+    );
+    const isEditingCombined = isEditing && editingCombinedTeeth.length > 1;
     const combinedFdiTeeth = useMemo(() => {
         const teeth = effectiveTeeth
             .map((tk) => String(palmerToFdi(tk) || tk || '').trim())
@@ -330,11 +353,19 @@ export default function QuickTreatmentSheet({
 
         const patientId = patient?.id || initialData?.patient_id;
         if (patientId) {
-            getPatientLabOrders(patientId).then((res) => {
-                setPatientLabOrdersList(Array.isArray(res?.data) ? res.data : []);
+            const fetchLabOrders = () => getPatientLabOrders(patientId).then((res) => (Array.isArray(res?.data) ? res.data : []));
+            const ordersPromise = typeof queryClient?.fetchQuery === 'function'
+                ? queryClient.fetchQuery({
+                    queryKey: ['patient', String(patientId), 'lab-orders'],
+                    queryFn: fetchLabOrders,
+                    staleTime: 30 * 1000,
+                })
+                : fetchLabOrders();
+            ordersPromise.then((orders) => {
+                setPatientLabOrdersList(Array.isArray(orders) ? orders : []);
             }).catch(() => {});
         }
-    }, [isOpen, patient?.id, initialData?.patient_id]);
+    }, [isOpen, patient?.id, initialData?.patient_id, queryClient]);
 
     // Reset and initialize data on open
     useEffect(() => {
@@ -362,6 +393,8 @@ export default function QuickTreatmentSheet({
         setPaymentNotes('');
         setPaymentError('');
         setLabOrderMode('combined');
+        setPricingMode('per_unit');
+        userPickedTreatmentModeRef.current = false;
 
         // Only preserve an explicit condition choice if one was explicitly passed in initialData;
         // do NOT treat incidental initial diagnosis or parent selectedToothCondition as an explicit write.
@@ -407,17 +440,29 @@ export default function QuickTreatmentSheet({
             setConsumedMaterials(initialData?.consumedMaterials || []);
         }
 
-        // Escalation error recovery
-        if (normalized?.escalation_error) {
-            setTimeout(() => {
-                handleSaveErrorRef.current?.(normalized.escalation_error, false);
-            }, 0);
-        }
-
         return () => {
             isCancelled = true;
         };
     }, [isOpen, initialData]);
+
+    // Sync default multi-tooth mode AFTER the open/initialData reset effect runs.
+    useEffect(() => {
+        if (!isOpen || !isMultiTooth) return;
+        if (!supportsCombinedTreatment) {
+            userPickedTreatmentModeRef.current = false;
+            setTreatmentMode('separate');
+            setPricingMode('per_unit');
+            return;
+        }
+        if (userPickedTreatmentModeRef.current) return;
+        setTreatmentMode('combined');
+    }, [isOpen, isMultiTooth, supportsCombinedTreatment, initialData]);
+
+    useEffect(() => {
+        if (!isCombinedTreatment) {
+            setPricingMode('per_unit');
+        }
+    }, [isCombinedTreatment]);
 
     // Find linked lab order for this treatment if editing.
     // Match by treatment link, native work item, or the legacy Link:LabOrder:<id> note token.
@@ -492,7 +537,9 @@ export default function QuickTreatmentSheet({
     const numericCost = parseFloat(treatment.cost) || 0;
     const isUnpriced = numericCost === 0;
     const currentStatus = treatment.status || 'Done';
-    const totalCost = isMultiTooth ? (numericCost * effectiveTeeth.length) : numericCost;
+    const totalCost = isMultiTooth
+        ? (isLumpSumPricing ? numericCost : (numericCost * effectiveTeeth.length))
+        : numericCost;
     const totalCostFormatted = totalCost.toFixed(2);
 
     const selectedCondition = explicitToothCondition || treatment.diagnosis || selectedToothCondition || 'Healthy';
@@ -768,13 +815,16 @@ export default function QuickTreatmentSheet({
 
         const parsedCost = parseFloat(treatment.cost) || 0;
         const parsedDiscount = parseFloat(treatment.discount) || 0;
+        const maxDiscountBase = isCombinedTreatment
+            ? Number((isLumpSumPricing ? parsedCost : (parsedCost * effectiveTeeth.length)).toFixed(2))
+            : parsedCost;
         if (parsedCost < 0 || parsedDiscount < 0) {
             const msg = t('quick_treatment_sheet.errors.negative_values', 'لا يمكن أن تكون التكلفة أو الخصم قيمة سالبة');
             setValidationError(msg);
             toast.error(msg);
             return;
         }
-        if (parsedDiscount > parsedCost) {
+        if (parsedDiscount > maxDiscountBase) {
             const msg = t('quick_treatment_sheet.errors.discount_exceeds_cost', 'الخصم لا يمكن أن يتجاوز التكلفة');
             setValidationError(msg);
             toast.error(msg);
@@ -857,8 +907,6 @@ export default function QuickTreatmentSheet({
 
         try {
             const cleanTreatment = { ...treatment };
-            delete cleanTreatment.escalated_from_quick_sheet;
-            delete cleanTreatment.escalation_error;
             if (explicitToothCondition) {
                 cleanTreatment.explicit_tooth_condition = explicitToothCondition;
             }
@@ -917,32 +965,23 @@ export default function QuickTreatmentSheet({
                     await onSave(payload);
                     onClose?.();
                 } catch (error) {
-                    if (!isNativeWritesEnabled && typeof onOpenDetails === 'function') {
-                        onOpenDetails({
-                            ...cleanTreatment,
-                            cost: treatment.cost,
-                            status: currentStatus,
-                            consumedMaterials,
-                            selectedTeeth: effectiveTeeth,
-                            selectedSurfacesByTooth: effectiveSurfacesByTooth,
-                            escalated_from_quick_sheet: true,
-                            escalation_error: error,
-                        });
-                        onClose?.();
-                    } else {
-                        handleSaveError(error, forceSkipStock);
-                    }
+                    handleSaveError(error, forceSkipStock);
                 }
                 return;
             }
 
-            // Multi-tooth combined prosthetic lab order (single LabOrder spanning all selected teeth)
-            if (
+            // Multi-tooth combined treatment (1 single Treatment + 1 ClinicalWorkItem + optional 1 LabOrder)
+            // OR separate per-tooth treatments sharing 1 combined external LabOrder.
+            const hasExternalLab = Boolean(
                 isProsthetic
                 && labData.laboratory_id
                 && labData.laboratory_id !== 'in_clinic'
-                && labOrderMode === 'combined'
-            ) {
+            );
+            const shouldUseMultiToothEndpoint = (
+                isCombinedTreatment
+                || (hasExternalLab && labOrderMode === 'combined')
+            );
+            if (shouldUseMultiToothEndpoint) {
                 const seenToothNums = new Set();
                 const teethItems = [];
                 for (const toothKey of effectiveTeeth) {
@@ -975,12 +1014,20 @@ export default function QuickTreatmentSheet({
                     ? (String(labData.delivery_date).includes('T') ? labData.delivery_date : `${labData.delivery_date}T00:00:00`)
                     : undefined;
 
+                const resolvedLabChoice = (isNativeWritesEnabled && isProsthetic && labData.laboratory_id)
+                    ? (labData.laboratory_id === 'in_clinic' ? 'in_clinic' : 'external_lab')
+                    : undefined;
+                const payloadCost = isCombinedTreatment
+                    ? Number((isLumpSumPricing ? parsedCost : (parsedCost * teethItems.length)).toFixed(2))
+                    : basePayload.cost;
+
                 const multiToothPayload = {
                     patient_id: Number(patient?.id || cleanTreatment.patient_id),
                     teeth: teethItems,
+                    combine_treatment: isCombinedTreatment,
                     procedure: basePayload.procedure,
                     diagnosis: basePayload.diagnosis || '',
-                    cost: basePayload.cost,
+                    cost: payloadCost,
                     discount: basePayload.discount,
                     doctor_id: basePayload.doctor_id || undefined,
                     canal_count: basePayload.canal_count,
@@ -992,22 +1039,24 @@ export default function QuickTreatmentSheet({
                     consumedMaterials: basePayload.consumedMaterials,
                     skip_stock_check: basePayload.skip_stock_check,
                     price_list_id: basePayload.price_list_id || undefined,
+                    ...(resolvedLabChoice ? { lab_choice: resolvedLabChoice } : {}),
                     ...(isNativeWritesEnabled ? {
-                        lab_choice: 'external_lab',
-                        idempotency_key: requestKeyFor(`multi_${combinedFdiTeeth.join('_')}`),
+                        idempotency_key: requestKeyFor(`${isCombinedTreatment ? 'combined' : 'multi'}_${combinedFdiTeeth.join('_')}`),
                     } : {}),
-                    lab_order: {
-                        laboratory_id: parseInt(labData.laboratory_id, 10),
-                        work_type: basePayload.procedure,
-                        tooth_number: combinedFdiTeeth.join(', '),
-                        ...(labData.shade ? { shade: labData.shade } : {}),
-                        ...(labData.material ? { material: labData.material } : {}),
-                        ...(deliveryDateValue ? { delivery_date: deliveryDateValue } : {}),
-                        ...(labData.notes ? { notes: labData.notes } : {}),
-                        cost: parseFloat(labData.cost) || 0,
-                        paid_now: parseFloat(labData.paid_now) || 0,
-                        price_to_patient: 0,
-                    },
+                    ...(hasExternalLab ? {
+                        lab_order: {
+                            laboratory_id: parseInt(labData.laboratory_id, 10),
+                            work_type: basePayload.procedure,
+                            tooth_number: combinedFdiTeeth.join(', '),
+                            ...(labData.shade ? { shade: labData.shade } : {}),
+                            ...(labData.material ? { material: labData.material } : {}),
+                            ...(deliveryDateValue ? { delivery_date: deliveryDateValue } : {}),
+                            ...(labData.notes ? { notes: labData.notes } : {}),
+                            cost: parseFloat(labData.cost) || 0,
+                            paid_now: parseFloat(labData.paid_now) || 0,
+                            price_to_patient: 0,
+                        },
+                    } : {}),
                     ...(explicitToothCondition ? { explicit_tooth_condition: explicitToothCondition } : {}),
                 };
 
@@ -1022,9 +1071,13 @@ export default function QuickTreatmentSheet({
                         await onRefetch();
                     }
                     toast.success(
-                        t('quick_treatment_sheet.multi_save_combined_lab_success', 'تم حفظ الإجراءات لـ {{count}} أسنان في طلب معمل واحد مجمع', {
-                            count: teethItems.length,
-                        })
+                        hasExternalLab
+                            ? t('quick_treatment_sheet.multi_save_combined_lab_success', 'تم حفظ العلاج لـ {{count}} أسنان في طلب معمل واحد مجمع', {
+                                count: teethItems.length,
+                            })
+                            : t('quick_treatment_sheet.multi_save_combined_treatment_success', 'تم حفظ العلاج المجمع لـ {{count}} أسنان بنجاح', {
+                                count: teethItems.length,
+                            })
                     );
                     onSelectionChange?.([]);
                     onClose?.();
@@ -1267,6 +1320,94 @@ export default function QuickTreatmentSheet({
                                         );
                                     })}
                                 </div>
+                                {supportsCombinedTreatment ? (
+                                    <div
+                                        data-testid="multi-tooth-treatment-mode-toggle"
+                                        className="w-full space-y-1.5 rounded-xl border border-blue-200/80 bg-blue-50/40 p-2.5 dark:border-blue-900/50 dark:bg-blue-950/20"
+                                    >
+                                        <span className="block text-xs font-bold text-text-secondary">
+                                            {t('quick_treatment_sheet.treatment_mode_label', 'طريقة تسجيل الأسنان المحددة')}
+                                        </span>
+                                        <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-surface p-1">
+                                            <button
+                                                type="button"
+                                                data-testid="treatment-mode-combined"
+                                                aria-pressed={treatmentMode === 'combined'}
+                                                onClick={() => {
+                                                    userPickedTreatmentModeRef.current = true;
+                                                    setTreatmentMode('combined');
+                                                }}
+                                                className={`rounded-md px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                                                    treatmentMode === 'combined'
+                                                        ? 'bg-primary-700 text-white shadow-xs'
+                                                        : 'text-text-secondary hover:text-text-primary'
+                                                }`}
+                                            >
+                                                {t('quick_treatment_sheet.treatment_mode_combined', 'علاج واحد مجمع')}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                data-testid="treatment-mode-separate"
+                                                aria-pressed={treatmentMode === 'separate'}
+                                                onClick={() => {
+                                                    userPickedTreatmentModeRef.current = true;
+                                                    setTreatmentMode('separate');
+                                                }}
+                                                className={`rounded-md px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                                                    treatmentMode === 'separate'
+                                                        ? 'bg-primary-700 text-white shadow-xs'
+                                                        : 'text-text-secondary hover:text-text-primary'
+                                                }`}
+                                            >
+                                                {t('quick_treatment_sheet.treatment_mode_separate', 'علاج منفصل لكل سن')}
+                                            </button>
+                                        </div>
+                                        <p className="text-xs text-text-secondary">
+                                            {treatmentMode === 'combined'
+                                                ? t('quick_treatment_sheet.treatment_mode_combined_hint', 'سيُسجَّل كعلاج واحد متصل للأسنان: {{teeth}}', { teeth: combinedFdiTeeth.join(', ') })
+                                                : t('quick_treatment_sheet.treatment_mode_separate_hint', 'سيُسجَّل {{count}} علاجات منفصلة (علاج لكل سن)', { count: effectiveTeeth.length })}
+                                        </p>
+                                    </div>
+                                ) : isProsthetic ? (
+                                    <div
+                                        data-testid="multi-tooth-separate-only-note"
+                                        className="w-full rounded-xl border border-teal-200/80 bg-teal-50/40 p-2.5 text-xs font-medium text-teal-800 dark:border-teal-900/50 dark:bg-teal-950/20 dark:text-teal-200"
+                                    >
+                                        {t(
+                                            'quick_treatment_sheet.crown_separate_treatment_hint',
+                                            'سيُسجَّل {{count}} علاجات منفصلة (علاج لكل سن) مع إمكانية إرسال طلب معمل واحد مجمع بالأسفل',
+                                            { count: effectiveTeeth.length },
+                                        )}
+                                    </div>
+                                ) : null}
+                            </>
+                        ) : isEditingCombined ? (
+                            <>
+                                <span
+                                    data-testid="quick-treatment-editing-combined-badge"
+                                    className="inline-flex items-center rounded-lg bg-blue-100 px-2.5 py-1 text-xs font-bold text-blue-800 dark:bg-blue-900/60 dark:text-blue-200"
+                                >
+                                    {t('quick_treatment_sheet.combined_teeth_badge', 'علاج مجمع ({{count}} أسنان)', { count: editingCombinedTeeth.length })}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5" data-testid="quick-treatment-editing-combined-chips">
+                                    {editingCombinedTeeth.map((fdi) => {
+                                        const palmer = fdiToPalmer(Number(fdi));
+                                        return (
+                                            <span
+                                                key={fdi}
+                                                data-testid={`quick-treatment-tooth-chip-${fdi}`}
+                                                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-bold text-blue-800 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-200"
+                                            >
+                                                <span className="font-mono">{fdi}</span>
+                                                {palmer && String(palmer) !== String(fdi) && (
+                                                    <span className="text-blue-600/70 font-mono text-xs dark:text-blue-300/70">
+                                                        ({palmer})
+                                                    </span>
+                                                )}
+                                            </span>
+                                        );
+                                    })}
+                                </div>
                             </>
                         ) : (
                             <>
@@ -1503,6 +1644,50 @@ export default function QuickTreatmentSheet({
                         <MedicalAlertSafetyBanner alerts={medicalAlerts} />
 
                         {/* Cost & Discount */}
+                        {isCombinedTreatment && (
+                            <div
+                                data-testid="combined-pricing-mode-toggle"
+                                className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900"
+                            >
+                                <span className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                                    {t('quick_treatment_sheet.pricing_mode_label', 'طريقة تسعير العلاج المجمع')}
+                                </span>
+                                <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-surface-subtle p-1">
+                                    <button
+                                        type="button"
+                                        data-testid="pricing-mode-per-unit"
+                                        aria-pressed={pricingMode === 'per_unit'}
+                                        onClick={() => {
+                                            setValidationError(null);
+                                            setPricingMode('per_unit');
+                                        }}
+                                        className={`rounded-md px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                                            pricingMode === 'per_unit'
+                                                ? 'bg-primary-700 text-white shadow-xs'
+                                                : 'text-text-secondary hover:text-text-primary'
+                                        }`}
+                                    >
+                                        {t('quick_treatment_sheet.pricing_mode_per_unit', 'سعر الوحدة × العدد')}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        data-testid="pricing-mode-lump-sum"
+                                        aria-pressed={pricingMode === 'lump_sum'}
+                                        onClick={() => {
+                                            setValidationError(null);
+                                            setPricingMode('lump_sum');
+                                        }}
+                                        className={`rounded-md px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                                            pricingMode === 'lump_sum'
+                                                ? 'bg-primary-700 text-white shadow-xs'
+                                                : 'text-text-secondary hover:text-text-primary'
+                                        }`}
+                                    >
+                                        {t('quick_treatment_sheet.pricing_mode_lump_sum', 'سعر إجمالي مقطوع')}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                                 <div className="mb-1 flex items-center justify-between">
@@ -1510,9 +1695,11 @@ export default function QuickTreatmentSheet({
                                         htmlFor="quick-treatment-cost"
                                         className="text-xs font-bold text-slate-600 dark:text-slate-300"
                                     >
-                                        {isMultiTooth
-                                            ? t('quick_treatment_sheet.unit_cost_label', 'سعر السن الواحد')
-                                            : t('quick_treatment_sheet.cost_label', 'التكلفة')}
+                                        {isLumpSumPricing
+                                            ? t('quick_treatment_sheet.lump_sum_cost_label', 'السعر الإجمالي المقطوع')
+                                            : isMultiTooth
+                                                ? t('quick_treatment_sheet.unit_cost_label', 'سعر السن الواحد')
+                                                : t('quick_treatment_sheet.cost_label', 'التكلفة')}
                                     </label>
                                     {isUnpriced && (
                                         <span
@@ -1542,9 +1729,15 @@ export default function QuickTreatmentSheet({
                                         data-testid="quick-treatment-total-cost-summary"
                                         className="mt-1.5 flex items-center justify-between rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:bg-slate-800/80 dark:text-slate-300"
                                     >
-                                        <span>{t('quick_treatment_sheet.total_cost_label', 'الإجمالي ({{count}} أسنان):', { count: effectiveTeeth.length })}</span>
+                                        <span>
+                                            {isCombinedTreatment
+                                                ? t('quick_treatment_sheet.combined_total_cost_label', 'إجمالي العلاج المجمع ({{count}} أسنان):', { count: effectiveTeeth.length })
+                                                : t('quick_treatment_sheet.total_cost_label', 'الإجمالي ({{count}} أسنان):', { count: effectiveTeeth.length })}
+                                        </span>
                                         <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
-                                            {totalCostFormatted} ({effectiveTeeth.length} × {numericCost.toFixed(2)})
+                                            {isLumpSumPricing
+                                                ? `${totalCostFormatted} (${t('quick_treatment_sheet.lump_sum_summary_hint', 'إجمالي مقطوع')})`
+                                                : `${totalCostFormatted} (${effectiveTeeth.length} × ${numericCost.toFixed(2)})`}
                                         </span>
                                     </div>
                                 )}
@@ -1555,7 +1748,9 @@ export default function QuickTreatmentSheet({
                                     htmlFor="treatment-discount"
                                     className="mb-1 block text-xs font-bold text-slate-600 dark:text-slate-300"
                                 >
-                                    {t('quick_treatment_sheet.discount_label', 'الخصم')}
+                                    {isCombinedTreatment
+                                        ? t('quick_treatment_sheet.total_discount_label', 'إجمالي الخصم')
+                                        : t('quick_treatment_sheet.discount_label', 'الخصم')}
                                 </label>
                                 <input
                                     id="treatment-discount"
@@ -1612,14 +1807,8 @@ export default function QuickTreatmentSheet({
                     <QuickTreatmentAdvancedSection
                         treatment={treatment}
                         setTreatment={setTreatment}
-                        currentStatus={currentStatus}
-                        consumedMaterials={consumedMaterials}
-                        effectiveTeeth={effectiveTeeth}
-                        effectiveSurfacesByTooth={effectiveSurfacesByTooth}
                         showAdvanced={showAdvanced}
                         setShowAdvanced={setShowAdvanced}
-                        onClose={onClose}
-                        onOpenDetails={onOpenDetails}
                         t={t}
                     />
 
@@ -1658,6 +1847,7 @@ export default function QuickTreatmentSheet({
                             setPaymentError={setPaymentError}
                             handleRecordLabPayment={handleRecordLabPayment}
                             isMultiTooth={isMultiTooth}
+                            isCombinedTreatment={isCombinedTreatment}
                             selectedTeethFdi={combinedFdiTeeth}
                             labOrderMode={labOrderMode}
                             setLabOrderMode={setLabOrderMode}
@@ -1688,16 +1878,41 @@ export default function QuickTreatmentSheet({
                                 <FlaskConical size={14} className="shrink-0" aria-hidden="true" />
                                 <span>{formatTreatmentNotesForDisplay(treatment.notes, t)}</span>
                             </div>
-                        ) : (
-                            <textarea
-                                id="treatment-notes"
-                                aria-label="ملاحظات عامة"
-                                value={treatment.notes || ''}
-                                onChange={(e) => setTreatment((prev) => ({ ...prev, notes: e.target.value }))}
-                                placeholder="ملاحظات سريرية..."
-                                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white min-h-[60px]"
-                            />
-                        )}
+                        ) : (() => {
+                            const inlineLabOrderId = extractInlineLabLinkOrderId(treatment.notes);
+                            const visibleNotes = inlineLabOrderId
+                                ? stripInternalLabLinkToken(treatment.notes)
+                                : (treatment.notes || '');
+                            return (
+                                <div className="space-y-1.5">
+                                    {inlineLabOrderId && (
+                                        <div
+                                            data-testid="treatment-notes-lab-link-badge"
+                                            className="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-2.5 py-1.5 text-xs font-semibold text-teal-800 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200"
+                                        >
+                                            <FlaskConical size={14} className="shrink-0" aria-hidden="true" />
+                                            <span>{formatTreatmentNotesForDisplay(`Link:LabOrder:${inlineLabOrderId}`, t)}</span>
+                                        </div>
+                                    )}
+                                    <textarea
+                                        id="treatment-notes"
+                                        aria-label="ملاحظات عامة"
+                                        value={visibleNotes}
+                                        onChange={(e) => {
+                                            const nextVisible = e.target.value;
+                                            setTreatment((prev) => ({
+                                                ...prev,
+                                                notes: inlineLabOrderId
+                                                    ? mergeNotesWithLabLinkToken(nextVisible, inlineLabOrderId)
+                                                    : nextVisible,
+                                            }));
+                                        }}
+                                        placeholder="ملاحظات سريرية..."
+                                        className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white min-h-[60px]"
+                                    />
+                                </div>
+                            );
+                        })()}
                     </div>
 
                     {/* Inline validation or missing required lab guidance near Save */}
@@ -1880,7 +2095,6 @@ QuickTreatmentSheet.propTypes = {
     onClose: PropTypes.func.isRequired,
     onSave: PropTypes.func.isRequired,
     onSaveMultiTooth: PropTypes.func,
-    onOpenDetails: PropTypes.func,
     initialData: PropTypes.object,
     isEditing: PropTypes.bool,
     isNativeWritesEnabled: PropTypes.bool,

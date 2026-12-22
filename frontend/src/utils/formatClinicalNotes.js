@@ -1,4 +1,5 @@
 export const LAB_LINK_EXACT_REGEX = /^Link:LabOrder:([1-9][0-9]*)$/;
+const LAB_LINK_INLINE_MATCH_REGEX = /\bLink:LabOrder:([1-9][0-9]*)\b/;
 const LAB_LINK_INLINE_REGEX = /\s*Link:LabOrder:([1-9][0-9]*)\s*/g;
 
 /**
@@ -12,6 +13,47 @@ export function extractLabLinkOrderId(notes) {
     if (typeof notes !== 'string') return null;
     const match = LAB_LINK_EXACT_REGEX.exec(notes.trim());
     return match ? match[1] : null;
+}
+
+/**
+ * Extracts the LabOrder ID from either an exact or mixed-note inline
+ * `Link:LabOrder:<id>` token.
+ *
+ * @param {string|null|undefined} notes
+ * @returns {string|null}
+ */
+export function extractInlineLabLinkOrderId(notes) {
+    if (typeof notes !== 'string') return null;
+    const match = LAB_LINK_INLINE_MATCH_REGEX.exec(notes);
+    return match ? match[1] : null;
+}
+
+/**
+ * Strips any internal `Link:LabOrder:<id>` token from clinical notes while
+ * keeping user-authored text intact for editing.
+ *
+ * @param {string|null|undefined} notes
+ * @returns {string}
+ */
+export function stripInternalLabLinkToken(notes) {
+    if (typeof notes !== 'string') return '';
+    return notes.replace(LAB_LINK_INLINE_REGEX, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
+/**
+ * Re-attaches an internal `Link:LabOrder:<id>` token when the doctor edits
+ * the visible portion of mixed clinical notes.
+ *
+ * @param {string|null|undefined} visibleNotes
+ * @param {string|number|null|undefined} orderId
+ * @returns {string}
+ */
+export function mergeNotesWithLabLinkToken(visibleNotes, orderId) {
+    const cleaned = stripInternalLabLinkToken(visibleNotes);
+    const idStr = orderId == null ? '' : String(orderId).trim();
+    if (!idStr) return cleaned;
+    const token = `Link:LabOrder:${idStr}`;
+    return cleaned ? `${cleaned}\n${token}` : token;
 }
 
 /**

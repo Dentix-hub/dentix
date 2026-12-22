@@ -40,7 +40,10 @@ FLAG_DESCRIPTIONS = {
     FEATURE_FLAG_CLINICAL_SHADOW: "Enables shadow clinical workspace read mode",
     FEATURE_FLAG_CLINICAL_PRIMARY: "Enables primary clinical workspace read mode",
     FEATURE_FLAG_CLINICAL_NATIVE_WRITES: "Enables direct standalone writes to native clinical tables",
-    FEATURE_FLAG_CLINICAL_FINANCE_READ: "Enables VNext clinical charges read and reception actions",
+    FEATURE_FLAG_CLINICAL_FINANCE_READ: (
+        "Enables VNext clinical charges read view. KEEP OFF until Phase 2C finance parity "
+        "(0 discrepancies) is verified; clinical_charges are not yet wired into invoices or balances."
+    ),
 }
 
 

@@ -181,6 +181,7 @@ export function usePatientRecordActions({
             cost: item.cost ?? '',
             discount: item.discount ?? '',
             tooth_number: item.tooth_number ? fdiToPalmer(item.tooth_number) : '',
+            tooth_numbers: item.tooth_numbers || '',
             surface: item.surface || initialSurfaces.join(''),
             surfaces: initialSurfaces,
             target_kind: item.target_kind || (initialSurfaces.length ? 'surface' : 'tooth'),
@@ -219,20 +220,37 @@ export function usePatientRecordActions({
 
     const handleRemoveWorkItemOrTreatment = useCallback(async (item) => {
         try {
-            if (item.sourceType === 'treatment' || (!item.sourceType && item.treatment_id)) {
-                await deleteTreatment(item.id);
+            const resolvedTreatmentId = item?.treatmentId
+                ?? item?.treatment_id
+                ?? (item?.sourceType === 'treatment' ? item?.id : null);
+            if (resolvedTreatmentId != null && resolvedTreatmentId !== '') {
+                await deleteTreatment(resolvedTreatmentId);
                 await Promise.all([refetchHistory(), refetchWorkspace()]);
                 invalidatePatientClinicalQueries(queryClient, id);
                 toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
-            } else {
-                const workItemId = item.id;
-                if (workItemId && !String(workItemId).startsWith('ve-')) {
-                    await updatePatientClinicalWorkItem(id, workItemId, { status: 'cancelled' });
-                }
-                await refetchWorkspace();
-                invalidatePatientClinicalQueries(queryClient, id);
-                toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
+                return;
             }
+            const rawId = item?.workItemId ?? item?.id;
+            const strId = rawId == null ? '' : String(rawId);
+            const isVisualOnly = (
+                item?.sourceType === 'visual_finding'
+                || item?.sourceType === 'visual_procedure'
+                || !strId
+                || /^(ve-|legacy-)/.test(strId)
+            );
+            if (isVisualOnly) {
+                toast.error(
+                    t(
+                        'patient_details.alerts.cannot_remove_visual_item',
+                        'لا يمكن حذف هذا العنصر المرئي مباشرة من المخطط.',
+                    ),
+                );
+                return;
+            }
+            await updatePatientClinicalWorkItem(id, rawId, { status: 'cancelled' });
+            await refetchWorkspace();
+            invalidatePatientClinicalQueries(queryClient, id);
+            toast.success(t('common.delete_success', 'تم الحذف بنجاح'));
         } catch (error) {
             toast.error(formatApiError(error, t('patient_details.alerts.delete_treatment_fail', 'Failed to remove item')));
         }

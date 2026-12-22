@@ -9,7 +9,6 @@ export const recordCareSessionMaterials = (patientId, sessionId, data) =>
 export const addCareSessionAddendum = (patientId, sessionId, data) =>
     api.post(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/addenda`, data);
 
-export const searchPatients = (query) => api.get('/api/v1/patients/search', { params: { q: query } });
 export const getPatients = () => api.get('/api/v1/patients');
 export const getPatientDirectory = ({ q = '', cursor = null, limit = 30, scope = 'all' } = {}) =>
     api.get('/api/v1/patients/directory', {
@@ -38,10 +37,8 @@ export const getPatientClinicalWorkspace = (patientId) => api.get(`/api/v1/patie
 export const getPatientPayments = (patientId) => api.get(`/api/v1/patients/${patientId}/payments`);
 export const getPatientInvoice = (patientId) => api.get(`/api/v1/patients/${patientId}/invoice`);
 
-export const getPrescriptions = (patientId) => api.get(`/api/v1/patients/${patientId}/prescriptions`);
 export const getPrescriptionPrint = (prescriptionId) => api.get(`/api/v1/prescriptions/${prescriptionId}/print`);
 export const createPrescription = (data) => api.post('/api/v1/prescriptions', data);
-export const deletePrescription = (id) => api.delete(`/api/v1/prescriptions/${id}`);
 
 export const getAttachments = (patientId) => api.get(`/api/v1/patients/${patientId}/attachments`);
 const attachmentRequestKeys = new WeakMap();
@@ -91,8 +88,6 @@ export const createPatientClinicalProceduresBulk = (patientId, data, headers = {
     api.post(`/api/v1/patients/${patientId}/clinical-procedures/bulk`, data, { headers });
 export const updatePatientClinicalWorkItem = (patientId, workItemId, data) =>
     api.patch(`/api/v1/patients/${patientId}/clinical-work-items/${workItemId}`, data);
-export const correctPatientClinicalWorkItem = (patientId, workItemId, data, headers = {}) =>
-    api.post(`/api/v1/patients/${patientId}/clinical-work-items/${workItemId}/correct`, data, { headers });
 
 // Care Session APIs (Slices S18, S19, S20, S21)
 export const getActiveCareSession = (patientId) =>
@@ -101,8 +96,6 @@ export const getResumableCareSessionContext = (patientId) =>
     api.get(`/api/v1/patients/${patientId}/care-sessions/resumable`);
 export const getPatientCareSessions = (patientId, params = {}) =>
     api.get(`/api/v1/patients/${patientId}/care-sessions`, { params });
-export const getCareSession = (patientId, sessionId) =>
-    api.get(`/api/v1/patients/${patientId}/care-sessions/${sessionId}`);
 export const startCareSession = (patientId, data) =>
     api.post(`/api/v1/patients/${patientId}/care-sessions`, data);
 export const finishCareSession = (patientId, sessionId, data) =>
@@ -115,30 +108,14 @@ export const updateCareSessionStep = (patientId, sessionId, stepId, data) =>
     api.patch(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/steps/${stepId}`, data);
 export const applyCareSessionTemplate = (patientId, sessionId, data) =>
     api.post(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/steps/from-template`, data);
-export const getCareSessionSteps = (patientId, sessionId) =>
-    api.get(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/steps`);
 export const recordCareObservation = (patientId, sessionId, data) =>
     api.post(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/observations`, data);
-export const getCareObservations = (patientId, sessionId, params = {}) =>
-    api.get(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/observations`, { params });
-
-// Appointment Integration & Next-Visit Requests (Slice S22 / G11)
-export const linkCareSessionAppointment = (patientId, sessionId, data) =>
-    api.post(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/link-appointment`, data);
-export const suggestNextVisit = (patientId, sessionId) =>
-    api.get(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/suggest-next-visit`);
-export const createNextVisitRequest = (patientId, sessionId, data) =>
-    api.post(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/next-visit-requests`, data);
-export const getNextVisitRequests = (patientId, params = {}) =>
-    api.get(`/api/v1/patients/${patientId}/next-visit-requests`, { params });
 
 // Clinical Attachment Context Links (Slice S23 / G15)
 export const createClinicalAttachmentLink = (patientId, data) =>
     api.post(`/api/v1/patients/${patientId}/clinical-attachment-links`, data);
 export const getClinicalAttachmentLinks = (patientId, params = {}) =>
     api.get(`/api/v1/patients/${patientId}/clinical-attachment-links`, { params });
-export const getClinicalAttachmentLink = (patientId, linkId) =>
-    api.get(`/api/v1/patients/${patientId}/clinical-attachment-links/${linkId}`);
 export const deleteClinicalAttachmentLink = (patientId, linkId) =>
     api.delete(`/api/v1/patients/${patientId}/clinical-attachment-links/${linkId}`);
 
@@ -173,8 +150,6 @@ export const addCareSessionProcedure = (patientId, sessionId, workItemId, data =
     api.post(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/procedures/${workItemId}`, data);
 export const removeCareSessionProcedure = (patientId, sessionId, workItemId) =>
     api.delete(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/procedures/${workItemId}`);
-export const updateCareSessionProcedure = (patientId, sessionId, workItemId, data) =>
-    api.patch(`/api/v1/patients/${patientId}/care-sessions/${sessionId}/procedures/${workItemId}`, data);
 
 
 

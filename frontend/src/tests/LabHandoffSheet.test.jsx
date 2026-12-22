@@ -8,6 +8,7 @@ import * as labsApi from '@/api/labs';
 vi.mock('@/api/labs', () => ({
     getLaboratories: vi.fn(),
     dispatchLabHandoff: vi.fn(),
+    createLabOrder: vi.fn(),
 }));
 
 describe('Slice S28: 1-Tap Lab Handoff Sheet & Non-Duplicating Billing', () => {
@@ -182,6 +183,52 @@ describe('Slice S28: 1-Tap Lab Handoff Sheet & Non-Duplicating Billing', () => {
                 expect(screen.getByTestId('lab-handoff-success')).toBeInTheDocument();
             });
             expect(screen.getByText(/Lab Order #501 linked to Work Item #101/i)).toBeInTheDocument();
+        });
+
+        it('uses createLabOrder with treatment_id for legacy treatment items instead of dispatchLabHandoff', async () => {
+            labsApi.createLabOrder.mockResolvedValueOnce({
+                data: {
+                    id: 601,
+                    patient_id: 42,
+                    treatment_id: 42,
+                    work_type: 'Crown Restoration',
+                    tooth_number: '16',
+                    status: 'pending',
+                },
+            });
+
+            render(
+                <LabHandoffSheet
+                    isOpen={true}
+                    onClose={vi.fn()}
+                    patientId={42}
+                    patientName="Ahmad Al-Harbi"
+                    toothKey="16"
+                    workItem={{
+                        id: 42,
+                        sourceType: 'treatment',
+                        code: 'PROS_CROWN',
+                        title: 'Crown Restoration',
+                    }}
+                />
+            );
+
+            await waitFor(() => expect(labsApi.getLaboratories).toHaveBeenCalled());
+            fireEvent.change(screen.getByTestId('lab-select'), { target: { value: '1' } });
+            fireEvent.click(screen.getByTestId('submit-lab-handoff'));
+
+            await waitFor(() => {
+                expect(labsApi.createLabOrder).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        patient_id: 42,
+                        treatment_id: 42,
+                        laboratory_id: 1,
+                        price_to_patient: 0,
+                    })
+                );
+            });
+            expect(labsApi.dispatchLabHandoff).not.toHaveBeenCalled();
+            expect(await screen.findByTestId('lab-handoff-success')).toBeInTheDocument();
         });
     });
 

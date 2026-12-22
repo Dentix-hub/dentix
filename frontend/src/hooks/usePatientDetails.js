@@ -29,7 +29,6 @@ import {
     startCareSession,
     finishCareSession,
     transitionCareSession,
-    addCareSessionStep,
     updateCareSessionStep,
     applyCareSessionTemplate,
     recordCareObservation,
@@ -275,7 +274,6 @@ export function useDeletePayment() {
 
 export const ATTACHMENT_POLL_INTERVAL_MS = 2500;
 export const MAX_ATTACHMENT_POLL_DURATION_MS = 25000;
-export const MAX_ATTACHMENT_POLL_ATTEMPTS = 10;
 
 /**
  * Hook for patient attachments - loads only on files tab with bounded polling
@@ -351,20 +349,6 @@ export function usePatientAttachments(patientId, enabled = true) {
         manualRetry,
         isPollingStalled,
     };
-}
-
-/**
- * Hook to invalidate patient-related queries
- */
-export function useInvalidatePatientData() {
-    const queryClient = useQueryClient();
-    return useCallback((patientId, type) => {
-        if (type) {
-            queryClient.invalidateQueries({ queryKey: ['patient', patientId, type] });
-        } else {
-            queryClient.invalidateQueries({ queryKey: ['patient', patientId] });
-        }
-    }, [queryClient]);
 }
 
 /**
@@ -589,7 +573,7 @@ export function usePatientCareSessions(patientId, params = {}, { enabled = true 
         queryKey: queryKeys.patientCareSessions(patientId, params),
         queryFn: async () => {
             const res = await getPatientCareSessions(patientId, params);
-            return res.data || [];
+            return res?.data?.data ?? res?.data ?? [];
         },
         enabled: !!patientId && enabled,
         staleTime: 30 * 1000,
@@ -660,21 +644,6 @@ export function useTransitionCareSession() {
             });
             queryClient.invalidateQueries({
                 queryKey: queryKeys.patientCareSessions(variables.patientId),
-            });
-        },
-    });
-}
-
-/**
- * Hook for adding a step to a care session
- */
-export function useAddCareSessionStep() {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: ({ patientId, sessionId, data }) => addCareSessionStep(patientId, sessionId, data),
-        onSuccess: (_data, variables) => {
-            queryClient.invalidateQueries({
-                queryKey: queryKeys.patientActiveCareSession(variables.patientId),
             });
         },
     });
