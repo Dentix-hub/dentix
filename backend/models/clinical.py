@@ -154,6 +154,7 @@ class Treatment(Base):
     __table_args__ = (
         Index("idx_treatment_doctor_date", "doctor_id", "date"),
         Index("idx_treatment_patient_date", "patient_id", "date"),
+        Index("ix_treatments_tenant_work_item", "tenant_id", "work_item_id"),
         Index("uq_treatment_tenant_request_key", "tenant_id", "request_key", unique=True),
         CheckConstraint("cost >= 0", name="ck_treatments_cost_nonnegative"),
         CheckConstraint("discount >= 0", name="ck_treatments_discount_nonnegative"),
@@ -170,6 +171,7 @@ class Treatment(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     patient_id = Column(Integer, ForeignKey("patients.id"), index=True)
+    work_item_id = Column(Integer, ForeignKey("clinical_work_items.id", ondelete="SET NULL"), nullable=True)
     tooth_number = Column(Integer, nullable=True)
     tooth_numbers = Column(String(128), nullable=True)
     diagnosis = Column(String)

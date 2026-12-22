@@ -48,7 +48,7 @@ ARCHIVE_COLUMNS = {
     'tooth_status': frozenset('id tenant_id patient_id tooth_number condition notes'.split()),
     'treatment_material_usages': frozenset('id treatment_id care_session_id work_item_id material_id session_id weight_score quantity_used cost_calculated is_manual_override tenant_id created_at'.split()),
     'treatment_sessions': frozenset('id treatment_id session_date next_session_date notes tenant_id'.split()),
-    'treatments': frozenset('id patient_id tooth_number tooth_numbers diagnosis procedure lab_choice doctor_id cost discount date canal_count canal_lengths sessions complications notes status tenant_id is_deleted deleted_at price_list_id unit_price price_snapshot'.split()),
+    'treatments': frozenset('id patient_id work_item_id tooth_number tooth_numbers diagnosis procedure lab_choice doctor_id cost discount date canal_count canal_lengths sessions complications notes status tenant_id is_deleted deleted_at price_list_id unit_price price_snapshot'.split()),
     'warehouses': frozenset('id tenant_id name type'.split()),
     'workflow_templates': frozenset('id tenant_id template_code version title description is_active definition created_at updated_at'.split()),
 }

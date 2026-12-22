@@ -276,34 +276,46 @@ class FinanceParityService:
         )
         charges = list((await target_db.execute(stmt_charges)).scalars().all())
 
-        # 5. Fetch clinical events for work items to find legacy treatment linkages
+        # 5. Map work_item_id <-> legacy_treatment_id
+        # Prefer explicit Treatment.work_item_id and ClinicalCharge.legacy_treatment_id;
+        # fall back to ClinicalEvent.payload for unmigrated rows.
         wi_ids = [w.id for w in work_items]
-        events: List[models.ClinicalEvent] = []
-        if wi_ids:
+        wi_to_treatment_id: Dict[int, int] = {}
+        treatment_id_to_wi_id: Dict[int, int] = {}
+        for t in treatments:
+            explicit_wi_id = getattr(t, "work_item_id", None)
+            if explicit_wi_id is not None:
+                wi_to_treatment_id[int(explicit_wi_id)] = t.id
+                treatment_id_to_wi_id[t.id] = int(explicit_wi_id)
+        for c in charges:
+            if c.legacy_treatment_id is not None and c.work_item_id not in wi_to_treatment_id:
+                int_t_id = int(c.legacy_treatment_id)
+                wi_to_treatment_id[c.work_item_id] = int_t_id
+                treatment_id_to_wi_id.setdefault(int_t_id, c.work_item_id)
+
+        unlinked_wi_ids = [wid for wid in wi_ids if wid not in wi_to_treatment_id]
+        if unlinked_wi_ids:
             stmt_events = (
                 select(models.ClinicalEvent)
                 .where(
                     models.ClinicalEvent.tenant_id == tenant_id,
                     models.ClinicalEvent.patient_id == patient.id,
-                    models.ClinicalEvent.work_item_id.in_(wi_ids),
+                    models.ClinicalEvent.work_item_id.in_(unlinked_wi_ids),
                 )
                 .order_by(models.ClinicalEvent.id.asc())
             )
             events = list((await target_db.execute(stmt_events)).scalars().all())
-
-        # Map work_item_id -> legacy_treatment_id
-        wi_to_treatment_id: Dict[int, int] = {}
-        treatment_id_to_wi_id: Dict[int, int] = {}
-        for ev in events:
-            if isinstance(ev.payload, dict):
-                t_id = ev.payload.get("treatment_id") or ev.payload.get("legacy_treatment_id")
-                if t_id is not None:
-                    try:
-                        int_t_id = int(t_id)
-                        wi_to_treatment_id[ev.work_item_id] = int_t_id
-                        treatment_id_to_wi_id[int_t_id] = ev.work_item_id
-                    except (ValueError, TypeError):
-                        pass
+            for ev in events:
+                if isinstance(ev.payload, dict):
+                    t_id = ev.payload.get("treatment_id") or ev.payload.get("legacy_treatment_id")
+                    if t_id is not None:
+                        try:
+                            int_t_id = int(t_id)
+                            if int_t_id not in treatment_id_to_wi_id:
+                                wi_to_treatment_id[ev.work_item_id] = int_t_id
+                                treatment_id_to_wi_id[int_t_id] = ev.work_item_id
+                        except (ValueError, TypeError):
+                            pass
 
         # Identify corrected work items (superseded / entered_in_error) to avoid double-counting
         corrected_wi_ids = {
@@ -572,7 +584,7 @@ class FinanceParityService:
                 .options(selectinload(models.Treatment.patient))
                 .where(
                     models.Treatment.tenant_id == tenant_id,
-                    models.Treatment.is_deleted == False,
+                    models.Treatment.is_deleted.is_(False),
                 )
             )
             if patient_id is not None:

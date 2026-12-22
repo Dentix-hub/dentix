@@ -352,8 +352,30 @@ class TreatmentService:
     ) -> Optional[models.ClinicalWorkItem]:
         """
         Locate the ClinicalWorkItem linked to a legacy treatment within the current tenant.
-        Queries ClinicalEvents matching tenant_id, patient_id, and payload treatment_id.
+        Prefers explicit Treatment.work_item_id FK; falls back to ClinicalEvent.payload scan.
         """
+        tx_wi_id = (
+            await self.db.execute(
+                select(models.Treatment.work_item_id).where(
+                    models.Treatment.id == treatment_id,
+                    models.Treatment.tenant_id == self.tenant_id,
+                    models.Treatment.patient_id == patient_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if tx_wi_id is not None:
+            wi_res = await self.db.execute(
+                select(models.ClinicalWorkItem)
+                .options(selectinload(models.ClinicalWorkItem.targets))
+                .where(
+                    models.ClinicalWorkItem.id == tx_wi_id,
+                    models.ClinicalWorkItem.tenant_id == self.tenant_id,
+                )
+            )
+            work_item = wi_res.scalars().first()
+            if work_item:
+                return work_item
+
         stmt = (
             select(models.ClinicalEvent)
             .where(
@@ -415,6 +437,7 @@ class TreatmentService:
         )
         self.db.add(work_item)
         await self.db.flush()
+        treatment.work_item_id = work_item.id
 
         for tk in tooth_keys:
             if surfaces_by_tooth is not None and tk in surfaces_by_tooth:
@@ -601,6 +624,7 @@ class TreatmentService:
 
         # 7. Update work_item.status from the treatment mapping with optimistic concurrency
         work_item.status = status
+        treatment.work_item_id = work_item.id
         try:
             await self.db.flush()
         except (IntegrityError, StaleDataError) as exc:

@@ -224,31 +224,40 @@ async def get_treatments(db: AsyncSession, patient_id: int, tenant_id: int):
     except Exception as e:
         logger.error("Error reconstructing consumed materials: %s", e)
 
-    # 3. Resolve linked ClinicalWorkItem and version via ClinicalEvent provenance
+    # 3. Resolve linked ClinicalWorkItem and version (explicit FK first, event payload fallback)
     try:
-        ev_stmt = (
-            select(models.ClinicalEvent)
-            .where(
-                models.ClinicalEvent.tenant_id == tenant_id,
-                models.ClinicalEvent.patient_id == patient_id,
-                models.ClinicalEvent.work_item_id.is_not(None),
-            )
-            .order_by(models.ClinicalEvent.id.desc())
-        )
-        ev_result = await db.execute(ev_stmt)
-        events = ev_result.scalars().all()
-
         treatment_to_wi_id = {}
-        for ev in events:
-            if isinstance(ev.payload, dict):
-                tid = ev.payload.get("treatment_id") or ev.payload.get("legacy_treatment_id")
-                if tid is not None:
-                    try:
-                        tid_int = int(tid)
-                        if tid_int not in treatment_to_wi_id:
-                            treatment_to_wi_id[tid_int] = ev.work_item_id
-                    except (ValueError, TypeError):
-                        pass
+        missing_fk_tids = set()
+        for t in treatments:
+            explicit_wi = getattr(t, "work_item_id", None)
+            if explicit_wi is not None:
+                treatment_to_wi_id[t.id] = explicit_wi
+            else:
+                missing_fk_tids.add(t.id)
+
+        if missing_fk_tids:
+            ev_stmt = (
+                select(models.ClinicalEvent)
+                .where(
+                    models.ClinicalEvent.tenant_id == tenant_id,
+                    models.ClinicalEvent.patient_id == patient_id,
+                    models.ClinicalEvent.work_item_id.is_not(None),
+                )
+                .order_by(models.ClinicalEvent.id.desc())
+            )
+            ev_result = await db.execute(ev_stmt)
+            events = ev_result.scalars().all()
+
+            for ev in events:
+                if isinstance(ev.payload, dict):
+                    tid = ev.payload.get("treatment_id") or ev.payload.get("legacy_treatment_id")
+                    if tid is not None:
+                        try:
+                            tid_int = int(tid)
+                            if tid_int in missing_fk_tids and tid_int not in treatment_to_wi_id:
+                                treatment_to_wi_id[tid_int] = ev.work_item_id
+                        except (ValueError, TypeError):
+                            pass
 
         wi_map = {}
         if treatment_to_wi_id:
