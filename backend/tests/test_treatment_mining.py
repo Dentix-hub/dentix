@@ -487,7 +487,7 @@ def test_postgres_migration_roundtrip_and_rls_isolation(monkeypatch):
         assert preflight.run_migration_health_check() is True
 
         command.downgrade(alembic_cfg, "c4d5e6f7a8b9")
-        command.upgrade(alembic_cfg, "a9b0c1d2e3f4")
+        command.upgrade(alembic_cfg, "20261222b002")
         assert preflight.run_migration_health_check() is True
 
         su_engine = create_engine(target_url, isolation_level="AUTOCOMMIT")

@@ -17,6 +17,7 @@ from backend.models.clinical_core import (
     ROOT_IDS,
     SURFACE_CODES,
     TARGET_KINDS,
+    TARGET_ROLES,
 )
 from backend.schemas.clinical import ToothStatus, Treatment
 from backend.schemas.laboratory import LabOrderCreate
@@ -29,8 +30,11 @@ def validate_target_shape(
     surface_code: Optional[str] = None,
     root_id: Optional[str] = None,
     canal_id: Optional[str] = None,
+    target_role: Optional[str] = None,
 ) -> None:
     """Validate anatomical target shape against TARGET_SHAPE_CONSTRAINT and FDI rules."""
+    if target_role is not None and target_role not in TARGET_ROLES:
+        raise ValueError(f"Invalid target_role '{target_role}'. Allowed: {TARGET_ROLES}")
     if target_kind not in TARGET_KINDS:
         raise ValueError(f"Invalid target_kind '{target_kind}'. Allowed: {TARGET_KINDS}")
     if tooth_key not in FDI_TOOTH_KEYS:
@@ -64,6 +68,7 @@ class ClinicalTargetInput(BaseModel):
     surface_code: Optional[str] = None
     root_id: Optional[str] = None
     canal_id: Optional[str] = None
+    target_role: Optional[Literal["abutment", "pontic", "retainer"]] = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -75,6 +80,7 @@ class ClinicalTargetRead(BaseModel):
     surface_code: Optional[str] = None
     root_id: Optional[str] = None
     canal_id: Optional[str] = None
+    target_role: Optional[Literal["abutment", "pontic", "retainer"]] = None
 
     model_config = ConfigDict(from_attributes=True)
 

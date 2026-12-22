@@ -28,6 +28,7 @@ class WorkspaceTarget(BaseModel):
     surface_code: Optional[str] = None
     root_id: Optional[str] = None
     canal_id: Optional[str] = None
+    target_role: Optional[Literal["abutment", "pontic", "retainer"]] = None
 
 
 class WorkspaceVisualEntry(BaseModel):

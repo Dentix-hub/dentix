@@ -277,6 +277,19 @@ class ClinicalWorkspaceService:
                         except (ValueError, TypeError):
                             pass
 
+            if active_native_work_item_ids:
+                fk_tids = (
+                    await self.db.execute(
+                        select(models.Treatment.id).where(
+                            models.Treatment.tenant_id == self.tenant_id,
+                            models.Treatment.patient_id == patient_id,
+                            models.Treatment.is_deleted == False,  # noqa: E712
+                            models.Treatment.work_item_id.in_(active_native_work_item_ids),
+                        )
+                    )
+                ).scalars().all()
+                native_covered_treatment_ids.update(int(tid) for tid in fk_tids)
+
             linked_visual_events: dict[
                 tuple[int, str, str], models.ClinicalEvent
             ] = {}
@@ -419,6 +432,7 @@ class ClinicalWorkspaceService:
                             surface_code=target.surface_code,
                             root_id=target.root_id,
                             canal_id=target.canal_id,
+                            target_role=getattr(target, "target_role", None),
                         )
                         for target in ev_targets
                         if target.tooth_key in teeth_map
@@ -529,6 +543,7 @@ class ClinicalWorkspaceService:
                         surface_code=t.surface_code,
                         root_id=t.root_id,
                         canal_id=t.canal_id,
+                        target_role=getattr(t, "target_role", None),
                     )
                     for t in (wi.targets or [])
                 ]
@@ -951,6 +966,7 @@ class ClinicalWorkspaceService:
                             surface_code=t.surface_code,
                             root_id=t.root_id,
                             canal_id=t.canal_id,
+                            target_role=getattr(t, "target_role", None),
                         )
                         for t in wi_draft.targets
                     ]

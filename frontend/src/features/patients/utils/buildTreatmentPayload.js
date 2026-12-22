@@ -81,8 +81,18 @@ export function buildTreatmentPayload(
         patient_id: restTreatment.patient_id,
         doctor_id: restTreatment.doctor_id,
         tooth_number: palmerToFdi(restTreatment.tooth_number) || null,
-        ...(typeof restTreatment.tooth_numbers === 'string' && restTreatment.tooth_numbers.trim()
-            ? { tooth_numbers: restTreatment.tooth_numbers.trim() }
+        ...(Object.prototype.hasOwnProperty.call(restTreatment, 'tooth_numbers')
+            ? {
+                tooth_numbers: (
+                    typeof restTreatment.tooth_numbers === 'string'
+                    && restTreatment.tooth_numbers.trim()
+                )
+                    ? restTreatment.tooth_numbers.trim()
+                    : null,
+            }
+            : {}),
+        ...(Object.prototype.hasOwnProperty.call(restTreatment, 'target_roles')
+            ? { target_roles: restTreatment.target_roles || null }
             : {}),
         surface: surfaceStr,
         surfaces: surfaceList.length > 0 ? surfaceList : undefined,

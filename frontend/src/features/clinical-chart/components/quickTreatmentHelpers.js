@@ -23,6 +23,8 @@ export const normalizeSheetData = (data) => {
         : (data.surface ? String(data.surface).replace(/[^A-Za-z]/g, '').toUpperCase().split('') : []);
     return {
         ...data,
+        tooth_numbers: data.tooth_numbers ?? '',
+        target_roles: data.target_roles || null,
         status: data.status || 'Done',
         surface: data.surface || rawSurfaces.join(''),
         surfaces: rawSurfaces,

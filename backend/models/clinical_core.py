@@ -80,6 +80,9 @@ ROOT_CLAUSE = ", ".join(f"'{r}'" for r in ROOT_IDS)
 TARGET_KINDS: tuple[str, ...] = ("tooth", "surface", "root", "canal")
 TARGET_KIND_CLAUSE = ", ".join(f"'{k}'" for k in TARGET_KINDS)
 
+TARGET_ROLES: tuple[str, ...] = ("abutment", "pontic", "retainer")
+TARGET_ROLE_CLAUSE = ", ".join(f"'{r}'" for r in TARGET_ROLES)
+
 TARGET_SHAPE_CONSTRAINT = (
     "("
     "(target_kind = 'tooth' AND surface_code IS NULL AND root_id IS NULL AND canal_id IS NULL) OR "
@@ -222,6 +225,7 @@ class ClinicalWorkItemTarget(Base):
     surface_code = Column(String(8), nullable=True)
     root_id = Column(String(32), nullable=True)
     canal_id = Column(String(64), nullable=True)
+    target_role = Column(String(24), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
@@ -230,6 +234,7 @@ class ClinicalWorkItemTarget(Base):
         CheckConstraint(f"surface_code IS NULL OR surface_code IN ({SURFACE_CLAUSE})", name="ck_cwit_surface_code"),
         CheckConstraint(f"root_id IS NULL OR root_id IN ({ROOT_CLAUSE})", name="ck_cwit_root_id"),
         CheckConstraint("canal_id IS NULL OR length(trim(canal_id)) > 0", name="ck_cwit_canal_id_not_empty"),
+        CheckConstraint(f"target_role IS NULL OR target_role IN ({TARGET_ROLE_CLAUSE})", name="ck_cwit_target_role"),
         CheckConstraint(TARGET_SHAPE_CONSTRAINT, name="ck_cwit_shape"),
         Index("ix_cwit_tenant_work_item", "tenant_id", "work_item_id"),
         Index(
@@ -416,6 +421,7 @@ class ClinicalEventTarget(Base):
     surface_code = Column(String(8), nullable=True)
     root_id = Column(String(32), nullable=True)
     canal_id = Column(String(64), nullable=True)
+    target_role = Column(String(24), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
@@ -424,6 +430,7 @@ class ClinicalEventTarget(Base):
         CheckConstraint(f"surface_code IS NULL OR surface_code IN ({SURFACE_CLAUSE})", name="ck_cet_surface_code"),
         CheckConstraint(f"root_id IS NULL OR root_id IN ({ROOT_CLAUSE})", name="ck_cet_root_id"),
         CheckConstraint("canal_id IS NULL OR length(trim(canal_id)) > 0", name="ck_cet_canal_id_not_empty"),
+        CheckConstraint(f"target_role IS NULL OR target_role IN ({TARGET_ROLE_CLAUSE})", name="ck_cet_target_role"),
         CheckConstraint(TARGET_SHAPE_CONSTRAINT, name="ck_cet_shape"),
         Index("ix_cet_tenant_event", "tenant_id", "event_id"),
         Index(

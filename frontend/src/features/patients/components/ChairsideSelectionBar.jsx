@@ -37,6 +37,7 @@ export default function ChairsideSelectionBar({
     onCreateAttachmentLink = null,
     onDeleteAttachmentLink = null,
     labOrders = [],
+    isNativeComplete = false,
 }) {
     if (!selectedTeeth || selectedTeeth.length === 0) {
         return null;
@@ -200,6 +201,7 @@ export default function ChairsideSelectionBar({
                 onCreateAttachmentLink={onCreateAttachmentLink}
                 onDeleteAttachmentLink={onDeleteAttachmentLink}
                 activeCareSession={activeCareSession}
+                isNativeComplete={isNativeComplete}
             />
         </div>
     );
@@ -232,4 +234,5 @@ ChairsideSelectionBar.propTypes = {
     attachmentLinks: PropTypes.array,
     onCreateAttachmentLink: PropTypes.func,
     onDeleteAttachmentLink: PropTypes.func,
+    isNativeComplete: PropTypes.bool,
 };

@@ -13,9 +13,11 @@ from fastapi.testclient import TestClient
 from backend import models
 from backend.clinical.lab_performance import compute_lab_performance_metrics
 from backend.database import get_async_db
-from backend.routers import laboratories_decimal
-from backend.routers.laboratories import get_laboratories_performance_summary
-from backend.routers.laboratories_decimal import get_lab_stats
+from backend.routers import laboratories
+from backend.routers.laboratories import (
+    get_lab_stats,
+    get_laboratories_performance_summary,
+)
 from backend.routers.auth.dependencies import get_current_user
 
 
@@ -227,7 +229,7 @@ async def test_stats_and_summary_endpoints_include_performance_and_isolate_tenan
 
 def test_performance_summary_route_not_shadowed_by_lab_id():
     app = FastAPI()
-    app.include_router(laboratories_decimal.router, prefix="/api/v1")
+    app.include_router(laboratories.router, prefix="/api/v1")
 
     async def _fake_user():
         return SimpleNamespace(id=1, tenant_id=1, role="admin", permissions=["*"])

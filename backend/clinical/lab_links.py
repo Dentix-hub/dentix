@@ -23,10 +23,44 @@ def matching_procedure(first, second):
 
 
 def parse_lab_order_teeth(tooth_number: str | None) -> set[str]:
-    """Parse a comma-separated lab order tooth_number string into stripped tokens."""
+    """Parse a comma-separated lab order tooth_number string into stripped FDI tokens."""
     if not tooth_number:
         return set()
-    return {tok.strip() for tok in str(tooth_number).split(",") if tok.strip()}
+    return {
+        cleaned
+        for tok in str(tooth_number).split(",")
+        if (cleaned := tok.split("(")[0].strip())
+    }
+
+
+def format_bridge_prescription(
+    tooth_keys: list[str] | tuple[str, ...] | set[str] | None,
+    target_roles: dict[str, str] | None,
+) -> str | None:
+    """Format bridge teeth with optional capitalized roles, e.g. '14 (Abutment), 15 (Pontic), 16 (Abutment)'."""
+    if not tooth_keys or not target_roles:
+        return None
+    normalized_roles = {
+        str(k).strip(): str(v).strip().lower()
+        for k, v in target_roles.items()
+        if str(k).strip() and v and str(v).strip()
+    }
+    if not normalized_roles:
+        return None
+    ordered = list(tooth_keys)
+    parts: list[str] = []
+    has_any_role = False
+    for raw_tk in ordered:
+        tk = str(raw_tk).strip()
+        if not tk:
+            continue
+        role = normalized_roles.get(tk)
+        if role:
+            has_any_role = True
+            parts.append(f"{tk} ({role.capitalize()})")
+        else:
+            parts.append(tk)
+    return ", ".join(parts) if has_any_role and parts else None
 
 
 def lab_order_matches_tooth(order_tooth_number: str | None, tooth_number: int | str | None) -> bool:

@@ -64,6 +64,8 @@ class TenantBackfillReport:
     scanned: int = 0
     created: int = 0  # In dry-run: "would create"; in apply: "created"
     already_synced: int = 0
+    fk_backfilled: int = 0
+    custom_mapped: int = 0
     skipped_soft_deleted: int = 0
     skipped_missing_tooth: int = 0
     skipped_invalid_fdi: int = 0
@@ -111,6 +113,8 @@ class TenantBackfillReport:
             "scanned": self.scanned,
             "created": self.created,
             "already_synced": self.already_synced,
+            "fk_backfilled": self.fk_backfilled,
+            "custom_mapped": self.custom_mapped,
             "skipped_total": self.total_skipped,
             "skipped_breakdown": {
                 "soft_deleted": self.skipped_soft_deleted,
@@ -187,6 +191,29 @@ async def backfill_tenant(
         system_user = models.User(id=None, username="system_backfill", tenant_id=tenant_id)
         service = TreatmentService(db, tenant_id=tenant_id, current_user=system_user)
 
+        # Preload tenant ProcedureChartStyle templates so custom clinic procedures map cleanly.
+        canonical_style_templates = {
+            "REST_COMPOSITE",
+            "ENDO_RCT",
+            "PROS_CROWN",
+            "PROS_BRIDGE",
+            "IMPLANT_FIXTURE",
+            "IMPLANT_CROWN",
+            "SURG_EXTRACTION",
+        }
+        style_rows = (
+            await db.execute(
+                select(models.ProcedureChartStyle).where(
+                    models.ProcedureChartStyle.tenant_id == tenant_id
+                )
+            )
+        ).scalars().all()
+        custom_style_map = {
+            row.procedure_name: row.template
+            for row in style_rows
+            if row.procedure_name and row.template in canonical_style_templates
+        }
+
         current_after_id = after_id
 
         while True:
@@ -218,38 +245,139 @@ async def backfill_tenant(
                     report.skipped_soft_deleted += 1
                     continue
 
-                # 2. Check mapping feasibility and categorise skip reasons before DB lookup
-                if not treatment.tooth_number:
+                # 2. Check mapping feasibility (supports single tooth_number and multi-tooth tooth_numbers)
+                raw_tooth_keys = list(getattr(treatment, "tooth_keys", None) or [])
+                if not raw_tooth_keys and not treatment.tooth_number:
                     report.skipped_missing_tooth += 1
                     continue
 
-                tooth_key = str(treatment.tooth_number)
-                if tooth_key not in FDI_TOOTH_KEYS:
+                valid_tooth_keys = [tk for tk in raw_tooth_keys if tk in FDI_TOOTH_KEYS]
+                if not valid_tooth_keys:
                     report.skipped_invalid_fdi += 1
                     continue
 
                 mapping = service.map_treatment_to_clinical(treatment)
+                custom_code = None
                 if mapping is None:
-                    report.skipped_unmapped += 1
-                    continue
+                    proc_name = (treatment.procedure or "").strip()
+                    custom_code = custom_style_map.get(proc_name)
+                    if not custom_code:
+                        report.skipped_unmapped += 1
+                        continue
 
-                # 3. Skip treatments that are already synchronized (idempotency check)
+                # 3. Skip treatments that are already synchronized (idempotency check),
+                #    and backfill explicit Treatment.work_item_id FK when linked only via event payload.
                 existing_wi = await service.find_linked_clinical_work_item(
                     treatment_id=treatment.id, patient_id=treatment.patient_id
                 )
                 if existing_wi is not None and existing_wi.status != "cancelled":
+                    if getattr(treatment, "work_item_id", None) is None:
+                        if apply:
+                            treatment.work_item_id = existing_wi.id
+                        report.fk_backfilled += 1
                     report.already_synced += 1
                     continue
 
                 # 4. Valid candidate
                 if not apply:
                     report.created += 1  # In dry-run, count as "would create"
+                    if custom_code:
+                        report.custom_mapped += 1
                 else:
-                    await service.sync_legacy_treatment(
-                        treatment=treatment,
-                        surfaces=treatment.surfaces,
-                        provenance="backfill",
-                    )
+                    if custom_code:
+                        status_lower = (treatment.status or "").strip().lower()
+                        wi_status = (
+                            "completed"
+                            if status_lower in ("done", "completed")
+                            else "active"
+                            if status_lower in ("in progress", "in_progress", "active")
+                            else "planned"
+                        )
+                        work_item = models.ClinicalWorkItem(
+                            tenant_id=tenant_id,
+                            patient_id=treatment.patient_id,
+                            kind="procedure",
+                            code=custom_code,
+                            lab_choice=treatment.lab_choice,
+                            status=wi_status,
+                            notes=treatment.notes,
+                            created_by_user_id=treatment.doctor_id,
+                        )
+                        db.add(work_item)
+                        await db.flush()
+                        treatment.work_item_id = work_item.id
+                        for tk in valid_tooth_keys:
+                            tk_surfs = treatment.surfaces if len(valid_tooth_keys) == 1 else []
+                            if tk_surfs:
+                                for s in tk_surfs:
+                                    db.add(
+                                        models.ClinicalWorkItemTarget(
+                                            tenant_id=tenant_id,
+                                            work_item_id=work_item.id,
+                                            target_kind="surface",
+                                            tooth_key=tk,
+                                            surface_code=s,
+                                        )
+                                    )
+                            else:
+                                db.add(
+                                    models.ClinicalWorkItemTarget(
+                                        tenant_id=tenant_id,
+                                        work_item_id=work_item.id,
+                                        target_kind="tooth",
+                                        tooth_key=tk,
+                                    )
+                                )
+                        event = models.ClinicalEvent(
+                            tenant_id=tenant_id,
+                            patient_id=treatment.patient_id,
+                            work_item_id=work_item.id,
+                            event_type="procedure_recorded",
+                            occurred_at=treatment.date or datetime.now(timezone.utc).replace(tzinfo=None),
+                            actor_user_id=treatment.doctor_id,
+                            payload={
+                                "kind": "procedure",
+                                "canonical_code": custom_code,
+                                "treatment_id": treatment.id,
+                                "surfaces": treatment.surfaces if len(valid_tooth_keys) == 1 else [],
+                                "tooth_keys": valid_tooth_keys,
+                                "status": wi_status,
+                                "provenance": "backfill",
+                                "source": "custom_procedure_chart_style",
+                            },
+                            notes=treatment.notes,
+                        )
+                        db.add(event)
+                        await db.flush()
+                        for tk in valid_tooth_keys:
+                            tk_surfs = treatment.surfaces if len(valid_tooth_keys) == 1 else []
+                            if tk_surfs:
+                                for s in tk_surfs:
+                                    db.add(
+                                        models.clinical_core.ClinicalEventTarget(
+                                            tenant_id=tenant_id,
+                                            event_id=event.id,
+                                            target_kind="surface",
+                                            tooth_key=tk,
+                                            surface_code=s,
+                                        )
+                                    )
+                            else:
+                                db.add(
+                                    models.clinical_core.ClinicalEventTarget(
+                                        tenant_id=tenant_id,
+                                        event_id=event.id,
+                                        target_kind="tooth",
+                                        tooth_key=tk,
+                                    )
+                                )
+                        report.custom_mapped += 1
+                    else:
+                        await service.sync_legacy_treatment(
+                            treatment=treatment,
+                            surfaces=treatment.surfaces,
+                            provenance="backfill",
+                        )
                     report.created += 1
 
             if apply:
@@ -670,6 +798,145 @@ async def backfill_tenant(
         clear_tenant_context(token)
 
 
+async def verify_tenant_clinical_parity(db: AsyncSession, tenant_id: int) -> dict:
+    """Verify zero unlinked mapped treatments, zero missing/duplicate teeth, and zero finance drift."""
+    from backend.services.clinical_workspace_service import ClinicalWorkspaceService
+    from backend.services.finance_parity_service import FinanceParityService
+
+    token = set_current_tenant_id(tenant_id)
+    try:
+        system_user = models.User(id=None, username="system_verify", tenant_id=tenant_id)
+        service = TreatmentService(db, tenant_id=tenant_id, current_user=system_user)
+        canonical_style_templates = {
+            "REST_COMPOSITE",
+            "ENDO_RCT",
+            "PROS_CROWN",
+            "PROS_BRIDGE",
+            "IMPLANT_FIXTURE",
+            "IMPLANT_CROWN",
+            "SURG_EXTRACTION",
+        }
+        style_rows = (
+            await db.execute(
+                select(models.ProcedureChartStyle).where(
+                    models.ProcedureChartStyle.tenant_id == tenant_id
+                )
+            )
+        ).scalars().all()
+        custom_style_map = {
+            row.procedure_name: row.template
+            for row in style_rows
+            if row.procedure_name and row.template in canonical_style_templates
+        }
+
+        patients = (
+            await db.execute(
+                select(models.Patient).where(
+                    models.Patient.tenant_id == tenant_id,
+                    models.Patient.is_deleted == False,  # noqa: E712
+                )
+            )
+        ).scalars().all()
+        treatments = (
+            await db.execute(
+                select(models.Treatment).where(
+                    models.Treatment.tenant_id == tenant_id,
+                    models.Treatment.is_deleted == False,  # noqa: E712
+                )
+            )
+        ).scalars().all()
+
+        unlinked_treatment_ids: list[int] = []
+        missing_teeth: list[dict] = []
+        duplicate_work_items: list[dict] = []
+
+        workspace_svc = ClinicalWorkspaceService(db, tenant_id=tenant_id)
+        expected_teeth_by_patient: dict[int, set[str]] = {}
+        for tx in treatments:
+            t_keys = [tk for tk in (getattr(tx, "tooth_keys", None) or []) if tk in FDI_TOOTH_KEYS]
+            if not t_keys:
+                continue
+            is_mapped = (
+                service.map_treatment_to_clinical(tx) is not None
+                or (tx.procedure or "").strip() in custom_style_map
+            )
+            if not is_mapped:
+                continue
+            if getattr(tx, "work_item_id", None) is None:
+                unlinked_treatment_ids.append(tx.id)
+            expected_teeth_by_patient.setdefault(tx.patient_id, set()).update(t_keys)
+
+        for patient in patients:
+            snapshot = await workspace_svc.get_workspace_snapshot(patient.id)
+            if not snapshot:
+                continue
+            wi_ids = [wi.id for wi in snapshot.work_items]
+            if len(wi_ids) != len(set(wi_ids)):
+                duplicate_work_items.append({"patient_id": patient.id, "work_item_ids": wi_ids})
+            for tk in sorted(expected_teeth_by_patient.get(patient.id, set())):
+                if tk not in snapshot.teeth:
+                    missing_teeth.append({"patient_id": patient.id, "tooth_key": tk})
+
+        finance_report = await FinanceParityService(db).compute_tenant_parity(
+            tenant_id=tenant_id,
+            limit_patients=max(len(patients), 1),
+        )
+        all_ok = (
+            len(unlinked_treatment_ids) == 0
+            and len(missing_teeth) == 0
+            and len(duplicate_work_items) == 0
+            and finance_report.patients_with_discrepancy == 0
+        )
+        return {
+            "tenant_id": tenant_id,
+            "is_ready": all_ok,
+            "unlinked_treatments_count": len(unlinked_treatment_ids),
+            "unlinked_treatment_ids": unlinked_treatment_ids,
+            "missing_teeth_count": len(missing_teeth),
+            "missing_teeth": missing_teeth,
+            "duplicate_work_items_count": len(duplicate_work_items),
+            "duplicate_work_items": duplicate_work_items,
+            "finance_discrepancies_count": finance_report.patients_with_discrepancy,
+            "patients_count": len(patients),
+        }
+    finally:
+        clear_tenant_context(token)
+
+
+async def mark_tenant_coverage_complete(db: AsyncSession, tenant_id: int) -> dict:
+    """Set COMPLETE coverage for all active patients ONLY after zero-error parity verification."""
+    from backend import crud
+
+    parity = await verify_tenant_clinical_parity(db, tenant_id)
+    if not parity["is_ready"]:
+        return {**parity, "marked_complete": False, "patients_updated": 0}
+
+    token = set_current_tenant_id(tenant_id)
+    try:
+        patients = (
+            await db.execute(
+                select(models.Patient).where(
+                    models.Patient.tenant_id == tenant_id,
+                    models.Patient.is_deleted == False,  # noqa: E712
+                )
+            )
+        ).scalars().all()
+        for patient in patients:
+            for domain in ("teeth", "treatments", "sessions"):
+                await crud.set_projection_coverage(
+                    db=db,
+                    patient_id=patient.id,
+                    domain=domain,
+                    status="COMPLETE",
+                    tenant_id=tenant_id,
+                    notes="Verified by Phase 2A backfill parity gate",
+                )
+        await db.commit()
+        return {**parity, "marked_complete": True, "patients_updated": len(patients)}
+    finally:
+        clear_tenant_context(token)
+
+
 async def discover_active_tenants(db: AsyncSession) -> List[int]:
     """Retrieve all active, non-deleted tenant IDs for --all-tenants mode."""
     stmt = (
@@ -737,12 +1004,22 @@ def parse_args(args: Optional[Sequence[str]] = None) -> argparse.Namespace:
         default=False,
         help="Output results in JSON format.",
     )
+    parser.add_argument(
+        "--mark-complete",
+        action="store_true",
+        default=False,
+        help="After --apply, run parity gate and set projection coverages to COMPLETE if 0 discrepancies.",
+    )
 
     return parser.parse_args(args)
 
 
 async def async_main(cli_args: Optional[Sequence[str]] = None) -> int:
     args = parse_args(cli_args)
+
+    if args.mark_complete and not args.apply:
+        print("[ERROR] --mark-complete requires --apply.", file=sys.stderr)
+        return 2
 
     if args.tenant_id is not None and args.tenant_id <= 0:
         print("[ERROR] --tenant-id must be a positive integer.", file=sys.stderr)
@@ -789,6 +1066,10 @@ async def async_main(cli_args: Optional[Sequence[str]] = None) -> int:
             reports.append(report)
             if not args.json:
                 print(report.format_text())
+            if args.mark_complete:
+                gate = await mark_tenant_coverage_complete(session, t_id)
+                if not args.json:
+                    print(f"Parity Gate (Tenant {t_id}): {json.dumps(gate)}")
 
     if args.json:
         payload = {

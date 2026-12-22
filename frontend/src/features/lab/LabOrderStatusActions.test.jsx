@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import LabOrderStatusActions from './LabOrderStatusActions';
+import LabOrderStatusBadge from './LabOrderStatusBadge';
 import LabPerformanceCard from './LabPerformanceCard';
 
 const t = (key, fallbackOrOptions, maybeOptions) => {
@@ -155,6 +156,110 @@ describe('LabOrderStatusActions', () => {
             />,
         );
         expect(screen.getByTestId('lab-fsm-terminal-notice')).toBeInTheDocument();
+    });
+
+    it('keeps immediate actions collapsed behind toggle when collapsible=true, collapses after transition, and closes on Escape', async () => {
+        const onTransition = vi.fn().mockResolvedValue(undefined);
+        render(
+            <LabOrderStatusActions
+                order={{
+                    id: 50,
+                    status: 'in_progress',
+                    allowed_next_states: ['try_in', 'completed', 'cancelled'],
+                }}
+                mode="immediate"
+                compact
+                collapsible
+                onTransition={onTransition}
+                t={t}
+            />,
+        );
+
+        const toggleBtn = screen.getByTestId('lab-fsm-toggle-50');
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByRole('button', { name: 'بروفة' })).toBeNull();
+
+        fireEvent.click(toggleBtn);
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByText('نقل إلى:')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'بروفة' })).toBeInTheDocument();
+
+        // Escape closes the tray
+        fireEvent.keyDown(screen.getByTestId('lab-fsm-actions-50'), { key: 'Escape' });
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByRole('button', { name: 'بروفة' })).toBeNull();
+
+        // Re-open and trigger transition -> collapses after resolving
+        fireEvent.click(toggleBtn);
+        fireEvent.click(screen.getByRole('button', { name: 'بروفة' }));
+        await waitFor(() => {
+            expect(onTransition).toHaveBeenCalledWith({
+                status: 'try_in',
+                is_revision: false,
+            });
+        });
+        await waitFor(() => {
+            expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+        });
+        expect(screen.queryByRole('button', { name: 'بروفة' })).toBeNull();
+    });
+
+    it('renders section label when showSectionLabel=true in immediate mode', () => {
+        render(
+            <LabOrderStatusActions
+                order={{
+                    id: 60,
+                    status: 'pending',
+                    allowed_next_states: ['in_progress', 'cancelled'],
+                }}
+                mode="immediate"
+                showSectionLabel
+                onTransition={vi.fn()}
+                t={t}
+            />,
+        );
+        expect(screen.getByText('نقل إلى:')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'إرسال للمعمل' })).toBeInTheDocument();
+    });
+
+    it('shows current status badge header in form mode when FSM is active', () => {
+        render(
+            <LabOrderStatusActions
+                order={{
+                    id: 70,
+                    status: 'in_progress',
+                    allowed_next_states: ['try_in', 'completed'],
+                }}
+                mode="form"
+                value="in_progress"
+                onSelectChange={vi.fn()}
+                t={t}
+            />,
+        );
+        expect(screen.getByText('الحالة الحالية:')).toBeInTheDocument();
+        expect(screen.getByText('جاري')).toBeInTheDocument();
+    });
+});
+
+describe('LabOrderStatusBadge', () => {
+    it('renders distinct labels for all 6 statuses and normalizes legacy aliases', () => {
+        const cases = [
+            ['pending', 'معلق'],
+            ['in_progress', 'جاري'],
+            ['try_in', 'تجربة'],
+            ['completed', 'مكتمل'],
+            ['delivered', 'تم التسليم'],
+            ['cancelled', 'ملغي'],
+            ['sent', 'جاري'],
+            ['sent_to_lab', 'جاري'],
+            ['ready', 'مكتمل'],
+            ['received', 'مكتمل'],
+        ];
+
+        cases.forEach(([status, expected], idx) => {
+            render(<LabOrderStatusBadge status={status} testId={`badge-${idx}`} t={t} />);
+            expect(screen.getByTestId(`badge-${idx}`)).toHaveTextContent(expected);
+        });
     });
 });
 

@@ -352,8 +352,30 @@ class TreatmentService:
     ) -> Optional[models.ClinicalWorkItem]:
         """
         Locate the ClinicalWorkItem linked to a legacy treatment within the current tenant.
-        Queries ClinicalEvents matching tenant_id, patient_id, and payload treatment_id.
+        Prefers explicit Treatment.work_item_id FK; falls back to ClinicalEvent.payload scan.
         """
+        tx_wi_id = (
+            await self.db.execute(
+                select(models.Treatment.work_item_id).where(
+                    models.Treatment.id == treatment_id,
+                    models.Treatment.tenant_id == self.tenant_id,
+                    models.Treatment.patient_id == patient_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if tx_wi_id is not None:
+            wi_res = await self.db.execute(
+                select(models.ClinicalWorkItem)
+                .options(selectinload(models.ClinicalWorkItem.targets))
+                .where(
+                    models.ClinicalWorkItem.id == tx_wi_id,
+                    models.ClinicalWorkItem.tenant_id == self.tenant_id,
+                )
+            )
+            work_item = wi_res.scalars().first()
+            if work_item:
+                return work_item
+
         stmt = (
             select(models.ClinicalEvent)
             .where(
@@ -386,6 +408,7 @@ class TreatmentService:
         treatment: models.Treatment,
         surfaces: Optional[List[str]] = None,
         surfaces_by_tooth: Optional[dict[str, List[str]]] = None,
+        target_roles: Optional[dict[str, str]] = None,
         provenance: Optional[str] = None,
     ) -> Optional[models.ClinicalWorkItem]:
         """
@@ -400,6 +423,11 @@ class TreatmentService:
 
         canonical_code, status, tooth_key, valid_surfs = mapping
         tooth_keys = self._extract_valid_tooth_keys(treatment) or [tooth_key]
+        roles_map = {
+            str(k).strip(): v
+            for k, v in (target_roles if target_roles is not None else (getattr(treatment, "target_roles", None) or {})).items()
+            if str(k).strip() in tooth_keys and v
+        }
 
         created_by_user_id = treatment.doctor_id or (self.current_user.id if self.current_user else None)
 
@@ -415,6 +443,7 @@ class TreatmentService:
         )
         self.db.add(work_item)
         await self.db.flush()
+        treatment.work_item_id = work_item.id
 
         for tk in tooth_keys:
             if surfaces_by_tooth is not None and tk in surfaces_by_tooth:
@@ -432,6 +461,7 @@ class TreatmentService:
                             target_kind="surface",
                             tooth_key=tk,
                             surface_code=s,
+                            target_role=roles_map.get(tk),
                         )
                     )
             else:
@@ -441,6 +471,7 @@ class TreatmentService:
                         work_item_id=work_item.id,
                         target_kind="tooth",
                         tooth_key=tk,
+                        target_role=roles_map.get(tk),
                     )
                 )
 
@@ -453,6 +484,8 @@ class TreatmentService:
         }
         if len(tooth_keys) > 1:
             payload["tooth_keys"] = tooth_keys
+        if roles_map:
+            payload["target_roles"] = roles_map
         if provenance:
             payload["provenance"] = provenance
             payload["source"] = "legacy_treatment"
@@ -487,6 +520,7 @@ class TreatmentService:
                             target_kind="surface",
                             tooth_key=tk,
                             surface_code=s,
+                            target_role=roles_map.get(tk),
                         )
                     )
             else:
@@ -496,6 +530,7 @@ class TreatmentService:
                         event_id=event.id,
                         target_kind="tooth",
                         tooth_key=tk,
+                        target_role=roles_map.get(tk),
                     )
                 )
 
@@ -601,6 +636,7 @@ class TreatmentService:
 
         # 7. Update work_item.status from the treatment mapping with optimistic concurrency
         work_item.status = status
+        treatment.work_item_id = work_item.id
         try:
             await self.db.flush()
         except (IntegrityError, StaleDataError) as exc:
@@ -702,6 +738,11 @@ class TreatmentService:
             return None
 
         tooth_keys = self._extract_valid_tooth_keys(treatment) or [tooth_key]
+        roles_map = {
+            str(k).strip(): v
+            for k, v in (getattr(treatment, "target_roles", None) or {}).items()
+            if str(k).strip() in tooth_keys and v
+        }
 
         work_item.code = canonical_code
         work_item.lab_choice = treatment.lab_choice
@@ -726,6 +767,7 @@ class TreatmentService:
                             target_kind="surface",
                             tooth_key=tk,
                             surface_code=s,
+                            target_role=roles_map.get(tk),
                         )
                     )
             else:
@@ -735,6 +777,7 @@ class TreatmentService:
                         work_item_id=work_item.id,
                         target_kind="tooth",
                         tooth_key=tk,
+                        target_role=roles_map.get(tk),
                     )
                 )
 
@@ -749,6 +792,8 @@ class TreatmentService:
         }
         if len(tooth_keys) > 1:
             event_payload["tooth_keys"] = tooth_keys
+        if roles_map:
+            event_payload["target_roles"] = roles_map
 
         event = models.ClinicalEvent(
             tenant_id=self.tenant_id,
@@ -774,6 +819,7 @@ class TreatmentService:
                             target_kind="surface",
                             tooth_key=tk,
                             surface_code=s,
+                            target_role=roles_map.get(tk),
                         )
                     )
             else:
@@ -783,6 +829,7 @@ class TreatmentService:
                         event_id=event.id,
                         target_kind="tooth",
                         tooth_key=tk,
+                        target_role=roles_map.get(tk),
                     )
                 )
 
@@ -921,18 +968,34 @@ class TreatmentService:
                 ))).scalar_one_or_none()
                 if lab_id is None:
                     raise HTTPException(status_code=422, detail="المعمل المرتبط بالعلاج غير صالح")
+            allow_direct_bridge_tooth_edit = False
+            if (
+                existing
+                and existing.treatment_id == treatment_id
+                and "tooth_numbers" in data.model_fields_set
+            ):
+                proc_check = (await self.db.execute(select(models.Procedure).where(
+                    models.Procedure.name == data.procedure,
+                    or_(models.Procedure.tenant_id == self.tenant_id, models.Procedure.tenant_id.is_(None)),
+                ).order_by(models.Procedure.tenant_id.desc().nullslast()))).scalars().first()
+                canonical_code = await self._resolve_canonical_procedure_code(data.procedure, proc_check)
+                if canonical_code in ("PROS_BRIDGE", "PROS_DENTURE"):
+                    allow_direct_bridge_tooth_edit = True
             if existing and (
                 existing.patient_id != data.patient_id
-                or not (
-                    (
-                        data.tooth_numbers
-                        and (
-                            not parse_lab_order_teeth(existing.tooth_number)
-                            or parse_lab_order_teeth(existing.tooth_number).issubset(parse_lab_order_teeth(data.tooth_numbers))
-                            or parse_lab_order_teeth(data.tooth_numbers).issubset(parse_lab_order_teeth(existing.tooth_number))
+                or (
+                    not allow_direct_bridge_tooth_edit
+                    and not (
+                        (
+                            data.tooth_numbers
+                            and (
+                                not parse_lab_order_teeth(existing.tooth_number)
+                                or parse_lab_order_teeth(existing.tooth_number).issubset(parse_lab_order_teeth(data.tooth_numbers))
+                                or parse_lab_order_teeth(data.tooth_numbers).issubset(parse_lab_order_teeth(existing.tooth_number))
+                            )
                         )
+                        or (not data.tooth_numbers and lab_order_matches_tooth(existing.tooth_number, data.tooth_number))
                     )
-                    or (not data.tooth_numbers and lab_order_matches_tooth(existing.tooth_number, data.tooth_number))
                 )
                 or not matching_procedure(data.procedure, existing.work_type)
             ):
@@ -1391,15 +1454,29 @@ class TreatmentService:
                     await connection.exec_driver_sql("BEGIN")
 
         if multi_data.combine_treatment:
+            from backend.clinical.lab_links import format_bridge_prescription
+
             surfaces_by_tooth: dict[str, List[str]] = {
                 str(item.tooth_number): item.surfaces
                 for item in multi_data.teeth
                 if item.surfaces
             }
+            sorted_teeth_strs = [str(tk) for tk in sorted_teeth]
+            roles_by_tooth: dict[str, str] = {}
+            if multi_data.target_roles:
+                for k, v in multi_data.target_roles.items():
+                    k_str = str(k).strip()
+                    if k_str in sorted_teeth_strs and v:
+                        roles_by_tooth[k_str] = v
+            for item in multi_data.teeth:
+                if item.target_role:
+                    roles_by_tooth[str(item.tooth_number)] = item.target_role
+
             single_combined = schemas.TreatmentCreate(
                 patient_id=multi_data.patient_id,
                 tooth_number=sorted_teeth[0],
                 tooth_numbers=combined_teeth_str,
+                target_roles=roles_by_tooth or None,
                 tooth_key=str(sorted_teeth[0]),
                 diagnosis=multi_data.diagnosis or "",
                 procedure=multi_data.procedure,
@@ -1438,7 +1515,9 @@ class TreatmentService:
             try:
                 async with self.db.begin_nested():
                     created_wi = await self._sync_clinical_work_item(
-                        created_t, surfaces_by_tooth=surfaces_by_tooth
+                        created_t,
+                        surfaces_by_tooth=surfaces_by_tooth,
+                        target_roles=roles_by_tooth or None,
                     )
             except Exception as exc:
                 logger.warning(
@@ -1474,6 +1553,9 @@ class TreatmentService:
                         "treatment_id": created_t.id,
                         "work_item_id": created_wi.id if (enabled and created_wi is not None) else None,
                         "tooth_number": combined_teeth_str,
+                        "tooth_prescription": format_bridge_prescription(
+                            sorted_teeth_strs, roles_by_tooth
+                        ),
                         "price_to_patient": Decimal("0.00"),
                     }
                 )
@@ -1680,7 +1762,42 @@ class TreatmentService:
                 ).order_by(models.Procedure.tenant_id.desc().nullslast()))).scalars().first()
             await self._normalize_and_validate_tooth_numbers(treatment_data, proc_for_validation)
 
-        await self._validate_lab_selection(treatment_data, treatment_id=treatment_id)
+        existing_lab_order = await self._validate_lab_selection(treatment_data, treatment_id=treatment_id)
+        prev_treatment_tooth_numbers = None
+        if existing_lab_order is not None and existing_lab_order.treatment_id == treatment_id:
+            prev_treatment_tooth_numbers = (
+                await self.db.execute(
+                    select(models.Treatment.tooth_numbers).where(
+                        models.Treatment.id == treatment_id,
+                        models.Treatment.tenant_id == self.tenant_id,
+                    )
+                )
+            ).scalar_one_or_none()
+
+        # Prune target_roles keys outside the surviving tooth set
+        if "target_roles" in treatment_data.model_fields_set and treatment_data.target_roles:
+            surviving_teeth: set[str] = set()
+            if treatment_data.tooth_numbers:
+                surviving_teeth = {
+                    tok.strip()
+                    for tok in str(treatment_data.tooth_numbers).split(",")
+                    if tok.strip()
+                }
+            elif treatment_data.tooth_number is not None:
+                surviving_teeth = {str(treatment_data.tooth_number)}
+            pruned = {
+                k: v
+                for k, v in treatment_data.target_roles.items()
+                if str(k).strip() in surviving_teeth and v
+            }
+            treatment_data.target_roles = pruned or None
+        elif (
+            "tooth_numbers" in treatment_data.model_fields_set
+            and not treatment_data.tooth_numbers
+            and "target_roles" not in treatment_data.model_fields_set
+        ):
+            treatment_data.target_roles = None
+            treatment_data.model_fields_set.add("target_roles")
 
         # Embed surfaces in notes if present
         surfaces = getattr(treatment_data, "surfaces", None)
@@ -1716,6 +1833,45 @@ class TreatmentService:
         updated_treatment = await crud.billing.update_treatment(
             self.db, treatment_id, treatment_data, self.tenant_id, commit=False
         )
+
+        # 3.5. Keep directly linked lab order teeth and bridge prescription in sync atomically.
+        # Do not clobber a shared multi-tooth order when updating a single separate sibling treatment.
+        if (
+            existing_lab_order is not None
+            and existing_lab_order.treatment_id == treatment_id
+            and (existing_lab_order.status or "").lower() != "cancelled"
+            and (
+                "tooth_numbers" in treatment_data.model_fields_set
+                or "tooth_number" in treatment_data.model_fields_set
+                or "target_roles" in treatment_data.model_fields_set
+            )
+        ):
+            from backend.clinical.lab_links import (
+                format_bridge_prescription,
+                parse_lab_order_teeth,
+            )
+
+            existing_order_teeth_count = len(parse_lab_order_teeth(existing_lab_order.tooth_number))
+            is_combined_or_owned = (
+                bool(updated_treatment.tooth_numbers)
+                or bool(prev_treatment_tooth_numbers)
+                or existing_order_teeth_count <= 1
+            )
+            if is_combined_or_owned:
+                updated_tooth_keys = list(getattr(updated_treatment, "tooth_keys", None) or [])
+                new_order_teeth = (
+                    updated_treatment.tooth_numbers
+                    or (
+                        str(updated_treatment.tooth_number)
+                        if updated_treatment.tooth_number is not None
+                        else None
+                    )
+                )
+                if new_order_teeth:
+                    existing_lab_order.tooth_number = new_order_teeth
+                existing_lab_order.tooth_prescription = format_bridge_prescription(
+                    updated_tooth_keys, getattr(updated_treatment, "target_roles", None)
+                )
 
         await self._create_nested_lab_order(treatment_data, updated_treatment)
 

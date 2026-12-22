@@ -23,6 +23,7 @@ const InstructionGroup = ({ instruction, children }) => (
         data-effect={instruction.effect}
         data-phase={instruction.phase ?? undefined}
         data-target-kind={instruction.target.kind}
+        data-target-role={instruction.target.targetRole ?? undefined}
         data-target-root={instruction.target.rootId ?? undefined}
         data-target-surface={instruction.target.surfaceCode ?? undefined}
         pointerEvents="none"
@@ -138,24 +139,49 @@ const CrownInstruction = ({ instruction, toothKey, crownPath, crownTransform }) 
     }
 
     if (['prosthetic-crown', 'bridge-unit', 'implant-crown'].includes(effect)) {
+        const bridgeRole = effect === 'bridge-unit' ? (target.targetRole || 'abutment') : null;
+        const resolvedFillOpacity = bridgeRole === 'pontic'
+            ? Math.min(presentation.fillOpacity ?? 0.65, 0.52)
+            : presentation.fillOpacity;
         return (
             <InstructionGroup instruction={instruction}>
                 <path
                     d={crownPath}
                     transform={crownTransform}
                     fill={presentation.fill}
-                    fillOpacity={presentation.fillOpacity}
+                    fillOpacity={resolvedFillOpacity}
                     stroke={presentation.stroke}
                     strokeDasharray={presentation.strokeDasharray}
                     strokeLinejoin="round"
                     strokeWidth={presentation.strokeWidth}
                 />
-                {effect === 'bridge-unit' && (
-                    <>
-                        <path d="M1,13 L49,13" fill="none" stroke={presentation.stroke} strokeWidth="2.2" />
-                        <circle cx="3" cy="13" fill={presentation.fill} r="2.5" stroke={presentation.stroke} strokeWidth="1" />
-                        <circle cx="47" cy="13" fill={presentation.fill} r="2.5" stroke={presentation.stroke} strokeWidth="1" />
-                    </>
+                {bridgeRole === 'pontic' && (
+                    <path
+                        d="M12,44 Q25,37 38,44"
+                        fill="none"
+                        stroke={presentation.stroke}
+                        strokeDasharray="2 1.5"
+                        strokeLinecap="round"
+                        strokeWidth="1.4"
+                    />
+                )}
+                {bridgeRole === 'retainer' && (
+                    <path
+                        d="M11,16 L11,34 M39,16 L39,34"
+                        fill="none"
+                        stroke={presentation.stroke}
+                        strokeLinecap="round"
+                        strokeWidth="1.8"
+                    />
+                )}
+                {bridgeRole === 'abutment' && (
+                    <path
+                        d="M11,39 Q25,43 39,39"
+                        fill="none"
+                        stroke={presentation.stroke}
+                        strokeLinecap="round"
+                        strokeWidth="1.8"
+                    />
                 )}
             </InstructionGroup>
         );

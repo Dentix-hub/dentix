@@ -6,13 +6,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.routers.laboratories_decimal import build_lab_stats_payload
-from backend.routers.metrics_decimal import build_profitability_payload
-from backend.services.accounting_decimal_service import (
+from backend.routers.laboratories import build_lab_stats_payload
+from backend.routers.metrics import build_profitability_payload
+from backend.services.accounting_service import (
+    AccountingService,
     DecimalSafeAccountingService,
     _NumericSafeUserProxy,
 )
-from backend.services.inventory_decimal_service import DecimalInventoryService
+from backend.services.inventory_service import DecimalInventoryService, InventoryService
 
 
 def test_profitability_payload_never_mixes_decimal_and_float():
@@ -65,27 +66,13 @@ def test_compensation_proxy_normalizes_numeric_columns_at_legacy_boundary():
     assert safe.commission_percent / 100.0 == 0.35
 
 
-def test_accounting_facade_does_not_mutate_shared_legacy_service_class():
-    """The Decimal router adapter must not leak method mutations into services."""
-    from backend.services.accounting_service_legacy import (
-        AccountingService as LegacyAccountingService,
-    )
+def test_accounting_service_is_consolidated_and_decimal_safe():
+    """Accounting router binds directly to the unified Decimal-safe AccountingService."""
+    from backend.routers import accounting as accounting_router
 
-    original_method = LegacyAccountingService.get_doctor_details_data
-
-    import backend.routers.accounting_decimal  # noqa: F401
-    from backend.routers import accounting_legacy as accounting_legacy_router
-    from backend.services.accounting_service import (
-        AccountingService as FinanceV2AccountingService,
-    )
-
-    assert accounting_legacy_router.AccountingService is DecimalSafeAccountingService
-    assert LegacyAccountingService.get_doctor_details_data is original_method
-    assert (
-        LegacyAccountingService.get_doctor_details_data
-        is not DecimalSafeAccountingService.get_doctor_details_data
-    )
-    assert issubclass(DecimalSafeAccountingService, FinanceV2AccountingService)
+    assert accounting_router.AccountingService is AccountingService
+    assert DecimalSafeAccountingService is AccountingService
+    assert DecimalInventoryService is InventoryService
 
 
 class _FakeExecuteResult:

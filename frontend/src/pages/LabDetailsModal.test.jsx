@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -521,5 +521,65 @@ describe('<LabDetailsModal /> (PR-2 mobile settlement UX)', () => {
 
         // Modal stays mounted on the payments tab (not reset to overview)
         expect(screen.getByText('سجل المدفوعات')).toBeInTheDocument();
+    });
+
+    it('renders try_in and delivered badges accurately and collapses desktop table FSM actions behind toggle', async () => {
+        api.getLabOrders.mockResolvedValue({
+            data: [
+                {
+                    id: 201,
+                    order_date: '2026-12-20',
+                    patient_name: 'سارة علي',
+                    work_type: 'Bridge',
+                    status: 'try_in',
+                    allowed_next_states: ['in_progress', 'completed', 'cancelled'],
+                    cost: 900,
+                    paid_amount: 0,
+                    remaining_amount: 900,
+                    payment_status: 'unpaid',
+                },
+                {
+                    id: 202,
+                    order_date: '2026-12-21',
+                    patient_name: 'محمد حسن',
+                    work_type: 'Crown',
+                    status: 'delivered',
+                    allowed_next_states: [],
+                    cost: 600,
+                    paid_amount: 600,
+                    remaining_amount: 0,
+                    payment_status: 'paid',
+                },
+            ],
+        });
+
+        render(
+            <LabDetailsModal
+                isOpen={true}
+                onClose={vi.fn()}
+                lab={mockLab}
+                onUpdate={vi.fn()}
+            />
+        );
+
+        fireEvent.click(await screen.findByRole('button', { name: /الطلبات/i }));
+
+        const mobileCards = await screen.findByTestId('orders-cards-mobile');
+        expect(within(mobileCards).getByText('تجربة')).toBeInTheDocument();
+        expect(within(mobileCards).getByText('تم التسليم')).toBeInTheDocument();
+        expect(within(mobileCards).getByText('نقل إلى:')).toBeInTheDocument();
+
+        const desktopTable = screen.getByRole('table');
+        expect(within(desktopTable).getByText('تجربة')).toBeInTheDocument();
+        expect(within(desktopTable).getByText('تم التسليم')).toBeInTheDocument();
+        expect(within(desktopTable).queryByText('معلق')).not.toBeInTheDocument();
+
+        const toggleBtn = within(desktopTable).getByTestId('lab-fsm-toggle-201');
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+        expect(within(desktopTable).queryByRole('button', { name: 'استلام نهائي' })).not.toBeInTheDocument();
+
+        fireEvent.click(toggleBtn);
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+        expect(within(desktopTable).getByRole('button', { name: 'استلام نهائي' })).toBeInTheDocument();
     });
 });

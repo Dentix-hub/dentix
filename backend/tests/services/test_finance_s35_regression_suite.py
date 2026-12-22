@@ -23,7 +23,7 @@ from backend.core.permissions import Role
 from backend.crud.billing import get_treatments, get_payments
 from backend.main import app
 from backend.services.accounting_service import AccountingService
-from backend.services.accounting_decimal_service import DecimalSafeAccountingService
+from backend.services.accounting_service import DecimalSafeAccountingService
 from backend.services.billing_service import BillingService
 from backend.services.finance_parity_service import FinanceParityService, TREATMENT_LINK_PREFIX
 

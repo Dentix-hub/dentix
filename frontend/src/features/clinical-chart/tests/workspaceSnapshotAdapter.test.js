@@ -464,4 +464,66 @@ describe('workspaceSnapshotAdapter', () => {
         expect(invalidWarnings).toHaveLength(1);
         expect(invalidWarnings[0].details.tooth_key).toBe('99');
     });
+
+    it('emits chart-level bridgeSpans with targetRole and strips parenthesized roles from lab order tooth parsing', () => {
+        const snapshot = createBaseSnapshot({
+            work_items: [
+                {
+                    id: 77,
+                    code: 'PROS_BRIDGE',
+                    status: 'completed',
+                    targets: [
+                        { kind: 'tooth', tooth_key: '14', target_role: 'abutment' },
+                        { kind: 'tooth', tooth_key: '15', target_role: 'pontic' },
+                        { kind: 'tooth', tooth_key: '16', target_role: 'abutment' },
+                    ],
+                },
+            ],
+            teeth: {
+                '14': {
+                    tooth_key: '14',
+                    procedures: [{
+                        visual_id: 've-wi-77',
+                        code: 'PROS_BRIDGE',
+                        phase: 'completed',
+                        targets: [
+                            { kind: 'tooth', tooth_key: '14', target_role: 'abutment' },
+                            { kind: 'tooth', tooth_key: '15', target_role: 'pontic' },
+                        ],
+                    }],
+                },
+                '15': {
+                    tooth_key: '15',
+                    procedures: [{
+                        visual_id: 've-wi-77',
+                        code: 'PROS_BRIDGE',
+                        phase: 'completed',
+                        targets: [{ kind: 'tooth', tooth_key: '15', target_role: 'pontic' }],
+                    }],
+                },
+            },
+        });
+
+        const adapted = adaptWorkspaceSnapshotToRenderer(snapshot, {
+            labOrders: [
+                { id: 1, status: 'completed', tooth_number: '14 (Abutment), 15 (Pontic), 16 (Abutment)' },
+            ],
+        });
+
+        expect(adapted.bridgeSpans).toHaveLength(1);
+        expect(adapted.bridgeSpans[0]).toMatchObject({
+            bridgeId: 'wi-77',
+            phase: 'completed',
+            units: [
+                { toothKey: '16', targetRole: 'abutment' },
+                { toothKey: '15', targetRole: 'pontic' },
+                { toothKey: '14', targetRole: 'abutment' },
+            ],
+        });
+        expect(adapted.projection.teeth['14'].procedures[0].targets[0].targetRole).toBe('abutment');
+        expect(adapted.projection.teeth['15'].procedures[0].targets[0].targetRole).toBe('pontic');
+        expect(adapted.rendererInput.visualState.labStatusByTooth['14']?.isReady).toBe(true);
+        expect(adapted.rendererInput.visualState.labStatusByTooth['15']?.isReady).toBe(true);
+        expect(adapted.rendererInput.visualState.labStatusByTooth['16']?.isReady).toBe(true);
+    });
 });

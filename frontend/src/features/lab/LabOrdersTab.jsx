@@ -1,7 +1,7 @@
 import { useState, useCallback, useContext } from 'react';
 import { useQuery, QueryClientContext } from '@tanstack/react-query';
 import logger from '@/utils/logger';
-import { FlaskConical, CheckCircle, Clock, AlertCircle, Plus, Edit2, Trash2, Banknote } from 'lucide-react';
+import { FlaskConical, AlertCircle, Plus, Edit2, Trash2, Banknote } from 'lucide-react';
 import { getPatientLabOrders, getLaboratories, createLabOrder, updateLabOrder, deleteLabOrder, createLabPayment, getPatientTreatments } from '@/api';
 import { useTranslation } from 'react-i18next';
 import { Button, ConfirmDialog, Modal, toast } from '@/shared/ui';
@@ -10,6 +10,7 @@ import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 import LabOrderStatusActions from './LabOrderStatusActions';
+import LabOrderStatusBadge from './LabOrderStatusBadge';
 
 const STANDARD_WORK_TYPES = [
     'Crown',
@@ -474,29 +475,21 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
                                         <span className="font-medium text-text-primary">{order.work_type}</span>
                                         {order.material && <span className="text-text-muted text-xs ms-1">({order.material})</span>}
                                     </td>
-                                    <td className="p-3.5 font-medium text-text-secondary whitespace-nowrap tabular-nums">{order.tooth_number || '-'}</td>
+                                    <td className="p-3.5 font-medium text-text-secondary whitespace-nowrap tabular-nums">{order.tooth_prescription || order.tooth_number || '-'}</td>
                                     <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary">{order.shade || '-'}</td>
-                                    <td className="p-3.5 whitespace-nowrap">
-                                        <div className="space-y-1.5">
-                                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-control text-xs font-medium ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' :
-                                                order.status === 'delivered' ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300' :
-                                                order.status === 'in_progress' ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300' :
-                                                    order.status === 'try_in' ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300' :
-                                                        order.status === 'cancelled' ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' :
-                                                            'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
-                                                }`}>
-                                                {order.status === 'completed' && <><CheckCircle size={12} /> {t('patientDetails.lab_orders.status.completed')}</>}
-                                                {order.status === 'delivered' && <><CheckCircle size={12} /> {t('patientDetails.lab_orders.status.delivered', 'تم التسليم')}</>}
-                                                {order.status === 'in_progress' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.in_progress')}</>}
-                                                {order.status === 'try_in' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.try_in')}</>}
-                                                {order.status === 'pending' && <><Clock size={12} /> {t('patientDetails.lab_orders.status.pending')}</>}
-                                                {order.status === 'cancelled' && <><AlertCircle size={12} /> {t('patientDetails.lab_orders.status.cancelled')}</>}
-                                            </span>
+                                    <td className="p-3.5 align-top whitespace-nowrap">
+                                        <div className="flex flex-col items-start gap-1.5">
+                                            <LabOrderStatusBadge
+                                                status={order.status}
+                                                testId={`lab-order-current-status-${order.id}`}
+                                                t={t}
+                                            />
                                             {!readOnly && Array.isArray(order.allowed_next_states) && (
                                                 <LabOrderStatusActions
                                                     order={order}
                                                     mode="immediate"
                                                     compact
+                                                    collapsible
                                                     onTransition={(payload) => handleQuickStatusTransition(order, payload)}
                                                     t={t}
                                                 />
@@ -867,7 +860,9 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
                                 </div>
                                 <div className="text-text-secondary">
                                     <span>{payingOrder.work_type}</span>
-                                    {payingOrder.tooth_number && <span className="ms-1.5 tabular-nums">({payingOrder.tooth_number})</span>}
+                                    {(payingOrder.tooth_prescription || payingOrder.tooth_number) && (
+                                        <span className="ms-1.5 tabular-nums">({payingOrder.tooth_prescription || payingOrder.tooth_number})</span>
+                                    )}
                                 </div>
                             </div>
 

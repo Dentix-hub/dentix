@@ -88,8 +88,32 @@ class ClinicalChargeService:
     async def is_legacy_synced_work_item(self, work_item_id: int) -> bool:
         """
         Check if a work item was created from / synced with a legacy Treatment.
-        Inspects ClinicalEvents for payload containing treatment_id or legacy_treatment_id.
+        Checks explicit Treatment.work_item_id FK first, then ClinicalCharge.legacy_treatment_id,
+        then falls back to ClinicalEvent.payload.
         """
+        explicit_tx = (
+            await self.db.execute(
+                select(models.Treatment.id).where(
+                    models.Treatment.tenant_id == self.tenant_id,
+                    models.Treatment.work_item_id == work_item_id,
+                )
+            )
+        ).scalars().first()
+        if explicit_tx is not None:
+            return True
+
+        explicit_charge_tx = (
+            await self.db.execute(
+                select(models.ClinicalCharge.legacy_treatment_id).where(
+                    models.ClinicalCharge.tenant_id == self.tenant_id,
+                    models.ClinicalCharge.work_item_id == work_item_id,
+                    models.ClinicalCharge.legacy_treatment_id.is_not(None),
+                )
+            )
+        ).scalars().first()
+        if explicit_charge_tx is not None:
+            return True
+
         stmt = select(models.ClinicalEvent.payload).where(
             models.ClinicalEvent.tenant_id == self.tenant_id,
             models.ClinicalEvent.work_item_id == work_item_id,
@@ -251,26 +275,45 @@ class ClinicalChargeService:
             if c.work_item_id not in charges_by_wi or charges_by_wi[c.work_item_id].status == CLINICAL_CHARGE_STATUS_VOIDED:
                 charges_by_wi[c.work_item_id] = c
 
-        # 3. Fetch events for work items to find legacy treatment links
-        stmt_events = (
-            select(models.ClinicalEvent)
-            .where(
-                models.ClinicalEvent.tenant_id == self.tenant_id,
-                models.ClinicalEvent.patient_id == patient_id,
-                models.ClinicalEvent.work_item_id.in_(wi_ids),
-            )
-            .order_by(models.ClinicalEvent.id.asc())
-        )
-        events = (await self.db.execute(stmt_events)).scalars().all()
+        # 3. Resolve legacy treatment links (explicit Treatment.work_item_id &
+        # ClinicalCharge.legacy_treatment_id first, then ClinicalEvent.payload fallback)
         wi_to_treatment_id: Dict[int, int] = {}
-        for ev in events:
-            if isinstance(ev.payload, dict):
-                t_id = ev.payload.get("treatment_id") or ev.payload.get("legacy_treatment_id")
-                if t_id is not None:
-                    try:
-                        wi_to_treatment_id[ev.work_item_id] = int(t_id)
-                    except (ValueError, TypeError):
-                        pass
+        explicit_tx_rows = (
+            await self.db.execute(
+                select(models.Treatment.id, models.Treatment.work_item_id).where(
+                    models.Treatment.tenant_id == self.tenant_id,
+                    models.Treatment.patient_id == patient_id,
+                    models.Treatment.work_item_id.in_(wi_ids),
+                )
+            )
+        ).all()
+        for tx_id, wi_id in explicit_tx_rows:
+            if wi_id is not None:
+                wi_to_treatment_id[wi_id] = int(tx_id)
+        for c in charges:
+            if c.legacy_treatment_id is not None and c.work_item_id not in wi_to_treatment_id:
+                wi_to_treatment_id[c.work_item_id] = int(c.legacy_treatment_id)
+
+        unlinked_wi_ids = [wid for wid in wi_ids if wid not in wi_to_treatment_id]
+        if unlinked_wi_ids:
+            stmt_events = (
+                select(models.ClinicalEvent)
+                .where(
+                    models.ClinicalEvent.tenant_id == self.tenant_id,
+                    models.ClinicalEvent.patient_id == patient_id,
+                    models.ClinicalEvent.work_item_id.in_(unlinked_wi_ids),
+                )
+                .order_by(models.ClinicalEvent.id.asc())
+            )
+            events = (await self.db.execute(stmt_events)).scalars().all()
+            for ev in events:
+                if isinstance(ev.payload, dict):
+                    t_id = ev.payload.get("treatment_id") or ev.payload.get("legacy_treatment_id")
+                    if t_id is not None:
+                        try:
+                            wi_to_treatment_id[ev.work_item_id] = int(t_id)
+                        except (ValueError, TypeError):
+                            pass
 
         # 4. Fetch linked treatments
         treatments_by_id: Dict[int, models.Treatment] = {}

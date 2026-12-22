@@ -73,6 +73,94 @@ export const toothToDisplay = (toothNumber, _isPediatric) => {
     return fdiToPalmer(toothNumber);
 };
 
+export const BRIDGE_TARGET_ROLES = Object.freeze(['abutment', 'pontic', 'retainer']);
+
+export const ANATOMICAL_ARCH_ORDER = Object.freeze([
+    // Upper permanent (screen left -> right: patient right -> patient left)
+    '18', '17', '16', '15', '14', '13', '12', '11',
+    '21', '22', '23', '24', '25', '26', '27', '28',
+    // Lower permanent
+    '48', '47', '46', '45', '44', '43', '42', '41',
+    '31', '32', '33', '34', '35', '36', '37', '38',
+    // Upper primary
+    '55', '54', '53', '52', '51',
+    '61', '62', '63', '64', '65',
+    // Lower primary
+    '85', '84', '83', '82', '81',
+    '71', '72', '73', '74', '75',
+]);
+
+const ANATOMICAL_ORDER_INDEX = new Map(
+    ANATOMICAL_ARCH_ORDER.map((key, idx) => [key, idx])
+);
+
+export const normalizeBridgeTargetRole = (role) => {
+    if (role == null) return null;
+    const cleaned = String(role).trim().toLowerCase();
+    return BRIDGE_TARGET_ROLES.includes(cleaned) ? cleaned : null;
+};
+
+export const sortTeethAnatomically = (toothKeys = []) => {
+    const seen = new Set();
+    const unique = [];
+    for (const raw of toothKeys) {
+        if (raw == null || raw === '') continue;
+        const fdi = palmerToFdi(String(raw)) || String(raw).trim();
+        const key = String(fdi).trim();
+        if (key && !seen.has(key)) {
+            seen.add(key);
+            unique.push(key);
+        }
+    }
+    return unique.sort((a, b) => {
+        const ia = ANATOMICAL_ORDER_INDEX.has(a) ? ANATOMICAL_ORDER_INDEX.get(a) : Number.MAX_SAFE_INTEGER;
+        const ib = ANATOMICAL_ORDER_INDEX.has(b) ? ANATOMICAL_ORDER_INDEX.get(b) : Number.MAX_SAFE_INTEGER;
+        if (ia !== ib) return ia - ib;
+        return Number(a) - Number(b);
+    });
+};
+
+export const computeDefaultBridgeRoles = (toothKeys = [], teethStatus = {}) => {
+    const ordered = sortTeethAnatomically(toothKeys);
+    const roles = {};
+    if (ordered.length === 0) return roles;
+
+    const isMissingOrExtracted = (key) => {
+        const entry = teethStatus?.[key];
+        const raw = String(entry?.lifecycle ?? entry?.condition ?? '').trim().toLowerCase();
+        return raw === 'missing' || raw === 'extracted';
+    };
+
+    ordered.forEach((key, idx) => {
+        if (isMissingOrExtracted(key)) {
+            roles[key] = 'pontic';
+        } else if (ordered.length === 1 || idx === 0 || idx === ordered.length - 1) {
+            roles[key] = 'abutment';
+        } else {
+            roles[key] = 'pontic';
+        }
+    });
+    return roles;
+};
+
+export const formatBridgePrescription = (toothKeys = [], rolesByTooth = {}) => {
+    const ordered = sortTeethAnatomically(toothKeys);
+    if (ordered.length === 0 || !rolesByTooth || typeof rolesByTooth !== 'object') {
+        return '';
+    }
+    let hasAnyRole = false;
+    const parts = ordered.map((key) => {
+        const role = normalizeBridgeTargetRole(rolesByTooth[key]);
+        if (role) {
+            hasAnyRole = true;
+            const label = role.charAt(0).toUpperCase() + role.slice(1);
+            return `${key} (${label})`;
+        }
+        return key;
+    });
+    return hasAnyRole ? parts.join(', ') : '';
+};
+
 export const parseTreatmentTeeth = (itemOrValue) => {
     if (itemOrValue == null) return [];
     const rawSpan = typeof itemOrValue === 'object'
@@ -82,7 +170,7 @@ export const parseTreatmentTeeth = (itemOrValue) => {
     const seen = new Set();
     const teeth = [];
     for (const part of String(rawSpan).split(',')) {
-        const tok = part.trim();
+        const tok = part.replace(/\([^)]*\)/g, '').trim();
         if (!tok) continue;
         const fdi = palmerToFdi(tok) || (Number.isFinite(Number(tok)) ? Number(tok) : tok);
         const key = String(fdi);

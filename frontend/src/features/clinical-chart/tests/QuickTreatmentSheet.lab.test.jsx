@@ -556,4 +556,130 @@ describe('QuickTreatmentSheet Lab Cost & Payment UI (L4)', () => {
             cost: 6000,
         });
     });
+
+    it('defaults midline bridge roles in anatomical arch order, allows role toggles, and previews prescription', async () => {
+        const onSaveMultiTooth = vi.fn().mockResolvedValue({ data: { treatments: [] } });
+        api.getPatientLabOrders.mockResolvedValue({ data: [] });
+
+        renderSheet({
+            isNativeWritesEnabled: true,
+            selectedTeeth: ['12', '11', '21', '22'],
+            initialData: {
+                patient_id: 10,
+                doctor_id: 2,
+                procedure: 'Fixed Bridge',
+                cost: '2000',
+                discount: '0',
+                status: 'Done',
+                consumedMaterials: [],
+            },
+            procedures: [
+                { id: 2, name: 'Fixed Bridge', canonical_code: 'PROS_BRIDGE', category: 'prosthetics', price: 2000, requires_lab: true, suggestedMaterials: [] },
+            ],
+            onSaveMultiTooth,
+        });
+
+        expect(await screen.findByTestId('bridge-role-picker')).toBeInTheDocument();
+        // Anatomical order: 12 (outer) = abutment, 11/21 (inner) = pontic, 22 (outer) = abutment
+        expect(screen.getByTestId('bridge-role-12-abutment')).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByTestId('bridge-role-11-pontic')).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByTestId('bridge-role-21-pontic')).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByTestId('bridge-role-22-abutment')).toHaveAttribute('aria-pressed', 'true');
+
+        // Toggle tooth 22 to retainer
+        fireEvent.click(screen.getByTestId('bridge-role-22-retainer'));
+        expect(screen.getByTestId('bridge-role-22-retainer')).toHaveAttribute('aria-pressed', 'true');
+
+        // Select external lab and verify live prescription preview
+        const labSelect = await screen.findByLabelText(/quick_treatment_sheet.lab_select|اختر المعمل/i);
+        fireEvent.change(labSelect, { target: { value: '1' } });
+        expect(await screen.findByTestId('lab-bridge-prescription-preview'))
+            .toHaveTextContent('12 (Abutment), 11 (Pontic), 21 (Pontic), 22 (Retainer)');
+
+        fireEvent.click(screen.getByTestId('quick-treatment-save-button'));
+        await waitFor(() => expect(onSaveMultiTooth).toHaveBeenCalledTimes(1));
+        expect(onSaveMultiTooth.mock.calls[0][0]).toMatchObject({
+            combine_treatment: true,
+            target_roles: {
+                '12': 'abutment',
+                '11': 'pontic',
+                '21': 'pontic',
+                '22': 'retainer',
+            },
+        });
+        expect(onSaveMultiTooth.mock.calls[0][0].teeth).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({ tooth_number: 12, target_role: 'abutment' }),
+                expect.objectContaining({ tooth_number: 11, target_role: 'pontic' }),
+                expect.objectContaining({ tooth_number: 21, target_role: 'pontic' }),
+                expect.objectContaining({ tooth_number: 22, target_role: 'retainer' }),
+            ])
+        );
+    });
+
+    it('supports post-save combined bridge tooth add/remove and role editing', async () => {
+        const onSave = vi.fn().mockResolvedValue(undefined);
+        api.getPatientLabOrders.mockResolvedValue({ data: [] });
+
+        renderSheet({
+            isEditing: true,
+            isNativeWritesEnabled: true,
+            initialData: {
+                id: 88,
+                patient_id: 10,
+                doctor_id: 2,
+                tooth_number: '14',
+                tooth_numbers: '14, 15, 16',
+                target_roles: { '14': 'abutment', '15': 'pontic', '16': 'abutment' },
+                procedure: 'Fixed Bridge',
+                lab_choice: 'in_clinic',
+                cost: '6000',
+                discount: '0',
+                status: 'Done',
+                consumedMaterials: [],
+            },
+            procedures: [
+                { id: 2, name: 'Fixed Bridge', canonical_code: 'PROS_BRIDGE', category: 'prosthetics', price: 2000, requires_lab: true, suggestedMaterials: [] },
+            ],
+            onSave,
+        });
+
+        fireEvent.click(await screen.findByTestId('edit-combined-remove-tooth-16'));
+        fireEvent.change(screen.getByTestId('edit-combined-add-tooth-input'), { target: { value: 'UR7' } });
+        fireEvent.click(screen.getByTestId('edit-combined-add-tooth-btn'));
+        fireEvent.click(screen.getByTestId('bridge-role-17-retainer'));
+
+        fireEvent.click(screen.getByTestId('quick-treatment-save-button'));
+        await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+        expect(onSave.mock.calls[0][0]).toMatchObject({
+            tooth_numbers: '14, 15, 17',
+            target_roles: {
+                '14': 'abutment',
+                '15': 'pontic',
+                '17': 'retainer',
+            },
+        });
+    });
+
+    it('hides bridge role picker for PROS_DENTURE', async () => {
+        api.getPatientLabOrders.mockResolvedValue({ data: [] });
+        renderSheet({
+            isNativeWritesEnabled: true,
+            selectedTeeth: ['14', '15', '16'],
+            initialData: {
+                patient_id: 10,
+                doctor_id: 2,
+                procedure: 'Removable Denture',
+                cost: '1000',
+                discount: '0',
+                status: 'Done',
+                consumedMaterials: [],
+            },
+            procedures: [
+                { id: 3, name: 'Removable Denture', canonical_code: 'PROS_DENTURE', category: 'prosthetics', price: 1000, requires_lab: true, suggestedMaterials: [] },
+            ],
+        });
+        expect(await screen.findByTestId('multi-tooth-treatment-mode-toggle')).toBeInTheDocument();
+        expect(screen.queryByTestId('bridge-role-picker')).toBeNull();
+    });
 });

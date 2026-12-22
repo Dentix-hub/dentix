@@ -73,7 +73,9 @@ const LabOrdersSubTab = ({
                                         <span className="font-medium text-text-primary">{order.work_type}</span>
                                         {order.material && <span> • {order.material}</span>}
                                         {order.shade && <span> ({order.shade})</span>}
-                                        {order.tooth_number && <span className="tabular-nums"> • #{order.tooth_number}</span>}
+                                        {(order.tooth_prescription || order.tooth_number) && (
+                                            <span className="tabular-nums"> • #{order.tooth_prescription || order.tooth_number}</span>
+                                        )}
                                     </div>
                                 </div>
                                 <div className="flex shrink-0 flex-wrap justify-end gap-1">
@@ -106,6 +108,7 @@ const LabOrdersSubTab = ({
                                     order={order}
                                     mode="immediate"
                                     compact
+                                    showSectionLabel
                                     onTransition={(payload) => onStatusTransition(order, payload)}
                                     t={t}
                                 />
@@ -167,17 +170,25 @@ const LabOrdersSubTab = ({
                                     <td className="p-3 font-bold text-text-primary">{order.patient_name}</td>
                                     <td className="p-3">
                                         <div className="font-medium text-text-primary">{order.work_type}</div>
-                                        <div className="text-xs text-text-secondary">{order.material} {order.shade && `(${order.shade})`}</div>
+                                        <div className="text-xs text-text-secondary">
+                                            {order.material} {order.shade && `(${order.shade})`}
+                                            {(order.tooth_prescription || order.tooth_number) && (
+                                                <span className="ms-1 tabular-nums">• #{order.tooth_prescription || order.tooth_number}</span>
+                                            )}
+                                        </div>
                                     </td>
-                                    <td className="p-3">
-                                        <div className="flex flex-col items-start gap-1">
-                                            {renderOrderStatusChip(order)}
-                                            {renderPaymentStatusChip(order)}
+                                    <td className="p-3 align-top">
+                                        <div className="flex flex-col items-start gap-1.5">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                {renderOrderStatusChip(order)}
+                                                {renderPaymentStatusChip(order)}
+                                            </div>
                                             {onStatusTransition && Array.isArray(order.allowed_next_states) && (
                                                 <LabOrderStatusActions
                                                     order={order}
                                                     mode="immediate"
                                                     compact
+                                                    collapsible
                                                     onTransition={(payload) => onStatusTransition(order, payload)}
                                                     t={t}
                                                 />

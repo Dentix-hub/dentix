@@ -2,11 +2,9 @@
 
 Verifies:
 1. For the same period and data, Finance Summary `lab_costs` (cash basis)
-   equals the lab expense reported by every modified endpoint/surface:
-   - routers/metrics_decimal.py (`get_profitability`)
-   - routers/metrics_legacy.py (`get_profitability`)
+   equals the lab expense reported by every consolidated endpoint/surface:
+   - routers/metrics.py (`get_profitability`)
    - crud/reporting.py (`get_financial_stats`)
-   - crud/reporting_legacy.py (`get_financial_stats`)
    - crud/billing.py (`get_financial_stats`)
 2. Per-doctor lab cost queries remain accrual-based (LabOrder.cost scoped to doctor).
 """
@@ -18,8 +16,7 @@ import pytest
 from backend import models
 from backend.crud import billing as crud_billing
 from backend.crud import reporting as crud_reporting
-from backend.crud import reporting_legacy as crud_reporting_legacy
-from backend.routers import metrics_decimal, metrics_legacy
+from backend.routers import metrics
 from backend.services.finance_summary_service import FinanceSummaryService
 
 
@@ -126,33 +123,20 @@ async def test_lab_cash_reporting_consistency_across_surfaces(async_db_session, 
     )
 
     # -------------------------------------------------------------------------
-    # Surface 2: Metrics Decimal (get_profitability)
+    # Surface 2: Metrics router (get_profitability)
     # -------------------------------------------------------------------------
-    metrics_dec_res = await metrics_decimal.get_profitability(
+    metrics_res = await metrics.get_profitability(
         period="24h",
         db=async_db_session,
         current_user=admin_user,
     )
-    dec_lab_costs = metrics_dec_res["data"]["breakdown"]["lab_costs"]
-    assert dec_lab_costs == pytest.approx(finance_lab_costs), (
-        f"metrics_decimal lab_costs ({dec_lab_costs}) must match FinanceSummary ({finance_lab_costs})"
+    metrics_lab_costs = metrics_res["data"]["breakdown"]["lab_costs"]
+    assert metrics_lab_costs == pytest.approx(finance_lab_costs), (
+        f"metrics lab_costs ({metrics_lab_costs}) must match FinanceSummary ({finance_lab_costs})"
     )
 
     # -------------------------------------------------------------------------
-    # Surface 3: Metrics Legacy (get_profitability)
-    # -------------------------------------------------------------------------
-    metrics_leg_res = await metrics_legacy.get_profitability(
-        period="24h",
-        db=async_db_session,
-        current_user=admin_user,
-    )
-    leg_lab_costs = metrics_leg_res["data"]["breakdown"]["lab_costs"]
-    assert leg_lab_costs == pytest.approx(finance_lab_costs), (
-        f"metrics_legacy lab_costs ({leg_lab_costs}) must match FinanceSummary ({finance_lab_costs})"
-    )
-
-    # -------------------------------------------------------------------------
-    # Surface 4: CRUD Reporting (get_financial_stats without doctor scope)
+    # Surface 3: CRUD Reporting (get_financial_stats without doctor scope)
     # -------------------------------------------------------------------------
     rep_stats = await crud_reporting.get_financial_stats(
         async_db_session,
@@ -167,23 +151,6 @@ async def test_lab_cash_reporting_consistency_across_surfaces(async_db_session, 
     )
     assert rep_stats["total_expenses"] == pytest.approx(expected_cash_lab_total), (
         f"reporting.total_expenses ({rep_stats['total_expenses']}) must match total cash payments"
-    )
-
-    # -------------------------------------------------------------------------
-    # Surface 5: CRUD Reporting Legacy (get_financial_stats without doctor scope)
-    # -------------------------------------------------------------------------
-    rep_leg_stats = await crud_reporting_legacy.get_financial_stats(
-        async_db_session,
-        tenant_id,
-        timezone_name="UTC",
-        business_date=today,
-        doctor_patient_scope_id=None,
-    )
-    assert rep_leg_stats["today_expenses"] == pytest.approx(finance_lab_costs), (
-        f"reporting_legacy.today_expenses ({rep_leg_stats['today_expenses']}) must match FinanceSummary ({finance_lab_costs})"
-    )
-    assert rep_leg_stats["total_expenses"] == pytest.approx(expected_cash_lab_total), (
-        f"reporting_legacy.total_expenses ({rep_leg_stats['total_expenses']}) must match total cash payments"
     )
 
     # -------------------------------------------------------------------------

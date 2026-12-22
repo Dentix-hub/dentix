@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple, Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +30,11 @@ from backend import models, schemas
 from backend.core.tenancy import clear_tenant_context, set_current_tenant_id
 from backend.models.clinical_core import (
     CLINICAL_CHARGE_STATUS_VOIDED,
+)
+from backend.services.patient_account_adjustment_service import (
+    active_adjustment_filter,
+    cash_delta_amount_expr,
+    general_discount_amount_expr,
 )
 
 logger = logging.getLogger(__name__)
@@ -276,34 +281,46 @@ class FinanceParityService:
         )
         charges = list((await target_db.execute(stmt_charges)).scalars().all())
 
-        # 5. Fetch clinical events for work items to find legacy treatment linkages
+        # 5. Map work_item_id <-> legacy_treatment_id
+        # Prefer explicit Treatment.work_item_id and ClinicalCharge.legacy_treatment_id;
+        # fall back to ClinicalEvent.payload for unmigrated rows.
         wi_ids = [w.id for w in work_items]
-        events: List[models.ClinicalEvent] = []
-        if wi_ids:
+        wi_to_treatment_id: Dict[int, int] = {}
+        treatment_id_to_wi_id: Dict[int, int] = {}
+        for t in treatments:
+            explicit_wi_id = getattr(t, "work_item_id", None)
+            if explicit_wi_id is not None:
+                wi_to_treatment_id[int(explicit_wi_id)] = t.id
+                treatment_id_to_wi_id[t.id] = int(explicit_wi_id)
+        for c in charges:
+            if c.legacy_treatment_id is not None and c.work_item_id not in wi_to_treatment_id:
+                int_t_id = int(c.legacy_treatment_id)
+                wi_to_treatment_id[c.work_item_id] = int_t_id
+                treatment_id_to_wi_id.setdefault(int_t_id, c.work_item_id)
+
+        unlinked_wi_ids = [wid for wid in wi_ids if wid not in wi_to_treatment_id]
+        if unlinked_wi_ids:
             stmt_events = (
                 select(models.ClinicalEvent)
                 .where(
                     models.ClinicalEvent.tenant_id == tenant_id,
                     models.ClinicalEvent.patient_id == patient.id,
-                    models.ClinicalEvent.work_item_id.in_(wi_ids),
+                    models.ClinicalEvent.work_item_id.in_(unlinked_wi_ids),
                 )
                 .order_by(models.ClinicalEvent.id.asc())
             )
             events = list((await target_db.execute(stmt_events)).scalars().all())
-
-        # Map work_item_id -> legacy_treatment_id
-        wi_to_treatment_id: Dict[int, int] = {}
-        treatment_id_to_wi_id: Dict[int, int] = {}
-        for ev in events:
-            if isinstance(ev.payload, dict):
-                t_id = ev.payload.get("treatment_id") or ev.payload.get("legacy_treatment_id")
-                if t_id is not None:
-                    try:
-                        int_t_id = int(t_id)
-                        wi_to_treatment_id[ev.work_item_id] = int_t_id
-                        treatment_id_to_wi_id[int_t_id] = ev.work_item_id
-                    except (ValueError, TypeError):
-                        pass
+            for ev in events:
+                if isinstance(ev.payload, dict):
+                    t_id = ev.payload.get("treatment_id") or ev.payload.get("legacy_treatment_id")
+                    if t_id is not None:
+                        try:
+                            int_t_id = int(t_id)
+                            if int_t_id not in treatment_id_to_wi_id:
+                                wi_to_treatment_id[ev.work_item_id] = int_t_id
+                                treatment_id_to_wi_id[int_t_id] = ev.work_item_id
+                        except (ValueError, TypeError):
+                            pass
 
         # Identify corrected work items (superseded / entered_in_error) to avoid double-counting
         corrected_wi_ids = {
@@ -340,12 +357,29 @@ class FinanceParityService:
                     "linked_work_item_id": treatment_id_to_wi_id.get(t.id),
                 })
 
-        # --- Payments Calculation ---
+        # --- Payments & Non-Voided Account Adjustments Calculation ---
         payments_total = Decimal("0.00")
         for p in payments:
             payments_total += _quantize(p.amount)
 
-        legacy_balance = _quantize(legacy_charges - payments_total)
+        adj_row = (
+            await target_db.execute(
+                select(
+                    func.coalesce(func.sum(general_discount_amount_expr()), 0).label("general_discounts"),
+                    func.coalesce(func.sum(cash_delta_amount_expr()), 0).label("cash_delta"),
+                ).where(
+                    models.PatientAccountAdjustment.tenant_id == tenant_id,
+                    models.PatientAccountAdjustment.patient_id == patient.id,
+                    active_adjustment_filter(),
+                )
+            )
+        ).first()
+        adj_discounts = _quantize(adj_row.general_discounts if adj_row else 0)
+        adj_cash_delta = _quantize(adj_row.cash_delta if adj_row else 0)
+
+        legacy_balance = _quantize(
+            (legacy_charges - adj_discounts) - (payments_total + adj_cash_delta)
+        )
 
         # --- Shadow VNext Calculation ---
         # Shadow charges come from:
@@ -456,7 +490,9 @@ class FinanceParityService:
                     "created_at": c.created_at.isoformat() if c.created_at else None,
                 })
 
-        shadow_balance = _quantize(shadow_charges - payments_total)
+        shadow_balance = _quantize(
+            (shadow_charges - adj_discounts) - (payments_total + adj_cash_delta)
+        )
         charge_delta = _quantize(shadow_charges - legacy_charges)
         balance_delta = _quantize(shadow_balance - legacy_balance)
 
@@ -572,7 +608,7 @@ class FinanceParityService:
                 .options(selectinload(models.Treatment.patient))
                 .where(
                     models.Treatment.tenant_id == tenant_id,
-                    models.Treatment.is_deleted == False,
+                    models.Treatment.is_deleted.is_(False),
                 )
             )
             if patient_id is not None:
@@ -834,6 +870,78 @@ class FinanceParityService:
                 patients_affected_count=affected_patients,
                 total_potential_overcharge=_quantize(total_overcharge),
                 anomalies=paginated_anomalies,
+            )
+        finally:
+            clear_tenant_context(token)
+
+    async def evaluate_finance_read_readiness(
+        self,
+        tenant_id: int,
+        db: Optional[AsyncSession] = None,
+    ) -> schemas.TenantFinanceReadReadiness:
+        """Strictly read-only readiness gate before enabling clinical_vnext_finance_read."""
+        target_db = db or self.db
+        if target_db is None:
+            raise ValueError("AsyncSession (db) must be provided to FinanceParityService")
+
+        token = set_current_tenant_id(tenant_id)
+        try:
+            tenant = (
+                await target_db.execute(
+                    select(models.Tenant).where(models.Tenant.id == tenant_id)
+                )
+            ).scalar_one_or_none()
+            if not tenant:
+                raise HTTPException(status_code=404, detail=f"Tenant {tenant_id} not found")
+
+            total_evaluated = 0
+            total_discrepancies = 0
+            cursor = 0
+            chunk_size = 500
+            while True:
+                report = await self.compute_tenant_parity(
+                    tenant_id=tenant_id,
+                    limit_patients=chunk_size,
+                    after_patient_id=cursor,
+                    discrepancies_only=False,
+                    db=target_db,
+                )
+                total_evaluated += report.total_patients_evaluated
+                total_discrepancies += report.patients_with_discrepancy
+                if report.total_patients_evaluated < chunk_size or not report.patients:
+                    break
+                cursor = report.patients[-1].patient_id
+
+            anomalies_report = await self.detect_lab_double_charge_anomalies(
+                tenant_id=tenant_id,
+                limit=1000,
+                offset=0,
+                db=target_db,
+            )
+
+            blocking_reasons: List[str] = []
+            if total_discrepancies > 0:
+                blocking_reasons.append(
+                    f"{total_discrepancies} patient(s) have financial parity discrepancies"
+                )
+            if anomalies_report.total_anomalies_count > 0:
+                blocking_reasons.append(
+                    f"{anomalies_report.total_anomalies_count} lab double-charge anomaly(ies) detected"
+                )
+
+            is_tenant_parity_match = total_discrepancies == 0
+            is_ready = is_tenant_parity_match and anomalies_report.total_anomalies_count == 0
+
+            return schemas.TenantFinanceReadReadiness(
+                tenant_id=tenant.id,
+                tenant_name=tenant.name,
+                evaluated_at=datetime.now(timezone.utc),
+                is_ready=is_ready,
+                total_patients_evaluated=total_evaluated,
+                patients_with_discrepancy=total_discrepancies,
+                is_tenant_parity_match=is_tenant_parity_match,
+                total_anomalies_count=anomalies_report.total_anomalies_count,
+                blocking_reasons=blocking_reasons,
             )
         finally:
             clear_tenant_context(token)

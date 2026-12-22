@@ -424,6 +424,13 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
         renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} />);
         const actions = await screen.findByTestId('lab-fsm-actions-700');
         expect(screen.getByText('#700')).toBeInTheDocument();
+        expect(screen.getByTestId('lab-order-current-status-700')).toHaveTextContent('معلق');
+        expect(within(actions).queryByRole('button', { name: 'إرسال للمعمل' })).not.toBeInTheDocument();
+
+        const toggleBtn = within(actions).getByTestId('lab-fsm-toggle-700');
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(toggleBtn);
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
         fireEvent.click(within(actions).getByRole('button', { name: 'إرسال للمعمل' }));
 
         await waitFor(() => {
@@ -432,6 +439,13 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
                 is_revision: false,
             });
         });
+        expect(await screen.findByTestId('lab-order-current-status-700')).toHaveTextContent('جاري');
+        await waitFor(() => {
+            expect(within(actions).getByTestId('lab-fsm-toggle-700')).toHaveAttribute('aria-expanded', 'false');
+        });
+        expect(within(actions).queryByRole('button', { name: 'إرسال للمعمل' })).not.toBeInTheDocument();
+
+        fireEvent.click(within(actions).getByTestId('lab-fsm-toggle-700'));
         expect(await within(actions).findByRole('button', { name: 'بروفة' })).toBeInTheDocument();
         expect(within(actions).queryByRole('button', { name: 'إرسال للمعمل' })).not.toBeInTheDocument();
         resolveRefetch?.({
@@ -587,5 +601,28 @@ describe('LabOrdersTab (D2, D3, Step 6)', () => {
             data: [{ ...initialOrder, paid_amount: 500, remaining_amount: 700, payment_status: 'partial' }],
         });
         alertSpy.mockRestore();
+    });
+
+    it('displays tooth_prescription instead of bare tooth_number when present', async () => {
+        api.getPatientLabOrders.mockResolvedValue({
+            data: [{
+                id: 999,
+                order_date: '2026-12-22',
+                laboratory_id: 1,
+                laboratory_name: 'Dental Art Lab',
+                work_type: 'Fixed Bridge',
+                tooth_number: '14, 15, 16',
+                tooth_prescription: '14 (Abutment), 15 (Pontic), 16 (Abutment)',
+                status: 'in_progress',
+                payment_status: 'unpaid',
+                cost: 1500,
+                paid_amount: 0,
+                remaining_amount: 1500,
+                price_to_patient: 0,
+            }],
+        });
+
+        renderWithQuery(<LabOrdersTab patientId={12} treatments={mockTreatments} canPayLab={false} />);
+        expect(await screen.findByText('14 (Abutment), 15 (Pontic), 16 (Abutment)')).toBeInTheDocument();
     });
 });

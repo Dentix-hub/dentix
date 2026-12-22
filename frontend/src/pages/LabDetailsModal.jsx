@@ -10,6 +10,8 @@ import { formatApiError } from '@/utils/formatApiError';
 import LabOverviewTab from './lab-details/LabOverviewTab';
 import LabOrdersSubTab from './lab-details/LabOrdersSubTab';
 import LabPaymentsSubTab from './lab-details/LabPaymentsSubTab';
+import LabOrderStatusBadge from '@/features/lab/LabOrderStatusBadge';
+import { normalizeLabOrderStatus } from '@/features/lab/labOrderStatusUtils';
 import {
     getLabStats,
     getLabOrders,
@@ -337,32 +339,21 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
     };
 
     const renderOrderStatusChip = (order) => {
-        const status = order.status;
-        if (status === 'completed') {
-            return (
-                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300">
-                    {t('labs.details.overview.status_completed', 'مكتمل')}
-                </span>
-            );
-        }
-        if (status === 'in_progress') {
-            return (
-                <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 dark:border-blue-800/70 dark:bg-blue-950/50 dark:text-blue-300">
-                    {t('labs.details.orders.filter_in_progress', 'جاري التنفيذ')}
-                </span>
-            );
-        }
-        if (status === 'cancelled') {
-            return (
-                <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                    {t('labs.details.orders.status_cancelled', 'ملغي')}
-                </span>
-            );
-        }
+        const status = normalizeLabOrderStatus(order.status);
+        const labelMap = {
+            completed: t('labs.details.overview.status_completed', 'مكتمل'),
+            delivered: t('labs.details.orders.filter_delivered', 'تم التسليم'),
+            in_progress: t('labs.details.orders.filter_in_progress', 'جاري التنفيذ'),
+            try_in: t('labs.details.orders.filter_try_in', 'تجربة'),
+            cancelled: t('labs.details.orders.status_cancelled', 'ملغي'),
+            pending: t('labs.details.overview.status_pending', 'معلق'),
+        };
         return (
-            <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300">
-                {t('labs.details.overview.status_pending', 'معلق')}
-            </span>
+            <LabOrderStatusBadge
+                status={status}
+                label={labelMap[status] || labelMap.pending}
+                t={t}
+            />
         );
     };
 

@@ -822,5 +822,89 @@ describe('DentalChartSVG standard orientation, lower-jaw label visibility, and c
         expect(onToothClick).toHaveBeenNthCalledWith(1, 3);
         expect(onToothClick).toHaveBeenNthCalledWith(2, 30);
     });
+
+    it('renders sibling bridge connector overlay without mutating crown SVGs and hides natural roots on pontics', () => {
+        const projection = createClinicalChartProjection({
+            projectionId: 'bridge-roles-test',
+            dentition: 'permanent',
+            teeth: {
+                '14': {
+                    toothKey: '14',
+                    lifecycle: 'PRESENT',
+                    procedures: [{
+                        visualId: 'wi-10',
+                        code: 'PROS_BRIDGE',
+                        phase: 'completed',
+                        targets: [{ kind: 'tooth', toothKey: '14', targetRole: 'abutment' }],
+                    }],
+                },
+                '15': {
+                    toothKey: '15',
+                    lifecycle: 'PRESENT',
+                    procedures: [{
+                        visualId: 'wi-10',
+                        code: 'PROS_BRIDGE',
+                        phase: 'completed',
+                        targets: [{ kind: 'tooth', toothKey: '15', targetRole: 'pontic' }],
+                    }],
+                },
+                '16': {
+                    toothKey: '16',
+                    lifecycle: 'PRESENT',
+                    procedures: [{
+                        visualId: 'wi-10',
+                        code: 'PROS_BRIDGE',
+                        phase: 'completed',
+                        targets: [{ kind: 'tooth', toothKey: '16', targetRole: 'retainer' }],
+                    }],
+                },
+            },
+        });
+        const visuals = resolveClinicalChartVisuals(projection);
+        const bridgeSpans = [{
+            bridgeId: 'wi-10',
+            phase: 'completed',
+            styleColorKey: null,
+            units: [
+                { toothKey: '14', targetRole: 'abutment' },
+                { toothKey: '15', targetRole: 'pontic' },
+                { toothKey: '16', targetRole: 'retainer' },
+            ],
+        }];
+
+        const { container } = render(
+            <DentalChartSVG
+                teethStatus={{}}
+                toothVisuals={visuals}
+                bridgeSpans={bridgeSpans}
+                onToothClick={vi.fn()}
+                isPediatric={false}
+                showRoots
+            />,
+        );
+
+        const connectorSvg = container.querySelector('svg[data-layer="bridge-connectors"][data-arch="upper"]');
+        expect(connectorSvg).toBeInTheDocument();
+        const spanGroup = connectorSvg.querySelector('g[data-bridge-id="wi-10"]');
+        expect(spanGroup).toHaveAttribute('data-bridge-teeth', '16,15,14');
+        expect(spanGroup).toHaveAttribute('data-phase', 'completed');
+
+        // Connectors must live outside SVGTooth crowns
+        expect(container.querySelector('svg[data-layer="crown"] [data-layer="bridge-connectors"]')).toBeNull();
+
+        // Role-specific data attributes and pontic root hiding
+        expect(container.querySelector('svg[data-layer="crown"][data-tooth-key="14"] [data-effect="bridge-unit"]'))
+            .toHaveAttribute('data-target-role', 'abutment');
+        expect(container.querySelector('svg[data-layer="crown"][data-tooth-key="15"] [data-effect="bridge-unit"]'))
+            .toHaveAttribute('data-target-role', 'pontic');
+        expect(container.querySelector('svg[data-layer="crown"][data-tooth-key="16"] [data-effect="bridge-unit"]'))
+            .toHaveAttribute('data-target-role', 'retainer');
+
+        // Pontic in completed phase hides natural roots; abutment keeps roots
+        expect(container.querySelector('svg[data-layer="roots"][data-tooth-key="15"] [data-layer-role="base-anatomy"]'))
+            .toHaveAttribute('opacity', '0');
+        expect(container.querySelector('svg[data-layer="roots"][data-tooth-key="14"] [data-layer-role="base-anatomy"]'))
+            .toHaveAttribute('opacity', '1');
+    });
 });
 

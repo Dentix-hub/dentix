@@ -3,19 +3,11 @@ import { FlaskConical, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import logger from '@/utils/logger';
 import { getLabOrders, updateLabOrder } from '../api';
-import { Badge, EmptyState, Modal, toast } from '@/shared/ui';
+import { EmptyState, Modal, toast } from '@/shared/ui';
 import { formatApiError } from '@/utils/formatApiError';
 import LabOrderStatusActions from '@/features/lab/LabOrderStatusActions';
+import LabOrderStatusBadge from '@/features/lab/LabOrderStatusBadge';
 import LoadingSpinner from '@/shared/ui/LoadingSpinner';
-
-const LAB_ORDER_STATUS_VARIANTS = {
-    completed: 'success',
-    delivered: 'success',
-    pending: 'warning',
-    in_progress: 'info',
-    try_in: 'info',
-    cancelled: 'danger',
-};
 
 const GlobalLabOrdersModal = ({ isOpen, onClose, initialStatus = '', title = '' }) => {
     const { t, i18n } = useTranslation();
@@ -153,9 +145,11 @@ const GlobalLabOrdersModal = ({ isOpen, onClose, initialStatus = '', title = '' 
                                             <p className="font-semibold text-primary-700 dark:text-primary-400" dir="auto">{order.laboratory_name}</p>
                                             <p className="text-sm font-medium text-text-primary" dir="auto">{order.patient_name}</p>
                                         </div>
-                                        <Badge variant={LAB_ORDER_STATUS_VARIANTS[order.status] || 'neutral'} size="xs">
-                                            {resolveStatusLabel(order.status)}
-                                        </Badge>
+                                        <LabOrderStatusBadge
+                                            status={order.status}
+                                            label={resolveStatusLabel(order.status)}
+                                            t={t}
+                                        />
                                     </div>
                                     <div className="text-xs text-text-secondary">
                                         <span className="font-medium text-text-primary">{order.work_type}</span>
@@ -176,6 +170,7 @@ const GlobalLabOrdersModal = ({ isOpen, onClose, initialStatus = '', title = '' 
                                             order={order}
                                             mode="immediate"
                                             compact
+                                            showSectionLabel
                                             onTransition={(payload) => handleQuickStatusTransition(order, payload)}
                                             t={t}
                                         />
@@ -208,16 +203,19 @@ const GlobalLabOrdersModal = ({ isOpen, onClose, initialStatus = '', title = '' 
                                                     {order.material} {order.shade && `(${order.shade})`}
                                                 </div>
                                             </td>
-                                            <td className="p-3">
-                                                <div className="space-y-1.5">
-                                                    <Badge variant={LAB_ORDER_STATUS_VARIANTS[order.status] || 'neutral'} size="xs">
-                                                        {resolveStatusLabel(order.status)}
-                                                    </Badge>
+                                            <td className="p-3 align-top">
+                                                <div className="flex flex-col items-start gap-1.5">
+                                                    <LabOrderStatusBadge
+                                                        status={order.status}
+                                                        label={resolveStatusLabel(order.status)}
+                                                        t={t}
+                                                    />
                                                     {Array.isArray(order.allowed_next_states) && (
                                                         <LabOrderStatusActions
                                                             order={order}
                                                             mode="immediate"
                                                             compact
+                                                            collapsible
                                                             onTransition={(payload) => handleQuickStatusTransition(order, payload)}
                                                             t={t}
                                                         />

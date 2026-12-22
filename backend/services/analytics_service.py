@@ -1,21 +1,24 @@
-"""Tenant-local financial analytics facade for AI/admin reporting."""
+"""Unified tenant-local financial and AI/admin analytics service."""
 
 from __future__ import annotations
 
-from calendar import monthrange
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict
 
 from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
-from backend.services.analytics_service_legacy import AnalyticsService as LegacyAnalyticsService
 from backend.services.tenant_time_service import get_tenant_time_context
 from backend.utils.tenant_time import resolve_timezone, tenant_day_utc_bounds_naive
 
 
-class AnalyticsService(LegacyAnalyticsService):
-    """Keep non-financial analytics intact while aligning money/date semantics."""
+class AnalyticsService:
+    """Business logic for analytics & reporting aligned to tenant-local dates."""
+
+    def __init__(self, db: AsyncSession, tenant_id: int):
+        self.db = db
+        self.tenant_id = tenant_id
 
     async def _period_dates(self, period: str) -> tuple[date | None, date | None]:
         context = await get_tenant_time_context(self.db, self.tenant_id)
@@ -246,6 +249,81 @@ class AnalyticsService(LegacyAnalyticsService):
             summary["period_revenue"] = float(period_revenue)
 
         return summary
+
+    async def get_clinic_summary(self) -> Dict[str, Any]:
+        """Get clinic info and counts."""
+        stmt_tenant = select(models.Tenant).where(models.Tenant.id == self.tenant_id)
+        tenant = (await self.db.execute(stmt_tenant)).scalar_one_or_none()
+        if not tenant:
+            return None
+
+        stmt_users = select(func.count(models.User.id)).where(models.User.tenant_id == self.tenant_id)
+        users_count = await self.db.scalar(stmt_users) or 0
+
+        stmt_patients = select(func.count(models.Patient.id)).where(models.Patient.tenant_id == self.tenant_id)
+        patients_count = await self.db.scalar(stmt_patients) or 0
+
+        return {
+            "name": tenant.name,
+            "logo": tenant.logo,
+            "users_count": users_count,
+            "patients_count": patients_count,
+            "subscription_status": tenant.subscription_status,
+            "created_at": str(tenant.created_at),
+        }
+
+    async def get_ai_stats(self, period: str) -> Dict[str, Any]:
+        """Get AI usage statistics."""
+        stmt = select(models.AIUsageLog).where(
+            models.AIUsageLog.tenant_id == self.tenant_id
+        )
+
+        # Date Filter
+        if period == "week":
+            start_date = datetime.now() - timedelta(days=7)
+            stmt = stmt.where(models.AIUsageLog.created_at >= start_date)
+        elif period == "month":
+            start_date = datetime.now() - timedelta(days=30)
+            stmt = stmt.where(models.AIUsageLog.created_at >= start_date)
+        elif period == "today":
+            today_start = datetime.now().replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            stmt = stmt.where(models.AIUsageLog.created_at >= today_start)
+
+        res = await self.db.execute(stmt)
+        logs = res.scalars().all()
+
+        total_requests = len(logs)
+        success_count = sum(1 for log in logs if log.success)
+        latencies = [
+            float(log.execution_time_ms)
+            for log in logs
+            if log.execution_time_ms is not None
+        ]
+        avg_latency = (
+            sum(latencies) / len(latencies)
+            if latencies
+            else None
+        )
+
+        # Top tools
+        tool_counts = {}
+        for log in logs:
+            if log.response_tool:
+                tool_counts[log.response_tool] = (
+                    tool_counts.get(log.response_tool, 0) + 1
+                )
+
+        top_tools = sorted(tool_counts.items(), key=lambda x: x[1], reverse=True)[:3]
+
+        return {
+            "period": period,
+            "total": total_requests,
+            "success": success_count,
+            "avg_latency": avg_latency,
+            "top_tools": [{"name": k, "count": v} for k, v in top_tools],
+        }
 
     async def _named_comparison_period(self, name: str, today: date) -> tuple[date, date]:
         if name == "this_week":
