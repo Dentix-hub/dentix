@@ -86,3 +86,17 @@ class TenantLabAnomalyReport(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+
+class TenantFinanceReadReadiness(BaseModel):
+    tenant_id: int
+    tenant_name: str
+    evaluated_at: datetime
+    is_ready: bool
+    total_patients_evaluated: int
+    patients_with_discrepancy: int
+    is_tenant_parity_match: bool
+    total_anomalies_count: int
+    blocking_reasons: List[str] = Field(default_factory=list)
+
+    model_config = ConfigDict(from_attributes=True)
+

@@ -1049,9 +1049,9 @@ class InventoryService:
         end_date: datetime,
         tenant_id: int,
         db: AsyncSession = None,
-    ) -> float:
+    ):
         """
-        Calculate Cost of Goods Sold (COGS) for a period.
+        Calculate Cost of Goods Sold (COGS) for a period with Decimal precision.
         """
         db = self._get_db(db)
 
@@ -1073,14 +1073,14 @@ class InventoryService:
         total_cogs = as_decimal(0)
 
         for move, batch, mat in movements:
-            qty = as_decimal(abs(move.change_amount))
+            qty = as_decimal(abs(move.change_amount or 0))
             cost = as_decimal(batch.cost_per_unit)
             if cost <= 0:
                 cost = as_decimal(mat.standard_price)
 
             total_cogs += qty * cost
 
-        return float(quantize_money(total_cogs))
+        return quantize_money(total_cogs)
 
     async def transfer_stock(
         self,
@@ -1175,4 +1175,5 @@ class InventoryService:
         return move_in
 
 
+DecimalInventoryService = InventoryService
 inventory_service = InventoryService()

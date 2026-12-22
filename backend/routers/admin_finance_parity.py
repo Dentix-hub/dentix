@@ -95,3 +95,22 @@ async def get_tenant_lab_anomalies(
         patient_id=patient_id,
     )
 
+
+@router.get(
+    "/{tenant_id}/readiness",
+    response_model=schemas.TenantFinanceReadReadiness,
+    summary="Tenant readiness check for enabling clinical_vnext_finance_read",
+)
+async def get_tenant_finance_read_readiness(
+    tenant_id: int,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: models.User = Depends(get_super_admin),
+):
+    """
+    Evaluate whether a tenant passes strict financial parity and zero lab
+    double-charge anomaly checks required before enabling clinical_vnext_finance_read.
+    Super-admin only. Strictly read-only (zero database writes).
+    """
+    service = FinanceParityService(db)
+    return await service.evaluate_finance_read_readiness(tenant_id=tenant_id)
+

@@ -1,8 +1,8 @@
-"""Final Accounting router with Finance V2 truth and granular RBAC guards."""
+"""Unified Accounting router with Finance V2 truth and granular RBAC guards."""
 
 from typing import Annotated, Optional
 
-from fastapi import Body, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,100 +11,16 @@ from backend.core.money import NonNegativeMoney, Percentage
 from backend.core.permissions import Permission, require_permission
 from backend.core.response import StandardResponse, error_response, success_response
 from backend.schemas.finance import CompensationSettingsPatch
+from backend.services.accounting_service import AccountingService
 from backend.services.finance_report_service import FinanceReportService, build_csv_document
 from backend.services.finance_summary_service import (
     CompensationSettingsService,
     FinanceSummaryService,
 )
 
-from . import accounting_pre_cancelled_filter as _previous
-from .auth import get_async_db
+from .auth import get_async_db, get_current_user
 
-router = _previous.router
-
-
-def _remove_route(path: str, method: str) -> None:
-    """Remove an inherited legacy route before registering its hardened facade."""
-    router.routes[:] = [
-        route
-        for route in router.routes
-        if not (
-            getattr(route, "path", None) == path
-            and method in getattr(route, "methods", set())
-        )
-    ]
-
-
-for _path, _method in (
-    ("/accounting/comprehensive-stats", "GET"),
-    ("/accounting/patients-report", "GET"),
-    ("/accounting/patient-report-details/{patient_id}", "GET"),
-    ("/accounting/doctor-revenue", "GET"),
-    ("/accounting/doctor-details/{doctor_id}", "GET"),
-    ("/accounting/staff-revenue", "GET"),
-    ("/accounting/staff-compensation/{user_id}", "PUT"),
-    ("/accounting/salaries", "GET"),
-    ("/accounting/salaries", "POST"),
-    ("/accounting/salaries/{payment_id}", "DELETE"),
-    ("/accounting/activity", "GET"),
-):
-    _remove_route(_path, _method)
-
-
-@router.get("/patients-report", response_model=StandardResponse[dict])
-async def get_patients_report(
-    search: Optional[str] = Query(None, description="Search by patient name or phone"),
-    patient_id: Optional[int] = Query(None, description="Filter by specific patient ID"),
-    outstanding_only: bool = Query(False, description="Filter only patients with a positive balance in the selected period"),
-    start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
-    end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
-    skip: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.RECEIVABLE_READ)),
-):
-    """Patient receivables with an all-time aggregate independent of activity range/page."""
-    response = await _previous._legacy.get_patients_report(
-        search=search,
-        patient_id=patient_id,
-        outstanding_only=outstanding_only,
-        start_date=start_date,
-        end_date=end_date,
-        skip=skip,
-        limit=limit,
-        db=db,
-        current_user=current_user,
-    )
-
-    data = response.get("data") if isinstance(response, dict) else None
-    if isinstance(data, dict):
-        truth = FinanceSummaryService(db, current_user.tenant_id)
-        current_debt = await truth.get_current_patient_debt(
-            patient_id=patient_id,
-            search=search,
-        )
-        summary = data.setdefault("summary", {})
-        summary["total_outstanding"] = float(current_debt)
-        summary["total_outstanding_scope"] = "all_time_as_of_now"
-    return response
-
-
-@router.get("/patient-report-details/{patient_id}", response_model=StandardResponse[dict])
-async def get_patient_report_details(
-    patient_id: int,
-    start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
-    end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
-    db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.RECEIVABLE_READ)),
-):
-    """Expose only the patient-level financial drill-down to collection roles."""
-    return await _previous._legacy.get_patient_report_details(
-        patient_id=patient_id,
-        start_date=start_date,
-        end_date=end_date,
-        db=db,
-        current_user=current_user,
-    )
+router = APIRouter(prefix="/accounting", tags=["Accounting"])
 
 
 @router.get("/doctor-revenue", response_model=StandardResponse[dict])
@@ -114,12 +30,60 @@ async def get_doctor_revenue(
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.COMPENSATION_READ)),
 ):
-    return await _previous._legacy.get_doctor_revenue(
-        start_date=start_date,
-        end_date=end_date,
-        db=db,
-        current_user=current_user,
-    )
+    """Get revenue generated by each doctor within a date range."""
+    service = AccountingService(db, current_user.tenant_id)
+    try:
+        start, end = service.parse_date_range(start_date, end_date)
+    except ValueError:
+        return error_response(message="Invalid date format", details={"doctors": []})
+
+    doctors = await service.get_doctor_revenue_analytics(start, end)
+    return success_response(data={"doctors": doctors}, message="Doctor revenue retrieved successfully")
+
+
+@router.get("/doctor-revenue/me", response_model=StandardResponse[dict])
+async def get_my_doctor_revenue(
+    start_date: str = Query(..., description="Start date (YYYY-MM-DD)"),
+    end_date: str = Query(..., description="End date (YYYY-MM-DD)"),
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(get_current_user),
+):
+    """Return only the authenticated doctor's compensation summary."""
+    if (current_user.role or "").lower() != "doctor":
+        raise HTTPException(status_code=403, detail="Doctor self-service endpoint")
+
+    service = AccountingService(db, current_user.tenant_id)
+    try:
+        start, end = service.parse_date_range(start_date, end_date)
+    except ValueError:
+        return error_response(message="Invalid date format", details={"doctors": []})
+
+    doctors = await service.get_doctor_revenue_analytics(start, end)
+    own_summary = [doctor for doctor in doctors if doctor["doctor_id"] == current_user.id]
+    return success_response(data={"doctors": own_summary}, message="Doctor revenue retrieved successfully")
+
+
+@router.get("/doctor-details/me", response_model=StandardResponse[dict])
+async def get_my_doctor_details(
+    start_date: str = Query(..., description="Start date (YYYY-MM-DD)"),
+    end_date: str = Query(..., description="End date (YYYY-MM-DD)"),
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(get_current_user),
+):
+    """Return the authenticated doctor's own detailed compensation breakdown."""
+    if (current_user.role or "").lower() != "doctor":
+        raise HTTPException(status_code=403, detail="Doctor self-service endpoint")
+
+    service = AccountingService(db, current_user.tenant_id)
+    try:
+        start, end = service.parse_date_range(start_date, end_date)
+    except ValueError:
+        return error_response(message="Invalid date format")
+
+    details = await service.get_doctor_details_data(current_user.id, start, end)
+    if not details:
+        return error_response(message="Doctor not found", status_code=404)
+    return success_response(data=details, message="Doctor details retrieved successfully")
 
 
 @router.get("/doctor-details/{doctor_id}", response_model=StandardResponse[dict])
@@ -130,13 +94,17 @@ async def get_doctor_details(
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.COMPENSATION_READ)),
 ):
-    return await _previous._legacy.get_doctor_details(
-        doctor_id=doctor_id,
-        start_date=start_date,
-        end_date=end_date,
-        db=db,
-        current_user=current_user,
-    )
+    """Get detailed breakdown for a specific doctor: treatments and lab orders."""
+    service = AccountingService(db, current_user.tenant_id)
+    try:
+        start, end = service.parse_date_range(start_date, end_date)
+    except ValueError:
+        return error_response(message="Invalid date format")
+
+    details = await service.get_doctor_details_data(doctor_id, start, end)
+    if not details:
+        return error_response(message="Doctor not found", status_code=404)
+    return success_response(data=details, message="Doctor details retrieved successfully")
 
 
 @router.get("/staff-revenue", response_model=StandardResponse[dict])
@@ -146,12 +114,15 @@ async def get_staff_revenue(
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.COMPENSATION_READ)),
 ):
-    return await _previous._legacy.get_staff_revenue(
-        start_date=start_date,
-        end_date=end_date,
-        db=db,
-        current_user=current_user,
-    )
+    """Get revenue settings for non-doctor staff."""
+    service = AccountingService(db, current_user.tenant_id)
+    try:
+        service.parse_date_range(start_date, end_date)
+    except ValueError:
+        return error_response(message="Invalid date format", details={"staff": []})
+
+    staff_list = await service.get_staff_list_revenue()
+    return success_response(data={"staff": staff_list}, message="Staff revenue retrieved successfully")
 
 
 async def _apply_compensation_patch(
@@ -214,17 +185,114 @@ async def update_staff_compensation_compat(
     )
 
 
+@router.put("/staff/{user_id}/hire-date", response_model=StandardResponse[dict])
+async def update_hire_date(
+    user_id: int,
+    hire_date: str = Query(..., description="Hire date in format YYYY-MM-DD"),
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+):
+    """Update the hire date for an employee."""
+    service = AccountingService(db, current_user.tenant_id)
+    success = await service.update_employee_hire_date(user_id, hire_date, current_user)
+    if not success:
+        return error_response(
+            message="حدث خطأ. تأكد من وجود الموظف وصحة التاريخ (YYYY-MM-DD)",
+            status_code=400,
+        )
+    return success_response(data=None, message="تم تحديث تاريخ بداية العمل")
+
+
+@router.get("/patients-report", response_model=StandardResponse[dict])
+async def get_patients_report(
+    search: Optional[str] = Query(None, description="Search by patient name or phone"),
+    patient_id: Optional[int] = Query(None, description="Filter by specific patient ID"),
+    outstanding_only: bool = Query(
+        False,
+        description="Filter only patients with a positive balance in the selected period",
+    ),
+    start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.RECEIVABLE_READ)),
+):
+    """Patient receivables with an all-time aggregate independent of activity range/page."""
+    service = AccountingService(db, current_user.tenant_id)
+    if bool(start_date) != bool(end_date):
+        return error_response(message="Both start_date and end_date are required when filtering by date")
+
+    try:
+        start, end = (
+            service.parse_date_range(start_date, end_date)
+            if start_date and end_date
+            else (None, None)
+        )
+    except ValueError:
+        return error_response(message="Invalid date format")
+
+    report_data = await service.get_patients_report(
+        patient_id=patient_id,
+        search=search,
+        outstanding_only=outstanding_only,
+        start=start,
+        end=end,
+        skip=skip,
+        limit=limit,
+    )
+    truth = FinanceSummaryService(db, current_user.tenant_id)
+    current_debt = await truth.get_current_patient_debt(
+        patient_id=patient_id,
+        search=search,
+    )
+    summary = report_data.setdefault("summary", {})
+    summary["total_outstanding"] = float(current_debt)
+    summary["total_outstanding_scope"] = "all_time_as_of_now"
+    return success_response(data=report_data, message="Patients report retrieved successfully")
+
+
+@router.get("/patient-report-details/{patient_id}", response_model=StandardResponse[dict])
+async def get_patient_report_details(
+    patient_id: int,
+    start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.RECEIVABLE_READ)),
+):
+    """Expose only the patient-level financial drill-down to collection roles."""
+    service = AccountingService(db, current_user.tenant_id)
+    if bool(start_date) != bool(end_date):
+        return error_response(message="Both start_date and end_date are required when filtering by date")
+
+    try:
+        start, end = (
+            service.parse_date_range(start_date, end_date)
+            if start_date and end_date
+            else (None, None)
+        )
+    except ValueError:
+        return error_response(message="Invalid date format")
+
+    details = await service.get_patient_financial_details(patient_id, start=start, end=end)
+    if not details:
+        return error_response(message="Patient not found or unauthorized", status_code=404)
+    return success_response(data=details, message="Patient financial details retrieved successfully")
+
+
 @router.get("/salaries", response_model=StandardResponse[dict])
 async def get_salaries_status(
     month: str = Query(..., description="Month in format YYYY-MM"),
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PAYROLL_READ)),
 ):
-    return await _previous._legacy.get_salaries_status(
-        month=month,
-        db=db,
-        current_user=current_user,
-    )
+    """Get salary payment status for all employees for a specific month."""
+    service = AccountingService(db, current_user.tenant_id)
+    try:
+        status_data = await service.get_salary_status_for_month(month)
+        return success_response(data=status_data, message="Salaries status retrieved")
+    except ValueError:
+        return error_response(message="Invalid month format. Use YYYY-MM")
 
 
 @router.post("/salaries", response_model=StandardResponse[dict])
@@ -242,19 +310,34 @@ async def record_salary_payment(
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PAYROLL_MANAGE)),
 ):
-    return await _previous._legacy.record_salary_payment(
-        user_id=user_id,
-        month=month,
-        amount=amount,
-        is_partial=is_partial,
-        days_worked=days_worked,
-        notes=notes,
+    """Record a salary payment for an employee."""
+    if any(value < 0 for value in (allowances, bonuses, deductions, overtime)):
+        raise HTTPException(
+            status_code=422,
+            detail="قيم البدلات والمكافآت والخصومات والإضافي يجب أن تكون صفراً أو أكثر",
+        )
+    if amount + allowances + bonuses + overtime - deductions < 0:
+        raise HTTPException(status_code=422, detail="صافي الراتب لا يمكن أن يكون سالباً")
+
+    service = AccountingService(db, current_user.tenant_id)
+    result = await service.process_salary_payment(
+        user_id,
+        current_user,
+        month,
+        amount,
+        is_partial,
+        days_worked,
+        notes,
         allowances=allowances,
         bonuses=bonuses,
         deductions=deductions,
         overtime=overtime,
-        db=db,
-        current_user=current_user,
+    )
+    if "error" in result:
+        return error_response(message=result["error"], status_code=400)
+    return success_response(
+        data={"payment_id": result["payment_id"]},
+        message="تم تسجيل الدفع بنجاح",
     )
 
 
@@ -272,7 +355,7 @@ async def reverse_salary_payment(
 ):
     """Reverse a salary payment without deleting its history."""
     resolved_reason = body.reason if body and body.reason is not None else reason
-    service = _previous._legacy.AccountingService(db, current_user.tenant_id)
+    service = AccountingService(db, current_user.tenant_id)
     result = await service.reverse_salary_payment(
         payment_id=payment_id,
         reason=resolved_reason,
@@ -292,11 +375,12 @@ async def delete_salary_payment(
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PAYROLL_MANAGE)),
 ):
-    return await _previous._legacy.delete_salary_payment(
-        payment_id=payment_id,
-        db=db,
-        current_user=current_user,
-    )
+    """Delete/Cancel a salary payment record."""
+    service = AccountingService(db, current_user.tenant_id)
+    success = await service.remove_salary_payment(payment_id, current_user)
+    if not success:
+        return error_response(message="لم يتم العثور على سجل الدفع", status_code=404)
+    return success_response(data=None, message="تم حذف سجل الدفع")
 
 
 @router.get("/activity", response_model=StandardResponse[dict])
@@ -310,22 +394,34 @@ async def get_financial_activity(
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.REPORT_READ)),
 ):
-    return await _previous._legacy.get_financial_activity(
-        start_date=start_date,
-        end_date=end_date,
-        types=types,
-        search=search,
-        skip=skip,
-        limit=limit,
-        db=db,
-        current_user=current_user,
-    )
+    """Get unified normalized financial activity feed."""
+    event_types = [t.strip() for t in types.split(",") if t.strip()] if types else None
+    service = AccountingService(db, current_user.tenant_id)
+    try:
+        activity_data = await service.get_financial_activity(
+            start_date=start_date,
+            end_date=end_date,
+            event_types=event_types,
+            search=search,
+            skip=skip,
+            limit=limit,
+            current_user=current_user,
+        )
+    except ValueError as ve:
+        return error_response(message=str(ve), status_code=400)
+    return success_response(data=activity_data, message="Financial activity retrieved")
 
 
 @router.get("/comprehensive-stats", response_model=StandardResponse[dict])
 async def get_comprehensive_stats(
-    start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD); defaults to tenant-local current month"),
-    end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD); defaults to tenant-local current month"),
+    start_date: Optional[str] = Query(
+        None,
+        description="Start date (YYYY-MM-DD); defaults to tenant-local current month",
+    ),
+    end_date: Optional[str] = Query(
+        None,
+        description="End date (YYYY-MM-DD); defaults to tenant-local current month",
+    ),
     patient_id: Optional[int] = Query(None, description="Patient ID to filter by"),
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.REPORT_READ)),
@@ -469,9 +565,3 @@ async def export_period_comparison_csv(
             "X-Content-Type-Options": "nosniff",
         },
     )
-
-
-for _name in dir(_previous):
-    if _name.startswith("_") or _name in globals():
-        continue
-    globals()[_name] = getattr(_previous, _name)

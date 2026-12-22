@@ -86,6 +86,29 @@ async def set_tenant_override(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(get_super_admin),
 ):
+    if (
+        override.feature_key == "clinical_vnext_finance_read"
+        and override.is_enabled is True
+    ):
+        from backend.services.finance_parity_service import FinanceParityService
+
+        readiness = await FinanceParityService(db).evaluate_finance_read_readiness(
+            override.tenant_id
+        )
+        if not readiness.is_ready:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "FINANCE_PARITY_GATE_BLOCKED",
+                    "message": (
+                        "Tenant failed finance parity readiness gate for "
+                        "clinical_vnext_finance_read"
+                    ),
+                    "patients_with_discrepancy": readiness.patients_with_discrepancy,
+                    "total_anomalies_count": readiness.total_anomalies_count,
+                    "blocking_reasons": readiness.blocking_reasons,
+                },
+            )
     return await FeatureFlagService.set_tenant_override(
         db, override.tenant_id, override.feature_key, override.is_enabled
     )
@@ -126,6 +149,17 @@ async def update_flag(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(get_super_admin),
 ):
+    if key == "clinical_vnext_finance_read" and (
+        update_data.is_global_enabled is True
+        or (update_data.rollout_percentage or 0) > 0
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "clinical_vnext_finance_read cannot be enabled globally; "
+                "use per-tenant override after passing finance parity verification"
+            ),
+        )
     return await FeatureFlagService.update_flag(db, key, update_data)
 
 

@@ -1,20 +1,24 @@
-"""Metrics router facade with tenant-local Finance trend semantics."""
+"""Unified Metrics API router with Decimal-safe profitability and tenant-local trends."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Optional
 
-from fastapi import Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
+from backend.core.money import as_decimal, quantize_money
+from backend.core.monitoring import metrics
 from backend.core.permissions import Permission, require_permission
 from backend.core.response import success_response
 from backend.core.tenant_context import require_tenant_id
 from backend.database import get_async_db
 from backend.models import User
+from backend.services.inventory_service import inventory_service
 from backend.services.tenant_time_service import get_tenant_timezone
 from backend.utils.tenant_time import (
     resolve_timezone,
@@ -22,23 +26,13 @@ from backend.utils.tenant_time import (
     tenant_local_date,
 )
 
-from . import metrics_legacy as _legacy
+router = APIRouter(prefix="/metrics", tags=["Metrics"])
 
-router = _legacy.router
-router.routes[:] = [
-    route
-    for route in router.routes
-    if not (
-        getattr(route, "path", None) == "/metrics/profitability/trend"
-        and "GET" in getattr(route, "methods", set())
-    )
-]
 
-# Preserve the legacy helper as part of the module compatibility surface.  The
-# facade below intentionally skips private names, but this helper is imported
-# by regression/security tests and remains the authority for platform-only
-# process telemetry endpoints.
-_require_platform_metrics = _legacy._require_platform_metrics
+def _require_platform_metrics(current_user: User) -> None:
+    """Global process telemetry is a platform-admin surface, not clinic analytics."""
+    if current_user.role != "super_admin":
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
 
 
 def _parse_local_date(value: str, field_name: str):
@@ -49,6 +43,147 @@ def _parse_local_date(value: str, field_name: str):
             status_code=400,
             detail=f"Invalid {field_name}; expected YYYY-MM-DD",
         ) from exc
+
+
+def _money_json(value) -> float:
+    return float(quantize_money(as_decimal(value)))
+
+
+def build_profitability_payload(
+    period: str,
+    revenue,
+    expenses,
+    lab_costs,
+    material_costs,
+) -> dict:
+    revenue_d = as_decimal(revenue)
+    expenses_d = as_decimal(expenses)
+    lab_costs_d = as_decimal(lab_costs)
+    material_costs_d = as_decimal(material_costs)
+    total_costs = expenses_d + lab_costs_d + material_costs_d
+    net_profit = revenue_d - total_costs
+    margin_percent = (
+        net_profit / revenue_d * Decimal("100")
+        if revenue_d > 0
+        else Decimal("0")
+    )
+    return {
+        "period": period,
+        "revenue": _money_json(revenue_d),
+        "breakdown": {
+            "expenses": _money_json(expenses_d),
+            "lab_costs": _money_json(lab_costs_d),
+            "material_costs": _money_json(material_costs_d),
+        },
+        "total_costs": _money_json(total_costs),
+        "net_profit": _money_json(net_profit),
+        "margin_percent": float(margin_percent.quantize(Decimal("0.1"))),
+    }
+
+
+@router.get("/stats")
+async def get_metrics_stats(
+    current_user: User = Depends(require_permission(Permission.FINANCIAL_READ)),
+):
+    """Get global application telemetry for platform administration."""
+    _require_platform_metrics(current_user)
+    return success_response(data=metrics.get_stats())
+
+
+@router.get("/alerts")
+async def get_active_alerts(
+    current_user: User = Depends(require_permission(Permission.FINANCIAL_READ)),
+):
+    """Get current global monitoring alerts."""
+    _require_platform_metrics(current_user)
+    alerts = metrics.check_alerts()
+    return success_response(data={"alerts": alerts, "count": len(alerts)})
+
+
+@router.get("/business")
+async def get_business_metrics(
+    current_user: User = Depends(require_permission(Permission.FINANCIAL_READ)),
+):
+    """Get global in-process business counters for platform administration."""
+    # MetricsCollector business counters are process-global and have no tenant
+    # dimension. Exposing them to clinic users would leak cross-tenant counts and
+    # payment totals, so this endpoint is intentionally platform-only.
+    _require_platform_metrics(current_user)
+    stats = metrics.get_stats()
+    return success_response(data={
+        "business_metrics": stats.get("business_metrics", {}),
+        "timestamp": stats.get("timestamp"),
+    })
+
+
+@router.get("/profitability")
+async def get_profitability(
+    period: str = "30d",
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(require_permission(Permission.FINANCIAL_READ)),
+):
+    """Get tenant-scoped Net Profit Breakdown using Decimal-safe money math."""
+    if current_user.role not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    tenant_id = require_tenant_id(current_user)
+    now = datetime.now(timezone.utc)
+    if period == "24h":
+        start_date = now - timedelta(hours=24)
+    elif period == "7d":
+        start_date = now - timedelta(days=7)
+    elif period == "90d":
+        start_date = now - timedelta(days=90)
+    else:
+        start_date = now - timedelta(days=30)
+
+    revenue = as_decimal(
+        (
+            await db.execute(
+                select(func.sum(models.Payment.amount))
+                .join(models.Patient, models.Payment.patient_id == models.Patient.id)
+                .where(
+                    models.Payment.date >= start_date,
+                    models.Patient.tenant_id == tenant_id,
+                    models.Patient.is_deleted == False,  # noqa: E712
+                )
+            )
+        ).scalar()
+    )
+    expenses = as_decimal(
+        (
+            await db.execute(
+                select(func.sum(models.Expense.cost)).where(
+                    models.Expense.date >= start_date.date(),
+                    models.Expense.tenant_id == tenant_id,
+                )
+            )
+        ).scalar()
+    )
+    lab_costs = as_decimal(
+        (
+            await db.execute(
+                select(func.sum(models.LabPayment.amount)).where(
+                    models.LabPayment.date >= start_date,
+                    models.LabPayment.tenant_id == tenant_id,
+                )
+            )
+        ).scalar()
+    )
+    material_costs = await inventory_service.get_cogs_summary(
+        start_date=start_date,
+        end_date=now,
+        tenant_id=tenant_id,
+        db=db,
+    )
+    return success_response(
+        data=build_profitability_payload(
+            period,
+            revenue,
+            expenses,
+            lab_costs,
+            material_costs,
+        )
+    )
 
 
 @router.get("/profitability/trend")
@@ -161,9 +296,3 @@ async def get_profitability_trend(
             "timeline": timeline,
         }
     )
-
-
-for _name in dir(_legacy):
-    if _name.startswith("_") or _name in globals():
-        continue
-    globals()[_name] = getattr(_legacy, _name)

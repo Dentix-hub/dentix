@@ -1,4 +1,4 @@
-"""Correctness facade for billing service financial aggregates."""
+"""Unified billing service enforcing tenant-business-day and active-treatment semantics."""
 
 from __future__ import annotations
 
@@ -7,21 +7,63 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models, schemas
 from backend.core.money import as_decimal, quantize_money
 from backend.core.permissions import DOCTOR_ROLES
 from backend.crud import billing as billing_crud
 from backend.crud import reporting as reporting_crud
-from backend.services.billing_service_legacy import BillingService as LegacyBillingService
 from backend.services.patient_account_adjustment_service import (
     query_adjustment_summary_totals,
+)
+from backend.services.tenant_time_service import (
+    TenantTimeContext,
+    get_tenant_time_context,
 )
 from backend.utils.tenant_time import tenant_day_utc_bounds_naive, utc_now_naive
 
 
-class BillingService(LegacyBillingService):
-    """Preserve BillingService API while enforcing active-treatment semantics."""
+class BillingService:
+    """Service layer for billing and financial operations.
+
+    ``doctor_patient_scope_id`` follows the established DENTIX financial
+    visibility rule: doctor financial data is scoped by
+    ``Patient.assigned_doctor_id`` rather than ``Payment.doctor_id``.
+    """
+
+    def __init__(
+        self,
+        db: AsyncSession,
+        tenant_id: int,
+        *,
+        doctor_patient_scope_id: int | None = None,
+        is_doctor: bool = False,
+    ):
+        self.db = db
+        self.tenant_id = tenant_id
+        self.doctor_patient_scope_id = doctor_patient_scope_id
+        self.is_doctor = is_doctor
+        self._time_context: TenantTimeContext | None = None
+
+    async def _get_time_context(self) -> TenantTimeContext:
+        if self._time_context is None:
+            self._time_context = await get_tenant_time_context(
+                self.db,
+                self.tenant_id,
+            )
+        return self._time_context
+
+    def _apply_patient_scope(self, stmt):
+        if self.doctor_patient_scope_id is not None:
+            stmt = stmt.where(
+                models.Patient.assigned_doctor_id == self.doctor_patient_scope_id
+            )
+        return stmt
+
+    async def _scalar(self, query) -> float:
+        res = await self.db.scalar(query)
+        return float(res or 0.0)
 
     async def ensure_commercial_writes_enabled(self) -> None:
         """Enforce commercial entitlement for financial/billing writes."""
@@ -68,6 +110,7 @@ class BillingService(LegacyBillingService):
                     detail=detail_msg,
                 )
 
+    # --- Payment Operations ---
     async def create_payment(
         self,
         payment: schemas.PaymentCreate,
@@ -143,6 +186,7 @@ class BillingService(LegacyBillingService):
             crud_kwargs["defer_post_commit_effects"] = True
         return await billing_crud.create_payment(**crud_kwargs)
 
+    # --- Revenue Calculations ---
     async def _calculate_revenue(self, for_today: bool = False) -> float:
         stmt = (
             select(func.sum(models.Treatment.cost - models.Treatment.discount))
@@ -230,6 +274,85 @@ class BillingService(LegacyBillingService):
             adj["general_discounts"]
         )
 
+    # --- Payment Calculations ---
+    async def _calculate_payments(self, for_today: bool = False) -> float:
+        stmt = (
+            select(func.sum(models.Payment.amount))
+            .join(models.Patient)
+            .where(
+                models.Patient.tenant_id == self.tenant_id,
+                models.Patient.is_deleted == False,  # noqa: E712
+            )
+        )
+        stmt = self._apply_patient_scope(stmt)
+
+        if for_today:
+            context = await self._get_time_context()
+            stmt = stmt.where(
+                models.Payment.date >= context.utc_start,
+                models.Payment.date < context.utc_end,
+            )
+
+        return await self._scalar(stmt)
+
+    # --- Expense Calculations ---
+    async def _calculate_expenses(self, for_today: bool = False) -> dict:
+        context = await self._get_time_context() if for_today else None
+
+        if self.doctor_patient_scope_id is not None:
+            lab_stmt = (
+                select(func.sum(models.LabPayment.amount))
+                .join(models.LabOrder, models.LabPayment.lab_order_id == models.LabOrder.id)
+                .join(models.Patient, models.LabOrder.patient_id == models.Patient.id)
+                .where(
+                    models.LabPayment.tenant_id == self.tenant_id,
+                    models.LabOrder.tenant_id == self.tenant_id,
+                    models.Patient.tenant_id == self.tenant_id,
+                    models.Patient.is_deleted == False,  # noqa: E712
+                    models.Patient.assigned_doctor_id == self.doctor_patient_scope_id,
+                )
+            )
+        else:
+            lab_stmt = select(func.sum(models.LabPayment.amount)).where(
+                models.LabPayment.tenant_id == self.tenant_id,
+            )
+        if context is not None:
+            lab_stmt = lab_stmt.where(
+                models.LabPayment.date >= context.utc_start,
+                models.LabPayment.date < context.utc_end,
+            )
+        lab_costs = await self._scalar(lab_stmt)
+
+        if self.is_doctor:
+            other_expenses = 0.0
+        else:
+            expense_stmt = select(func.sum(models.Expense.cost)).where(
+                models.Expense.tenant_id == self.tenant_id
+            )
+            if context is not None:
+                expense_stmt = expense_stmt.where(
+                    models.Expense.date == context.business_date
+                )
+            other_expenses = await self._scalar(expense_stmt)
+
+        return {
+            "lab_costs": lab_costs,
+            "other_expenses": other_expenses,
+            "total": lab_costs + other_expenses,
+        }
+
+    # --- Aggregate Statistics ---
+    async def get_financial_stats(self) -> dict:
+        context = await self._get_time_context()
+        return await reporting_crud.get_financial_stats(
+            self.db,
+            self.tenant_id,
+            timezone_name=context.timezone_name,
+            business_date=context.business_date,
+            doctor_patient_scope_id=self.doctor_patient_scope_id,
+            is_doctor=self.is_doctor,
+        )
+
     async def get_outstanding_balance(
         self,
         patient_id: Optional[int] = None,
@@ -308,3 +431,23 @@ class BillingService(LegacyBillingService):
             adj["cash_delta"]
         )
         return quantize_money(max(Decimal("0.00"), total_paid - net_charges))
+
+    async def get_today_payments_list(self) -> list:
+        context = await self._get_time_context()
+        return await reporting_crud.get_today_payments(
+            self.db,
+            self.tenant_id,
+            timezone_name=context.timezone_name,
+            business_date=context.business_date,
+            doctor_patient_scope_id=self.doctor_patient_scope_id,
+        )
+
+    async def get_today_debtors_list(self) -> list:
+        context = await self._get_time_context()
+        return await reporting_crud.get_today_debtors(
+            self.db,
+            self.tenant_id,
+            timezone_name=context.timezone_name,
+            business_date=context.business_date,
+            doctor_patient_scope_id=self.doctor_patient_scope_id,
+        )

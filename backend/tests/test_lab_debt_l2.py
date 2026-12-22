@@ -500,7 +500,7 @@ async def test_activity_search_matches_lab_payment_fields(async_db_session, l2_s
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_legacy_accounting_router_uses_lab_payments(async_db_session, l2_setup):
-    from backend.routers.accounting_legacy import get_comprehensive_stats
+    from backend.routers.accounting import get_comprehensive_stats
 
     lab = l2_setup["lab"]
     patient = l2_setup["patient"]
