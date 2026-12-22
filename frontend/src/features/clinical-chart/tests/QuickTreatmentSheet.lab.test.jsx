@@ -293,7 +293,7 @@ describe('QuickTreatmentSheet Lab Cost & Payment UI (L4)', () => {
         expect(onSaveMultiTooth.mock.calls[0][0].lab_order).toBeUndefined();
     });
 
-    it('defaults non-prosthetic procedure to separate mode', async () => {
+    it('hides combine toggle for non-prosthetic procedure and saves separately per tooth', async () => {
         const onSave = vi.fn().mockResolvedValue(undefined);
         const onSaveMultiTooth = vi.fn().mockResolvedValue(undefined);
 
@@ -315,10 +315,129 @@ describe('QuickTreatmentSheet Lab Cost & Payment UI (L4)', () => {
             onSaveMultiTooth,
         });
 
-        expect(await screen.findByTestId('treatment-mode-separate')).toHaveAttribute('aria-pressed', 'true');
+        await waitFor(() => expect(screen.queryByTestId('multi-tooth-treatment-mode-toggle')).toBeNull());
+        expect(screen.queryByTestId('multi-tooth-separate-only-note')).toBeNull();
         fireEvent.click(screen.getByTestId('quick-treatment-save-button'));
 
         await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
+        expect(onSaveMultiTooth).not.toHaveBeenCalled();
+    });
+
+    it('supports lump-sum total pricing for combined bridge without multiplying by tooth count', async () => {
+        const onSave = vi.fn().mockResolvedValue(undefined);
+        const onSaveMultiTooth = vi.fn().mockResolvedValue({ data: { treatments: [{}] } });
+
+        renderSheet({
+            isNativeWritesEnabled: true,
+            selectedTeeth: ['14', '15', '16'],
+            initialData: {
+                patient_id: 10,
+                doctor_id: 2,
+                procedure: 'Bridge',
+                cost: '5000',
+                discount: '5000',
+                status: 'Done',
+                consumedMaterials: [],
+            },
+            procedures: [
+                { id: 2, name: 'Bridge', canonical_code: 'PROS_BRIDGE', category: 'prosthetics', price: 2000, requires_lab: true, suggestedMaterials: [] },
+            ],
+            onSave,
+            onSaveMultiTooth,
+        });
+
+        expect(await screen.findByTestId('combined-pricing-mode-toggle')).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId('pricing-mode-lump-sum'));
+        expect(screen.getByTestId('pricing-mode-lump-sum')).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByTestId('quick-treatment-total-cost-summary')).toHaveTextContent('5000.00');
+
+        const labSelect = await screen.findByLabelText(/quick_treatment_sheet.lab_select|اختر المعمل/i);
+        fireEvent.change(labSelect, { target: { value: 'in_clinic' } });
+        fireEvent.click(screen.getByTestId('quick-treatment-save-button'));
+
+        await waitFor(() => expect(onSaveMultiTooth).toHaveBeenCalledTimes(1));
+        expect(onSaveMultiTooth.mock.calls[0][0]).toMatchObject({
+            combine_treatment: true,
+            cost: 5000,
+            discount: 5000,
+            lab_choice: 'in_clinic',
+        });
+    });
+
+    it('keeps multi-tooth Crown treatments separate while defaulting lab order to combined', async () => {
+        const onSave = vi.fn().mockResolvedValue(undefined);
+        const onSaveMultiTooth = vi.fn().mockResolvedValue({ data: { treatments: [], lab_order: { id: 401 } } });
+
+        renderSheet({
+            isNativeWritesEnabled: true,
+            selectedTeeth: ['14', '15', '16'],
+            initialData: {
+                patient_id: 10,
+                doctor_id: 2,
+                procedure: 'Crown Zirconia',
+                cost: '2000',
+                discount: '0',
+                status: 'Done',
+                consumedMaterials: [],
+            },
+            procedures: [
+                { id: 1, name: 'Crown Zirconia', canonical_code: 'PROS_CROWN', category: 'prosthetics', price: 2000, requires_lab: true, suggestedMaterials: [] },
+            ],
+            onSave,
+            onSaveMultiTooth,
+        });
+
+        expect(await screen.findByTestId('multi-tooth-separate-only-note')).toBeInTheDocument();
+        expect(screen.queryByTestId('multi-tooth-treatment-mode-toggle')).toBeNull();
+        expect(screen.queryByTestId('combined-pricing-mode-toggle')).toBeNull();
+
+        const labSelect = await screen.findByLabelText(/quick_treatment_sheet.lab_select|اختر المعمل/i);
+        fireEvent.change(labSelect, { target: { value: '1' } });
+        expect(await screen.findByTestId('lab-order-mode-toggle')).toBeInTheDocument();
+        expect(screen.getByTestId('lab-order-mode-combined')).toHaveAttribute('aria-pressed', 'true');
+
+        fireEvent.click(screen.getByTestId('quick-treatment-save-button'));
+        await waitFor(() => expect(onSaveMultiTooth).toHaveBeenCalledTimes(1));
+        expect(onSaveMultiTooth.mock.calls[0][0]).toMatchObject({
+            combine_treatment: false,
+            cost: 2000,
+            lab_choice: 'external_lab',
+            lab_order: expect.objectContaining({
+                laboratory_id: 1,
+                tooth_number: '14, 15, 16',
+            }),
+        });
+    });
+
+    it('switches multi-tooth Crown lab mode to separate and calls onSave once per tooth', async () => {
+        const onSave = vi.fn().mockResolvedValue(undefined);
+        const onSaveMultiTooth = vi.fn().mockResolvedValue(undefined);
+
+        renderSheet({
+            isNativeWritesEnabled: true,
+            selectedTeeth: ['14', '15', '16'],
+            initialData: {
+                patient_id: 10,
+                doctor_id: 2,
+                procedure: 'Crown Zirconia',
+                cost: '2000',
+                discount: '0',
+                status: 'Done',
+                consumedMaterials: [],
+            },
+            procedures: [
+                { id: 1, name: 'Crown Zirconia', canonical_code: 'PROS_CROWN', category: 'prosthetics', price: 2000, requires_lab: true, suggestedMaterials: [] },
+            ],
+            onSave,
+            onSaveMultiTooth,
+        });
+
+        const labSelect = await screen.findByLabelText(/quick_treatment_sheet.lab_select|اختر المعمل/i);
+        fireEvent.change(labSelect, { target: { value: '1' } });
+        fireEvent.click(await screen.findByTestId('lab-order-mode-separate'));
+        fireEvent.click(screen.getByTestId('quick-treatment-save-button'));
+
+        await waitFor(() => expect(onSave).toHaveBeenCalledTimes(3));
         expect(onSaveMultiTooth).not.toHaveBeenCalled();
     });
 

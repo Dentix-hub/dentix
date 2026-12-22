@@ -518,3 +518,127 @@ def test_treatment_tooth_numbers_migration_upgrade_downgrade():
             migration.upgrade()
             assert connection.execute(sa.text("SELECT tooth_numbers FROM treatments")).scalar_one() is None
     engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "procedure_name",
+    [
+        "PROS_CROWN",
+        "Crown",
+        "Crown Zirconia",
+        "REST_COMPOSITE",
+        "ENDO_RCT",
+        "SURG_EXTRACTION",
+        "IMPLANT_FIXTURE",
+        "IMPLANT_CROWN",
+        "Custom Unmapped Procedure",
+    ],
+)
+async def test_multi_tooth_combine_rejects_disallowed_procedures(
+    async_db_session, test_user, test_patient, monkeypatch, procedure_name
+):
+    monkeypatch.setattr(FeatureFlagService, "is_feature_enabled", AsyncMock(return_value=True))
+    service = TreatmentService(async_db_session, test_user.tenant_id, test_user)
+
+    with pytest.raises(HTTPException) as exc:
+        await service.create_multi_tooth_treatment(
+            schemas.MultiToothTreatmentCreate(
+                patient_id=test_patient.id,
+                teeth=[{"tooth_number": 14}, {"tooth_number": 15}],
+                procedure=procedure_name,
+                combine_treatment=True,
+                cost=Decimal("1000"),
+                skip_stock_check=True,
+                lab_choice="in_clinic",
+            )
+        )
+    assert exc.value.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "procedure_name",
+    ["PROS_BRIDGE", "Bridge", "PROS_DENTURE", "Denture"],
+)
+async def test_multi_tooth_combine_allows_bridge_and_denture(
+    async_db_session, test_user, test_patient, monkeypatch, procedure_name
+):
+    monkeypatch.setattr(FeatureFlagService, "is_feature_enabled", AsyncMock(return_value=True))
+    service = TreatmentService(async_db_session, test_user.tenant_id, test_user)
+
+    resp = await service.create_multi_tooth_treatment(
+        schemas.MultiToothTreatmentCreate(
+            patient_id=test_patient.id,
+            teeth=[{"tooth_number": 14}, {"tooth_number": 15}],
+            procedure=procedure_name,
+            combine_treatment=True,
+            cost=Decimal("5000"),
+            skip_stock_check=True,
+            lab_choice="in_clinic",
+        )
+    )
+    assert len(resp.treatments) == 1
+    assert resp.treatments[0].tooth_numbers == "14, 15"
+    assert resp.treatments[0].cost == Decimal("5000.00")
+
+
+@pytest.mark.asyncio
+async def test_multi_tooth_crowns_separate_treatments_with_shared_lab_order(
+    async_db_session, test_user, test_patient, monkeypatch
+):
+    monkeypatch.setattr(FeatureFlagService, "is_feature_enabled", AsyncMock(return_value=True))
+    lab = models.Laboratory(name="Crown Lab", tenant_id=test_user.tenant_id)
+    async_db_session.add(lab)
+    await async_db_session.commit()
+
+    service = TreatmentService(async_db_session, test_user.tenant_id, test_user)
+    resp = await service.create_multi_tooth_treatment(
+        schemas.MultiToothTreatmentCreate(
+            patient_id=test_patient.id,
+            teeth=[{"tooth_number": 14}, {"tooth_number": 15}, {"tooth_number": 16}],
+            procedure="PROS_CROWN",
+            combine_treatment=False,
+            cost=Decimal("2000"),
+            skip_stock_check=True,
+            lab_choice="external_lab",
+            lab_order={
+                "laboratory_id": lab.id,
+                "work_type": "PROS_CROWN",
+                "tooth_number": "14, 15, 16",
+                "cost": Decimal("1500"),
+            },
+        )
+    )
+    assert len(resp.treatments) == 3
+    assert resp.lab_order is not None
+    assert resp.lab_order.tooth_number == "14, 15, 16"
+    assert (
+        await async_db_session.execute(
+            select(func.count(models.ClinicalWorkItem.id)).where(
+                models.ClinicalWorkItem.patient_id == test_patient.id
+            )
+        )
+    ).scalar_one() == 3
+
+
+@pytest.mark.asyncio
+async def test_create_treatment_rejects_multi_tooth_numbers_for_crown(
+    async_db_session, test_user, test_patient, monkeypatch
+):
+    monkeypatch.setattr(FeatureFlagService, "is_feature_enabled", AsyncMock(return_value=True))
+    service = TreatmentService(async_db_session, test_user.tenant_id, test_user)
+
+    with pytest.raises(HTTPException) as exc:
+        await service.create_treatment(
+            schemas.TreatmentCreate(
+                patient_id=test_patient.id,
+                tooth_number=14,
+                tooth_numbers="14, 15",
+                procedure="PROS_CROWN",
+                cost=Decimal("2000"),
+                skip_stock_check=True,
+                lab_choice="in_clinic",
+            )
+        )
+    assert exc.value.status_code == 422

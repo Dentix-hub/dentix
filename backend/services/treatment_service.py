@@ -189,6 +189,96 @@ class TreatmentService:
 
     # --- Treatment CRUD ---
 
+    async def _resolve_canonical_procedure_code(
+        self,
+        procedure_name: Optional[str],
+        db_procedure: Optional[models.Procedure] = None,
+    ) -> Optional[str]:
+        """Resolve a procedure's canonical catalog code from DB, allowlist, style, or Arabic keyword."""
+        from backend.clinical.catalog import CANONICAL_PROCEDURE_CODES, ProcedureCode
+        from backend.clinical.lab_links import _code as resolve_tokenized_code
+        from backend.clinical.legacy_mapping import resolve_lab_work_type_code
+
+        if db_procedure is not None:
+            proc_code = getattr(db_procedure, "code", None)
+            if proc_code and proc_code in CANONICAL_PROCEDURE_CODES:
+                return proc_code
+
+        raw_name = str(procedure_name or "").strip()
+        if not raw_name:
+            return None
+
+        resolved = resolve_lab_work_type_code(raw_name)
+        if resolved in CANONICAL_PROCEDURE_CODES:
+            return resolved
+
+        resolved = resolve_tokenized_code(raw_name)
+        if resolved in CANONICAL_PROCEDURE_CODES:
+            return resolved
+
+        if isinstance(self.db, AsyncSession) and self.tenant_id:
+            style_row = (
+                await self.db.execute(
+                    select(models.ProcedureChartStyle).where(
+                        models.ProcedureChartStyle.tenant_id == self.tenant_id,
+                        models.ProcedureChartStyle.procedure_name == raw_name,
+                    )
+                )
+            ).scalars().first()
+            if style_row is not None and getattr(style_row, "template", None) in CANONICAL_PROCEDURE_CODES:
+                return style_row.template
+
+        if "جسر" in raw_name or "كوبري" in raw_name:
+            return ProcedureCode.PROS_BRIDGE.value
+        if "طقم" in raw_name:
+            return ProcedureCode.PROS_DENTURE.value
+        if "طربوش" in raw_name or "تاج" in raw_name:
+            return ProcedureCode.PROS_CROWN.value
+        return None
+
+    async def _ensure_multi_tooth_combine_allowed(
+        self,
+        procedure_name: Optional[str],
+        db_procedure: Optional[models.Procedure] = None,
+    ) -> None:
+        """Enforce backend/clinical/catalog.py allow_multiple_targets for combined treatments."""
+        from backend.clinical.catalog import PROCEDURE_DEFINITIONS
+
+        canonical_code = await self._resolve_canonical_procedure_code(procedure_name, db_procedure)
+        proc_def = PROCEDURE_DEFINITIONS.get(canonical_code) if canonical_code else None
+        if proc_def is None or not proc_def.allow_multiple_targets:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "لا يمكن دمج هذا الإجراء في علاج واحد لعدة أسنان؛ "
+                    "يُسمح بالدمج فقط للجسور والأطقم (PROS_BRIDGE / PROS_DENTURE). "
+                    "استخدم combine_treatment=False لتسجيل علاج منفصل لكل سن أو اختر جسر ثابت (PROS_BRIDGE)."
+                ),
+            )
+
+    async def _normalize_and_validate_tooth_numbers(
+        self,
+        data: schemas.TreatmentCreate,
+        db_procedure: Optional[models.Procedure] = None,
+    ) -> None:
+        """Canonicalize treatments.tooth_numbers and enforce allow_multiple_targets when >1 tooth."""
+        if not data.tooth_numbers:
+            return
+        raw_tokens = [tok.strip() for tok in str(data.tooth_numbers).split(",") if tok.strip()]
+        unique_tokens = list(dict.fromkeys(raw_tokens))
+        if len(unique_tokens) <= 1:
+            data.tooth_numbers = None
+            return
+        await self._ensure_multi_tooth_combine_allowed(data.procedure, db_procedure)
+        sorted_tokens = sorted(
+            unique_tokens,
+            key=lambda tok: (0, int(tok)) if tok.isdigit() else (1, tok),
+        )
+        data.tooth_numbers = ", ".join(sorted_tokens)
+        if sorted_tokens[0].isdigit():
+            data.tooth_number = int(sorted_tokens[0])
+            data.tooth_key = sorted_tokens[0]
+
     def _extract_valid_tooth_keys(self, treatment: models.Treatment) -> list[str]:
         """Return deduplicated valid FDI tooth keys covering single or combined treatments."""
         from backend.models.clinical_core import FDI_TOOTH_KEYS
@@ -914,6 +1004,15 @@ class TreatmentService:
         if treatment_data.discount > treatment_data.cost:
             raise HTTPException(status_code=422, detail="Discount cannot exceed treatment cost")
 
+        if treatment_data.tooth_numbers:
+            proc_for_validation = None
+            if isinstance(self.db, AsyncSession):
+                proc_for_validation = (await self.db.execute(select(models.Procedure).where(
+                    models.Procedure.name == treatment_data.procedure,
+                    or_(models.Procedure.tenant_id == self.tenant_id, models.Procedure.tenant_id.is_(None)),
+                ).order_by(models.Procedure.tenant_id.desc().nullslast()))).scalars().first()
+            await self._normalize_and_validate_tooth_numbers(treatment_data, proc_for_validation)
+
         await self._validate_lab_selection(treatment_data)
 
         # 1. Verify patient exists
@@ -1132,14 +1231,20 @@ class TreatmentService:
             enabled = await FeatureFlagService.is_feature_enabled(
                 self.db, "clinical_vnext_native_writes", self.tenant_id
             )
-        if not enabled:
-            if multi_data.lab_choice is not None:
-                raise HTTPException(status_code=404, detail="ميزة اختيار المعمل غير مفعلة")
-        else:
+        procedure = None
+        if isinstance(self.db, AsyncSession) or is_real_session:
             procedure = (await self.db.execute(select(models.Procedure).where(
                 models.Procedure.name == multi_data.procedure,
                 or_(models.Procedure.tenant_id == self.tenant_id, models.Procedure.tenant_id.is_(None)),
             ).order_by(models.Procedure.tenant_id.desc().nullslast()))).scalars().first()
+
+        if multi_data.combine_treatment:
+            await self._ensure_multi_tooth_combine_allowed(multi_data.procedure, procedure)
+
+        if not enabled:
+            if multi_data.lab_choice is not None:
+                raise HTTPException(status_code=404, detail="ميزة اختيار المعمل غير مفعلة")
+        else:
             category = procedure.category if procedure is not None else None
             if category in {"معامل وتركيبات", "معامل وتركيبات خارجية"}:
                 category = "prosthodontic"
@@ -1639,6 +1744,15 @@ class TreatmentService:
             raise HTTPException(status_code=422, detail="Treatment values cannot be negative")
         if treatment_data.discount > treatment_data.cost:
             raise HTTPException(status_code=422, detail="Discount cannot exceed treatment cost")
+
+        if "tooth_numbers" in treatment_data.model_fields_set and treatment_data.tooth_numbers:
+            proc_for_validation = None
+            if isinstance(self.db, AsyncSession):
+                proc_for_validation = (await self.db.execute(select(models.Procedure).where(
+                    models.Procedure.name == treatment_data.procedure,
+                    or_(models.Procedure.tenant_id == self.tenant_id, models.Procedure.tenant_id.is_(None)),
+                ).order_by(models.Procedure.tenant_id.desc().nullslast()))).scalars().first()
+            await self._normalize_and_validate_tooth_numbers(treatment_data, proc_for_validation)
 
         await self._validate_lab_selection(treatment_data, treatment_id=treatment_id)
 
