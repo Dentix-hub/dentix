@@ -921,27 +921,27 @@ async def test_t027_canonical_alias_manual_parity_and_tooth_chart_writes(
             teeth_ai = await client.get("/api/v1/patients/1001/tooth_status")
             teeth_man = await client.get("/api/v1/patients/1002/tooth_status")
             assert teeth_ai.status_code == 200 and teeth_man.status_code == 200
-            ai_t14 = next(t for t in teeth_ai.json() if t["tooth_number"] == 14)
-            man_t14 = next(t for t in teeth_man.json() if t["tooth_number"] == 14)
+            ai_t14 = next(t for t in teeth_ai.json()["data"] if t["tooth_number"] == 14)
+            man_t14 = next(t for t in teeth_man.json()["data"] if t["tooth_number"] == 14)
             assert ai_t14["condition"] == man_t14["condition"] == "Decayed"
             assert ai_t14["notes"] == man_t14["notes"] == "Distal caries confirmed on bitewing"
 
             trts_ai = await client.get("/api/v1/patients/1001/treatments")
             trts_man = await client.get("/api/v1/patients/1002/treatments")
             assert trts_ai.status_code == 200 and trts_man.status_code == 200
-            ai_14_trts = [t for t in trts_ai.json() if t["tooth_number"] == 14]
-            man_14_trts = [t for t in trts_man.json() if t["tooth_number"] == 14]
+            ai_14_trts = [t for t in trts_ai.json()["data"] if t["tooth_number"] == 14]
+            man_14_trts = [t for t in trts_man.json()["data"] if t["tooth_number"] == 14]
             assert ai_14_trts[0]["procedure"] == man_14_trts[0]["procedure"] == "Composite Filling"
 
-            ai_11_trts = [t for t in trts_ai.json() if t["tooth_number"] == 11]
+            ai_11_trts = [t for t in trts_ai.json()["data"] if t["tooth_number"] == 11]
             assert ai_11_trts[0]["cost"] == 0.0
             assert ai_11_trts[0]["status"] == "Done"
 
             wi_ai = await client.get("/api/v1/patients/1001/clinical-work-items")
             wi_man = await client.get("/api/v1/patients/1002/clinical-work-items")
             if wi_ai.status_code == 200 and wi_man.status_code == 200:
-                ai_wi_14 = [w for w in wi_ai.json() if any(tg.get("tooth_key") == "14" for tg in w.get("targets", []))]
-                man_wi_14 = [w for w in wi_man.json() if any(tg.get("tooth_key") == "14" for tg in w.get("targets", []))]
+                ai_wi_14 = [w for w in wi_ai.json()["data"] if any(tg.get("tooth_key") == "14" for tg in w.get("targets", []))]
+                man_wi_14 = [w for w in wi_man.json()["data"] if any(tg.get("tooth_key") == "14" for tg in w.get("targets", []))]
                 if ai_wi_14 and man_wi_14:
                     assert ai_wi_14[0]["code"] == man_wi_14[0]["code"]
                     assert ai_wi_14[0]["status"] == man_wi_14[0]["status"] == "planned"

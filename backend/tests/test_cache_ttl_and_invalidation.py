@@ -15,8 +15,9 @@ ROUTER_MUTATION_FILES = [
     "backend/routers/expenses.py",
     "backend/routers/patients.py",
     "backend/routers/treatments.py",
-    "backend/routers/laboratories.py",
 ]
+LAB_SERVICE_FILE = "backend/services/lab_service.py"
+LAB_ROUTER_FILE = "backend/routers/laboratories.py"
 BILLING_CRUD_FILE = "backend/crud/billing.py"
 ACCOUNTING_ROUTER_FILE = "backend/routers/accounting.py"
 
@@ -137,6 +138,32 @@ def test_every_commit_has_dashboard_invalidation(rel_path):
     assert commits > 0
     assert invalidations >= commits, (
         f"{rel_path}: {commits} commits but only {invalidations} invalidations"
+    )
+
+
+def test_lab_service_invalidation_immediately_follows_every_commit():
+    lines = (REPO_ROOT / LAB_SERVICE_FILE).read_text().splitlines()
+    commit_indexes = [i for i, line in enumerate(lines) if line.strip() == "await self.db.commit()"]
+
+    assert commit_indexes, f"{LAB_SERVICE_FILE} has no commit sites to check"
+    for index in commit_indexes:
+        following = lines[index + 1]
+        assert "invalidate_dashboard_cache(" in following, (
+            f"{LAB_SERVICE_FILE}:{index + 1}: commit is not followed by dashboard invalidation"
+        )
+
+
+def test_lab_router_delegates_commits_and_invalidates_every_mutation():
+    source = (REPO_ROOT / LAB_ROUTER_FILE).read_text()
+    assert source.count("await db.commit()") == 0
+    mutation_routes = sum(
+        source.count(prefix)
+        for prefix in ("@router.post(", "@router.put(", "@router.delete(", "@router.patch(")
+    )
+    invalidations = source.count("invalidate_dashboard_cache(")
+    assert mutation_routes > 0
+    assert invalidations >= mutation_routes, (
+        f"{LAB_ROUTER_FILE}: {mutation_routes} mutation routes but only {invalidations} invalidations"
     )
 
 

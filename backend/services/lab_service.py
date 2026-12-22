@@ -24,6 +24,7 @@ from backend.clinical.lab_fsm import (
     safe_allowed_next_states,
 )
 from backend.core.money import as_decimal, quantize_money
+from backend.services.cache_service import invalidate_dashboard_cache
 from backend.utils.audit_logger import log_admin_action
 
 logger = logging.getLogger(__name__)
@@ -258,6 +259,7 @@ class LabService:
         lab = models.Laboratory(**data.model_dump(), tenant_id=self.tenant_id)
         self.db.add(lab)
         await self.db.commit()
+        invalidate_dashboard_cache(self.tenant_id)
         await self.db.refresh(lab)
         return lab
 
@@ -274,6 +276,7 @@ class LabService:
             setattr(lab, key, value)
 
         await self.db.commit()
+        invalidate_dashboard_cache(self.tenant_id)
         await self.db.refresh(lab)
         return lab
 
@@ -284,6 +287,7 @@ class LabService:
             raise LabServiceError(404, "Laboratory not found")
         await self.db.delete(lab)
         await self.db.commit()
+        invalidate_dashboard_cache(self.tenant_id)
         return True
 
     # --- Lab Orders ---
@@ -452,6 +456,7 @@ class LabService:
 
         if commit:
             await self.db.commit()
+            invalidate_dashboard_cache(self.tenant_id)
             await self.db.refresh(db_order)
         else:
             await self.db.flush()
@@ -580,6 +585,7 @@ class LabService:
             )
 
         await self.db.commit()
+        invalidate_dashboard_cache(self.tenant_id)
         await self.db.refresh(db_order)
         return db_order, False, patient, lab
 
@@ -725,6 +731,7 @@ class LabService:
             linked_treatment_stmt_fn=linked_treatment_stmt_fn,
         )
         await self.db.commit()
+        invalidate_dashboard_cache(self.tenant_id)
         await self.db.refresh(order)
         return order
 
@@ -758,6 +765,7 @@ class LabService:
 
         await self.db.delete(order)
         await self.db.commit()
+        invalidate_dashboard_cache(self.tenant_id)
         return True
 
     async def get_patient_lab_orders(self, patient_id: int) -> List[models.LabOrder]:
@@ -840,6 +848,7 @@ class LabService:
                     await self.db.flush()
             if commit:
                 await self.db.commit()
+                invalidate_dashboard_cache(self.tenant_id)
             return
 
         if linked_treatment:
@@ -894,6 +903,7 @@ class LabService:
 
         if commit:
             await self.db.commit()
+            invalidate_dashboard_cache(self.tenant_id)
 
     # --- Statistics ---
 
@@ -1105,6 +1115,7 @@ class LabService:
         payment.laboratory_id = lab_id
         self.db.add(payment)
         await self.db.commit()
+        invalidate_dashboard_cache(self.tenant_id)
         await self.db.refresh(payment)
         return payment
 
@@ -1182,6 +1193,7 @@ class LabService:
                 tenant_id=self.tenant_id,
             )
         await self.db.commit()
+        invalidate_dashboard_cache(self.tenant_id)
         await self.db.refresh(payment)
         return payment
 
@@ -1223,6 +1235,7 @@ class LabService:
                 tenant_id=self.tenant_id,
             )
         await self.db.commit()
+        invalidate_dashboard_cache(self.tenant_id)
         await self.db.refresh(payment)
         return payment
 
