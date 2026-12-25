@@ -1685,7 +1685,8 @@
             "load_error": "حدث خطأ في تحميل البيانات"
         },
         "units": {
-            "unit": "وحدة"
+            "unit": "وحدة",
+            "relative_weight": "وزن"
         },
         "warehouses": {
             "title": "المخازن",
@@ -1795,7 +1796,9 @@
             "fail": "فشل الاستلام: ",
             "validation_error": "يرجى اختيار المادة والمخزن",
             "receiving": "جارٍ الاستلام...",
-            "confirm": "تأكيد الاستلام"
+            "confirm": "تأكيد الاستلام",
+            "reference_package_price": "سعر العبوة المرجعي",
+            "reference_package_price_note": "يُستخدم لحساب تكلفة الوحدة الأساسية (سعر العبوة ÷ معامل التعبئة)."
         },
         "smart_learning": {
             "title": "إعدادات التعلم الذكي",
@@ -1861,7 +1864,9 @@
                 "price": "سعر العبوة (Package Price)",
                 "type_divisible": "قابل للتجزئة (Session)",
                 "type_indivisible": "غير قابل للتجزئة (Unit)",
-                "type_reusable": "متعدد الاستخدام (Reusable)"
+                "type_reusable": "متعدد الاستخدام (Reusable)",
+                "locked_notice": "لا يمكن تعديل النوع أو الوحدة أو معامل التعبئة لوجود حركات أو جلسات سابقة للمادة.",
+                "reference_package_price": "سعر العبوة المرجعي"
             },
             "empty": "لا يوجد مخزون حالي لهذا العنصر",
             "active_badge": "مفتوحة حالياً (Active)",
@@ -4646,7 +4651,8 @@
         "step_update_error": "تعذر تحديث حالة الخطوة، حاول مرة أخرى",
         "confirm_skip": "تأكيد التخطي",
         "in_progress": "قيد التنفيذ",
-        "notes_require_procedure": "اربط إجراءً علاجيًا بهذه الجلسة لحفظ ملاحظات الإجراء والخطوة القادمة. يمكنك أيضًا كتابة ملخص الزيارة عند إنهاء الجلسة."
+        "notes_require_procedure": "اربط إجراءً علاجيًا بهذه الجلسة لحفظ ملاحظات الإجراء والخطوة القادمة. يمكنك أيضًا كتابة ملخص الزيارة عند إنهاء الجلسة.",
+        "material_weight": "الوزن النسبي"
     },
     "dental_chart": {
         "primary_teeth": "الأسنان اللبنية",
@@ -4786,7 +4792,8 @@
         "target_kind": {
             "surface": "الأسطح",
             "tooth": "السن بالكامل"
-        }
+        },
+        "multi_tooth_materials_per_tooth_notice": "تنبيه: الكميات المدخلة تُطبَّق لكل سن منفصل."
     },
     "insurance": {
         "title": "شركات التأمين",
