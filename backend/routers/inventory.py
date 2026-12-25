@@ -11,7 +11,8 @@ from .. import schemas, models
 from ..database import get_async_db
 from ..core.permissions import require_permission, Permission
 from ..core.tenant_context import require_tenant_id
-from ..services.inventory_service import inventory_service
+from ..services.inventory_service import MaterialLockedError, inventory_service
+from backend.utils.tenant_time import utc_now_naive
 from backend.core.response import StandardResponse, success_response
 from ..models import inventory as inv_models
 from ..models import clinical as clinical_models
@@ -183,6 +184,8 @@ async def update_material(
     try:
         res = await inventory_service.update_material(material_id, data, tenant_id, db)
         return success_response(data=res, message="Material updated")
+    except MaterialLockedError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -319,7 +322,9 @@ from ..services.inventory_learning_service import InventoryLearningService
 async def open_session(
     data: schemas.inventory.MaterialSessionCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.INVENTORY_MANAGE)),
+    current_user: schemas.User = Depends(
+        require_permission(Permission.INVENTORY_MANAGE, Permission.INVENTORY_SESSION_USE)
+    ),
 ):
     """Open a new material session (Explicit Approval)"""
     tenant_id = require_tenant_id(current_user)
@@ -351,7 +356,9 @@ async def close_material_session(
     session_id: int,
     data: schemas.inventory.SessionCloseRequest,
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.INVENTORY_MANAGE)),
+    current_user: schemas.User = Depends(
+        require_permission(Permission.INVENTORY_MANAGE, Permission.INVENTORY_SESSION_USE)
+    ),
 ):
     """Close a material session."""
     tenant_id = require_tenant_id(current_user)
@@ -394,21 +401,40 @@ async def close_material_session(
             if total_consumed is None:
                 total_consumed = material.packaging_ratio if material else 1.0
 
-            session.stock_item.quantity = 0
-
             learning_service = InventoryLearningService(db)
             await learning_service.close_session(session_id, float(total_consumed), current_user.id)
 
+            remaining = session.stock_item.quantity if session.stock_item else 0
             return success_response(data={
                 "success": True,
                 "message": "جلسة المادة القابلة للتجزئة تم إغلاقها - العبوة استهلكت بالكامل",
                 "material_type": "DIVISIBLE",
                 "total_consumed": total_consumed,
-                "remaining": 0,
+                "remaining": remaining,
             })
         else:
             session.status = "CLOSED"
-            session.closed_at = datetime.now(timezone.utc)
+            session.closed_at = utc_now_naive()
+
+            disposal_reason = (data.disposal_reason or "").strip() or None
+            if disposal_reason:
+                session.is_disposed = True
+                session.disposal_reason = disposal_reason
+                if (
+                    material_type == "REUSABLE"
+                    and session.stock_item
+                    and session.stock_item.quantity >= 1
+                ):
+                    session.stock_item.quantity -= 1
+                    db.add(
+                        inv_models.StockMovement(
+                            tenant_id=tenant_id,
+                            stock_item_id=session.stock_item.id,
+                            change_amount=-1,
+                            reason="DISPOSAL",
+                            performed_by=current_user.id,
+                        )
+                    )
 
             remaining = session.stock_item.quantity if session.stock_item else 0
             await db.commit()
@@ -416,8 +442,10 @@ async def close_material_session(
             return success_response(data={
                 "success": True,
                 "message": f"تم إغلاق الجلسة - المتبقي: {remaining} وحدة",
-                "material_type": "NON_DIVISIBLE",
+                "material_type": material_type,
                 "remaining": remaining,
+                "is_disposed": bool(session.is_disposed),
+                "disposal_reason": session.disposal_reason,
             })
 
     except HTTPException:

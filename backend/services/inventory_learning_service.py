@@ -9,6 +9,7 @@ from sqlalchemy import select, func, or_
 from ..models import inventory as inv_models
 from ..models import clinical as clinical_models
 from ..core.money import as_decimal, money_json_default
+from ..utils.tenant_time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ class InventoryLearningService:
 
         # 1. Update Session Status
         session.status = "CLOSED"
-        session.closed_at = datetime.now(timezone.utc)
+        session.closed_at = utc_now_naive()
         session.total_amount_consumed = total_consumed
 
         # 2. Find Relevant Treatments (Since session open until now)
@@ -111,6 +112,7 @@ class InventoryLearningService:
         stmt_w = (
             select(inv_models.ProcedureMaterialWeight)
             .where(
+                inv_models.ProcedureMaterialWeight.tenant_id == session.stock_item.tenant_id,
                 inv_models.ProcedureMaterialWeight.material_id == material_id,
                 inv_models.ProcedureMaterialWeight.procedure_id.in_(proc_map.values()),
             )
@@ -128,6 +130,7 @@ class InventoryLearningService:
         stmt_u = (
             select(inv_models.TreatmentMaterialUsage)
             .where(
+                inv_models.TreatmentMaterialUsage.tenant_id == session.stock_item.tenant_id,
                 inv_models.TreatmentMaterialUsage.session_id == session_id,
                 inv_models.TreatmentMaterialUsage.material_id == material_id,
             )
@@ -205,6 +208,8 @@ class InventoryLearningService:
             select(inv_models.ProcedureMaterialWeight)
             .join(inv_models.Material, inv_models.ProcedureMaterialWeight.category_id == inv_models.Material.category_id)
             .where(
+                inv_models.ProcedureMaterialWeight.tenant_id == session.stock_item.tenant_id,
+                inv_models.Material.tenant_id == session.stock_item.tenant_id,
                 inv_models.Material.id == material_id,
                 inv_models.ProcedureMaterialWeight.procedure_id.in_(proc_map.values()),
             )
@@ -242,10 +247,6 @@ class InventoryLearningService:
         }
 
         await self._log_learning(session, total_consumed, log_data)
-
-        # 6. Adjust Stock (Ensure remaining is 0)
-        if session.stock_item.quantity > 0:
-            session.stock_item.quantity = 0
 
         try:
             await self.db.commit()

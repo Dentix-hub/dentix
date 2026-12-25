@@ -69,13 +69,13 @@ def test_all_modules_x_three_states(module):
     read_checker = _perm_checker(read_perm)
     write_checker = _perm_checker(write_perm)
 
-    none_user = _user(permissions=_v2({module: "none"}))
+    none_user = _user(role="assistant", permissions=_v2({module: "none"}))
     # Explicit v2 map defaults unlisted modules to none, so even role defaults vanish.
     assert resolve_user_module_access(none_user)[module] == "none"
     _assert_checker_denies(read_checker, none_user)
     _assert_checker_denies(write_checker, none_user)
 
-    read_user = _user(permissions=_v2({module: "read"}))
+    read_user = _user(role="assistant", permissions=_v2({module: "read"}))
     assert resolve_user_module_access(read_user)[module] == "read"
     assert resolve_user_permissions(read_user) == read_perms
     _assert_checker_allows(read_checker, read_user)
@@ -85,7 +85,7 @@ def test_all_modules_x_three_states(module):
         # AI read and write both map to AI_CHAT by contract.
         _assert_checker_allows(write_checker, read_user)
 
-    write_user = _user(permissions=_v2({module: "write"}))
+    write_user = _user(role="assistant", permissions=_v2({module: "write"}))
     assert resolve_user_module_access(write_user)[module] == "write"
     assert resolve_user_permissions(write_user) == write_perms
     _assert_checker_allows(read_checker, write_user)
@@ -151,6 +151,21 @@ def test_role_bound_finance_extras_require_write_and_base_role():
     assert doctor_write_perms.isdisjoint(ROLE_BOUND_FINANCE_EXTRAS)
 
 
+@pytest.mark.parametrize("role", ["doctor", "nurse", "manager"])
+def test_role_bound_inventory_session_extras_for_clinical_roles(role):
+    read_user = _user(role, _v2({"inventory": "read"}))
+    assert resolve_user_module_access(read_user)["inventory"] == "read"
+    read_perms = resolve_user_permissions(read_user)
+    assert Permission.INVENTORY_SESSION_USE in read_perms
+    assert Permission.INVENTORY_MANAGE not in read_perms
+
+    none_user = _user(role, _v2({"inventory": "none"}))
+    assert Permission.INVENTORY_SESSION_USE not in resolve_user_permissions(none_user)
+
+    assistant_read = _user("assistant", _v2({"inventory": "read"}))
+    assert Permission.INVENTORY_SESSION_USE not in resolve_user_permissions(assistant_read)
+
+
 def test_users_me_returns_effective_permissions_and_module_access(
     client, auth_headers, db_session, test_user
 ):
@@ -194,7 +209,11 @@ def test_auth_session_returns_effective_permissions_and_module_access(
     assert response.status_code == 200, response.text
     data = response.json()["data"]
     assert data["effective_permissions"] == sorted(
-        [Permission.INVENTORY_READ.value, Permission.AI_CHAT.value]
+        [
+            Permission.INVENTORY_READ.value,
+            Permission.INVENTORY_SESSION_USE.value,
+            Permission.AI_CHAT.value,
+        ]
     )
     assert data["module_access"]["inventory"] == "read"
     assert data["module_access"]["ai"] == "write"

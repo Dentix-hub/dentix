@@ -62,7 +62,7 @@ export const ROLE_DEFAULT_MODULE_ACCESS = {
         clinical: 'write',
         finance: 'none',
         reports: 'none',
-        inventory: 'write',
+        inventory: 'read',
         labs: 'read',
         ai: 'write',
     },
@@ -183,7 +183,7 @@ function parseLegacyPermissionsList(raw) {
     return [];
 }
 
-function derivePermissionsFromModules(moduleAccess, isAdmin) {
+function derivePermissionsFromModules(moduleAccess, isAdmin, role) {
     if (isAdmin) return [];
     const permissions = new Set();
     MODULE_KEYS.forEach((moduleKey) => {
@@ -198,6 +198,9 @@ function derivePermissionsFromModules(moduleAccess, isAdmin) {
     if (moduleAccess.finance === 'write') {
         permissions.add('finance:payment:void');
         permissions.add('finance:patient_account:adjust');
+    }
+    if (moduleAccess.inventory === 'write' || (moduleAccess.inventory === 'read' && ['doctor', 'nurse', 'manager'].includes(role))) {
+        permissions.add('inventory:session:use');
     }
     return [...permissions];
 }
@@ -236,7 +239,7 @@ export function createPermissionState(user) {
         : (() => {
             const legacyList = parseLegacyPermissionsList(user?.permissions);
             if (legacyList.length > 0) return legacyList;
-            return derivePermissionsFromModules(moduleAccess, isAdmin);
+            return derivePermissionsFromModules(moduleAccess, isAdmin, role);
         })();
 
     const effectivePermissionsSet = new Set(effectivePermissions);

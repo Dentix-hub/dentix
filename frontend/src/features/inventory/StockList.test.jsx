@@ -4,7 +4,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import StockList from './StockList';
 import { getStockSummary, getActiveSessions } from '@/api/inventory';
 
-const mockPermissions = vi.hoisted(() => ({ canEditModule: vi.fn() }));
+const mockPermissions = vi.hoisted(() => ({
+    canEditModule: vi.fn(),
+    hasPermission: vi.fn(() => false),
+}));
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
@@ -37,6 +40,7 @@ function renderWithQueryClient(ui) {
 describe('StockList permissions', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockPermissions.hasPermission.mockReturnValue(false);
         getStockSummary.mockResolvedValue({ data: [] });
         getActiveSessions.mockResolvedValue({ data: [] });
     });
@@ -84,5 +88,30 @@ describe('StockList permissions', () => {
         const deleteButtons = screen.getAllByRole('button', { name: 'inventory.messages.delete_requires_empty' });
         expect(deleteButtons.length).toBeGreaterThan(0);
         deleteButtons.forEach((button) => expect(button).toBeDisabled());
+    });
+
+    it('shows open/close package buttons for read-only users with inventory:session:use while hiding manage actions', async () => {
+        mockPermissions.canEditModule.mockReturnValue(false);
+        mockPermissions.hasPermission.mockImplementation((perm) => perm === 'inventory:session:use');
+        getStockSummary.mockResolvedValue({
+            data: [{
+                material_id: 22,
+                material_name: 'Composite A2',
+                material_type: 'DIVISIBLE',
+                total_quantity: 4,
+                unit: 'g',
+                alert_status: 'OK',
+                standard_price: 100,
+                packaging_ratio: 4,
+            }],
+        });
+
+        renderWithQueryClient(<StockList onAddMaterial={vi.fn()} onReceiveStock={vi.fn()} />);
+
+        expect((await screen.findAllByRole('button', { name: 'inventory.actions.open_package' })).length).toBeGreaterThan(0);
+        expect(screen.queryByRole('button', { name: 'inventory.actions.new_material' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'inventory.actions.receive_stock' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'inventory.actions.edit' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'inventory.actions.delete' })).not.toBeInTheDocument();
     });
 });
