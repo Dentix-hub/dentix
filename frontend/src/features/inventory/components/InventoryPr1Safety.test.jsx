@@ -123,4 +123,27 @@ describe('PR1 inventory component safety', () => {
         });
         expect(setProcedureWeight).not.toHaveBeenCalled();
     });
+
+    it('displays em-dash instead of 0 EGP and reference package price label when standard_price is null', async () => {
+        mockPermissions.canEditModule.mockReturnValue(false);
+        renderWithQuery(
+            <MaterialDetailsModal
+                isOpen
+                onClose={vi.fn()}
+                material={{
+                    id: 9,
+                    name: 'Bond',
+                    type: 'DIVISIBLE',
+                    base_unit: 'ml',
+                    packaging_ratio: 5,
+                    standard_price: null,
+                    has_history: false,
+                }}
+            />
+        );
+
+        expect(await screen.findByText('سعر العبوة المرجعي')).toBeInTheDocument();
+        expect(screen.getByText('—')).toBeInTheDocument();
+        expect(screen.queryByText(/0 EGP/)).not.toBeInTheDocument();
+    });
 });

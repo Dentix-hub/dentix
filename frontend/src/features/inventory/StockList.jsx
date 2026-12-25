@@ -309,7 +309,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                         <CircleDollarSign size={13} aria-hidden="true" />
                                         {t('inventory.table.standard_price')}
                                     </div>
-                                    <div className="font-mono text-sm font-bold tabular-nums text-text-primary" dir="ltr">{item.standard_price?.toFixed(2) || '0.00'}</div>
+                                    <div className="font-mono text-sm font-bold tabular-nums text-text-primary" dir="ltr">{item.standard_price != null ? Number(item.standard_price).toFixed(2) : '—'}</div>
                                 </div>
                             </div>
 
@@ -437,7 +437,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                             </button>
                                         </td>
                                         <td className="px-5 py-4 text-sm text-text-secondary">{getMaterialTypeLabel(item)}</td>
-                                        <td className="px-5 py-4 text-start font-mono text-sm tabular-nums text-text-primary" dir="ltr">{item.standard_price?.toFixed(2) || '0.00'}</td>
+                                        <td className="px-5 py-4 text-start font-mono text-sm tabular-nums text-text-primary" dir="ltr">{item.standard_price != null ? Number(item.standard_price).toFixed(2) : '—'}</td>
                                         <td className="px-5 py-4 font-mono font-medium tabular-nums text-text-primary">{renderQuantity(item)}</td>
                                         <td className="px-5 py-4"><StatusBadge status={item.alert_status} /></td>
                                         <td className="px-5 py-4">

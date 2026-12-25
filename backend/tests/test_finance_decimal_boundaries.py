@@ -26,9 +26,10 @@ def test_profitability_payload_never_mixes_decimal_and_float():
     )
 
     assert payload["revenue"] == 1000.0
-    assert payload["total_costs"] == 400.0
-    assert payload["net_profit"] == 600.0
-    assert payload["margin_percent"] == 60.0
+    assert payload["total_costs"] == 325.75
+    assert payload["net_profit"] == 674.25
+    assert payload["margin_percent"] == 67.4
+    assert payload["material_costs_included_in_total"] is False
     assert payload["breakdown"]["material_costs"] == 74.25
 
 

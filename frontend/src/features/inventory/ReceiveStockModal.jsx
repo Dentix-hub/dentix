@@ -223,7 +223,7 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
                     </div>
 
                     <div className="mt-4 md:mt-0">
-                        <label className="mb-1 block text-sm font-medium text-text-secondary">{t('inventory.receive.package_price')}</label>
+                        <label className="mb-1 block text-sm font-medium text-text-secondary">{t('inventory.receive.reference_package_price', 'سعر العبوة المرجعي')}</label>
                         <input
                             type="number"
                             min="0"
@@ -234,7 +234,7 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
                             className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2"
                             placeholder="0.00"
                         />
-                        <p className="mt-1 text-[11px] text-text-secondary">{t('inventory.receive.price_note')}</p>
+                        <p className="mt-1 text-[11px] text-text-secondary">{t('inventory.receive.reference_package_price_note', 'يُستخدم لحساب تكلفة الوحدة الأساسية (سعر العبوة ÷ معامل التعبئة).')}</p>
                     </div>
                 </div>
 

@@ -158,11 +158,12 @@ async def check_availability(
             active_session = active_session_res.scalars().first()
 
         has_active_session = active_session is not None
+        is_virtual_session = has_active_session and material_type in ("DIVISIBLE", "REUSABLE")
         current_uses = active_session.current_uses if active_session else 0
         session_id = active_session.id if active_session else None
 
-        if has_active_session:
-            total_available = float("inf")
+        if is_virtual_session:
+            total_available = None
         else:
             stock_items_res = await db.execute(
                 select(inv_models.StockItem)
@@ -181,7 +182,7 @@ async def check_availability(
         status_value = "OK"
         message = ""
 
-        if has_active_session:
+        if is_virtual_session:
             message = "جلسة مفتوحة (استهلاك افتراضي)"
             if patient_id and active_session.patient_id == patient_id:
                 message = "جلسة نشطة لهذا المريض"
@@ -197,7 +198,7 @@ async def check_availability(
                 "material_id": mat_id,
                 "material_name": material_name,
                 "material_type": material_type,
-                "available": total_available if total_available != float("inf") else 999,
+                "available": total_available,
                 "required": qty_needed,
                 "status": status_value,
                 "message": message,

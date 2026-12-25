@@ -114,6 +114,7 @@ class BatchRead(BatchBase):
     material_id: int
     tenant_id: int
     created_at: datetime
+    cost_per_unit: Optional[NonNegativeUnitMoney] = None
 
     material: Optional[MaterialRead] = None
 

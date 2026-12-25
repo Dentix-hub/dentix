@@ -336,7 +336,16 @@ def test_post_treatment_materials_reverses_treatment_prefix_and_computes_cost(cl
     rows = save_res.json()["data"]
     assert len(rows) == 1
     assert rows[0]["quantity_used"] == pytest.approx(1.0)
-    assert rows[0]["cost_calculated"] == pytest.approx(15.0)
+    # Doctor (without REPORT_READ) sees redacted cost_calculated = None
+    assert rows[0]["cost_calculated"] is None
+
+    # Verify persisted DB cost equals 15.00
+    persisted_usage = (
+        db_session.query(TreatmentMaterialUsage)
+        .filter(TreatmentMaterialUsage.treatment_id == tid)
+        .one()
+    )
+    assert Decimal(str(persisted_usage.cost_calculated)) == Decimal("15.00")
 
     db_session.refresh(si)
     assert si.quantity == pytest.approx(4.0)

@@ -5,7 +5,7 @@ from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from ..core.response import success_response, error_response
-from sqlalchemy import func, desc, case, select
+from sqlalchemy import and_, case, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_async_db
@@ -13,7 +13,7 @@ from .. import models
 from ..core.permissions import Permission, Role, require_permission, require_all_permissions
 from backend.services.cost_engine import CostEngine
 from backend.services.ai_learning_service import get_ai_learning_service
-from backend.models.inventory import Material
+from backend.models.inventory import Batch, Material, StockItem
 from backend.services.commercial_ai_guard import (
     evaluate_commercial_ai_access,
     async_evaluate_commercial_ai_access,
@@ -550,7 +550,9 @@ async def get_detailed_analytics(db: AsyncSession, tenant_id: int, days: int = 3
         top_procs_query = select(
             models.Treatment.procedure,
             func.count(models.Treatment.id).label("proc_count"),
-            func.sum(models.Treatment.cost).label("total_revenue"),
+            func.sum(
+                models.Treatment.cost - func.coalesce(models.Treatment.discount, 0)
+            ).label("total_revenue"),
         ).filter(
             models.Treatment.date >= start_date, models.Treatment.tenant_id == tenant_id
         )
@@ -569,19 +571,26 @@ async def get_detailed_analytics(db: AsyncSession, tenant_id: int, days: int = 3
             if not p.procedure:
                 continue
 
-            # Find base procedure ID to calculate margin
-            proc_stmt = select(models.Procedure).filter(
-                models.Procedure.name == p.procedure,
-                models.Procedure.tenant_id == tenant_id,
+            # Find base procedure ID to calculate margin (tenant or global)
+            proc_stmt = (
+                select(models.Procedure)
+                .filter(
+                    models.Procedure.name == p.procedure,
+                    or_(
+                        models.Procedure.tenant_id == tenant_id,
+                        models.Procedure.tenant_id.is_(None),
+                    ),
+                )
+                .order_by(models.Procedure.tenant_id.desc().nullslast())
             )
             proc_res = await db.execute(proc_stmt)
             proc_obj = proc_res.scalars().first()
 
-            theoretical_margin = 0.0
+            theoretical_margin = None
             if proc_obj:
                 try:
                     analysis = await cost_engine.calculate_procedure_cost(proc_obj.id)
-                    theoretical_margin = analysis.get("margin_percentage", 0.0)
+                    theoretical_margin = analysis.get("margin_percentage")
                 except Exception:
                     pass
 
@@ -608,6 +617,10 @@ async def get_detailed_analytics(db: AsyncSession, tenant_id: int, days: int = 3
             .filter(
                 models.LabOrder.order_date >= start_date,
                 models.LabOrder.tenant_id == tenant_id,
+                or_(
+                    models.LabOrder.status.is_(None),
+                    models.LabOrder.status != "cancelled",
+                ),
             )
             .group_by(models.User.username)
         )
@@ -617,16 +630,33 @@ async def get_detailed_analytics(db: AsyncSession, tenant_id: int, days: int = 3
         logger.error("Error fetching lab usage (%s)", type(e).__name__)
         lab_by_doctor = []
 
-    # 3. Low Stock Alerts for Critical Materials
+    # 3. Low Stock Alerts for Critical Materials (aggregated total stock, not per-row)
     try:
+        total_qty_expr = func.coalesce(func.sum(StockItem.quantity), 0)
         stmt = (
             select(Material.name)
+            .outerjoin(
+                Batch,
+                and_(
+                    Batch.material_id == Material.id,
+                    Batch.tenant_id == tenant_id,
+                ),
+            )
+            .outerjoin(
+                StockItem,
+                and_(
+                    StockItem.batch_id == Batch.id,
+                    StockItem.tenant_id == tenant_id,
+                ),
+            )
             .filter(
                 Material.tenant_id == tenant_id,
                 Material.is_deleted == False,  # noqa: E712
             )
-            .order_by(Material.alert_threshold.desc())
-            .limit(3)
+            .group_by(Material.id, Material.name, Material.alert_threshold)
+            .having(total_qty_expr <= func.coalesce(Material.alert_threshold, 0))
+            .order_by(total_qty_expr.asc())
+            .limit(5)
         )
         res = await db.execute(stmt)
         low_stock = res.all()
@@ -640,8 +670,9 @@ async def get_detailed_analytics(db: AsyncSession, tenant_id: int, days: int = 3
         details += "**Procedure Performance & Theoretical Margins:**\n"
         for d in proc_details:
             rev_val = d.get("revenue", 0.0) or 0.0
-            margin_val = d.get("theoretical_margin", 0.0) or 0.0
-            details += f"- {d['name']}: {d['volume']} sess, ${rev_val:,.0f} Rev, Avg Margin: {margin_val}%\n"
+            margin_val = d.get("theoretical_margin")
+            margin_str = "N/A" if margin_val is None else f"{margin_val}%"
+            details += f"- {d['name']}: {d['volume']} sess, {rev_val:,.0f} EGP Rev, Avg Margin: {margin_str}\n"
 
     if lab_by_doctor:
         details += "\n**Lab Spend by Doctor:**\n"
@@ -649,7 +680,7 @@ async def get_detailed_analytics(db: AsyncSession, tenant_id: int, days: int = 3
             try:
                 doc_name = getattr(item, "username", "Unknown Doctor")
                 val = getattr(item, "lab_total", 0.0) or 0.0
-                details += f"- {doc_name}: ${val:,.0f}\n"
+                details += f"- {doc_name}: {val:,.0f} EGP\n"
             except Exception as e_inner:
                 logger.warning(f"Skipping doctor row: {e_inner}")
 
@@ -736,11 +767,11 @@ async def analyze_clinic(
     Act as a senior CLINIC STRATEGIST & CFO. Analyze the following data for the last 30 days:
 
     [TOP LEVEL STATS]
-    - Revenue: ${rev:,.0f}
-    - Expenses (Rent/Staff): ${exp:,.0f}
-    - Lab Fees: ${lab:,.0f}
-    - Material Usage (COGS): ${mat:,.0f}
-    - Net Profit: ${profit:,.0f} (Global Margin: {margin}%)
+    - Revenue: {rev:,.0f} EGP
+    - Expenses (Rent/Staff): {exp:,.0f} EGP
+    - Lab Fees: {lab:,.0f} EGP
+    - Material Usage (COGS, analytical only — not added to Expenses): {mat:,.0f} EGP
+    - Net Profit: {profit:,.0f} EGP (Global Margin: {margin}%)
 
     {detailed_context}
 

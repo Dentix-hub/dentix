@@ -17,7 +17,7 @@ from backend import crud
 from backend.core.money import as_decimal, quantize_money
 from backend.database import get_async_db
 from backend.models import inventory as inv_models
-from backend.core.permissions import Permission, require_permission
+from backend.core.permissions import Permission, require_permission, resolve_user_permissions
 from backend.services.treatment_service import get_treatment_service
 from backend.services.inventory_service import inventory_service
 from backend.services.patient_access_service import (
@@ -166,7 +166,16 @@ async def get_treatment_materials(
         inv_models.TreatmentMaterialUsage.tenant_id == current_user.tenant_id,
     )
     result = await db.execute(stmt)
-    return success_response(data=result.scalars().all())
+    rows = result.scalars().all()
+    can_view_costs = Permission.REPORT_READ in resolve_user_permissions(current_user)
+    if not can_view_costs:
+        rows = [
+            schemas.inventory.TreatmentMaterialUsageOut.model_validate(r).model_copy(
+                update={"cost_calculated": None}
+            )
+            for r in rows
+        ]
+    return success_response(data=rows)
 
 
 @router.post("/{treatment_id}/materials", response_model=StandardResponse[List[schemas.inventory.TreatmentMaterialUsageOut]], summary="Save treatment materials")
@@ -254,4 +263,13 @@ async def save_treatment_materials(
     invalidate_dashboard_cache(current_user.tenant_id)
     for usage in results:
         await db.refresh(usage)
-    return success_response(data=results, message="Materials saved successfully")
+    can_view_costs = Permission.REPORT_READ in resolve_user_permissions(current_user)
+    payload = results
+    if not can_view_costs:
+        payload = [
+            schemas.inventory.TreatmentMaterialUsageOut.model_validate(u).model_copy(
+                update={"cost_calculated": None}
+            )
+            for u in results
+        ]
+    return success_response(data=payload, message="Materials saved successfully")

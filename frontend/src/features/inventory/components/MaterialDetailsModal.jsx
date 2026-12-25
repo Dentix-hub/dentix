@@ -43,7 +43,7 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                 type: material.type || material.material_type || 'NON_DIVISIBLE',
                 base_unit: material.base_unit || material.unit || '',
                 packaging_ratio: material.packaging_ratio || 1.0,
-                standard_price: material.standard_price || 0.0,
+                standard_price: material.standard_price ?? '',
             });
         }
     }, [material]);
@@ -224,7 +224,7 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                                 )}
                             </div>
                             <div>
-                                <label className="mb-1 block text-xs text-text-secondary">{t('inventory.material_details.settings.price')}</label>
+                                <label className="mb-1 block text-xs text-text-secondary">{t('inventory.material_details.settings.reference_package_price', 'سعر العبوة المرجعي')}</label>
                                 {isEditing ? (
                                     <input
                                         type="number"
@@ -234,7 +234,7 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                                     />
                                 ) : (
                                     <span className="text-sm font-medium text-text-primary tabular-nums">
-                                        {formData.standard_price || 0} {t('common.currency', 'EGP')}
+                                        {material.standard_price != null ? `${formData.standard_price} ${t('common.currency', 'EGP')}` : '—'}
                                     </span>
                                 )}
                             </div>

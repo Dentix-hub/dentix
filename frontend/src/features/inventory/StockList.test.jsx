@@ -114,4 +114,26 @@ describe('StockList permissions', () => {
         expect(screen.queryByRole('button', { name: 'inventory.actions.edit' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'inventory.actions.delete' })).not.toBeInTheDocument();
     });
+
+    it('renders em-dash instead of 0.00 when standard_price is redacted (null)', async () => {
+        mockPermissions.canEditModule.mockReturnValue(false);
+        getStockSummary.mockResolvedValue({
+            data: [{
+                material_id: 33,
+                material_name: 'Redacted Material',
+                material_type: 'NON_DIVISIBLE',
+                total_quantity: 5,
+                unit: 'box',
+                alert_status: 'OK',
+                standard_price: null,
+                packaging_ratio: 1,
+            }],
+        });
+
+        renderWithQueryClient(<StockList onAddMaterial={vi.fn()} onReceiveStock={vi.fn()} />);
+
+        expect((await screen.findAllByText('Redacted Material')).length).toBeGreaterThan(0);
+        expect(screen.queryByText('0.00')).not.toBeInTheDocument();
+        expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    });
 });

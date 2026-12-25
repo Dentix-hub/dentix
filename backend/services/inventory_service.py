@@ -2,7 +2,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 from typing import List, Optional, Tuple
 from datetime import datetime, timezone, timedelta
-from sqlalchemy import func, select, or_
+from sqlalchemy import func, select, or_, case
 import logging
 
 from backend.core.money import as_decimal, quantize_money
@@ -371,7 +371,7 @@ class InventoryService:
                 MaterialCategory.name_ar.label("category_ar"),
                 MaterialCategory.name_en.label("category_en"),
                 func.coalesce(func.sum(StockItem.quantity), 0).label("total_qty"),
-                func.count(Batch.id.distinct()).label("batch_count"),
+                func.count(case((StockItem.quantity > 0, Batch.id), else_=None).distinct()).label("batch_count"),
             )
             .outerjoin(MaterialCategory, MaterialCategory.id == Material.category_id)
             .outerjoin(Batch, Batch.material_id == Material.id)
@@ -570,7 +570,7 @@ class InventoryService:
         tenant_id: int,
         warehouse_id: Optional[int] = None,
         db: AsyncSession = None,
-    ) -> Tuple[bool, float, str]:
+    ) -> Tuple[bool, Optional[float], str]:
         """
         Check if stock is sufficient without consuming.
         Returns: (is_sufficient, available_qty, material_name)
@@ -621,7 +621,7 @@ class InventoryService:
 
         if has_active_session:
             if mat and mat.type in ("DIVISIBLE", "REUSABLE"):
-                return True, float('inf'), mat_name  # Virtual availability for DIVISIBLE/REUSABLE
+                return True, None, mat_name  # Virtual availability for DIVISIBLE/REUSABLE
 
         total_available = await db.scalar(stmt_sum) or 0.0
 
@@ -1182,8 +1182,14 @@ class InventoryService:
     ):
         """
         Calculate Cost of Goods Sold (COGS) for a period with Decimal precision.
+        Includes USAGE, EXPIRED, SESSION_OPEN, DISPOSAL, and signed REVERSAL movements.
         """
         db = self._get_db(db)
+
+        if isinstance(start_date, datetime) and start_date.tzinfo is not None:
+            start_date = start_date.astimezone(timezone.utc).replace(tzinfo=None)
+        if isinstance(end_date, datetime) and end_date.tzinfo is not None:
+            end_date = end_date.astimezone(timezone.utc).replace(tzinfo=None)
 
         stmt = (
             select(StockMovement, Batch, Material)
@@ -1191,9 +1197,12 @@ class InventoryService:
             .join(Batch, Batch.id == StockItem.batch_id)
             .join(Material, Material.id == Batch.material_id)
             .where(
-                StockMovement.reason.in_(["USAGE", "EXPIRED"]),
+                StockMovement.reason.in_(
+                    ["USAGE", "EXPIRED", "SESSION_OPEN", "DISPOSAL", "REVERSAL"]
+                ),
                 StockMovement.created_at >= start_date,
                 StockMovement.created_at <= end_date,
+                StockMovement.tenant_id == tenant_id,
                 Batch.tenant_id == tenant_id,
             )
         )
@@ -1203,12 +1212,17 @@ class InventoryService:
         total_cogs = as_decimal(0)
 
         for move, batch, mat in movements:
-            qty = as_decimal(abs(move.change_amount or 0))
+            signed_qty = -as_decimal(move.change_amount or 0)
             cost = as_decimal(batch.cost_per_unit)
             if cost <= 0:
-                cost = as_decimal(mat.standard_price)
+                ratio = as_decimal(getattr(mat, "packaging_ratio", 1.0) or 0)
+                std_price = as_decimal(getattr(mat, "standard_price", 0) or 0)
+                if ratio > 0 and std_price > 0:
+                    cost = std_price / ratio
+                else:
+                    continue
 
-            total_cogs += qty * cost
+            total_cogs += signed_qty * cost
 
         return quantize_money(total_cogs)
 
