@@ -20,6 +20,7 @@ export function buildTreatmentPayload(
         procedures = [],
         isEditing = false,
         forceSkipStock = false,
+        includeConsumedMaterials = true,
     } = {},
 ) {
     const safeProcedures = Array.isArray(procedures) ? procedures : [];
@@ -107,7 +108,7 @@ export function buildTreatmentPayload(
         ...(serializedCanalLengths !== undefined ? { canal_lengths: serializedCanalLengths } : {}),
         sessions: restTreatment.sessions,
         complications: restTreatment.complications,
-        consumedMaterials: cleanedMaterials,
+        ...(includeConsumedMaterials ? { consumedMaterials: cleanedMaterials } : {}),
         skip_stock_check: forceSkipStock,
     };
 }

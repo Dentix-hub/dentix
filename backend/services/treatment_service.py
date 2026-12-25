@@ -137,9 +137,11 @@ class TreatmentService:
         treatment_id: int,
         consumed_materials: List[schemas.clinical.ConsumedMaterialItem],
         patient_id: Optional[int] = None,
-    ) -> None:
+    ) -> dict[int, list]:
         """
-        Consume stock for treatment materials.
+        Consume stock for treatment materials and return freshly created movements
+        keyed by material_id so callers can compute exact cost without re-querying
+        reversed historical movements.
 
         Raises HTTPException (409 for CONFIRM_OPEN_REQUIRED, 500 for other errors).
         """
@@ -147,14 +149,15 @@ class TreatmentService:
 
         logger.info(f"[STOCK_DEBUG] consume_treatment_stock called for treatment {treatment_id} with {len(consumed_materials or [])} materials")
 
+        movements_by_material: dict[int, list] = {}
         if not consumed_materials:
             logger.info("[STOCK_DEBUG] No consumed materials provided, skipping stock consumption")
-            return
+            return movements_by_material
 
         for item in consumed_materials:
             logger.info(f"[STOCK_DEBUG] Processing material_id={item.material_id}, quantity={item.quantity}")
             try:
-                await inventory_service.consume_stock(
+                created_moves = await inventory_service.consume_stock(
                     material_id=item.material_id,
                     quantity=item.quantity,
                     tenant_id=self.tenant_id,
@@ -164,6 +167,8 @@ class TreatmentService:
                     db=self.db,
                     commit=False,
                 )
+                if created_moves:
+                    movements_by_material.setdefault(item.material_id, []).extend(created_moves)
             except Exception as e:
                 logger.error(f"Stock Consumption Error: {e}", exc_info=True)
                 error_msg = str(e)
@@ -186,6 +191,8 @@ class TreatmentService:
                     raise HTTPException(status_code=400, detail=error_msg)
 
                 raise HTTPException(status_code=500, detail=f"Stock Error: {error_msg}")
+
+        return movements_by_material
 
     # --- Treatment CRUD ---
 
@@ -1181,12 +1188,13 @@ class TreatmentService:
                 )
 
         # 6. Consume stock (post-creation) — skip if requested
+        consumed_movements_map = {}
         if not skip_stock:
-            await self.consume_treatment_stock(
+            consumed_movements_map = await self.consume_treatment_stock(
                 created_treatment.id,
                 treatment_data.consumedMaterials or [],
                 patient_id=treatment_data.patient_id
-            )
+            ) or {}
         else:
             logger.info("[TREATMENT] Skipping stock consumption (skip_stock_check=True)")
 
@@ -1194,7 +1202,8 @@ class TreatmentService:
         await self.persist_treatment_material_usages(
             created_treatment.id,
             treatment_data.consumedMaterials or [],
-            doctor_id=doctor_id
+            doctor_id=doctor_id,
+            movements_by_material=consumed_movements_map if not skip_stock else {},
         )
 
         # 6.6. Log admin action (must be before commit so AuditLog row is committed)
@@ -1525,16 +1534,18 @@ class TreatmentService:
                     created_t.id, exc, exc_info=True
                 )
 
+            mt_movements_map = {}
             if not skip_stock and multi_data.consumedMaterials:
-                await self.consume_treatment_stock(
+                mt_movements_map = await self.consume_treatment_stock(
                     created_t.id,
                     multi_data.consumedMaterials,
                     patient_id=multi_data.patient_id,
-                )
+                ) or {}
             await self.persist_treatment_material_usages(
                 created_t.id,
                 multi_data.consumedMaterials or [],
                 doctor_id=doctor_id,
+                movements_by_material=mt_movements_map if not skip_stock else {},
             )
             log_admin_action(
                 db=self.db,
@@ -1661,16 +1672,18 @@ class TreatmentService:
                     "Skipping shadow clinical work item creation for treatment %s due to error: %s",
                     created_t.id, exc, exc_info=True
                 )
+            mt_movements_map = {}
             if not skip_stock and multi_data.consumedMaterials:
-                await self.consume_treatment_stock(
+                mt_movements_map = await self.consume_treatment_stock(
                     created_t.id,
                     multi_data.consumedMaterials,
                     patient_id=multi_data.patient_id,
-                )
+                ) or {}
             await self.persist_treatment_material_usages(
                 created_t.id,
                 multi_data.consumedMaterials or [],
                 doctor_id=doctor_id,
+                movements_by_material=mt_movements_map if not skip_stock else {},
             )
             log_admin_action(
                 db=self.db,
@@ -1815,19 +1828,72 @@ class TreatmentService:
             elif "[Surface" not in treatment_data.notes:
                 treatment_data.notes = f"{treatment_data.notes} {surf_tag}"
 
-        # 1. Reverse old stock movements for this treatment
-        await inventory_service.reverse_stock_by_reference(
-            reference_id=f"TREATMENT:{treatment_id}",
-            user_id=self.current_user.id,
-            db=self.db,
-        )
+        # Determine whether consumedMaterials was explicitly supplied and actually changed.
+        from backend.models import inventory as inv_models
 
-        # 2. Validate new stock (pre-check) — skip if requested
+        materials_provided = (
+            "consumedMaterials" in treatment_data.model_fields_set
+            and treatment_data.consumedMaterials is not None
+        )
+        materials_changed = False
+        existing_usages_rows = []
+        if isinstance(self.db, AsyncSession):
+            existing_usages_rows = (
+                await self.db.execute(
+                    select(inv_models.TreatmentMaterialUsage).where(
+                        inv_models.TreatmentMaterialUsage.treatment_id == treatment_id,
+                        inv_models.TreatmentMaterialUsage.tenant_id == self.tenant_id,
+                    )
+                )
+            ).scalars().all()
+        if materials_provided:
+            if isinstance(self.db, AsyncSession) and existing_usages_rows:
+                existing_sig = sorted(
+                    (
+                        u.material_id,
+                        round(
+                            float(
+                                u.quantity_used
+                                if u.quantity_used is not None
+                                else (u.weight_score or 1.0)
+                            ),
+                            6,
+                        ),
+                        u.session_id,
+                    )
+                    for u in existing_usages_rows
+                )
+                incoming_sig = sorted(
+                    (
+                        m.material_id,
+                        round(float(m.quantity), 6),
+                        getattr(m, "session_id", None),
+                    )
+                    for m in treatment_data.consumedMaterials
+                )
+                materials_changed = existing_sig != incoming_sig
+            elif isinstance(self.db, AsyncSession) and not existing_usages_rows:
+                materials_changed = len(treatment_data.consumedMaterials) > 0
+            else:
+                materials_changed = True
+
+        should_update_materials = materials_provided and materials_changed
         skip_stock = getattr(treatment_data, 'skip_stock_check', False)
-        if not skip_stock:
-            await self.validate_treatment_stock(treatment_data.consumedMaterials or [])
-        else:
-            logger.info("[TREATMENT] Skipping stock validation on update (skip_stock_check=True)")
+
+        # 1. Reverse old stock movements (both legacy prefixes) ONLY when materials changed
+        if should_update_materials:
+            for ref in (f"TREATMENT:{treatment_id}", f"TREATMENT_MATERIALS:{treatment_id}"):
+                await inventory_service.reverse_stock_by_reference(
+                    reference_id=ref,
+                    user_id=self.current_user.id,
+                    db=self.db,
+                )
+
+            # 2. Validate new stock (pre-check) — skip if requested
+            if not skip_stock:
+                await self.validate_treatment_stock(treatment_data.consumedMaterials or [])
+            else:
+                logger.info("[TREATMENT] Skipping stock validation on update (skip_stock_check=True)")
 
         # 3. Update treatment (deferred commit)
         updated_treatment = await crud.billing.update_treatment(
@@ -1875,22 +1941,25 @@ class TreatmentService:
 
         await self._create_nested_lab_order(treatment_data, updated_treatment)
 
-        # 4. Consume new stock (post-update) — skip if requested
-        if not skip_stock:
-            await self.consume_treatment_stock(
+        # 4. Consume new stock and persist usage records ONLY when materials changed
+        if should_update_materials:
+            updated_movements_map = {}
+            if not skip_stock:
+                updated_movements_map = await self.consume_treatment_stock(
+                    treatment_id,
+                    treatment_data.consumedMaterials or [],
+                    patient_id=treatment_data.patient_id
+                ) or {}
+            else:
+                logger.info("[TREATMENT] Skipping stock consumption on update (skip_stock_check=True)")
+
+            # 4.5. Persist material usage records (for reports/learning)
+            await self.persist_treatment_material_usages(
                 treatment_id,
                 treatment_data.consumedMaterials or [],
-                patient_id=treatment_data.patient_id
+                doctor_id=updated_treatment.doctor_id or self.current_user.id,
+                movements_by_material=updated_movements_map if not skip_stock else {},
             )
-        else:
-            logger.info("[TREATMENT] Skipping stock consumption on update (skip_stock_check=True)")
-
-        # 4.5. Persist material usage records (for reports/learning)
-        await self.persist_treatment_material_usages(
-            treatment_id,
-            treatment_data.consumedMaterials or [],
-            doctor_id=updated_treatment.doctor_id or self.current_user.id
-        )
 
         # 4.6. Synchronize updated treatment with shadow ClinicalWorkItem / ClinicalEvent
         # Wrapped in a nested transaction (SAVEPOINT) so that any DB error (e.g. CheckViolationError)
@@ -1919,7 +1988,19 @@ class TreatmentService:
         refreshed_treatment = result.scalars().first()
         if refreshed_treatment is not None:
             updated_treatment = refreshed_treatment
-        updated_treatment.consumedMaterials = treatment_data.consumedMaterials or []
+        if materials_provided:
+            updated_treatment.consumedMaterials = treatment_data.consumedMaterials
+        elif isinstance(self.db, AsyncSession):
+            updated_treatment.consumedMaterials = [
+                schemas.clinical.ConsumedMaterialItem(
+                    material_id=u.material_id,
+                    quantity=float(u.quantity_used if u.quantity_used is not None else (u.weight_score or 1.0)),
+                    session_id=u.session_id,
+                    weight_score=u.weight_score,
+                    is_manual_override=bool(u.is_manual_override),
+                )
+                for u in existing_usages_rows
+            ]
         if surfaces:
             updated_treatment.surfaces = surfaces
         if surface:
@@ -1980,9 +2061,12 @@ class TreatmentService:
         treatment_id: int,
         consumed_materials: List[schemas.clinical.ConsumedMaterialItem],
         doctor_id: Optional[int] = None,
+        movements_by_material: Optional[dict[int, list]] = None,
     ) -> None:
         """
         Create and persist TreatmentMaterialUsage records for a treatment.
+        Uses freshly created movements (when supplied) and never falls back to
+        ``Material.standard_price`` when batch cost is missing or <= 0.
         """
         from backend.models import inventory as inv_models
 
@@ -2052,33 +2136,56 @@ class TreatmentService:
                 # For non-divisible, quantity is used immediately
                 quantity_used = item.quantity
 
-                # Fetch stock movements created for this treatment to find batch costs
-                stmt_moves = (
-                    select(inv_models.StockMovement)
-                    .join(inv_models.StockItem)
-                    .join(inv_models.Batch)
-                    .options(
-                        joinedload(inv_models.StockMovement.stock_item)
-                        .joinedload(inv_models.StockItem.batch)
+                if movements_by_material is not None:
+                    movements = movements_by_material.get(item.material_id, [])
+                else:
+                    stmt_moves = (
+                        select(inv_models.StockMovement)
+                        .join(inv_models.StockItem)
+                        .join(inv_models.Batch)
+                        .options(
+                            joinedload(inv_models.StockMovement.stock_item)
+                            .joinedload(inv_models.StockItem.batch)
+                        )
+                        .where(
+                            inv_models.StockMovement.reference_id == f"TREATMENT:{treatment_id}",
+                            inv_models.StockMovement.tenant_id == self.tenant_id,
+                            inv_models.Batch.material_id == item.material_id,
+                        )
                     )
-                    .where(
-                        inv_models.StockMovement.reference_id == f"TREATMENT:{treatment_id}",
-                        inv_models.Batch.material_id == item.material_id,
-                    )
-                )
-                movements = (await self.db.execute(stmt_moves)).scalars().all()
+                    movements = (await self.db.execute(stmt_moves)).scalars().all()
 
                 if movements:
+                    use_loaded_rel = movements_by_material is None
+                    unit_cost_map = {}
+                    if not use_loaded_rel:
+                        si_ids = {m.stock_item_id for m in movements}
+                        cost_rows = await self.db.execute(
+                            select(inv_models.StockItem.id, inv_models.Batch.cost_per_unit)
+                            .join(inv_models.Batch, inv_models.Batch.id == inv_models.StockItem.batch_id)
+                            .where(
+                                inv_models.StockItem.id.in_(si_ids),
+                                inv_models.StockItem.tenant_id == self.tenant_id,
+                                inv_models.Batch.tenant_id == self.tenant_id,
+                            )
+                        )
+                        unit_cost_map = {sid: cost for sid, cost in cost_rows.all()}
+
                     total_cost = Decimal("0")
+                    all_costs_known = True
                     for move in movements:
-                        # move.change_amount is negative for consumption
-                        cost_per_unit = as_decimal(move.stock_item.batch.cost_per_unit)
-                        total_cost += as_decimal(abs(move.change_amount)) * cost_per_unit
-                    cost_calculated = total_cost
+                        if use_loaded_rel:
+                            raw_cost = move.stock_item.batch.cost_per_unit
+                        else:
+                            raw_cost = unit_cost_map.get(move.stock_item_id)
+                        if raw_cost is None or as_decimal(raw_cost) <= 0:
+                            all_costs_known = False
+                            break
+                        total_cost += as_decimal(abs(move.change_amount)) * as_decimal(raw_cost)
+                    cost_calculated = quantize_money(total_cost) if all_costs_known else None
                 else:
-                    # Fallback to standard price
-                    standard_price = as_decimal(mat.standard_price)
-                    cost_calculated = as_decimal(quantity_used) * standard_price
+                    # Unknown cost when no movements exist (never fall back to standard_price)
+                    cost_calculated = None
             else:
                 # For divisible/reusable, quantity_used & cost_calculated will be set upon session close
                 quantity_used = None

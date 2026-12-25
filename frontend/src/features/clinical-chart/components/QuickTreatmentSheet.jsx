@@ -17,7 +17,7 @@ import {
 } from '@/utils/formatClinicalNotes';
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
-import { getMaterials, getStockSummary } from '@/api/inventory';
+import { getMaterials, getStockSummary, getTreatmentMaterials } from '@/api/inventory';
 import { getLaboratories, getPatientLabOrders, createLabPayment, createMultiToothTreatment, updateLabOrder, evaluateMedicalAlerts, confirmMedicalAlert } from '@/api';
 import MedicalAlertSafetyBanner from '@/features/patients/components/MedicalAlertSafetyBanner';
 import MedicalAlertConfirmModal from '@/features/patients/components/MedicalAlertConfirmModal';
@@ -82,6 +82,12 @@ export default function QuickTreatmentSheet({
 
     const [treatment, setTreatment] = useState(() => normalizeSheetData(initialData));
     const [consumedMaterials, setConsumedMaterials] = useState([]);
+    const [materialsDirty, setMaterialsDirty] = useState(false);
+    const [isLoadingEditMaterials, setIsLoadingEditMaterials] = useState(false);
+    const handleUserMaterialsChange = useCallback((updater) => {
+        setMaterialsDirty(true);
+        setConsumedMaterials(updater);
+    }, []);
     const [isSaving, setIsSaving] = useState(false);
     const isSavingRef = useRef(false);
     const requestKeys = useRef(new Map());
@@ -446,7 +452,41 @@ export default function QuickTreatmentSheet({
         // do NOT treat incidental initial diagnosis or parent selectedToothCondition as an explicit write.
         setExplicitToothCondition(initialData?.explicit_tooth_condition || null);
 
+        const isEditMode = Boolean(initialData?.id);
+        setMaterialsDirty(false);
+        setIsLoadingEditMaterials(false);
+
         const procName = normalized?.procedure;
+        if (isEditMode) {
+            if (Array.isArray(initialData?.consumedMaterials) && initialData.consumedMaterials.length > 0) {
+                setConsumedMaterials(initialData.consumedMaterials);
+            } else {
+                setConsumedMaterials([]);
+                setIsLoadingEditMaterials(true);
+                Promise.resolve(getTreatmentMaterials(initialData.id))
+                    .then((res) => {
+                        if (isCancelled) return;
+                        const rows = Array.isArray(res?.data?.data)
+                            ? res.data.data
+                            : (Array.isArray(res?.data) ? res.data : []);
+                        setConsumedMaterials(
+                            rows.map((row) => ({
+                                material_id: row.material_id,
+                                quantity: row.quantity_used ?? row.weight_score ?? 1,
+                                weight_score: row.weight_score ?? 1,
+                                session_id: row.session_id ?? null,
+                                is_manual_override: Boolean(row.is_manual_override),
+                            }))
+                        );
+                    })
+                    .catch(() => {
+                        if (!isCancelled) setConsumedMaterials([]);
+                    })
+                    .finally(() => {
+                        if (!isCancelled) setIsLoadingEditMaterials(false);
+                    });
+            }
+        }
         if (procName) {
             const suggestion = suggestConditionForProcedure(procName);
             setSuggestedCondition(suggestion);
@@ -466,7 +506,9 @@ export default function QuickTreatmentSheet({
                         cost: prev.cost ?? '',
                         price_list_id: null,
                     } : prev));
-                    setConsumedMaterials(initialData?.consumedMaterials || []);
+                    if (!isEditMode) {
+                        setConsumedMaterials(initialData?.consumedMaterials || []);
+                    }
                 } else {
                     const resolvedCost = (initialData?.cost !== undefined && initialData?.cost !== '')
                         ? initialData.cost
@@ -479,10 +521,12 @@ export default function QuickTreatmentSheet({
                             : resolvedCost,
                         price_list_id,
                     } : prev));
-                    setConsumedMaterials(initialData?.consumedMaterials?.length ? initialData.consumedMaterials : (autoMaterials || []));
+                    if (!isEditMode) {
+                        setConsumedMaterials(initialData?.consumedMaterials?.length ? initialData.consumedMaterials : (autoMaterials || []));
+                    }
                 }
             });
-        } else {
+        } else if (!isEditMode) {
             setConsumedMaterials(initialData?.consumedMaterials || []);
         }
 
@@ -1039,6 +1083,7 @@ export default function QuickTreatmentSheet({
                         procedures: safeProcedures,
                         isEditing,
                         forceSkipStock,
+                        includeConsumedMaterials: !isEditing || materialsDirty,
                     },
                 );
 
@@ -2066,11 +2111,13 @@ export default function QuickTreatmentSheet({
                     {/* Inventory BOM & Consumed Materials */}
                     <QuickTreatmentInventorySection
                         consumedMaterials={consumedMaterials}
-                        setConsumedMaterials={setConsumedMaterials}
+                        setConsumedMaterials={handleUserMaterialsChange}
                         availableMaterials={availableMaterials}
                         queryClient={queryClient}
                         treatment={treatment}
                         safeProcedures={safeProcedures}
+                        disableAutoSync={isEditing || isLoadingEditMaterials}
+                        isMultiToothSeparate={isMultiTooth && !isCombinedTreatment}
                         onOpenManualMaterial={() => {
                             setSmartConsumptionMode('manual');
                             setIsSmartConsumptionOpen(true);
@@ -2269,7 +2316,7 @@ export default function QuickTreatmentSheet({
                             name: m.name || m.material_name,
                             is_manual_override: true,
                         }));
-                        setConsumedMaterials((prev) => {
+                        handleUserMaterialsChange((prev) => {
                             const existingIds = new Set(mapped.map((m) => m.material_id.toString()));
                             const filteredPrev = prev.filter((p) => !existingIds.has((p.material_id || p.id).toString()));
                             return [...filteredPrev, ...mapped];

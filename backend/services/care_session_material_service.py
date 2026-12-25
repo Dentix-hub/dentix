@@ -128,21 +128,26 @@ class CareSessionMaterialService(CareSessionService):
         return fallback.id if fallback else None
 
     async def _movement_cost(self, movements: list) -> Optional[Decimal]:
-        """Sum |change| * batch.cost_per_unit for freshly created stock movements."""
+        """Sum |change| * batch.cost_per_unit; returns None if any batch cost is missing or <= 0."""
         if not movements:
             return None
         stock_item_ids = {m.stock_item_id for m in movements}
         rows = await self.db.execute(
             select(inv_models.StockItem.id, inv_models.Batch.cost_per_unit)
             .join(inv_models.Batch, inv_models.Batch.id == inv_models.StockItem.batch_id)
-            .where(inv_models.StockItem.id.in_(stock_item_ids))
+            .where(
+                inv_models.StockItem.id.in_(stock_item_ids),
+                inv_models.StockItem.tenant_id == self.tenant_id,
+                inv_models.Batch.tenant_id == self.tenant_id,
+            )
         )
-        unit_cost = {sid: as_decimal(cost) for sid, cost in rows.all()}
+        unit_cost = {sid: cost for sid, cost in rows.all()}
         total = Decimal("0")
         for move in movements:
-            total += as_decimal(abs(move.change_amount)) * unit_cost.get(
-                move.stock_item_id, Decimal("0")
-            )
+            raw_cost = unit_cost.get(move.stock_item_id)
+            if raw_cost is None or as_decimal(raw_cost) <= 0:
+                return None
+            total += as_decimal(abs(move.change_amount)) * as_decimal(raw_cost)
         return total
 
     async def record_material_usage(
@@ -264,9 +269,7 @@ class CareSessionMaterialService(CareSessionService):
                 if mat.type == "NON_DIVISIBLE":
                     quantity_used = item.quantity
                     cost = await self._movement_cost(movements)
-                    if cost is None:
-                        cost = as_decimal(item.quantity) * as_decimal(mat.standard_price)
-                    cost_calculated = quantize_money(cost)
+                    cost_calculated = quantize_money(cost) if cost is not None else None
                 else:
                     # DIVISIBLE / REUSABLE: costed when the open package closes (legacy rule).
                     package_session_id = await self._resolve_open_package_session_id(

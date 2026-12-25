@@ -10,6 +10,8 @@ const QuickTreatmentInventorySection = ({
     treatment,
     safeProcedures,
     onOpenManualMaterial,
+    disableAutoSync = false,
+    isMultiToothSeparate = false,
     t,
 }) => (
     <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-900/30">
@@ -50,6 +52,18 @@ const QuickTreatmentInventorySection = ({
             </div>
         )}
 
+        {isMultiToothSeparate && consumedMaterials.length > 0 && (
+            <p
+                role="note"
+                className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200"
+            >
+                {t(
+                    'quick_treatment_sheet.multi_tooth_materials_per_tooth_notice',
+                    'تنبيه: الكميات المدخلة تُطبَّق لكل سن منفصل.'
+                )}
+            </p>
+        )}
+
         {consumedMaterials.length > 0 && (
             <div className="space-y-1.5 pt-1" data-testid="quick-treatment-materials-list">
                 {consumedMaterials.map((item, idx) => {
@@ -58,6 +72,7 @@ const QuickTreatmentInventorySection = ({
                         String(m.material_id || m.id) === String(mId)
                     );
                     const matName = item.name || item.material_name || matInfo?.material_name || matInfo?.name || 'Material';
+                    const isDivisible = (item.material_type || matInfo?.material_type || matInfo?.type) === 'DIVISIBLE';
 
                     return (
                         <div
@@ -70,7 +85,7 @@ const QuickTreatmentInventorySection = ({
                             </div>
                             <div className="flex items-center gap-2">
                                 <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:bg-slate-700 dark:text-slate-300">
-                                    {item.quantity} {item.unit || 'وحدة'}
+                                    {item.quantity} {isDivisible ? t('inventory.units.relative_weight', 'وزن') : (item.unit || 'وحدة')}
                                 </span>
                                 <button
                                     type="button"
@@ -98,6 +113,7 @@ const QuickTreatmentInventorySection = ({
                     procedureId={safeProcedures.find((p) => p.name === treatment.procedure)?.id}
                     doctorId={treatment.doctor_id}
                     initialMaterials={consumedMaterials}
+                    disableAutoSync={disableAutoSync}
                     onMaterialsChange={(materials) => {
                         const formatted = materials
                             .map((m) => {
