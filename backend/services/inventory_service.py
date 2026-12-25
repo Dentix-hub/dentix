@@ -2,14 +2,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 from typing import List, Optional, Tuple
 from datetime import datetime, timezone, timedelta
-from sqlalchemy import func, select, or_
+from sqlalchemy import func, select, or_, case
 import logging
 
 from backend.core.money import as_decimal, quantize_money
 
 from backend import schemas, models
 from backend.services.tenant_time_service import get_tenant_timezone
-from backend.utils.tenant_time import clinic_local_now_naive
+from backend.utils.tenant_time import (
+    clinic_local_now_naive,
+    tenant_local_date,
+    utc_now_naive,
+)
 
 logger = logging.getLogger(__name__)
 from backend.models.inventory import (
@@ -22,6 +26,10 @@ from backend.models.inventory import (
     StockMovement,
 )
 from backend.models.financial import Expense
+
+
+class MaterialLockedError(ValueError):
+    """Raised when attempting to modify immutable material attributes after history exists."""
 
 
 class InventoryService:
@@ -100,7 +108,7 @@ class InventoryService:
 
     async def delete_warehouse(self, warehouse_id: int, tenant_id: int, db: AsyncSession = None):
         """
-        Delete warehouse if empty (no stock items with quantity > 0).
+        Delete warehouse if empty (no stock, no sessions active or closed, no stock movements).
         """
         await self.ensure_commercial_writes_enabled(tenant_id, db)
         db = self._get_db(db)
@@ -122,14 +130,78 @@ class InventoryService:
                 "Cannot delete warehouse with active stock. Please move or consume stock first."
             )
 
-        # Delete empty stock items (cleanup)
+        # Check for any MaterialSession (ACTIVE or CLOSED) referencing stock items in this warehouse
+        stmt_sessions = (
+            select(func.count(MaterialSession.id))
+            .join(StockItem, StockItem.id == MaterialSession.stock_item_id)
+            .where(
+                StockItem.warehouse_id == warehouse_id,
+                StockItem.tenant_id == tenant_id,
+                MaterialSession.tenant_id == tenant_id,
+            )
+        )
+        if (await db.scalar(stmt_sessions) or 0) > 0:
+            raise ValueError(
+                "Cannot delete warehouse with existing material session history."
+            )
+
+        # Check for any StockMovement referencing stock items in this warehouse
+        stmt_movements = (
+            select(func.count(StockMovement.id))
+            .join(StockItem, StockItem.id == StockMovement.stock_item_id)
+            .where(
+                StockItem.warehouse_id == warehouse_id,
+                StockItem.tenant_id == tenant_id,
+                StockMovement.tenant_id == tenant_id,
+            )
+        )
+        if (await db.scalar(stmt_movements) or 0) > 0:
+            raise ValueError(
+                "Cannot delete warehouse with existing stock movement history."
+            )
+
+        # Delete empty stock items (cleanup, tenant-scoped)
         from sqlalchemy import delete
-        stmt_del = delete(StockItem).where(StockItem.warehouse_id == warehouse_id)
+        stmt_del = delete(StockItem).where(
+            StockItem.warehouse_id == warehouse_id,
+            StockItem.tenant_id == tenant_id,
+        )
         await db.execute(stmt_del)
 
         await db.delete(wh)
         await db.commit()
         return True
+
+    async def _get_material_ids_with_history(
+        self, tenant_id: int, material_ids: List[int], db: AsyncSession
+    ) -> set[int]:
+        if not material_ids:
+            return set()
+        stmt_moves = (
+            select(Batch.material_id.distinct())
+            .join(StockItem, StockItem.batch_id == Batch.id)
+            .join(StockMovement, StockMovement.stock_item_id == StockItem.id)
+            .where(
+                StockMovement.tenant_id == tenant_id,
+                StockItem.tenant_id == tenant_id,
+                Batch.tenant_id == tenant_id,
+                Batch.material_id.in_(material_ids),
+            )
+        )
+        stmt_sessions = (
+            select(Batch.material_id.distinct())
+            .join(StockItem, StockItem.batch_id == Batch.id)
+            .join(MaterialSession, MaterialSession.stock_item_id == StockItem.id)
+            .where(
+                MaterialSession.tenant_id == tenant_id,
+                StockItem.tenant_id == tenant_id,
+                Batch.tenant_id == tenant_id,
+                Batch.material_id.in_(material_ids),
+            )
+        )
+        move_ids = set((await db.execute(stmt_moves)).scalars().all())
+        sess_ids = set((await db.execute(stmt_sessions)).scalars().all())
+        return move_ids | sess_ids
 
     # --- MATERIAL ---
     async def _validate_material_category(
@@ -203,7 +275,13 @@ class InventoryService:
             .where(Material.tenant_id == tenant_id, Material.is_deleted == False)  # noqa: E712
         )
         result = await db.execute(stmt)
-        return list(result.scalars().all())
+        materials = list(result.scalars().all())
+        history_ids = await self._get_material_ids_with_history(
+            tenant_id, [m.id for m in materials], db
+        )
+        for mat in materials:
+            mat.has_history = mat.id in history_ids
+        return materials
 
     async def update_material(
         self,
@@ -224,6 +302,28 @@ class InventoryService:
             raise ValueError("Material not found")
 
         updates = data.model_dump(exclude_unset=True)
+        locked_fields = ("type", "base_unit", "packaging_ratio")
+        changing_locked = False
+        for field in locked_fields:
+            if field in updates:
+                new_val = updates[field]
+                old_val = getattr(mat, field)
+                if field == "packaging_ratio":
+                    if new_val is None or old_val is None or abs(float(new_val) - float(old_val)) > 1e-9:
+                        changing_locked = True
+                        break
+                elif new_val != old_val:
+                    changing_locked = True
+                    break
+        if changing_locked:
+            history_ids = await self._get_material_ids_with_history(
+                tenant_id, [material_id], db
+            )
+            if material_id in history_ids:
+                raise MaterialLockedError(
+                    "Cannot modify type, base_unit, or packaging_ratio for a material with stock movements or session history."
+                )
+
         if "category_id" in updates:
             await self._validate_material_category(updates["category_id"], tenant_id, db)
         for key, value in updates.items():
@@ -235,7 +335,13 @@ class InventoryService:
             .options(joinedload(Material.category))
             .where(Material.id == mat.id, Material.tenant_id == tenant_id)
         )
-        return (await db.execute(stmt_loaded)).scalars().first()
+        loaded = (await db.execute(stmt_loaded)).scalars().first()
+        if loaded is not None:
+            history_ids = await self._get_material_ids_with_history(
+                tenant_id, [material_id], db
+            )
+            loaded.has_history = material_id in history_ids
+        return loaded
 
     # --- STOCK LOGIC ---
     async def get_material_stock_summary(
@@ -265,7 +371,7 @@ class InventoryService:
                 MaterialCategory.name_ar.label("category_ar"),
                 MaterialCategory.name_en.label("category_en"),
                 func.coalesce(func.sum(StockItem.quantity), 0).label("total_qty"),
-                func.count(Batch.id.distinct()).label("batch_count"),
+                func.count(case((StockItem.quantity > 0, Batch.id), else_=None).distinct()).label("batch_count"),
             )
             .outerjoin(MaterialCategory, MaterialCategory.id == Material.category_id)
             .outerjoin(Batch, Batch.material_id == Material.id)
@@ -286,6 +392,9 @@ class InventoryService:
 
         result = await db.execute(stmt)
         results = result.all()
+        history_ids = await self._get_material_ids_with_history(
+            tenant_id, [r.id for r in results], db
+        )
 
         summary = []
         for r in results:
@@ -312,6 +421,7 @@ class InventoryService:
                     category_id=r.category_id,
                     category_name_ar=r.category_ar,
                     category_name_en=r.category_en,
+                    has_history=(r.id in history_ids),
                 )
             )
 
@@ -346,7 +456,16 @@ class InventoryService:
         )
         batch = (await db.execute(stmt_batch)).scalars().first()
 
-        if not batch:
+        if batch:
+            if as_decimal(batch.cost_per_unit) != as_decimal(batch_data.cost_per_unit):
+                raise ValueError(
+                    "Batch already exists with a different cost_per_unit."
+                )
+            if batch.expiry_date != batch_data.expiry_date:
+                raise ValueError(
+                    "Batch already exists with a different expiry_date."
+                )
+        else:
             batch = Batch(
                 material_id=material_id, tenant_id=tenant_id, **batch_data.model_dump()
             )
@@ -451,7 +570,7 @@ class InventoryService:
         tenant_id: int,
         warehouse_id: Optional[int] = None,
         db: AsyncSession = None,
-    ) -> Tuple[bool, float, str]:
+    ) -> Tuple[bool, Optional[float], str]:
         """
         Check if stock is sufficient without consuming.
         Returns: (is_sufficient, available_qty, material_name)
@@ -467,12 +586,15 @@ class InventoryService:
         mat = (await db.execute(stmt_mat)).scalars().first()
         mat_name = mat.name if mat else f"Unknown Material {material_id}"
 
-        # Sum Quantity (Global if warehouse_id is None)
+        # Sum Quantity (Global if warehouse_id is None), excluding expired batches
+        today_local = tenant_local_date(await get_tenant_timezone(db, tenant_id))
         stmt_sum = (
             select(func.coalesce(func.sum(StockItem.quantity), 0))
             .join(Batch)
             .where(
                 Batch.material_id == material_id,
+                Batch.tenant_id == tenant_id,
+                Batch.expiry_date >= today_local,
                 StockItem.quantity > 0,
                 StockItem.tenant_id == tenant_id,
             )
@@ -488,14 +610,18 @@ class InventoryService:
             .join(Batch)
             .where(
                 Batch.material_id == material_id,
-                MaterialSession.status == "ACTIVE"
+                Batch.tenant_id == tenant_id,
+                Batch.expiry_date >= today_local,
+                StockItem.tenant_id == tenant_id,
+                MaterialSession.tenant_id == tenant_id,
+                MaterialSession.status == "ACTIVE",
             )
         )
         has_active_session = (await db.scalar(stmt_sess) or 0) > 0
 
         if has_active_session:
             if mat and mat.type in ("DIVISIBLE", "REUSABLE"):
-                return True, float('inf'), mat_name  # Virtual availability for DIVISIBLE/REUSABLE
+                return True, None, mat_name  # Virtual availability for DIVISIBLE/REUSABLE
 
         total_available = await db.scalar(stmt_sum) or 0.0
 
@@ -539,6 +665,17 @@ class InventoryService:
         if existing:
             return existing
 
+        # Reject opening expired batches
+        today_local = tenant_local_date(
+            await get_tenant_timezone(db, stock_item.tenant_id)
+        )
+        if (
+            stock_item.batch
+            and stock_item.batch.expiry_date
+            and stock_item.batch.expiry_date < today_local
+        ):
+            raise ValueError("Cannot open session for an expired batch")
+
         # Get material info
         mat = stock_item.batch.material
         mat_type = mat.type if mat else "NON_DIVISIBLE"
@@ -574,7 +711,7 @@ class InventoryService:
         session = MaterialSession(
             tenant_id=stock_item.tenant_id,
             stock_item_id=stock_item_id,
-            opened_at=datetime.now(timezone.utc),
+            opened_at=utc_now_naive(),
             status="ACTIVE",
             remaining_est=1.0,  # 100%
             doctor_id=user_id,  # Initial opener
@@ -661,6 +798,8 @@ class InventoryService:
         if not mat:
             raise ValueError(f"Material {material_id} not found")
 
+        today_local = tenant_local_date(await get_tenant_timezone(db, tenant_id))
+
         # Check if this material has an active session within the tenant boundary
         stmt_active_sess = (
             select(func.count(MaterialSession.id))
@@ -668,6 +807,8 @@ class InventoryService:
             .join(Batch)
             .where(
                 Batch.material_id == material_id,
+                Batch.tenant_id == tenant_id,
+                Batch.expiry_date >= today_local,
                 StockItem.tenant_id == tenant_id,
                 MaterialSession.tenant_id == tenant_id,
                 MaterialSession.status == "ACTIVE",
@@ -706,6 +847,8 @@ class InventoryService:
             .join(Batch)
             .where(
                 Batch.material_id == material_id,
+                Batch.tenant_id == tenant_id,
+                Batch.expiry_date >= today_local,
                 StockItem.tenant_id == tenant_id,
                 or_(
                     StockItem.quantity > 0,
@@ -729,12 +872,15 @@ class InventoryService:
         result_items = await db.execute(stmt_items)
         stock_items_raw = result_items.scalars().all()
 
-        # Reorder: Active session items first, preferring CLINIC warehouse when warehouse_id wasn't specified, then FIFO by expiry
+        # Reorder: Active session items first, preferring CLINIC warehouse when warehouse_id wasn't specified, then FIFO by expiry.
+        # Exclude sessions explicitly bound to a different patient (including when patient_id is None).
         items_with_session = []
         items_without_session = []
         for si in stock_items_raw:
             sess = await self.get_active_session(si.id, db)
             if sess:
+                if sess.patient_id is not None and sess.patient_id != patient_id:
+                    continue
                 items_with_session.append(si)
             else:
                 items_without_session.append(si)
@@ -750,14 +896,7 @@ class InventoryService:
         stock_items = items_with_session + items_without_session
 
         # S.1: Check for Active Session (Virtual Stock)
-        has_active_session = False
-        for si in stock_items:
-            sess = await self.get_active_session(si.id, db)
-            if sess:
-                if patient_id and sess.patient_id and sess.patient_id != patient_id:
-                    continue
-                has_active_session = True
-                break
+        has_active_session = len(items_with_session) > 0
 
         total_available = sum(si.quantity for si in stock_items)
 
@@ -772,6 +911,8 @@ class InventoryService:
                 break
 
             session = await self.get_active_session(si.id, db)
+            if session and session.patient_id is not None and session.patient_id != patient_id:
+                continue
             mat_type = si.batch.material.type
             mat_name = si.batch.material.name
             logger.info(f"[CONSUME_DEBUG] Processing stock_item={si.id}, material={mat_name}, type={mat_type}, qty={si.quantity}, session={session is not None}")
@@ -818,22 +959,11 @@ class InventoryService:
             movements.append(move)
             logger.info(f"[CONSUME_DEBUG] Stock deducted: material={mat_name}, amount={consume_amount}, new_qty={si.quantity}")
 
-            # 4. Close Check (Non-Divisible Auto Close)
+            # 4. Close Check (Non-Divisible Auto Close — in-transaction, no commit or learning weights)
             if mat_type == "NON_DIVISIBLE" and si.quantity <= 0:
                 if session:
-                    await db.flush()
-                    stmt_sum_move = (
-                        select(func.abs(func.sum(StockMovement.change_amount)))
-                        .where(
-                            StockMovement.stock_item_id == si.id,
-                            StockMovement.change_amount < 0,
-                        )
-                    )
-                    total_usage = await db.scalar(stmt_sum_move) or 0.0
-
-                    from .inventory_learning_service import InventoryLearningService
-                    ls = InventoryLearningService(db)
-                    await ls.close_session(session.id, float(total_usage), user_id)
+                    session.status = "CLOSED"
+                    session.closed_at = utc_now_naive()
 
         # Low-stock bell alert: deduplicated per material while an unread alert exists.
         await db.flush()
@@ -951,7 +1081,7 @@ class InventoryService:
         Find batches expiring within 'days' (default 30).
         """
         db = self._get_db(db)
-        target_date = datetime.now().date()
+        target_date = tenant_local_date(await get_tenant_timezone(db, tenant_id))
         limit_date = target_date + timedelta(days=days)
 
         # Find batches with qty > 0 and expiry < limit
@@ -1052,8 +1182,14 @@ class InventoryService:
     ):
         """
         Calculate Cost of Goods Sold (COGS) for a period with Decimal precision.
+        Includes USAGE, EXPIRED, SESSION_OPEN, DISPOSAL, and signed REVERSAL movements.
         """
         db = self._get_db(db)
+
+        if isinstance(start_date, datetime) and start_date.tzinfo is not None:
+            start_date = start_date.astimezone(timezone.utc).replace(tzinfo=None)
+        if isinstance(end_date, datetime) and end_date.tzinfo is not None:
+            end_date = end_date.astimezone(timezone.utc).replace(tzinfo=None)
 
         stmt = (
             select(StockMovement, Batch, Material)
@@ -1061,9 +1197,12 @@ class InventoryService:
             .join(Batch, Batch.id == StockItem.batch_id)
             .join(Material, Material.id == Batch.material_id)
             .where(
-                StockMovement.reason.in_(["USAGE", "EXPIRED"]),
+                StockMovement.reason.in_(
+                    ["USAGE", "EXPIRED", "SESSION_OPEN", "DISPOSAL", "REVERSAL"]
+                ),
                 StockMovement.created_at >= start_date,
                 StockMovement.created_at <= end_date,
+                StockMovement.tenant_id == tenant_id,
                 Batch.tenant_id == tenant_id,
             )
         )
@@ -1073,12 +1212,17 @@ class InventoryService:
         total_cogs = as_decimal(0)
 
         for move, batch, mat in movements:
-            qty = as_decimal(abs(move.change_amount or 0))
+            signed_qty = -as_decimal(move.change_amount or 0)
             cost = as_decimal(batch.cost_per_unit)
             if cost <= 0:
-                cost = as_decimal(mat.standard_price)
+                ratio = as_decimal(getattr(mat, "packaging_ratio", 1.0) or 0)
+                std_price = as_decimal(getattr(mat, "standard_price", 0) or 0)
+                if ratio > 0 and std_price > 0:
+                    cost = std_price / ratio
+                else:
+                    continue
 
-            total_cogs += qty * cost
+            total_cogs += signed_qty * cost
 
         return quantize_money(total_cogs)
 
@@ -1093,6 +1237,10 @@ class InventoryService:
     ) -> StockMovement:
         """
         Transfer stock between warehouses (e.g., MAIN -> CLINIC).
+        - Rejects transferring a package with an active session.
+        - DIVISIBLE/REUSABLE must be transferred in full packages and never merged
+          into an existing StockItem in the target warehouse.
+        - NON_DIVISIBLE rejects fractional quantities.
         """
         await self.ensure_commercial_writes_enabled(tenant_id, db)
         if quantity is None or quantity <= 0:
@@ -1109,12 +1257,76 @@ class InventoryService:
         if not source_item:
             raise ValueError("Source stock item not found")
 
+        if source_item.warehouse_id == target_warehouse_id:
+            raise ValueError("Target warehouse must differ from source warehouse")
+
+        active_session = await self.get_active_session(source_item.id, db)
+        if active_session is not None:
+            raise ValueError("Cannot transfer a package with an active session")
+
         if source_item.quantity < quantity:
             raise ValueError(
                 f"Insufficient quantity. Available: {source_item.quantity}"
             )
 
-        # 2. Target Item (Find or Create)
+        # 2. Load Material (tenant-scoped) before creating any target StockItem
+        stmt_mat = select(Material).where(
+            Material.id == source_item.batch.material_id,
+            Material.tenant_id == tenant_id,
+        )
+        mat = (await db.execute(stmt_mat)).scalars().first()
+        if not mat:
+            raise ValueError("Material not found")
+
+        if mat.type in ("DIVISIBLE", "REUSABLE"):
+            ratio = mat.packaging_ratio if mat.packaging_ratio and mat.packaging_ratio > 0 else 1.0
+            pkg_count_float = float(quantity) / float(ratio)
+            if abs(pkg_count_float - round(pkg_count_float)) > 1e-9 or round(pkg_count_float) < 1:
+                raise ValueError(
+                    f"Invalid Transfer Quantity: {mat.name} must be transferred in full packages ({ratio} {mat.base_unit} each)."
+                )
+            num_packages = int(round(pkg_count_float))
+
+            source_item.quantity -= quantity
+            move_out = StockMovement(
+                tenant_id=tenant_id,
+                stock_item_id=source_item.id,
+                change_amount=-quantity,
+                reason="TRANSFER_OUT",
+                performed_by=user_id,
+            )
+            db.add(move_out)
+
+            last_move_in = None
+            for _ in range(num_packages):
+                target_item = StockItem(
+                    warehouse_id=target_warehouse_id,
+                    batch_id=source_item.batch_id,
+                    tenant_id=tenant_id,
+                    quantity=ratio,
+                )
+                db.add(target_item)
+                await db.flush()
+                move_in = StockMovement(
+                    tenant_id=tenant_id,
+                    stock_item_id=target_item.id,
+                    change_amount=ratio,
+                    reason="TRANSFER_IN",
+                    performed_by=user_id,
+                )
+                db.add(move_in)
+                last_move_in = move_in
+
+            await db.commit()
+            return last_move_in
+
+        # NON_DIVISIBLE: reject fractional quantities
+        if not float(quantity).is_integer():
+            raise ValueError(
+                f"Invalid Transfer Quantity: {mat.name} cannot be transferred in fractional amounts."
+            )
+
+        # Target Item (Find or Create) for NON_DIVISIBLE only
         stmt_target = (
             select(StockItem)
             .where(
@@ -1135,24 +1347,11 @@ class InventoryService:
             db.add(target_item)
             await db.flush()
 
-        # 3. Validation: Non-Divisible Check
-        stmt_mat = select(Material).where(
-            Material.id == source_item.batch.material_id,
-            Material.tenant_id == tenant_id,
-        )
-        mat = (await db.execute(stmt_mat)).scalars().first()
-        if not mat:
-            raise ValueError("Material not found")
-        if mat.type == "NON_DIVISIBLE" and not float(quantity).is_integer():
-            raise ValueError(
-                f"Invalid Transfer Quantity: {mat.name} cannot be transferred in fractional amounts."
-            )
-
-        # 4. Execution
+        # Execution
         source_item.quantity -= quantity
         target_item.quantity += quantity
 
-        # 5. Movements
+        # Movements
         move_out = StockMovement(
             tenant_id=tenant_id,
             stock_item_id=source_item.id,

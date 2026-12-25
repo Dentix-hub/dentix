@@ -60,7 +60,8 @@ def build_profitability_payload(
     expenses_d = as_decimal(expenses)
     lab_costs_d = as_decimal(lab_costs)
     material_costs_d = as_decimal(material_costs)
-    total_costs = expenses_d + lab_costs_d + material_costs_d
+    # Material consumption is analytical only to avoid double-counting inventory purchases in expenses.
+    total_costs = expenses_d + lab_costs_d
     net_profit = revenue_d - total_costs
     margin_percent = (
         net_profit / revenue_d * Decimal("100")
@@ -75,6 +76,7 @@ def build_profitability_payload(
             "lab_costs": _money_json(lab_costs_d),
             "material_costs": _money_json(material_costs_d),
         },
+        "material_costs_included_in_total": False,
         "total_costs": _money_json(total_costs),
         "net_profit": _money_json(net_profit),
         "margin_percent": float(margin_percent.quantize(Decimal("0.1"))),

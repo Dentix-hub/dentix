@@ -9,9 +9,10 @@ from typing import List
 
 from .. import schemas, models
 from ..database import get_async_db
-from ..core.permissions import require_permission, Permission
+from ..core.permissions import require_permission, resolve_user_permissions, Permission
 from ..core.tenant_context import require_tenant_id
-from ..services.inventory_service import inventory_service
+from ..services.inventory_service import MaterialLockedError, inventory_service
+from backend.utils.tenant_time import utc_now_naive
 from backend.core.response import StandardResponse, success_response
 from ..models import inventory as inv_models
 from ..models import clinical as clinical_models
@@ -19,6 +20,53 @@ from ..models import clinical as clinical_models
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/inventory", tags=["Inventory"])
+
+
+def _can_view_inventory_costs(user) -> bool:
+    perms = resolve_user_permissions(user)
+    return Permission.REPORT_READ in perms or Permission.EXPENSE_READ in perms
+
+
+def _redact_material_read(material, can_view_costs: bool):
+    if can_view_costs:
+        return material
+    return schemas.inventory.MaterialRead.model_validate(material).model_copy(
+        update={"standard_price": None}
+    )
+
+
+def _redact_stock_summary(summary: schemas.inventory.MaterialStockSummary, can_view_costs: bool):
+    if can_view_costs:
+        return summary
+    return summary.model_copy(update={"standard_price": None})
+
+
+def _redact_stock_item_read(item, can_view_costs: bool):
+    if can_view_costs:
+        return item
+    parsed = schemas.inventory.StockItemRead.model_validate(item)
+    if parsed.batch is None:
+        return parsed
+    redacted_mat = (
+        parsed.batch.material.model_copy(update={"standard_price": None})
+        if parsed.batch.material is not None
+        else None
+    )
+    redacted_batch = parsed.batch.model_copy(
+        update={"cost_per_unit": None, "material": redacted_mat}
+    )
+    return parsed.model_copy(update={"batch": redacted_batch})
+
+
+def _redact_session_read(session, can_view_costs: bool):
+    if can_view_costs:
+        return session
+    parsed = schemas.inventory.MaterialSessionRead.model_validate(session)
+    if parsed.stock_item is None:
+        return parsed
+    return parsed.model_copy(
+        update={"stock_item": _redact_stock_item_read(parsed.stock_item, False)}
+    )
 
 
 async def _require_material(db: AsyncSession, material_id: int, tenant_id: int):
@@ -143,7 +191,8 @@ async def get_category_materials(
         )
     )
     materials = (await db.execute(stmt)).scalars().all()
-    return success_response(data=materials)
+    can_view = _can_view_inventory_costs(current_user)
+    return success_response(data=[_redact_material_read(m, can_view) for m in materials])
 
 
 # --- MATERIALS ---
@@ -168,7 +217,8 @@ async def get_materials(
 ):
     tenant_id = require_tenant_id(current_user)
     res = await inventory_service.get_materials(tenant_id, db)
-    return success_response(data=res)
+    can_view = _can_view_inventory_costs(current_user)
+    return success_response(data=[_redact_material_read(m, can_view) for m in res])
 
 
 @router.put("/materials/{material_id}", response_model=StandardResponse[schemas.inventory.MaterialRead])
@@ -183,6 +233,8 @@ async def update_material(
     try:
         res = await inventory_service.update_material(material_id, data, tenant_id, db)
         return success_response(data=res, message="Material updated")
+    except MaterialLockedError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -219,7 +271,8 @@ async def get_stock_summary(
     if warehouse_id is not None:
         await _require_warehouse(db, warehouse_id, tenant_id)
     res = await inventory_service.get_material_stock_summary(tenant_id, warehouse_id, db)
-    return success_response(data=res)
+    can_view = _can_view_inventory_costs(current_user)
+    return success_response(data=[_redact_stock_summary(r, can_view) for r in res])
 
 
 @router.post("/receive", response_model=StandardResponse[schemas.inventory.StockItemRead])
@@ -319,7 +372,9 @@ from ..services.inventory_learning_service import InventoryLearningService
 async def open_session(
     data: schemas.inventory.MaterialSessionCreate,
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.INVENTORY_MANAGE)),
+    current_user: schemas.User = Depends(
+        require_permission(Permission.INVENTORY_MANAGE, Permission.INVENTORY_SESSION_USE)
+    ),
 ):
     """Open a new material session (Explicit Approval)"""
     tenant_id = require_tenant_id(current_user)
@@ -341,7 +396,11 @@ async def open_session(
             .where(inv_models.MaterialSession.id == session.id)
             .execution_options(populate_existing=True)
         )).unique().scalars().first()
-        return success_response(data=loaded or session, message="Session opened")
+        can_view = _can_view_inventory_costs(current_user)
+        return success_response(
+            data=_redact_session_read(loaded or session, can_view),
+            message="Session opened",
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -351,7 +410,9 @@ async def close_material_session(
     session_id: int,
     data: schemas.inventory.SessionCloseRequest,
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.INVENTORY_MANAGE)),
+    current_user: schemas.User = Depends(
+        require_permission(Permission.INVENTORY_MANAGE, Permission.INVENTORY_SESSION_USE)
+    ),
 ):
     """Close a material session."""
     tenant_id = require_tenant_id(current_user)
@@ -394,21 +455,40 @@ async def close_material_session(
             if total_consumed is None:
                 total_consumed = material.packaging_ratio if material else 1.0
 
-            session.stock_item.quantity = 0
-
             learning_service = InventoryLearningService(db)
             await learning_service.close_session(session_id, float(total_consumed), current_user.id)
 
+            remaining = session.stock_item.quantity if session.stock_item else 0
             return success_response(data={
                 "success": True,
                 "message": "جلسة المادة القابلة للتجزئة تم إغلاقها - العبوة استهلكت بالكامل",
                 "material_type": "DIVISIBLE",
                 "total_consumed": total_consumed,
-                "remaining": 0,
+                "remaining": remaining,
             })
         else:
             session.status = "CLOSED"
-            session.closed_at = datetime.now(timezone.utc)
+            session.closed_at = utc_now_naive()
+
+            disposal_reason = (data.disposal_reason or "").strip() or None
+            if disposal_reason:
+                session.is_disposed = True
+                session.disposal_reason = disposal_reason
+                if (
+                    material_type == "REUSABLE"
+                    and session.stock_item
+                    and session.stock_item.quantity >= 1
+                ):
+                    session.stock_item.quantity -= 1
+                    db.add(
+                        inv_models.StockMovement(
+                            tenant_id=tenant_id,
+                            stock_item_id=session.stock_item.id,
+                            change_amount=-1,
+                            reason="DISPOSAL",
+                            performed_by=current_user.id,
+                        )
+                    )
 
             remaining = session.stock_item.quantity if session.stock_item else 0
             await db.commit()
@@ -416,8 +496,10 @@ async def close_material_session(
             return success_response(data={
                 "success": True,
                 "message": f"تم إغلاق الجلسة - المتبقي: {remaining} وحدة",
-                "material_type": "NON_DIVISIBLE",
+                "material_type": material_type,
                 "remaining": remaining,
+                "is_disposed": bool(session.is_disposed),
+                "disposal_reason": session.disposal_reason,
             })
 
     except HTTPException:
@@ -457,7 +539,8 @@ async def get_active_sessions(
     )
     result = await db.execute(stmt)
     sessions = result.scalars().all()
-    return success_response(data=sessions)
+    can_view = _can_view_inventory_costs(current_user)
+    return success_response(data=[_redact_session_read(s, can_view) for s in sessions])
 
 
 @router.delete("/weights/{weight_id}", status_code=204)
@@ -605,4 +688,5 @@ async def get_material_stock(
     )
     result = await db.execute(stmt)
     items = result.scalars().all()
-    return success_response(data=items)
+    can_view = _can_view_inventory_costs(current_user)
+    return success_response(data=[_redact_stock_item_read(i, can_view) for i in items])

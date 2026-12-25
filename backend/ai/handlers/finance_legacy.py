@@ -352,9 +352,19 @@ class FinanceHandler(BaseHandler):
         analysis = await engine.calculate_procedure_cost(proc.id)
 
         # AI Recommendations
-        cost = analysis["total_estimated_cost"]
-        price = analysis["current_price"]
-        margin_pct = analysis["margin_percentage"]
+        cost = analysis.get("total_estimated_cost")
+        price = analysis.get("current_price")
+        margin_pct = analysis.get("margin_percentage")
+
+        if cost is None or margin_pct is None:
+            return {
+                "message": (
+                    f"📊 **تحليل تكلفة: {proc.name}**\n"
+                    "⚠️ بيانات تكلفة المواد أو هامش الربح غير متاحة حالياً بسبب عدم اكتمال بيانات التسعير أو قائمة المواد."
+                ),
+                "data": analysis,
+                "context_info": "",
+            }
 
         recommendation = ""
         if margin_pct < 20:

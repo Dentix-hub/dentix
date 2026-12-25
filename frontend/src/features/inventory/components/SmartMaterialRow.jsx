@@ -228,7 +228,7 @@ export function SmartMaterialRow({
                     setIsDisposing(true);
                     try {
                         await api.post(`/api/v1/inventory/sessions/${stockInfo.session_id}/close`, {
-                            reason: 'Manual Disposal during treatment'
+                            disposal_reason: 'Manual Disposal during treatment'
                         });
                         toast.success("تم إتلاف الأداة بنجاح");
                         onRefresh?.();
@@ -239,7 +239,7 @@ export function SmartMaterialRow({
                     }
                 }}
                 title="تأكيد إتلاف الأداة"
-                message="هل أنت متأكد من إتلاف هذه الأداة؟ سيتم حساب التكلفة النهائية."
+                message="هل أنت متأكد من إتلاف هذه الأداة؟ سيتم إغلاق الجلسة وخصم الأداة من المخزون."
                 confirmText="إتلاف الأداة"
                 cancelText="إلغاء"
                 variant="danger"

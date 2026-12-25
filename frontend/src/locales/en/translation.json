@@ -1685,7 +1685,8 @@
             "load_error": "Failed to load inventory data"
         },
         "units": {
-            "unit": "units"
+            "unit": "units",
+            "relative_weight": "weight"
         },
         "warehouses": {
             "title": "Warehouses",
@@ -1783,7 +1784,9 @@
             "fail": "Failed to receive: ",
             "validation_error": "Please select material and warehouse",
             "receiving": "Receiving...",
-            "confirm": "Confirm Receipt"
+            "confirm": "Confirm Receipt",
+            "reference_package_price": "Reference package price",
+            "reference_package_price_note": "Used to calculate base-unit cost (package price / packaging ratio)."
         },
         "smart_learning": {
             "title": "Smart Learning Settings",
@@ -1849,7 +1852,9 @@
                 "price": "Package Price",
                 "type_divisible": "Divisible (Session)",
                 "type_indivisible": "Non-Divisible (Unit)",
-                "type_reusable": "Reusable (Multi-use)"
+                "type_reusable": "Reusable (Multi-use)",
+                "locked_notice": "Type, base unit, and packaging ratio cannot be changed after stock movements or session history exist.",
+                "reference_package_price": "Reference package price"
             },
             "empty": "No current stock for this item",
             "active_badge": "Active",
@@ -4671,7 +4676,8 @@
         "step_update_error": "Failed to update step",
         "confirm_skip": "Confirm Skip",
         "in_progress": "In Progress",
-        "notes_require_procedure": "Link a clinical procedure to this visit to save procedure notes and next planned action. You can also record final visit notes when finishing the session."
+        "notes_require_procedure": "Link a clinical procedure to this visit to save procedure notes and next planned action. You can also record final visit notes when finishing the session.",
+        "material_weight": "Relative weight"
     },
     "dental_chart": {
         "primary_teeth": "Primary teeth",
@@ -4811,7 +4817,8 @@
         "target_kind": {
             "surface": "Surface",
             "tooth": "Whole tooth"
-        }
+        },
+        "multi_tooth_materials_per_tooth_notice": "Note: Entered quantities apply to each separate tooth."
     },
     "notifications": {
         "mark_read": "Mark as read",

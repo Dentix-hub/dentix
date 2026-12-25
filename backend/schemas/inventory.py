@@ -90,6 +90,7 @@ class MaterialUpdate(BaseModel):
 class MaterialRead(MaterialBase):
     id: int
     tenant_id: int
+    has_history: bool = False
     category: Optional[MaterialCategoryOut] = None
 
     class Config:
@@ -113,6 +114,7 @@ class BatchRead(BatchBase):
     material_id: int
     tenant_id: int
     created_at: datetime
+    cost_per_unit: Optional[NonNegativeUnitMoney] = None
 
     material: Optional[MaterialRead] = None
 
@@ -181,6 +183,7 @@ class MaterialStockSummary(BaseModel):
     category_name_ar: Optional[str] = None
     category_name_en: Optional[str] = None
     max_uses: Optional[int] = 1
+    has_history: bool = False
 
 
 class ConsumptionItem(BaseModel):
@@ -219,6 +222,7 @@ class SessionCloseRequest(BaseModel):
     total_consumed: Optional[float] = (
         None  # Optional - will be auto-calculated from treatments if not provided
     )
+    disposal_reason: Optional[str] = None
 
 
 class ProcedureWeightBase(BaseModel):
@@ -232,7 +236,7 @@ class ProcedureWeightUpdate(BaseModel):
     procedure_name: str  # Use name for easier UI mapping
     material_id: Optional[int] = None
     category_id: Optional[int] = None
-    weight: float
+    weight: float = Field(..., gt=0)
 
 
 class ProcedureName(BaseModel):

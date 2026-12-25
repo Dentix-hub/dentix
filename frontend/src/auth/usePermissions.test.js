@@ -84,4 +84,19 @@ describe('usePermissions', () => {
 
         expect(result.current.canEditModule('labs')).toBe(true);
     });
+
+    it('keeps nurse inventory read-only by default and grants inventory:session:use to doctor and nurse', () => {
+        expect(ROLE_DEFAULT_MODULE_ACCESS.nurse.inventory).toBe('read');
+
+        mockState.user = { role: 'nurse' };
+        const nurseHook = renderHook(() => usePermissions());
+        expect(nurseHook.result.current.canViewModule('inventory')).toBe(true);
+        expect(nurseHook.result.current.canEditModule('inventory')).toBe(false);
+        expect(nurseHook.result.current.hasPermission('inventory:session:use')).toBe(true);
+
+        mockState.user = { role: 'doctor' };
+        const doctorHook = renderHook(() => usePermissions());
+        expect(doctorHook.result.current.canEditModule('inventory')).toBe(false);
+        expect(doctorHook.result.current.hasPermission('inventory:session:use')).toBe(true);
+    });
 });

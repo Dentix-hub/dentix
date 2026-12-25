@@ -13,6 +13,7 @@ from backend.core.permissions import (
     Role,
     has_permission,
     get_role_permissions,
+    default_module_access_for_role,
     ROLE_PERMISSIONS,
 )
 
@@ -75,6 +76,18 @@ class TestPermissionMatrix:
         assert not has_permission("nurse", Permission.FINANCIAL_WRITE)
         assert not has_permission("nurse", Permission.PAYMENT_CREATE)
         assert not has_permission("nurse", Permission.EXPENSE_MANAGE)
+
+    def test_doctor_and_nurse_inventory_session_use_without_manage(self):
+        """Doctors and nurses can open/close package sessions, not manage inventory."""
+        for role in ("doctor", "nurse"):
+            assert has_permission(role, Permission.INVENTORY_READ)
+            assert has_permission(role, Permission.INVENTORY_SESSION_USE)
+            assert not has_permission(role, Permission.INVENTORY_MANAGE)
+            assert default_module_access_for_role(role)["inventory"] == "read"
+        assert has_permission("manager", Permission.INVENTORY_SESSION_USE)
+        assert has_permission("manager", Permission.INVENTORY_MANAGE)
+        assert not has_permission("receptionist", Permission.INVENTORY_SESSION_USE)
+        assert not has_permission("assistant", Permission.INVENTORY_SESSION_USE)
 
     def test_nurse_can_read_clinical(self):
         """Nurses can read and write clinical data."""

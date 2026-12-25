@@ -21,7 +21,7 @@ const getSuggestionKey = (item) => (
         : `cat-${item.category_id}`
 );
 
-const MaterialConsumptionPanel = ({ procedureId, doctorId, onMaterialsChange, initialMaterials = EMPTY_MATERIALS }) => {
+const MaterialConsumptionPanel = ({ procedureId, doctorId, onMaterialsChange, initialMaterials = EMPTY_MATERIALS, disableAutoSync = false }) => {
     const { t } = useTranslation();
     const [selectedMaterials, setSelectedMaterials] = useState({});
     const [manualOverrides, setManualOverrides] = useState({});
@@ -46,6 +46,7 @@ const MaterialConsumptionPanel = ({ procedureId, doctorId, onMaterialsChange, in
 
     // Initialize selected materials from suggestions and sync resolved list to parent
     useEffect(() => {
+        if (disableAutoSync) return;
         if (Array.isArray(initialMaterials) && initialMaterials.length > 0) return;
         if (suggestions.length === 0) return;
 
@@ -83,7 +84,7 @@ const MaterialConsumptionPanel = ({ procedureId, doctorId, onMaterialsChange, in
             setSelectedMaterials(current => (Object.keys(current).length === 0 ? initial : current));
             onMaterialsChangeRef.current?.(resolvedList);
         }
-    }, [suggestions, procedureId, initialMaterials]);
+    }, [suggestions, procedureId, initialMaterials, disableAutoSync]);
 
     // Initialize from initialMaterials when procedureId changes or parent restores selection
     useEffect(() => {

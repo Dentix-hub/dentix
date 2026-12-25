@@ -13,6 +13,7 @@ vi.mock('@/api/inventory', () => ({
     getStockSummary: (...args) => getStockSummary(...args),
     getMaterials: (...args) => getMaterials(...args),
     getActiveSessions: (...args) => getActiveSessions(...args),
+    getTreatmentMaterials: vi.fn().mockResolvedValue({ data: [] }),
 }));
 
 vi.mock('@/api', () => ({

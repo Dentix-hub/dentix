@@ -549,7 +549,7 @@ class TestTreatmentMaterialUsagePersistence:
     """Tests for TreatmentService.persist_treatment_material_usages."""
 
     async def test_persist_non_divisible_usage(self, treatment_service, mock_db):
-        """Should persist non-divisible material usage with calculated cost."""
+        """Should persist non-divisible material usage with NULL cost when no movements exist (no standard_price fallback)."""
         # Arrange
         consumed = [
             schemas.clinical.ConsumedMaterialItem(
@@ -584,7 +584,7 @@ class TestTreatmentMaterialUsagePersistence:
         assert usage.treatment_id == 100
         assert usage.material_id == 1
         assert usage.quantity_used == 2.0
-        assert usage.cost_calculated == 20.0
+        assert usage.cost_calculated is None
 
     async def test_delete_treatment_cleans_up_usage(self, treatment_service, mock_db):
         """Deleting a treatment should also delete its TreatmentMaterialUsage records."""

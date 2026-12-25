@@ -6,6 +6,7 @@ Thin router layer - all business logic delegated to TreatmentService.
 """
 
 import logging
+from decimal import Decimal
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,9 +14,10 @@ from sqlalchemy import select, delete
 
 from .. import schemas
 from backend import crud
+from backend.core.money import as_decimal, quantize_money
 from backend.database import get_async_db
 from backend.models import inventory as inv_models
-from backend.core.permissions import Permission, require_permission
+from backend.core.permissions import Permission, require_permission, resolve_user_permissions
 from backend.services.treatment_service import get_treatment_service
 from backend.services.inventory_service import inventory_service
 from backend.services.patient_access_service import (
@@ -164,7 +166,16 @@ async def get_treatment_materials(
         inv_models.TreatmentMaterialUsage.tenant_id == current_user.tenant_id,
     )
     result = await db.execute(stmt)
-    return success_response(data=result.scalars().all())
+    rows = result.scalars().all()
+    can_view_costs = Permission.REPORT_READ in resolve_user_permissions(current_user)
+    if not can_view_costs:
+        rows = [
+            schemas.inventory.TreatmentMaterialUsageOut.model_validate(r).model_copy(
+                update={"cost_calculated": None}
+            )
+            for r in rows
+        ]
+    return success_response(data=rows)
 
 
 @router.post("/{treatment_id}/materials", response_model=StandardResponse[List[schemas.inventory.TreatmentMaterialUsageOut]], summary="Save treatment materials")
@@ -178,8 +189,11 @@ async def save_treatment_materials(
     treatment = await ensure_treatment_visible(db, current_user, treatment_id)
     results = []
 
-    reference_id = f"TREATMENT_MATERIALS:{treatment_id}"
-    await inventory_service.reverse_stock_by_reference(reference_id=reference_id, user_id=current_user.id, db=db)
+    reference_id = f"TREATMENT:{treatment_id}"
+    for ref in (f"TREATMENT:{treatment_id}", f"TREATMENT_MATERIALS:{treatment_id}"):
+        await inventory_service.reverse_stock_by_reference(
+            reference_id=ref, user_id=current_user.id, db=db
+        )
     await db.execute(delete(inv_models.TreatmentMaterialUsage).where(
         inv_models.TreatmentMaterialUsage.treatment_id == treatment_id,
         inv_models.TreatmentMaterialUsage.tenant_id == tenant_id,
@@ -193,9 +207,12 @@ async def save_treatment_materials(
         ))).scalars().first()
         if not material:
             continue
+        quantity_used = None
+        cost_calculated = None
         if material.type == "NON_DIVISIBLE" and item.quantity_used:
+            quantity_used = item.quantity_used
             try:
-                await inventory_service.consume_stock(
+                created_moves = await inventory_service.consume_stock(
                     material_id=item.material_id,
                     quantity=item.quantity_used,
                     tenant_id=tenant_id,
@@ -208,12 +225,34 @@ async def save_treatment_materials(
             except ValueError as exc:
                 logger.error("Stock consumption failed for treatment material")
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if created_moves:
+                si_ids = {m.stock_item_id for m in created_moves}
+                cost_rows = await db.execute(
+                    select(inv_models.StockItem.id, inv_models.Batch.cost_per_unit)
+                    .join(inv_models.Batch, inv_models.Batch.id == inv_models.StockItem.batch_id)
+                    .where(
+                        inv_models.StockItem.id.in_(si_ids),
+                        inv_models.StockItem.tenant_id == tenant_id,
+                        inv_models.Batch.tenant_id == tenant_id,
+                    )
+                )
+                unit_cost_map = {sid: cost for sid, cost in cost_rows.all()}
+                total_cost = Decimal("0")
+                all_known = True
+                for move in created_moves:
+                    raw_cost = unit_cost_map.get(move.stock_item_id)
+                    if raw_cost is None or as_decimal(raw_cost) <= 0:
+                        all_known = False
+                        break
+                    total_cost += as_decimal(abs(move.change_amount)) * as_decimal(raw_cost)
+                cost_calculated = quantize_money(total_cost) if all_known else None
         usage = inv_models.TreatmentMaterialUsage(
             treatment_id=treatment_id,
             material_id=item.material_id,
             session_id=item.session_id,
             weight_score=item.weight_score,
-            quantity_used=item.quantity_used,
+            quantity_used=quantity_used,
+            cost_calculated=cost_calculated,
             is_manual_override=item.is_manual_override,
             tenant_id=tenant_id,
         )
@@ -224,4 +263,13 @@ async def save_treatment_materials(
     invalidate_dashboard_cache(current_user.tenant_id)
     for usage in results:
         await db.refresh(usage)
-    return success_response(data=results, message="Materials saved successfully")
+    can_view_costs = Permission.REPORT_READ in resolve_user_permissions(current_user)
+    payload = results
+    if not can_view_costs:
+        payload = [
+            schemas.inventory.TreatmentMaterialUsageOut.model_validate(u).model_copy(
+                update={"cost_calculated": None}
+            )
+            for u in results
+        ]
+    return success_response(data=payload, message="Materials saved successfully")

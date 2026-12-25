@@ -85,6 +85,7 @@ class Permission(str, Enum):
     # Inventory
     INVENTORY_READ = "inventory:read"
     INVENTORY_MANAGE = "inventory:manage"
+    INVENTORY_SESSION_USE = "inventory:session:use"
 
     # Laboratories
     LAB_READ = "lab:read"
@@ -131,6 +132,7 @@ ROLE_PERMISSIONS: Dict[Role, Set[Permission]] = {
         Permission.REPORT_EXPORT,
         Permission.INVENTORY_READ,
         Permission.INVENTORY_MANAGE,
+        Permission.INVENTORY_SESSION_USE,
         Permission.LAB_READ,
         Permission.LAB_WRITE,
         Permission.SYSTEM_CONFIG,
@@ -157,6 +159,7 @@ ROLE_PERMISSIONS: Dict[Role, Set[Permission]] = {
         Permission.APPOINTMENT_READ,
         Permission.APPOINTMENT_CREATE,
         Permission.INVENTORY_READ,
+        Permission.INVENTORY_SESSION_USE,
         Permission.LAB_READ,
         Permission.LAB_WRITE,
         Permission.AI_CHAT,
@@ -186,7 +189,7 @@ ROLE_PERMISSIONS: Dict[Role, Set[Permission]] = {
         Permission.CLINICAL_WRITE,  # Vitals, basic notes
         Permission.APPOINTMENT_READ,
         Permission.INVENTORY_READ,
-        Permission.INVENTORY_MANAGE,
+        Permission.INVENTORY_SESSION_USE,
         Permission.LAB_READ,
         Permission.AI_CHAT,
     },
@@ -342,6 +345,10 @@ ROLE_BOUND_FINANCE_EXTRAS: Set[Permission] = {
     Permission.PATIENT_ACCOUNT_ADJUST,
 }
 
+ROLE_BOUND_INVENTORY_SESSION_EXTRAS: Set[Permission] = {
+    Permission.INVENTORY_SESSION_USE,
+}
+
 _ADMIN_ROLES = {Role.ADMIN, Role.SUPER_ADMIN}
 
 
@@ -459,6 +466,11 @@ def resolve_user_permissions(user) -> Set[Permission]:
 
     if modules.get("finance") == "write":
         for extra in ROLE_BOUND_FINANCE_EXTRAS:
+            if extra in role_perms:
+                resolved.add(extra)
+
+    if modules.get("inventory") in {"read", "write"}:
+        for extra in ROLE_BOUND_INVENTORY_SESSION_EXTRAS:
             if extra in role_perms:
                 resolved.add(extra)
 

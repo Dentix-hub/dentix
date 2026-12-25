@@ -74,7 +74,11 @@ async def seed(async_db_session):
         tenant_id=tenant.id, username="s31_doc", email="s31doc@a.com",
         hashed_password="x", role="doctor", is_active=True,
     )
-    db.add(doctor)
+    admin = models.User(
+        tenant_id=tenant.id, username="s31_admin", email="s31admin@a.com",
+        hashed_password="x", role="admin", is_active=True,
+    )
+    db.add_all([doctor, admin])
     await db.flush()
 
     patient = models.Patient(
@@ -134,7 +138,7 @@ async def seed(async_db_session):
     await db.refresh(legacy_usage)
 
     return {
-        "tenant": tenant, "doctor": doctor, "patient": patient, "rct": rct,
+        "tenant": tenant, "doctor": doctor, "admin": admin, "patient": patient, "rct": rct,
         "materials": materials, "stock": stock, "legacy_usage": legacy_usage,
     }
 
@@ -192,8 +196,13 @@ async def test_g13_m11_two_session_rct_materials_and_exact_cost(client, seed, as
     mid = client.get(
         f"/api/v1/patients/{pid}/clinical-work-items/{wid}/material-cost", headers=headers
     ).json()["data"]
-    assert mid["total_cost"] == 33.0  # 6*2.50 + 3*6.00
+    assert mid["total_cost"] is None
     assert mid["usage_count"] == 2
+    mid_admin = client.get(
+        f"/api/v1/patients/{pid}/clinical-work-items/{wid}/material-cost",
+        headers=make_headers(seed["admin"]),
+    ).json()["data"]
+    assert mid_admin["total_cost"] == 33.0  # 6*2.50 + 3*6.00
 
     # Session 2: obturation -> gutta-percha + sealer.
     s2 = _start_session(client, headers, pid)
@@ -223,15 +232,23 @@ async def test_g13_m11_two_session_rct_materials_and_exact_cost(client, seed, as
     assert data["work_item_id"] == wid
     assert data["usage_count"] == 4
     assert data["pending_cost_count"] == 0
-    # S1: 6*2.50 + 3*6.00 = 33.00 ; S2: 4*4.00 + 1*9.50 = 25.50
-    assert data["total_cost"] == 58.5
+    assert data["total_cost"] is None
+    doc_by_session = {s["care_session_id"]: s for s in data["sessions"]}
+    assert set(doc_by_session) == {s1, s2}
+    assert doc_by_session[s1]["cost"] is None
+    assert doc_by_session[s2]["cost"] is None
+    assert {u["material_name"] for u in doc_by_session[s1]["usages"]} == {"S31 irrigant", "S31 file"}
+    assert {u["material_name"] for u in doc_by_session[s2]["usages"]} == {"S31 gp", "S31 sealer"}
 
-    by_session = {s["care_session_id"]: s for s in data["sessions"]}
-    assert set(by_session) == {s1, s2}
+    admin_data = client.get(
+        f"/api/v1/patients/{pid}/clinical-work-items/{wid}/material-cost",
+        headers=make_headers(seed["admin"]),
+    ).json()["data"]
+    # S1: 6*2.50 + 3*6.00 = 33.00 ; S2: 4*4.00 + 1*9.50 = 25.50
+    assert admin_data["total_cost"] == 58.5
+    by_session = {s["care_session_id"]: s for s in admin_data["sessions"]}
     assert by_session[s1]["cost"] == 33.0
     assert by_session[s2]["cost"] == 25.5
-    assert {u["material_name"] for u in by_session[s1]["usages"]} == {"S31 irrigant", "S31 file"}
-    assert {u["material_name"] for u in by_session[s2]["usages"]} == {"S31 gp", "S31 sealer"}
 
     # Native usages never create legacy Treatment rows and always link session + work item.
     native = (
@@ -278,4 +295,9 @@ async def test_g13_m10_legacy_usage_untouched_and_excluded_from_work_item_cost(
         f"/api/v1/patients/{pid}/clinical-work-items/{wid}/material-cost", headers=headers
     ).json()["data"]
     assert data["usage_count"] == 1
-    assert data["total_cost"] == 20.0  # 5*4.00 only; legacy 8.00 row excluded
+    assert data["total_cost"] is None
+    admin_data = client.get(
+        f"/api/v1/patients/{pid}/clinical-work-items/{wid}/material-cost",
+        headers=make_headers(seed["admin"]),
+    ).json()["data"]
+    assert admin_data["total_cost"] == 20.0  # 5*4.00 only; legacy 8.00 row excluded

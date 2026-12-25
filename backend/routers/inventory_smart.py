@@ -11,6 +11,8 @@ from ..core.permissions import require_permission, Permission
 from ..core.tenant_context import require_tenant_id
 from ..services.inventory_learning_service import InventoryLearningService
 from ..services.material_resolution_service import MaterialResolutionService
+from ..services.tenant_time_service import get_tenant_timezone
+from ..utils.tenant_time import tenant_local_date
 from ..models import inventory as inv_models
 from backend.core.response import StandardResponse, success_response, error_response
 
@@ -87,6 +89,7 @@ async def check_availability(
     tenant_id = require_tenant_id(current_user)
     materials = request_data.get("materials", [])
     patient_id = request_data.get("patient_id")
+    today_local = None
     results = []
 
     for item in materials:
@@ -118,6 +121,9 @@ async def check_availability(
             )
             continue
 
+        if today_local is None:
+            today_local = tenant_local_date(await get_tenant_timezone(db, tenant_id))
+
         material_name = material.name
         material_type = material.type
 
@@ -127,7 +133,10 @@ async def check_availability(
             .join(inv_models.Batch)
             .where(
                 inv_models.Batch.material_id == mat_id,
+                inv_models.Batch.tenant_id == tenant_id,
+                inv_models.Batch.expiry_date >= today_local,
                 inv_models.StockItem.tenant_id == tenant_id,
+                inv_models.MaterialSession.tenant_id == tenant_id,
                 inv_models.MaterialSession.status == "ACTIVE",
             )
         )
@@ -149,18 +158,21 @@ async def check_availability(
             active_session = active_session_res.scalars().first()
 
         has_active_session = active_session is not None
+        is_virtual_session = has_active_session and material_type in ("DIVISIBLE", "REUSABLE")
         current_uses = active_session.current_uses if active_session else 0
         session_id = active_session.id if active_session else None
 
-        if has_active_session:
-            total_available = float("inf")
+        if is_virtual_session:
+            total_available = None
         else:
             stock_items_res = await db.execute(
                 select(inv_models.StockItem)
                 .join(inv_models.Batch)
                 .where(
                     inv_models.StockItem.tenant_id == tenant_id,
+                    inv_models.Batch.tenant_id == tenant_id,
                     inv_models.Batch.material_id == mat_id,
+                    inv_models.Batch.expiry_date >= today_local,
                     inv_models.StockItem.quantity > 0,
                 )
             )
@@ -170,7 +182,7 @@ async def check_availability(
         status_value = "OK"
         message = ""
 
-        if has_active_session:
+        if is_virtual_session:
             message = "جلسة مفتوحة (استهلاك افتراضي)"
             if patient_id and active_session.patient_id == patient_id:
                 message = "جلسة نشطة لهذا المريض"
@@ -186,7 +198,7 @@ async def check_availability(
                 "material_id": mat_id,
                 "material_name": material_name,
                 "material_type": material_type,
-                "available": total_available if total_available != float("inf") else 999,
+                "available": total_available,
                 "required": qty_needed,
                 "status": status_value,
                 "message": message,

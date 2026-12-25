@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Save, Plus, Scale, Brain } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getProcedureWeights, setProcedureWeight } from '@/api/inventory';
+import { getProcedureWeights, setProcedureWeight, deleteProcedureWeight } from '@/api/inventory';
 import { useProcedures } from '@/shared/context/ProceduresContext';
 import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 import { Button, ConfirmDialog, Modal } from '@/shared/ui';
@@ -40,6 +40,14 @@ const SmartLearningModal = ({ isOpen, onClose, material }) => {
             setEditingId(null);
             setNewProcName('');
             setNewProcWeight(1.0);
+        },
+    });
+
+    const deleteMutation = useMutation({
+        mutationFn: (weightId) => deleteProcedureWeight(weightId),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['procedure-weights', material?.id] });
+            setPendingDeleteWeight(null);
         },
     });
 
@@ -239,12 +247,8 @@ const SmartLearningModal = ({ isOpen, onClose, material }) => {
                 isOpen={Boolean(pendingDeleteWeight)}
                 onClose={() => setPendingDeleteWeight(null)}
                 onConfirm={() => {
-                    if (!pendingDeleteWeight || !material) return;
-                    return mutation.mutateAsync({
-                        procedure_name: pendingDeleteWeight.procedure?.name || pendingDeleteWeight.procedure_name,
-                        material_id: material.id,
-                        weight: 0,
-                    });
+                    if (!pendingDeleteWeight?.id) return;
+                    return deleteMutation.mutateAsync(pendingDeleteWeight.id);
                 }}
                 title={t('common.confirm', 'تأكيد')}
                 message={t('inventory.smart_learning.delete_confirm')}

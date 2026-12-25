@@ -30,8 +30,9 @@ const ITEMS_PER_PAGE = 25;
 
 const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
     const { t, i18n } = useTranslation();
-    const { canEditModule } = usePermissions();
+    const { canEditModule, hasPermission } = usePermissions();
     const canEditInventory = canEditModule('inventory');
+    const canManageSessions = canEditInventory || Boolean(hasPermission?.('inventory:session:use'));
     const queryClient = useQueryClient();
     const [searchQuery, setSearchQuery] = useState('');
     const [filter, setFilter] = useState('ALL');
@@ -308,7 +309,7 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                         <CircleDollarSign size={13} aria-hidden="true" />
                                         {t('inventory.table.standard_price')}
                                     </div>
-                                    <div className="font-mono text-sm font-bold tabular-nums text-text-primary" dir="ltr">{item.standard_price?.toFixed(2) || '0.00'}</div>
+                                    <div className="font-mono text-sm font-bold tabular-nums text-text-primary" dir="ltr">{item.standard_price != null ? Number(item.standard_price).toFixed(2) : '—'}</div>
                                 </div>
                             </div>
 
@@ -324,8 +325,8 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                 )}
                             </div>
 
-                            <div className={`mt-3 grid gap-2 ${canEditInventory ? 'grid-cols-[minmax(0,1fr)_2.75rem]' : 'grid-cols-1'}`}>
-                                {canEditInventory && (hasActiveSession ? (
+                            <div className={`mt-3 grid gap-2 ${canManageSessions ? 'grid-cols-[minmax(0,1fr)_2.75rem]' : 'grid-cols-1'}`}>
+                                {canManageSessions && (hasActiveSession ? (
                                     <button
                                         type="button"
                                         onClick={() => handleCloseSession(sessions[0])}
@@ -436,11 +437,11 @@ const StockList = ({ onAddMaterial, onReceiveStock, onEditMaterial }) => {
                                             </button>
                                         </td>
                                         <td className="px-5 py-4 text-sm text-text-secondary">{getMaterialTypeLabel(item)}</td>
-                                        <td className="px-5 py-4 text-start font-mono text-sm tabular-nums text-text-primary" dir="ltr">{item.standard_price?.toFixed(2) || '0.00'}</td>
+                                        <td className="px-5 py-4 text-start font-mono text-sm tabular-nums text-text-primary" dir="ltr">{item.standard_price != null ? Number(item.standard_price).toFixed(2) : '—'}</td>
                                         <td className="px-5 py-4 font-mono font-medium tabular-nums text-text-primary">{renderQuantity(item)}</td>
                                         <td className="px-5 py-4"><StatusBadge status={item.alert_status} /></td>
                                         <td className="px-5 py-4">
-                                            {canEditInventory ? (hasActiveSession ? (
+                                            {canManageSessions ? (hasActiveSession ? (
                                                 <button
                                                     type="button"
                                                     onClick={() => handleCloseSession(sessions[0])}

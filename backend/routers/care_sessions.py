@@ -745,8 +745,12 @@ async def record_care_session_materials(
 ):
     service = CareSessionMaterialService(db, current_user.tenant_id, current_user)
     usages = await service.record_material_usage(patient_id, session_id, payload)
+    reads = await service.to_usage_reads(usages)
+    from backend.core.permissions import resolve_user_permissions
+    if Permission.REPORT_READ not in resolve_user_permissions(current_user):
+        reads = [r.model_copy(update={"cost_calculated": None}) for r in reads]
     return success_response(
-        data=await service.to_usage_reads(usages),
+        data=reads,
         message="Care session materials recorded successfully",
     )
 
@@ -765,4 +769,16 @@ async def get_work_item_material_cost(
 ):
     service = CareSessionMaterialService(db, current_user.tenant_id, current_user)
     result = await service.get_work_item_material_cost(patient_id, work_item_id)
+    from backend.core.permissions import resolve_user_permissions
+    if Permission.REPORT_READ not in resolve_user_permissions(current_user):
+        redacted_sessions = [
+            s.model_copy(
+                update={
+                    "cost": None,
+                    "usages": [u.model_copy(update={"cost_calculated": None}) for u in s.usages],
+                }
+            )
+            for s in result.sessions
+        ]
+        result = result.model_copy(update={"total_cost": None, "sessions": redacted_sessions})
     return success_response(data=result, message="Work item material cost retrieved successfully")

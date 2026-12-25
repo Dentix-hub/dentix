@@ -78,6 +78,10 @@ async def seed(async_db_session):
         tenant_id=t1.id, username="s30_doc", email="s30doc@a.com",
         hashed_password="x", role="doctor", is_active=True,
     )
+    admin = models.User(
+        tenant_id=t1.id, username="s30_admin", email="s30admin@a.com",
+        hashed_password="x", role="admin", is_active=True,
+    )
     receptionist = models.User(
         tenant_id=t1.id, username="s30_recep", email="s30recep@a.com",
         hashed_password="x", role="receptionist", is_active=True,
@@ -86,7 +90,7 @@ async def seed(async_db_session):
         tenant_id=t2.id, username="s30_doc_b", email="s30docb@b.com",
         hashed_password="x", role="doctor", is_active=True,
     )
-    db.add_all([doctor, receptionist, other_doctor])
+    db.add_all([doctor, admin, receptionist, other_doctor])
     await db.flush()
 
     patient = models.Patient(
@@ -151,7 +155,7 @@ async def seed(async_db_session):
     await db.commit()
 
     return {
-        "t1": t1, "t2": t2, "doctor": doctor, "receptionist": receptionist,
+        "t1": t1, "t2": t2, "doctor": doctor, "admin": admin, "receptionist": receptionist,
         "other_doctor": other_doctor, "patient": patient, "work_item": work_item,
         "proposed_item": proposed_item, "cancelled_item": cancelled_item,
         "irrigant": irrigant, "gp": gp, "composite": composite,
@@ -249,8 +253,14 @@ async def test_record_usage_deducts_at_use_and_links_session_and_work_item(
     assert rows[0]["care_session_id"] == sid
     assert rows[0]["work_item_id"] == wid
     assert rows[0]["quantity_used"] == 3
-    assert rows[0]["cost_calculated"] == 7.5  # 3 * 2.50 batch cost
+    # Doctors without REPORT_READ see quantities with cost redacted to None.
+    assert rows[0]["cost_calculated"] is None
     assert rows[0]["material_name"] == "Irrigant NaOCl"
+    admin_cost = client.get(
+        f"/api/v1/patients/{pid}/clinical-work-items/{wid}/material-cost",
+        headers=make_headers(seed["admin"]),
+    ).json()["data"]
+    assert admin_cost["total_cost"] == 7.5  # 3 * 2.50 batch cost
 
     assert await _qty(async_db_session, seed["stock"]["irrigant"]) == 7.0
     ref = (
@@ -367,7 +377,12 @@ async def test_divisible_with_open_package_records_pending_cost(
         f"/api/v1/patients/{pid}/clinical-work-items/{wid}/material-cost", headers=headers
     ).json()["data"]
     assert cost["pending_cost_count"] == 1
-    assert cost["total_cost"] == 0.0
+    assert cost["total_cost"] is None
+    admin_cost = client.get(
+        f"/api/v1/patients/{pid}/clinical-work-items/{wid}/material-cost",
+        headers=make_headers(seed["admin"]),
+    ).json()["data"]
+    assert admin_cost["total_cost"] == 0.0
 
 
 @pytest.mark.asyncio
@@ -400,12 +415,25 @@ async def test_different_materials_per_session_and_work_item_cost_aggregation(
     assert data["work_item_id"] == wid
     assert data["usage_count"] == 2
     assert data["pending_cost_count"] == 0
-    assert data["total_cost"] == 18.0  # 4*2.50 + 2*4.00
-    by_session = {s["care_session_id"]: s for s in data["sessions"]}
+    # Doctor sees quantities/counts with costs redacted to None (never 403).
+    assert data["total_cost"] is None
+    doc_by_session = {s["care_session_id"]: s for s in data["sessions"]}
+    assert doc_by_session[s1]["cost"] is None
+    assert doc_by_session[s2]["cost"] is None
+    assert doc_by_session[s1]["usages"][0]["material_name"] == "Irrigant NaOCl"
+    assert doc_by_session[s2]["usages"][0]["material_name"] == "Gutta Percha"
+
+    # Admin with REPORT_READ sees full numeric costs.
+    admin_resp = client.get(
+        f"/api/v1/patients/{pid}/clinical-work-items/{wid}/material-cost",
+        headers=make_headers(seed["admin"]),
+    )
+    assert admin_resp.status_code == 200, admin_resp.text
+    admin_data = admin_resp.json()["data"]
+    assert admin_data["total_cost"] == 18.0  # 4*2.50 + 2*4.00
+    by_session = {s["care_session_id"]: s for s in admin_data["sessions"]}
     assert by_session[s1]["cost"] == 10.0
     assert by_session[s2]["cost"] == 8.0
-    assert by_session[s1]["usages"][0]["material_name"] == "Irrigant NaOCl"
-    assert by_session[s2]["usages"][0]["material_name"] == "Gutta Percha"
 
 
 @pytest.mark.asyncio

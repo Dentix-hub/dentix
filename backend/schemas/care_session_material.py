@@ -59,13 +59,13 @@ class WorkItemSessionMaterialCost(BaseModel):
     care_session_id: Optional[int] = None
     usage_count: int
     pending_cost_count: int
-    cost: float
+    cost: Optional[float] = None
     usages: List[CareSessionMaterialUsageRead]
 
 
 class WorkItemMaterialCostRead(BaseModel):
     work_item_id: int
-    total_cost: float
+    total_cost: Optional[float] = None
     usage_count: int
     pending_cost_count: int
     sessions: List[WorkItemSessionMaterialCost]

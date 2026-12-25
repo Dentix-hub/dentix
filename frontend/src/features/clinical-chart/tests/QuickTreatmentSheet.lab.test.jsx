@@ -38,6 +38,7 @@ vi.mock('@/api/inventory', () => ({
     getStockSummary: vi.fn().mockResolvedValue({ data: [] }),
     getMaterials: vi.fn().mockResolvedValue({ data: [] }),
     getActiveSessions: vi.fn().mockResolvedValue({ data: [] }),
+    getTreatmentMaterials: vi.fn().mockResolvedValue({ data: [] }),
 }));
 
 vi.mock('@/shared/ui', () => ({

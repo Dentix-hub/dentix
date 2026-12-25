@@ -22,6 +22,8 @@ export default function CareSessionMaterialsModal({ patientId, sessionId, workIt
         queryFn: async () => payload(await getCareSessionMaterialCost(patientId, workItemId)),
     });
     const available = Array.isArray(materials.data) ? materials.data : [];
+    const selectedMaterial = available.find((item) => String(item.id) === String(materialId));
+    const isDivisible = selectedMaterial?.type === 'DIVISIBLE';
     const recorded = usages.data?.sessions?.find((visit) => visit.care_session_id === sessionId)?.usages || [];
     const recommended = suggestions.data?.suggestions || [];
     const loadError = materials.isError || suggestions.isError || usages.isError;
@@ -32,9 +34,14 @@ export default function CareSessionMaterialsModal({ patientId, sessionId, workIt
         setSaving(true);
         setError('');
         try {
+            const numericQty = Number(quantity);
             await recordCareSessionMaterials(patientId, sessionId, {
                 work_item_id: workItemId,
-                items: [{ material_id: Number(materialId), quantity: Number(quantity) }],
+                items: [{
+                    material_id: Number(materialId),
+                    quantity: numericQty,
+                    ...(isDivisible ? { weight_score: numericQty } : {}),
+                }],
             });
             await queryClient.invalidateQueries({ queryKey: ['care-material-usages', patientId, workItemId] });
             for (const key of ['inventory-stock', 'stock-summary', 'material-stock', 'warehouse-stock', 'stock-check', 'care-material-suggestions']) {
@@ -53,7 +60,7 @@ export default function CareSessionMaterialsModal({ patientId, sessionId, workIt
     return <Modal isOpen onClose={onClose} title={t('care_session.materials_btn', 'Materials')} size="md">
         <form onSubmit={save} className="space-y-4" data-testid="care-session-materials">
             <p className="text-sm text-text-secondary">{t('care_session.materials_explicit_use', 'Select the material actually used. Recording usage deducts stock for this procedure and visit.')}</p>
-            {recommended.length > 0 && <p className="text-xs text-text-secondary">{t('care_session.suggested_materials', 'Suggestions')}: {recommended.map((item) => item.material_name || item.category_name || item.category_name_ar).filter(Boolean).join(', ')}</p>}
+            {recommended.length > 0 && <p className="text-xs text-text-secondary">{t('care_session.suggested_materials', 'Suggestions')}: {recommended.map((item) => item.material?.name || item.material_name || item.category_name || item.category_name_ar).filter(Boolean).join(', ')}</p>}
             {loadError && <p role="alert">{t('care_session.material_load_error', 'Unable to load materials or recorded usage. Close and try again.')}</p>}
             <label className="block text-sm">{t('care_session.material', 'Material')}
                 <select aria-label={t('care_session.material', 'Material')} value={materialId} onChange={(event) => setMaterialId(event.target.value)} required className="mt-1 w-full rounded-xl border border-border bg-surface p-2">
@@ -61,8 +68,8 @@ export default function CareSessionMaterialsModal({ patientId, sessionId, workIt
                     {available.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.base_unit})</option>)}
                 </select>
             </label>
-            <label className="block text-sm">{t('care_session.material_quantity', 'Quantity used')}
-                <input aria-label={t('care_session.material_quantity', 'Quantity used')} type="number" min="0.000001" step="any" value={quantity} onChange={(event) => setQuantity(event.target.value)} required className="mt-1 w-full rounded-xl border border-border bg-surface p-2" />
+            <label className="block text-sm">{isDivisible ? t('care_session.material_weight', 'Relative weight') : t('care_session.material_quantity', 'Quantity used')}
+                <input aria-label={isDivisible ? t('care_session.material_weight', 'Relative weight') : t('care_session.material_quantity', 'Quantity used')} type="number" min="0.000001" step="any" value={quantity} onChange={(event) => setQuantity(event.target.value)} required className="mt-1 w-full rounded-xl border border-border bg-surface p-2" />
             </label>
             {error && <p role="alert" className="text-sm text-danger">{error}</p>}
             <Button type="submit" disabled={saving || materials.isPending || loadError}>{saving ? t('common.saving', 'Saving...') : t('care_session.record_material_use', 'Record usage')}</Button>

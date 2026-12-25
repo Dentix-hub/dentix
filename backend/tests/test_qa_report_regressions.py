@@ -332,7 +332,8 @@ def test_qa10_qa11_qa12_qa13_inventory_serialization_and_validation(client, admi
     assert stock_item["warehouse"]["id"] == wh1_id
     assert stock_item["batch"]["material"]["id"] == mat_id
 
-    # QA-12: transfer stock returns 200 and negative transfer returns 422
+    # QA-12: transfer stock returns 200 for full package (packaging_ratio=10.0),
+    # rejects negative transfer (422), and rejects partial package transfer (400)
     bad_xfer = client.post(
         "/api/v1/inventory/transfer",
         json={"stock_item_id": stock_item["id"], "target_warehouse_id": wh2_id, "quantity": -1},
@@ -340,13 +341,20 @@ def test_qa10_qa11_qa12_qa13_inventory_serialization_and_validation(client, admi
     )
     assert bad_xfer.status_code == 422
 
-    xfer_res = client.post(
+    partial_xfer = client.post(
         "/api/v1/inventory/transfer",
         json={"stock_item_id": stock_item["id"], "target_warehouse_id": wh2_id, "quantity": 4},
         headers=admin_headers,
     )
+    assert partial_xfer.status_code == 400, partial_xfer.text
+
+    xfer_res = client.post(
+        "/api/v1/inventory/transfer",
+        json={"stock_item_id": stock_item["id"], "target_warehouse_id": wh2_id, "quantity": 10},
+        headers=admin_headers,
+    )
     assert xfer_res.status_code == 200, xfer_res.text
-    assert xfer_res.json()["data"]["change_amount"] == 4
+    assert xfer_res.json()["data"]["change_amount"] == 10
 
 
 def test_qa14_qa15_prescription_validation_and_delete(client, db_session, test_patient, admin_headers):

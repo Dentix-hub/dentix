@@ -7,10 +7,13 @@ import LoadingSpinner from '@/shared/ui/LoadingSpinner';
 import { Badge, Button, Modal, toast } from '@/shared/ui';
 import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
+import { usePermissions } from '@/auth/usePermissions';
 import { inventoryKeys } from '../queryKeys';
 
 const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }) => {
     const { t, i18n } = useTranslation();
+    const { canEditModule } = usePermissions();
+    const canEditInventory = canEditModule('inventory');
     const tenantTimezone = useTenantStore((state) => state.tenant?.timezone);
     const isArabic = String(i18n?.resolvedLanguage || i18n?.language || 'ar').toLowerCase().startsWith('ar');
     const dateLocale = isArabic ? 'ar-EG' : 'en-US';
@@ -40,7 +43,7 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                 type: material.type || material.material_type || 'NON_DIVISIBLE',
                 base_unit: material.base_unit || material.unit || '',
                 packaging_ratio: material.packaging_ratio || 1.0,
-                standard_price: material.standard_price || 0.0,
+                standard_price: material.standard_price ?? '',
             });
         }
     }, [material]);
@@ -54,10 +57,15 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
         return map;
     }, [activeSessions]);
 
+    const isLocked = Boolean(material?.has_history) || (Array.isArray(stockItems) && stockItems.length > 0);
+
     const handleSaveSettings = async () => {
         setIsSaving(true);
         try {
-            await updateMaterial(materialId, formData);
+            const payload = isLocked
+                ? { standard_price: formData.standard_price }
+                : formData;
+            await updateMaterial(materialId, payload);
             setIsEditing(false);
             await queryClient.invalidateQueries({ queryKey: inventoryKeys.stockRoot() });
             await queryClient.invalidateQueries({ queryKey: inventoryKeys.materials });
@@ -65,7 +73,12 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
             onClose();
         } catch (error) {
             logger.error('Failed to update material', error);
-            toast.error(t('inventory.material_details.messages.update_fail'));
+            const detail = error?.response?.data?.detail;
+            toast.error(
+                typeof detail === 'string' && detail
+                    ? detail
+                    : t('inventory.material_details.messages.update_fail')
+            );
         } finally {
             setIsSaving(false);
         }
@@ -109,7 +122,7 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                                 <Settings size={16} aria-hidden="true" />
                                 {t('inventory.material_details.settings.title')}
                             </h3>
-                            {!isEditing ? (
+                            {canEditInventory && (!isEditing ? (
                                 <Button
                                     type="button"
                                     variant="ghost"
@@ -138,8 +151,23 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                                         {t('inventory.material_details.settings.save')}
                                     </Button>
                                 </div>
-                            )}
+                            ))}
                         </div>
+
+                        {isEditing && isLocked && (
+                            <p
+                                role="note"
+                                className="mb-3 flex items-center gap-2 rounded-control border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200"
+                            >
+                                <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
+                                <span>
+                                    {t(
+                                        'inventory.material_details.settings.locked_notice',
+                                        'لا يمكن تعديل النوع أو الوحدة أو معامل التعبئة لوجود حركات أو جلسات سابقة للمادة.'
+                                    )}
+                                </span>
+                            </p>
+                        )}
 
                         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4">
                             <div>
@@ -147,8 +175,9 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                                 {isEditing ? (
                                     <select
                                         value={formData.type}
+                                        disabled={isLocked}
                                         onChange={(e) => setFormData({ ...formData, type: e.target.value })}
-                                        className="w-full rounded-control border border-border bg-input p-2 text-sm text-text-primary"
+                                        className="w-full rounded-control border border-border bg-input p-2 text-sm text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
                                     >
                                         <option value="NON_DIVISIBLE">{t('inventory.material_details.settings.type_indivisible')}</option>
                                         <option value="DIVISIBLE">{t('inventory.material_details.settings.type_divisible')}</option>
@@ -170,9 +199,10 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                                     <input
                                         type="text"
                                         value={formData.base_unit}
+                                        disabled={isLocked}
                                         onChange={(e) => setFormData({ ...formData, base_unit: e.target.value })}
                                         placeholder={t('inventory.material_details.unit_placeholder', 'e.g., ml, g, pcs')}
-                                        className="w-full rounded-control border border-border bg-input p-2 text-sm text-text-primary"
+                                        className="w-full rounded-control border border-border bg-input p-2 text-sm text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
                                     />
                                 ) : (
                                     <span className="text-sm font-medium text-text-primary">{formData.base_unit || '-'}</span>
@@ -184,16 +214,17 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                                     <input
                                         type="number"
                                         value={formData.packaging_ratio}
+                                        disabled={isLocked}
                                         onChange={(e) => setFormData({ ...formData, packaging_ratio: parseFloat(e.target.value) })}
                                         step="0.01"
-                                        className="w-full rounded-control border border-border bg-input p-2 text-sm text-text-primary tabular-nums"
+                                        className="w-full rounded-control border border-border bg-input p-2 text-sm text-text-primary tabular-nums disabled:cursor-not-allowed disabled:opacity-60"
                                     />
                                 ) : (
                                     <span className="text-sm font-medium text-text-primary tabular-nums">{formData.packaging_ratio}</span>
                                 )}
                             </div>
                             <div>
-                                <label className="mb-1 block text-xs text-text-secondary">{t('inventory.material_details.settings.price')}</label>
+                                <label className="mb-1 block text-xs text-text-secondary">{t('inventory.material_details.settings.reference_package_price', 'سعر العبوة المرجعي')}</label>
                                 {isEditing ? (
                                     <input
                                         type="number"
@@ -203,7 +234,7 @@ const MaterialDetailsModal = ({ isOpen, onClose, material, activeSessions = [] }
                                     />
                                 ) : (
                                     <span className="text-sm font-medium text-text-primary tabular-nums">
-                                        {formData.standard_price || 0} {t('common.currency', 'EGP')}
+                                        {material.standard_price != null ? `${formData.standard_price} ${t('common.currency', 'EGP')}` : '—'}
                                     </span>
                                 )}
                             </div>
