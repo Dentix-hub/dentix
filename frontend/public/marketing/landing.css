@@ -1,4 +1,4 @@
-/* Dentix Landing Page — 100% Real Product · Apple/Google Studio Craft (Zero-JS) */
+/* Dentix landing page — static content with progressive enhancements */
 @font-face {
   font-family: Cairo;
   src: url('/marketing/fonts/cairo-arabic.woff2') format('woff2');
@@ -3127,3 +3127,225 @@ body.is-footer-visible .chapter-dock {
     margin-inline: auto;
   }
 }
+
+/* Clinic preview */
+.clinic-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
+  gap: clamp(24px, 3vw, 48px);
+  align-items: center;
+  padding-block: 36px 48px;
+  isolation: isolate;
+}
+.clinic-stage .hero-header {
+  min-width: 0;
+  text-align: start;
+  margin: 0;
+  z-index: 1;
+}
+.stage-label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #95ede3;
+}
+.stage-label::before {
+  content: "";
+  width: 34px;
+  height: 1px;
+  background: currentColor;
+}
+.clinic-stage .hero-title {
+  margin-block: 18px;
+  font-size: clamp(35px, 4.1vw, 56px);
+  line-height: 1.32;
+}
+:lang(en) .clinic-stage .hero-title {
+  font-size: clamp(30px, 3.3vw, 44px);
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+.clinic-stage .hero-title span { color: #60ecda; }
+.clinic-stage .hero-description {
+  margin-inline: 0;
+  max-width: 48ch;
+  font-size: clamp(16px, 1.45vw, 19px);
+  line-height: 1.85;
+}
+.clinic-stage .hero-cta-group {
+  margin-block: 24px 10px;
+  justify-content: start;
+  flex-direction: row;
+}
+.stage-start {
+  background: #63f3d8;
+  color: #042426;
+  box-shadow: 0 8px 30px #2dd4bf1f;
+}
+.stage-start:hover { background: #a3ffe9; color: #042426; }
+.stage-offer { color: #b6cadb; font-size: 14px; }
+.stage-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 22px;
+  margin-top: 16px;
+  color: #a2f8ea;
+  font-size: 15px;
+  font-weight: 700;
+}
+.stage-links a { color: inherit; padding-block: 6px; }
+.stage-links a:hover { text-decoration: underline; }
+.screen-tour {
+  min-width: 0;
+  background: #0b2033;
+  border-radius: 22px;
+  border: 1px solid #ffffff2e;
+  box-shadow: 0 24px 64px #010b187a, 0 0 80px #28cfbf13;
+  scroll-margin-top: 95px;
+}
+.tour-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 8px;
+  gap: 3px;
+}
+.screen-tour button {
+  appearance: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  color: #d9ebf9;
+  border: 0;
+  background: transparent;
+  min-height: 44px;
+  border-radius: 14px;
+  padding: 4px;
+  line-height: 1.4;
+}
+.screen-tour button:focus-visible { outline: 3px solid #10b981; outline-offset: 1px; }
+.tour-tabs button:hover { background: #193950; }
+.tour-tabs [aria-pressed="true"], .tour-tabs [aria-pressed="true"]:hover {
+  background: #93f4e4;
+  color: #042a31;
+}
+.tour-frame {
+  position: relative;
+  aspect-ratio: 1440 / 1000;
+  overflow: hidden;
+  background: #f1f8ff;
+}
+.tour-frame img { width: 100%; transform-origin: 0 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .tour-frame img { transition: transform 320ms cubic-bezier(.22, .8, .3, 1); }
+}
+.tour-frame .tour-point {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  padding: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: radial-gradient(circle, #064d87 47%, white 49% 54%, #00b5cb55 57% 70%, transparent 71%);
+  box-shadow: 0 4px 14px #07456733;
+  font-size: 16px;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+.tour-point:hover, .tour-point[aria-pressed="true"] {
+  background: radial-gradient(circle, #006f68 47%, white 49% 54%, #00dbc855 57% 70%, transparent 71%);
+}
+.tour-frame.zoomed .tour-point {
+  top: auto !important;
+  bottom: 6px;
+  left: 50% !important;
+}
+.zoomed .tour-point:nth-of-type(1) { margin-left: -50px; }
+.zoomed .tour-point:nth-of-type(3) { margin-left: 50px; }
+.tour-frame.zoomed .tour-point { transform: translateX(-50%); }
+.tour-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 20px;
+  min-height: 116px;
+}
+.tour-legend strong { color: #93f4e4; font-size: 16px; }
+.tour-legend p { font-size: 14px; color: #dce9f5; margin-top: 4px; line-height: 1.65; }
+.tour-legend .tour-back { flex: none; padding-inline: 10px; border: 1px solid #bedce66b; }
+.tour-legend .tour-back:hover { background: #21405b; }
+.clinic-stage .hero-reel-wrap { min-width: 0; }
+@media (max-width: 1000px) {
+  .tour-tabs button { font-size: 12px; }
+  .tour-legend { padding: 14px; gap: 8px; }
+}
+@media (max-width: 800px) {
+  .screen-tour { width: 100%; max-width: 620px; margin-inline: auto; }
+  .tour-legend { flex-wrap: wrap; min-height: 104px; }
+  .tour-legend .tour-back { min-height: 40px; }
+}
+@media (max-width: 480px) {
+  .tour-tabs { padding: 5px; gap: 0; }
+  .tour-tabs button { padding: 3px; font-size: 11.5px; overflow-wrap: anywhere; }
+  .tour-legend strong { font-size: 15px; }
+  .tour-frame .tour-point { width: 40px; min-height: 40px; font-size: 14px; }
+}
+
+@media (max-width: 1000px) {
+  .clinic-stage .btn { font-size: 14px; min-height: 48px; padding: 12px 15px; }
+}
+@media (max-width: 800px) {
+  .clinic-stage { grid-template-columns: minmax(0, 1fr); padding-block: 20px 12px; }
+  .clinic-stage .hero-header { text-align: center; margin-inline: auto; }
+  .stage-label, .stage-links, .clinic-stage .hero-cta-group { justify-content: center; }
+  .stage-label::after { content: ""; width: 34px; height: 1px; background: currentColor; }
+  .clinic-stage .hero-title { font-size: clamp(32px, 9vw, 46px); margin-block: 12px; }
+  :lang(en) .clinic-stage .hero-title { font-size: clamp(26px, 7.9vw, 42px); }
+  .clinic-stage .hero-description { margin-inline: auto; font-size: 16px; line-height: 1.65; }
+  .clinic-stage .hero-cta-group { gap: 8px; margin-block: 18px 8px; }
+  .stage-links { margin-top: 6px; font-size: 14px; gap: 4px 14px; }
+}
+@media (max-width: 480px) {
+  .clinic-stage .btn { padding: 10px 12px; font-size: 13px; gap: 5px; }
+  .stage-offer, .stage-links { font-size: 13px; }
+}
+@media (max-width: 359px) {
+  .clinic-stage .hero-cta-group { flex-direction: column; align-items: stretch; }
+}
+.plan-picker:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 0 auto 28px;
+  max-width: 800px;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  border-radius: 18px;
+  background: var(--obsidian-elevated);
+  color: #e0eef8;
+  font-size: 14px;
+  font-weight: 600;
+}
+.plan-picker label, .plan-picker > div { flex: 1 1 180px; }
+.plan-picker select {
+  display: block;
+  width: 100%;
+  border: 1px solid #ffffff55;
+  border-radius: 10px;
+  padding: 6px 12px;
+  margin-top: 6px;
+  min-height: 44px;
+  font: inherit;
+  font-size: 16px;
+  background: #f0fdfa;
+  color: #082f49;
+}
+.plan-picker > div { text-align: center; flex-grow: 1.4; }
+.plan-picker output, .plan-picker a { font-size: 17px; color: #63f3d8; font-weight: 700; }
+.plan-picker output { display: block; }
+.pricing-card.is-match { outline: 3px solid var(--teal); outline-offset: 2px; }

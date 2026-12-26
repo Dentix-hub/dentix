@@ -205,64 +205,64 @@
     }
   }
 
-  function initHeroDepth() {
-    if (!finePointer || reducedMotion) return;
-    const hero = document.querySelector('.hero-section');
-    const wrap = hero && hero.querySelector('.hero-reel-wrap');
-    if (!hero || !wrap) return;
+  // Each screenshot uses its own physical coordinates, including the Arabic UI.
+  function initScreenTour() {
+    const tour = document.getElementById('tour');
+    if (!tour) return;
+    const tabs = tour.querySelectorAll('[data-screen]');
+    const back = tour.querySelector('.tour-back');
+    const title = tour.querySelector('strong');
+    const note = tour.querySelector('p');
+    const intro = [title.textContent, note.textContent];
+    let frame;
+    let selected;
 
-    let raf = 0;
-    let clientX = 0;
-    let clientY = 0;
-
-    function updateTilt() {
-      raf = 0;
-      if (window.innerWidth <= 960) {
-        wrap.style.setProperty('--tilt-x', '0deg');
-        wrap.style.setProperty('--tilt-y', '0deg');
-        return;
-      }
-      const rect = hero.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const nx = clamp(((clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
-      const ny = clamp(((clientY - rect.top) / rect.height) * 2 - 1, -1, 1);
-      wrap.style.setProperty('--tilt-x', `${(-ny * 1.4).toFixed(2)}deg`);
-      wrap.style.setProperty('--tilt-y', `${(nx * 1.8).toFixed(2)}deg`);
-    }
-
-    hero.addEventListener('pointermove', (e) => {
-      if (e.pointerType !== 'mouse') return;
-      clientX = e.clientX;
-      clientY = e.clientY;
-      if (!raf) raf = window.requestAnimationFrame(updateTilt);
-    });
-
-    hero.addEventListener('pointerleave', () => {
-      if (raf) {
-        window.cancelAnimationFrame(raf);
-        raf = 0;
-      }
-      wrap.style.setProperty('--tilt-x', '0deg');
-      wrap.style.setProperty('--tilt-y', '0deg');
-    });
-  }
-
-  function initHeroChapters() {
-    if (reducedMotion) return;
-    const reel = document.querySelector('.hero-reel');
-    if (!reel || typeof reel.getAnimations !== 'function') return;
-
-    const chapters = reel.querySelectorAll('.reel-chapter[data-chapter]');
-    for (const chapter of chapters) {
-      chapter.addEventListener('click', () => {
-        const idx = Number(chapter.getAttribute('data-chapter'));
-        if (!Number.isFinite(idx)) return;
-        const targetMs = idx * 4000 + 800;
-        for (const anim of reel.getAnimations({ subtree: true })) {
-          anim.currentTime = targetMs;
-        }
+    function focusPoint(point) {
+      selected = point;
+      frame.classList.toggle('zoomed', Boolean(point));
+      back.hidden = !point;
+      title.textContent = point ? point.getAttribute('aria-label') : intro[0];
+      note.textContent = point ? point.dataset.note : intro[1];
+      frame.querySelectorAll('.tour-point').forEach((pin) => {
+        pin.setAttribute('aria-pressed', String(pin === point));
       });
+      // Keep the selected detail centred unless doing so would expose an edge.
+      const image = frame.querySelector('img');
+      const offset = n => clamp(50 - 3 * n, -200, 0);
+      image.style.transform = point
+        ? `translate(${offset(point.dataset.x)}%, ${offset(point.dataset.y)}%) scale(3)`
+        : '';
     }
+
+    function selectScreen(active) {
+      tabs.forEach((tab) => {
+        const panel = document.getElementById(tab.getAttribute('aria-controls'));
+        panel.hidden = tab !== active;
+        tab.setAttribute('aria-pressed', String(tab === active));
+        if (!panel.hidden) frame = panel;
+      });
+      focusPoint(null);
+    }
+
+    tour.querySelectorAll('.tour-point').forEach((pin) => {
+      pin.style.left = pin.dataset.x + '%';
+      pin.style.top = pin.dataset.y + '%';
+      pin.addEventListener('click', () => focusPoint(selected === pin ? null : pin));
+    });
+    tabs.forEach((tab) => tab.addEventListener('click', () => selectScreen(tab)));
+    function restore() {
+      const last = selected;
+      focusPoint(null);
+      if (last) last.focus({ preventScroll: true });
+    }
+    back.addEventListener('click', restore);
+    tour.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && selected) restore();
+    });
+    selectScreen(tabs[0]);
+    document.querySelector('.hero-reel-wrap').hidden = true;
+    document.getElementById('explore-screens').href = '#tour';
+    tour.hidden = false;
   }
 
   function initWorkflowJumps() {
@@ -401,11 +401,35 @@
     updateScroll();
   }
 
+  document.querySelectorAll('.nav-drawer a').forEach((link) => {
+    link.addEventListener('click', () => { link.closest('details').open = false; });
+  });
+  function initPlanPicker() {
+    const picker = document.querySelector('.plan-picker');
+    if (!picker) return;
+    const cards = [...document.querySelectorAll('.pricing-card')];
+    const seats = picker.querySelector('#team-size');
+    const usage = picker.querySelector('#ai-usage');
+    function matchPlan() {
+      const plan = cards.find(({ dataset: d }) =>
+        Number(d.maxUsers) >= seats.value && Number(d.aiDailyLimit) >= usage.value);
+      picker.querySelector('output').textContent = plan
+        ? plan.querySelector('.pricing-name').textContent + ' · ' + plan.querySelector('.pricing-amount').textContent
+        : '';
+      picker.querySelector('a').hidden = Boolean(plan);
+      picker.querySelector('span').hidden = !plan;
+      cards.forEach((card) => card.classList.toggle('is-match', card === plan));
+    }
+    picker.addEventListener('change', matchPlan);
+    matchPlan();
+    picker.hidden = false;
+  }
+
+  initPlanPicker();
+  initScreenTour();
   initCompareSlider();
   initSlidingTabs();
   initSpotlight();
-  initHeroDepth();
-  initHeroChapters();
   initWorkflowJumps();
   initScrollChoreography();
 })();

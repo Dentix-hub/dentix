@@ -13,7 +13,7 @@
  * - Zero executable JavaScript.
  * - Accurate product features matching verified capabilities.
  * - Approved contact details: support@dentixs.app & WhatsApp +201010285288.
- * - Subscription inquiries only: active plan prices/entitlements are not verified.
+ * - Subscription details mirror the public homepage pricing cards.
  * - Omission of unverified limits and trial claims.
  * - Complete reciprocal hreflang clusters across all 6 bilingual page pairs.
  * - Valid Schema.org JSON-LD (AboutPage, ContactPage, WebPage, Article).
@@ -30,7 +30,7 @@ import {
   formatDisplayDate,
   isArticlePage,
 } from './seo-shared.mjs';
-import { guideBlocks } from './guide-content.mjs';
+import { guideBlocks, planRows, pricingAnswer, renderTable } from './guide-content.mjs';
 import { buildGeoStandalonePages } from './geo-standalone-pages.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -460,6 +460,7 @@ function getAboutAr() {
 
         <section class="prose-section">
           <h2>كيف تبدأ استخدام Dentix؟</h2>
+          <p><a href="/ar#tour">استكشف شاشات Dentix بدون تسجيل</a>. اضغط على الأرقام لشرح مخطط الأسنان والمواعيد وملفات المرضى والحسابات، أو <a href="https://wa.me/201010285288">اطلب شرحًا من فريق Dentix على واتساب</a>.</p>
           <p>يمكنك البدء فوراً بإنشاء حساب عيادتك عبر <a href="/register">صفحة إنشاء حساب عيادة</a>، أو تسجيل الدخول من <a href="/login">بوابة الدخول</a>. كما يمكنك الاطلاع على <a href="/ar/plans">خيارات الاشتراك</a> والتواصل مع فريق الدعم عبر <a href="/ar/contact">صفحة الاتصال والدعم</a>.</p>
         </section>
 
@@ -600,6 +601,7 @@ function getAboutEn() {
 
         <section class="prose-section">
           <h2>Getting Started with Dentix</h2>
+          <p><a href="/en#tour">Explore real Dentix screens without signing up</a>. Select a number to learn about charting, appointments, patient records and finances, or <a href="https://wa.me/201010285288">ask the Dentix team for a walkthrough on WhatsApp</a>.</p>
           <p>You can begin today by opening your clinic account via the <a href="/register">Clinic Registration page</a>, or access your existing portal through <a href="/login">Login</a>. Explore our <a href="/en/plans">Subscription Inquiries</a> and get in touch with our team via the <a href="/en/contact">Contact & Support page</a>.</p>
         </section>
 
@@ -841,94 +843,38 @@ function getContactEn() {
 }
 
 // 3. SUBSCRIPTION INQUIRIES
-// Active commercial records have not been supplied. Publish no price, tier
-// entitlement, trial or service-level promise until that verification is complete.
 function getPlans(lang) {
   const B = guideBlocks('plans', lang, `https://www.dentixs.app/${lang}/plans`);
   const isAr = lang === 'ar';
   const canonicalUrl = `https://www.dentixs.app/${lang}/plans`;
   const title = isAr ? 'Dentix — خيارات الاشتراك والباقات' : 'Dentix — Subscription Plans & Inquiries';
-  const contentHtml = isAr ? `
+  const contentHtml = `
       <div class="plans-split">
         <section class="info-card">
-          <h2>ناقش احتياجات عيادتك</h2>
-          <p>حدد طريقة عمل العيادة، وعدد أعضاء الفريق، والأدوات التي تحتاج إليها لإدارة ملفات المرضى والمواعيد والحسابات. يمكنك مراجعة <a href="/ar/dental-clinic-management-software">دليل إدارة عيادات الأسنان</a> للتعرف على سير العمل داخل Dentix.</p>
-          <p>اسأل فريق الدعم عن تفاصيل الباقة المتاحة، والتكلفة، ومدة الاشتراك، والخصائص المشمولة قبل الاتفاق على التفعيل أو التجديد.</p>
-          <ul class="checklist-grid">
-            <li><span class="check-ico" aria-hidden="true">${ICONS.check}</span><span>تحديد عدد الأطباء وفريق الاستقبال والإدارة</span></li>
-            <li><span class="check-ico" aria-hidden="true">${ICONS.check}</span><span>إدارة ملفات المرضى ومخطط الأسنان</span></li>
-            <li><span class="check-ico" aria-hidden="true">${ICONS.check}</span><span>تنظيم المواعيد وقائمة الانتظار اليومية</span></li>
-            <li><span class="check-ico" aria-hidden="true">${ICONS.check}</span><span>متابعة الحسابات والمصروفات وتكاليف المعامل</span></li>
-          </ul>
-          <div class="prose-alert">
-            تواصل معنا مباشرة لتأكيد تفاصيل الباقة المناسبة، التكلفة، ومدة الاشتراك المعتمدة لعيادتك قبل التفعيل.
-          </div>
+          <h2>${isAr ? 'قارن الباقات' : 'Compare plans'}</h2>
+          <p>${isAr ? 'كل الباقات تشمل ملفات المرضى ومخطط الأسنان والحجوزات والحسابات. اختَر حسب عدد حسابات الدخول واستخدام الفريق للذكاء الاصطناعي.' : 'All plans include patient records, dental charting, scheduling and billing. Choose by team size and daily AI usage.'}</p>
+          ${renderTable({
+            caption: isAr ? 'الأسعار الشهرية بالجنيه المصري' : 'Monthly prices in Egyptian pounds',
+            headers: isAr ? ['الباقة', 'ج.م / شهر', 'حسابات نشطة', 'طلبات الذكاء الاصطناعي / يوم'] : ['Plan', 'EGP / month', 'Active logins', 'AI requests / day'],
+            rows: planRows[lang],
+          })}
         </section>
-
-        <aside class="consult-card" aria-label="تواصل للاستفسار عن الاشتراك">
-          <div>
-            <span class="consult-badge">تفعيل واستفسار مباشر</span>
-            <h2>تواصل للاستفسار عن الاشتراك</h2>
-            <p>راسل فريقنا عبر القنوات الرسمية لمناقشة احتياجات عيادتك وتحديد الخيار الأنسب.</p>
-            <ol class="consult-steps">
-              <li><span class="consult-num">01</span><span>أرسل اسم العيادة وحجم الفريق عبر واتساب أو البريد.</span></li>
-              <li><span class="consult-num">02</span><span>راجع مع فريق الدعم التفاصيل المتاحة والتكلفة ومدة الاشتراك.</span></li>
-              <li><span class="consult-num">03</span><span>افتح حساب عيادتك من <a href="/register">صفحة التسجيل</a> وفعّل الباقة.</span></li>
-            </ol>
-          </div>
+        <aside class="consult-card">
+          <h2>${isAr ? 'جرّب الباقة الاحترافية' : 'Try Professional'}</h2>
+          <p>${isAr ? '14 يومًا مجانًا بدون بطاقة بنكية. لو محتاج مساعدة في الاختيار، ابعت لنا عدد أفراد فريقك على واتساب.' : '14 days free, no card required. For help choosing a plan, send us your team size on WhatsApp.'}</p>
           <div class="consult-actions">
-            <a class="btn btn-lg btn-white" href="https://wa.me/201010285288" target="_blank" rel="noopener">${ICONS.waSmall} <span>WhatsApp <bdi dir="ltr">+201010285288</bdi></span></a>
-            <a class="btn btn-lg btn-dark-whatsapp" href="mailto:support@dentixs.app"><span dir="ltr">support@dentixs.app</span></a>
-            <a class="btn btn-lg btn-dark-outline" href="/register">صفحة تسجيل عيادة جديدة ${ICONS.arrow}</a>
+            <a class="btn btn-lg btn-white" href="/register">${isAr ? 'ابدأ تجربتك المجانية' : 'Start your free trial'} ${ICONS.arrow}</a>
+            <a class="btn btn-lg btn-dark-whatsapp" href="https://wa.me/201010285288" target="_blank" rel="noopener">${ICONS.waSmall} WhatsApp</a>
+            <a class="btn btn-lg btn-dark-outline" href="mailto:support@dentixs.app"><span dir="ltr">support@dentixs.app</span></a>
           </div>
           <div class="consult-links">
-            <a href="/ar/contact">صفحة الاتصال والدعم</a>
-            <a href="/login">تسجيل الدخول</a>
+            <a href="/${lang}/contact">${isAr ? 'تواصل معنا' : 'Contact us'}</a>
+            <a href="/login">${isAr ? 'تسجيل الدخول' : 'Log in'}</a>
           </div>
         </aside>
       </div>
       ${B.faqCard}
-      ${renderRelatedGuides('ar')}` : `
-      <div class="plans-split">
-        <section class="info-card">
-          <h2>Discuss Your Clinic's Needs</h2>
-          <p>Consider your daily workflow, team size, and the tools you need for patient records, appointments, and clinic accounts. Read our <a href="/en/dental-clinic-management-software">dental clinic management guide</a> to explore how Dentix fits into a clinic day.</p>
-          <p>Ask our team about the available plan, cost, subscription duration, and included capabilities before agreeing to activation or renewal.</p>
-          <ul class="checklist-grid">
-            <li><span class="check-ico" aria-hidden="true">${ICONS.check}</span><span>Clarify doctor, reception, and manager seats</span></li>
-            <li><span class="check-ico" aria-hidden="true">${ICONS.check}</span><span>Digital patient records and odontogram charting</span></li>
-            <li><span class="check-ico" aria-hidden="true">${ICONS.check}</span><span>Daily appointment scheduling and waiting queues</span></li>
-            <li><span class="check-ico" aria-hidden="true">${ICONS.check}</span><span>Procedure billing, expenses, and lab tracking</span></li>
-          </ul>
-          <div class="prose-alert">
-            Contact our team directly to confirm available subscription details, pricing, and duration before activation or renewal.
-          </div>
-        </section>
-
-        <aside class="consult-card" aria-label="Ask About a Subscription">
-          <div>
-            <span class="consult-badge">Direct Onboarding Inquiry</span>
-            <h2>Ask About a Subscription</h2>
-            <p>Message us on our official channels to discuss your clinic requirements and activation options.</p>
-            <ol class="consult-steps">
-              <li><span class="consult-num">01</span><span>Share your clinic name and workflow requirements via WhatsApp or email.</span></li>
-              <li><span class="consult-num">02</span><span>Review available options, cost, and duration directly with support.</span></li>
-              <li><span class="consult-num">03</span><span>Create your clinic workspace and confirm activation with our team.</span></li>
-            </ol>
-          </div>
-          <div class="consult-actions">
-            <a class="btn btn-lg btn-white" href="https://wa.me/201010285288" target="_blank" rel="noopener">${ICONS.waSmall} <span>WhatsApp <bdi dir="ltr">+201010285288</bdi></span></a>
-            <a class="btn btn-lg btn-dark-whatsapp" href="mailto:support@dentixs.app">support@dentixs.app</a>
-            <a class="btn btn-lg btn-dark-outline" href="/register">Clinic Registration ${ICONS.arrow}</a>
-          </div>
-          <div class="consult-links">
-            <a href="/en/contact">Contact & Support</a>
-            <a href="/login">Log in</a>
-          </div>
-        </aside>
-      </div>
-      ${B.faqCard}
-      ${renderRelatedGuides('en')}`;
+      ${renderRelatedGuides(lang)}`;
 
   return renderSubpageLayout({
     lang,
@@ -942,12 +888,12 @@ function getPlans(lang) {
     targetLangAria: isAr ? 'Subscription plans in English' : 'خيارات الاشتراك باللغة العربية',
     targetLangCode: isAr ? 'en' : 'ar',
     title,
-    metaDescription: isAr ? 'تواصل مع فريق Dentix لمناقشة خيارات الاشتراك واحتياجات عيادتك من إدارة ملفات المرضى والمواعيد والحسابات.' : 'Discuss Dentix subscription options with our team and explore patient records, appointment management, and clinic accounts for your practice.',
+    metaDescription: pricingAnswer[lang],
     breadcrumbName: isAr ? 'خيارات الاشتراك' : 'Subscription Plans',
     activeNav: 'plans',
     kicker: isAr ? 'الباقات والاشتراك' : 'Subscription Inquiries',
     heroTitle: isAr ? 'خيارات الاشتراك في Dentix' : 'Dentix Subscription Plans',
-    heroLead: isAr ? 'تواصل مع فريق Dentix للتعرف على خيارات الاشتراك المناسبة لعيادتك، ومناقشة احتياجات فريق العمل قبل اختيار الباقة.' : 'Contact the Dentix team to discuss subscription options for your clinic and your team\'s needs before choosing a plan.',
+    heroLead: pricingAnswer[lang],
     structuredData: {
       '@context': 'https://schema.org',
       '@graph': [

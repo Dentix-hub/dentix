@@ -25,6 +25,17 @@ const esc = (value) =>
 const WHO_URL = 'https://www.who.int/news-room/fact-sheets/detail/oral-health';
 const ADA_URL = 'https://www.mouthhealthy.org/all-topics-a-z/baby-teeth';
 
+// Same monthly prices, active logins and daily AI requests as the home cards.
+export const planRows = {
+  ar: [['الأساسية', '200', '2', '2'], ['الاحترافية', '400', '5', '10'], ['الأعمال', '1000', '15', '30']],
+  en: [['Essential', '200', '2', '2'], ['Professional', '400', '5', '10'], ['Business', '1000', '15', '30']],
+};
+
+export const pricingAnswer = {
+  ar: planRows.ar.map(([name, cost]) => `${name} ${cost} ج.م`).join('، ') + ' شهريًا. جرّب الباقة الاحترافية مجانًا لمدة 14 يومًا بدون بطاقة بنكية.',
+  en: planRows.en.map(([name, cost]) => `${name} EGP ${cost}`).join(', ') + ' per month. Try Professional free for 14 days. No card required.',
+};
+
 export function renderQuickAnswer(lang, text) {
   const label = lang === 'ar' ? 'الإجابة المختصرة' : 'Quick answer';
   return `<div class="quick-answer">
@@ -291,7 +302,7 @@ const CONTENT = {
   plans: {
     en: {
       faq: [
-        { question: 'How much does Dentix cost?', answer: 'Prices are not published on this website. Ask the Dentix team about the available plan, cost, subscription duration and included capabilities before you agree to activation or renewal.' },
+        { question: 'How much does Dentix cost?', answer: pricingAnswer.en },
         { question: 'How do I ask about a subscription?', answer: 'Message the team on WhatsApp +201010285288 or email support@dentixs.app with your clinic name and workflow requirements, review the available options with support, then create your clinic workspace and confirm activation.' },
         { question: 'What should I prepare before choosing a plan?', answer: 'Think about your team size (doctor, reception and manager seats) and the tools you need: patient records and odontogram charting, appointment scheduling and waiting queues, and procedure billing, expenses and lab tracking.' },
         { question: 'Where do I create a clinic account?', answer: 'Use the clinic registration page. If you already have an account, log in.' },
@@ -299,7 +310,7 @@ const CONTENT = {
     },
     ar: {
       faq: [
-        { question: 'كم تكلفة Dentix؟', answer: 'لا تُنشر الأسعار على هذا الموقع. تواصل مع فريق Dentix لمعرفة الباقة المتاحة والتكلفة ومدة الاشتراك والإمكانات المشمولة قبل التفعيل أو التجديد.' },
+        { question: 'كم تكلفة Dentix؟', answer: pricingAnswer.ar },
         { question: 'كيف أستفسر عن الاشتراك؟', answer: 'أرسل اسم العيادة وحجم الفريق عبر واتساب +201010285288 أو البريد support@dentixs.app، وراجع مع فريق الدعم التفاصيل المتاحة والتكلفة ومدة الاشتراك، ثم افتح حساب عيادتك وفعّل الباقة.' },
         { question: 'ما الذي أجهزه قبل اختيار الباقة؟', answer: 'حدد حجم فريقك (الأطباء والاستقبال والإدارة) والأدوات التي تحتاجها: ملفات المرضى ومخطط الأسنان، وجدول المواعيد وقوائم الانتظار، والحسابات والمصروفات وتكاليف المعامل.' },
         { question: 'أين أنشئ حساب عيادتي؟', answer: 'من صفحة تسجيل عيادة جديدة، أو سجّل الدخول إن كان لديك حساب.' },

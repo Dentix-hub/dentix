@@ -808,21 +808,35 @@ async def catch_all(full_path: str, request: Request):
     # Keep public marketing documents separate from the application SPA fallback.
     language = full_path.split("/", 1)[0]
     if language in {"ar", "en"}:
-        if full_path in {f"{language}/", f"{language}/index.html"}:
-            destination = f"/{language}"
-            if request.url.query:
-                destination += f"?{request.url.query}"
-            return RedirectResponse(url=destination, status_code=308)
+        route = full_path.removesuffix("/index.html").removesuffix("/")
+        slug = route.partition("/")[2]
+        query = f"?{request.url.query}" if request.url.query else ""
+        if slug == "pricing":
+            return RedirectResponse(url=f"/{language}{query}#pricing", status_code=307)
 
-        # Pricing/plans has no standalone marketing page; send visitors to the landing page
-        # instead of a raw JSON 404.
-        if full_path.rstrip("/") in {f"{language}/plans", f"{language}/pricing"}:
-            return RedirectResponse(url=f"/{language}", status_code=307)
-
-        if full_path == language:
-            page_path = get_safe_static_path(static_dir, f"{language}/index.html")
+        # Public documents only. Keep in sync with frontend/scripts/routeInventory.mjs.
+        if slug in {
+            "",
+            "plans",
+            "about",
+            "contact",
+            "privacy",
+            "terms",
+            "faq",
+            "appointments-finance",
+            "dental-patient-records",
+            "dental-clinic-management-software",
+            "how-to-choose-dental-clinic-software",
+            "paper-vs-cloud-dental-software",
+            "dental-odontogram-guide",
+        }:
+            if route != full_path:
+                return RedirectResponse(url=f"/{route}{query}", status_code=308)
+            page_path = get_safe_static_path(static_dir, f"{route}/index.html")
             if page_path and page_path.is_file():
                 return FileResponse(str(page_path))
+            if slug == "plans":
+                return RedirectResponse(url=f"/{language}{query}#pricing", status_code=307)
 
         raise HTTPException(status_code=404, detail="Not Found")
 

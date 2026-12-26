@@ -2,6 +2,9 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- `feat(marketing)` (2026-12-27, `feat/clinic-day-preview` over `staging` @ `bba80088`, zero migrations): interactive tour of real bilingual screenshots, plan picker, pricing and trial copy across registration, generated plans and FAQ, plus localized document serving on the API host. No changes to trial assignment, patient records or billing.
+  - Verified both generators, 26 documents, links and JSON-LD, isolated FastAPI routes, JS with mock DOM (24 screenshot annotations, 32 plan combinations), gzip and diff checks. Full app, pytest/Vitest, browser layout and deployed trial settings remain unverified.
+
 - `feat(ai)` (2026-12-26, `feat/ai-provider-profile-b64` over `staging` @ `3b7ae885`, zero DB migrations): added fail-closed `AI_PROVIDER_PROFILE_B64` support alongside `AI_PROVIDER_PROFILE_PATH` (mutually exclusive; requires `AI_PROVIDER_PROFILE_SHA256` and enforces `1_000_000`-byte cap, whitespace-trimmed `validate=True` base64 decoding, and identical ZDR/tier/key-fingerprint checks) in `backend/core/config.py`, `backend/ai/provider_gateway.py`, and `backend/routers/admin_system.py` (`/api/v1/admin/system/ai-readiness`); added opt-in `--print-b64` to `backend/scripts/generate_groq_provider_profile.py`, updated `.env.example`, cleared `AI_PROVIDER_PROFILE_B64` in `provider_profile_test_helper.py`, and added 3 tests in `backend/tests/test_ai_readiness_and_settings_pr6a.py`.
   - Verification: pytest (4 files: `47 passed, 16 skipped` PG-only, `0 failed`), `ruff check --config ruff.toml` (0 errors), and `bandit -lll` (0 High/Medium).
 
