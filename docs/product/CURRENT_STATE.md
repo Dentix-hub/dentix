@@ -2,6 +2,9 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- `feat(ai)` (2026-12-26, `feat/ai-provider-profile-b64` over `staging` @ `3b7ae885`, zero DB migrations): added fail-closed `AI_PROVIDER_PROFILE_B64` support alongside `AI_PROVIDER_PROFILE_PATH` (mutually exclusive; requires `AI_PROVIDER_PROFILE_SHA256` and enforces `1_000_000`-byte cap, whitespace-trimmed `validate=True` base64 decoding, and identical ZDR/tier/key-fingerprint checks) in `backend/core/config.py`, `backend/ai/provider_gateway.py`, and `backend/routers/admin_system.py` (`/api/v1/admin/system/ai-readiness`); added opt-in `--print-b64` to `backend/scripts/generate_groq_provider_profile.py`, updated `.env.example`, cleared `AI_PROVIDER_PROFILE_B64` in `provider_profile_test_helper.py`, and added 3 tests in `backend/tests/test_ai_readiness_and_settings_pr6a.py`.
+  - Verification: pytest (4 files: `47 passed, 16 skipped` PG-only, `0 failed`), `ruff check --config ruff.toml` (0 errors), and `bandit -lll` (0 High/Medium).
+
 - `fix(email)` (2026-12-22, `fix/password-reset-email-template` → `staging` over `0df6d8d2`, zero DB migrations): redesigned password-reset email in `backend/email_service.py` (`_build_password_reset_bodies`) into an executive, emoji-free Arabic RTL table layout (`#0369a1` accent bar, `<bdi dir="auto">` greeting, preheader, HTML escaping, bulletproof table-based CTA button, calm security notice, visible LTR fallback link, support footer) and added unique `X-Entity-Ref-ID` header on Resend sends; expanded `backend/tests/test_reset_email_redaction.py` for template, escaping, and emoji-free assertions.
   - Verification: `check_agent_authority.py` PASS, `ruff check` (0 errors), `bandit -lll` (0 High), and pytest (3 files: `test_reset_email_redaction.py`, `test_email_flows_honesty.py`, `test_optional_user_email.py`: `16 passed, 0 failed`).
 

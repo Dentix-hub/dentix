@@ -7,6 +7,8 @@ database writes, quota accounting, and UI error formatting.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -41,6 +43,7 @@ from groq import (
 )
 
 from backend.core.config import (
+    get_ai_provider_profile_b64,
     get_ai_provider_profile_path,
     get_ai_provider_profile_sha256,
 )
@@ -61,6 +64,7 @@ MIN_TIMEOUT_SECONDS = 0.1
 DEFAULT_TIMEOUT_SECONDS = 25.0
 MAX_MESSAGES_DEFAULT = 64
 MAX_TOTAL_CHARS_DEFAULT = 120_000
+MAX_PROVIDER_PROFILE_BYTES = 1_000_000
 
 T004_ONLY_STATUS = "VERIFIED_FOR_SYNTHETIC_T004_ONLY"
 T004_ONLY_SCOPE = "synthetic_t004_eval"
@@ -1101,18 +1105,37 @@ class ProviderGateway:
         *,
         api_key: str,
     ) -> Tuple[Optional[_VerifiedProfile], Optional[Tuple[str, str, Optional[str], Optional[str]]]]:
-        path_str = (request.profile_path or get_ai_provider_profile_path() or "").strip()
+        req_path = (request.profile_path or "").strip()
+        env_path = (get_ai_provider_profile_path() or "").strip()
+        env_b64 = (get_ai_provider_profile_b64() or "").strip()
         expected_hash = (
             request.expected_profile_sha256 or get_ai_provider_profile_sha256() or ""
         ).strip().lower()
 
-        if not path_str:
+        if req_path:
+            path_str = req_path
+            use_b64 = False
+        elif env_path and env_b64:
+            return None, (
+                "provider_profile_ambiguous_config",
+                "Both AI_PROVIDER_PROFILE_PATH and AI_PROVIDER_PROFILE_B64 are configured; set only one.",
+                None,
+                None,
+            )
+        elif env_b64:
+            path_str = ""
+            use_b64 = True
+        elif env_path:
+            path_str = env_path
+            use_b64 = False
+        else:
             return None, (
                 "missing_provider_profile",
                 "Groq API Key not configured or verified provider profile path is missing.",
                 None,
                 None,
             )
+
         if not expected_hash or not _HEX64_PATTERN.match(expected_hash):
             return None, (
                 "missing_or_invalid_profile_sha256",
@@ -1121,16 +1144,49 @@ class ProviderGateway:
                 None,
             )
 
-        profile_file = Path(path_str)
-        if not profile_file.is_file():
-            return None, (
-                "provider_profile_not_found",
-                "Configured provider profile file does not exist.",
-                None,
-                None,
-            )
+        if use_b64:
+            compact_b64 = "".join(env_b64.split())
+            if len(compact_b64) > (MAX_PROVIDER_PROFILE_BYTES * 4 // 3) + 16:
+                return None, (
+                    "provider_profile_too_large",
+                    "Configured provider profile exceeds maximum allowed size.",
+                    None,
+                    None,
+                )
+            try:
+                raw_bytes = base64.b64decode(compact_b64.encode("ascii"), validate=True)
+            except (ValueError, binascii.Error, UnicodeEncodeError):
+                return None, (
+                    "provider_profile_invalid_b64",
+                    "Configured AI_PROVIDER_PROFILE_B64 is not valid base64.",
+                    None,
+                    None,
+                )
+            if len(raw_bytes) > MAX_PROVIDER_PROFILE_BYTES:
+                return None, (
+                    "provider_profile_too_large",
+                    "Configured provider profile exceeds maximum allowed size.",
+                    None,
+                    None,
+                )
+        else:
+            profile_file = Path(path_str)
+            if not profile_file.is_file():
+                return None, (
+                    "provider_profile_not_found",
+                    "Configured provider profile file does not exist.",
+                    None,
+                    None,
+                )
+            raw_bytes = profile_file.read_bytes()
+            if len(raw_bytes) > MAX_PROVIDER_PROFILE_BYTES:
+                return None, (
+                    "provider_profile_too_large",
+                    "Configured provider profile exceeds maximum allowed size.",
+                    None,
+                    None,
+                )
 
-        raw_bytes = profile_file.read_bytes()
         actual_sha256 = _sha256_bytes(raw_bytes)
         if actual_sha256 != expected_hash:
             return None, (

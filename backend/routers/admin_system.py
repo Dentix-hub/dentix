@@ -6,6 +6,8 @@ from sqlalchemy.orm import joinedload
 from typing import Annotated, List
 from datetime import datetime, timezone
 from pathlib import Path
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -103,10 +105,34 @@ def _phi_mode_readiness_gate() -> dict:
     return _readiness_gate(True, "phi_mode_external_ai_allowed")
 
 
+def _decode_profile_b64(b64_str: str) -> tuple[bytes | None, str | None]:
+    compact = "".join(b64_str.split())
+    if len(compact) > (_AI_READINESS_MAX_PROFILE_BYTES * 4 // 3) + 16:
+        return None, "provider_profile_too_large"
+    try:
+        raw_bytes = base64.b64decode(compact.encode("ascii"), validate=True)
+    except (ValueError, binascii.Error, UnicodeEncodeError):
+        return None, "provider_profile_invalid_b64"
+    if len(raw_bytes) > _AI_READINESS_MAX_PROFILE_BYTES:
+        return None, "provider_profile_too_large"
+    return raw_bytes, None
+
+
 def _profile_path_readiness_gate() -> dict:
-    from backend.core.config import get_ai_provider_profile_path
+    from backend.core.config import (
+        get_ai_provider_profile_b64,
+        get_ai_provider_profile_path,
+    )
 
     path_str = get_ai_provider_profile_path()
+    b64_str = get_ai_provider_profile_b64()
+    if path_str and b64_str:
+        return _readiness_gate(False, "provider_profile_ambiguous_config")
+    if b64_str:
+        _, err = _decode_profile_b64(b64_str)
+        if err:
+            return _readiness_gate(False, err)
+        return _readiness_gate(True, "provider_profile_b64_configured")
     if not path_str:
         return _readiness_gate(False, "provider_profile_path_missing")
     if not Path(path_str).is_file():
@@ -117,26 +143,35 @@ def _profile_path_readiness_gate() -> dict:
 def _profile_integrity_readiness_gate() -> dict:
     from backend.ai.provider_gateway import ALLOWED_PROFILE_SCHEMAS
     from backend.core.config import (
+        get_ai_provider_profile_b64,
         get_ai_provider_profile_path,
         get_ai_provider_profile_sha256,
     )
 
     path_str = get_ai_provider_profile_path()
+    b64_str = get_ai_provider_profile_b64()
     expected_sha = (get_ai_provider_profile_sha256() or "").lower()
-    if not path_str:
+    if path_str and b64_str:
+        return _readiness_gate(False, "provider_profile_ambiguous_config")
+    if not path_str and not b64_str:
         return _readiness_gate(False, "provider_profile_path_missing")
     if not expected_sha or not _AI_READINESS_HEX64.match(expected_sha):
         return _readiness_gate(False, "provider_profile_sha256_missing_or_invalid")
 
-    profile_path = Path(path_str)
-    if not profile_path.is_file():
-        return _readiness_gate(False, "provider_profile_not_found")
-    try:
-        raw_bytes = profile_path.read_bytes()
-    except OSError:
-        return _readiness_gate(False, "provider_profile_unreadable")
-    if len(raw_bytes) > _AI_READINESS_MAX_PROFILE_BYTES:
-        return _readiness_gate(False, "provider_profile_too_large")
+    if b64_str:
+        raw_bytes, err = _decode_profile_b64(b64_str)
+        if err or raw_bytes is None:
+            return _readiness_gate(False, err or "provider_profile_invalid_b64")
+    else:
+        profile_path = Path(path_str)
+        if not profile_path.is_file():
+            return _readiness_gate(False, "provider_profile_not_found")
+        try:
+            raw_bytes = profile_path.read_bytes()
+        except OSError:
+            return _readiness_gate(False, "provider_profile_unreadable")
+        if len(raw_bytes) > _AI_READINESS_MAX_PROFILE_BYTES:
+            return _readiness_gate(False, "provider_profile_too_large")
     if hashlib.sha256(raw_bytes).hexdigest().lower() != expected_sha:
         return _readiness_gate(False, "provider_profile_sha256_mismatch")
 

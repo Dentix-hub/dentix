@@ -20,6 +20,7 @@ After generating, configure the backend environment with:
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -165,6 +166,11 @@ def _parse_args(argv: Optional[Iterable[str]]) -> argparse.Namespace:
     parser.add_argument("--max-concurrency", type=int, default=DEFAULT_LIMITS["max_concurrency"])
     parser.add_argument("--max-output-tokens", type=int, default=DEFAULT_LIMITS["max_output_tokens"])
     parser.add_argument("--force", action="store_true", help="Overwrite an existing profile file")
+    parser.add_argument(
+        "--print-b64",
+        action="store_true",
+        help="Also print single-line AI_PROVIDER_PROFILE_B64 for container/Hugging Face Secrets",
+    )
     return parser.parse_args(argv)
 
 
@@ -210,8 +216,11 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
 
     print(f"Provider profile written to: {output}")
     print(f"AI_PROVIDER_PROFILE_SHA256={sha256}")
+    if args.print_b64:
+        b64_value = base64.b64encode(output.read_bytes()).decode("ascii")
+        print(f"AI_PROVIDER_PROFILE_B64={b64_value}")
     print("Set EXTERNAL_AI_PHI_MODE=deidentified before enabling external AI.")
-    print("Then set AI_PROVIDER_PROFILE_PATH and AI_PROVIDER_PROFILE_SHA256 in the backend environment.")
+    print("Then set AI_PROVIDER_PROFILE_PATH (or AI_PROVIDER_PROFILE_B64) and AI_PROVIDER_PROFILE_SHA256 in the backend environment.")
     return 0
 
 
