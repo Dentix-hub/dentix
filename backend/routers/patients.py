@@ -153,18 +153,46 @@ async def read_patients(
     else:
         visibility = get_visibility_service(db, current_user, current_user.tenant_id)
         query = await visibility.get_visible_patient_query()
-    if cursor is not None or limit != 100:
-        from backend.core.pagination import CursorParams, apply_cursor_pagination, build_cursor_response
-        cursor_params = CursorParams(cursor=cursor, limit=limit if limit != 100 else 20)
-        paginated_query = apply_cursor_pagination(query, models.Patient, cursor_params, descending=True)
-        result = await db.execute(paginated_query)
-        items, next_cursor, has_more = build_cursor_response(result.scalars().all(), cursor_params.limit)
-        return cursor_paginated_response(
-            data=items, limit=cursor_params.limit, next_cursor=next_cursor,
-            has_more=has_more, message="Patients retrieved successfully",
+    if cursor is None and skip > 0:
+        result = await db.execute(query.order_by(models.Patient.id.desc()).offset(skip).limit(limit))
+        return success_response(data=result.scalars().all(), message="Patients retrieved successfully")
+
+    from backend.core.pagination import (
+        CursorParams,
+        MalformedCursorError,
+        apply_cursor_pagination,
+        build_cursor_response,
+    )
+
+    try:
+        cursor_params = CursorParams(cursor=cursor, limit=limit)
+        paginated_query = apply_cursor_pagination(
+            query,
+            models.Patient,
+            cursor_params,
+            sort_column_name="id",
+            sort_columns=("id",),
+            descending=True,
         )
-    result = await db.execute(query.order_by(models.Patient.id.desc()).offset(skip).limit(limit))
-    return success_response(data=result.scalars().all(), message="Patients retrieved successfully")
+        result = await db.execute(paginated_query)
+        items, next_cursor, has_more = build_cursor_response(
+            result.scalars().all(),
+            cursor_params.limit,
+            sort_column_name="id",
+            sort_columns=("id",),
+        )
+        return cursor_paginated_response(
+            data=items,
+            limit=cursor_params.limit,
+            next_cursor=next_cursor,
+            has_more=has_more,
+            message="Patients retrieved successfully",
+        )
+    except MalformedCursorError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
 
 
 @router.get("/{patient_id}", response_model=StandardResponse[schemas.Patient], summary="Get patient details")

@@ -214,20 +214,50 @@ async def check_appointment_conflict(
 
 
 async def get_appointments(
-    db: AsyncSession, tenant_id: int, skip: int = 0, limit: int = 100, doctor_id: int = None, return_query: bool = False
+    db: AsyncSession,
+    tenant_id: int,
+    skip: int = 0,
+    limit: int = 100,
+    doctor_id: int = None,
+    patient_id: int = None,
+    status: Optional[str] = None,
+    start_bound: Optional[datetime] = None,
+    end_bound: Optional[datetime] = None,
+    include_overlapping: bool = False,
+    return_query: bool = False,
 ):
     stmt = (
         select(models.Appointment)
         .join(models.Patient)
         .where(
             models.Patient.tenant_id == tenant_id,
-            models.Patient.is_deleted == False,  # noqa: E712  # noqa: E712
+            models.Patient.is_deleted == False,  # noqa: E712
             models.Appointment.is_deleted == False,  # noqa: E712
         )
     )
 
-    if doctor_id:
+    if doctor_id is not None:
         stmt = stmt.where(models.Appointment.doctor_id == doctor_id)
+    if patient_id is not None:
+        stmt = stmt.where(models.Appointment.patient_id == patient_id)
+    if status is not None and status.strip():
+        normalized_status = status.strip().lower()
+        stmt = stmt.where(func.lower(models.Appointment.status) == normalized_status)
+
+    # Half-open range [start_bound, end_bound) applied strictly BEFORE pagination.
+    if start_bound is not None:
+        if include_overlapping:
+            # Include appointments starting before start_bound whose duration overlaps into [start_bound, end_bound).
+            stmt = stmt.where(
+                or_(
+                    models.Appointment.date_time >= start_bound,
+                    models.Appointment.date_time >= start_bound - timedelta(days=1),
+                )
+            )
+        else:
+            stmt = stmt.where(models.Appointment.date_time >= start_bound)
+    if end_bound is not None:
+        stmt = stmt.where(models.Appointment.date_time < end_bound)
 
     stmt = stmt.options(
         joinedload(models.Appointment.patient),
@@ -238,12 +268,19 @@ async def get_appointments(
         return stmt
 
     stmt = (
-        stmt.order_by(models.Appointment.date_time.desc())
+        stmt.order_by(models.Appointment.date_time.desc(), models.Appointment.id.desc())
         .offset(skip)
         .limit(limit)
     )
     result = await db.execute(stmt)
-    return result.scalars().all()
+    rows = result.scalars().all()
+    if include_overlapping and start_bound is not None:
+        rows = [
+            r for r in rows
+            if r.date_time is not None
+            and (r.date_time + timedelta(minutes=int(r.duration_minutes or 30))) > start_bound
+        ]
+    return rows
 
 
 async def create_appointment(

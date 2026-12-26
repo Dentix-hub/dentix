@@ -8,9 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm.exc import StaleDataError
 from pydantic import TypeAdapter
-from typing import Annotated, List
+from typing import Annotated, List, Optional
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import logging
 
 from .. import schemas, crud
@@ -18,16 +18,54 @@ from backend.database import get_async_db
 from backend.core.permissions import Permission, require_permission, require_super_admin
 from backend.core.exceptions import TenantException
 from backend.core.limiter import limiter
-from backend.core.response import success_response, StandardResponse
+from backend.core.pagination import (
+    CursorParams,
+    MalformedCursorError,
+    apply_cursor_pagination,
+    build_cursor_response,
+)
+from backend.core.response import (
+    cursor_paginated_response,
+    success_response,
+    StandardResponse,
+)
 from ..utils.audit_logger import log_admin_action
 import traceback
 from backend.models.system import SystemError, ErrorLevel, ErrorSource
 from backend.core.logging_sanitizer import sanitize_text, sanitize_stack_trace
 from backend.crud.appointment import AppointmentConflictError, PastAppointmentError
+from backend.services.tenant_time_service import get_tenant_timezone
+from backend.utils.tenant_time import tenant_local_date
 
 logger = logging.getLogger("smart_clinic")
 
 router = APIRouter(prefix="/appointments", tags=["Appointments"])
+
+
+def _parse_range_bound(raw: Optional[str], field_name: str, *, is_end: bool) -> Optional[datetime]:
+    """Parse YYYY-MM-DD or ISO datetime into naive clinic-local half-open [start, end) bound."""
+    if raw is None or not str(raw).strip():
+        return None
+    text = str(raw).strip()
+    if len(text) == 10 and text[4] == "-" and text[7] == "-":
+        try:
+            d = date.fromisoformat(text)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid {field_name}; expected YYYY-MM-DD or ISO datetime",
+            ) from exc
+        if is_end:
+            return datetime.combine(d + timedelta(days=1), time.min)
+        return datetime.combine(d, time.min)
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid {field_name}; expected YYYY-MM-DD or ISO datetime",
+        ) from exc
+    return dt.replace(tzinfo=None) if dt.tzinfo is not None else dt
 
 
 @router.post(
@@ -93,45 +131,98 @@ async def create_appointment(
     "",
     response_model=StandardResponse[List[schemas.Appointment]],
     summary="List appointments",
-    description="Get all appointments for the current tenant. Doctors see only their own.",
+    description="Get appointments for the current tenant with half-open [start, end) filters and composite keyset cursor or offset pagination.",
 )
 async def read_appointments(
     request: Request,
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-    cursor: str = None,
+    cursor: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    status: Optional[str] = None,
+    doctor_id: Optional[int] = None,
+    patient_id: Optional[int] = None,
+    include_overlapping: bool = False,
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.APPOINTMENT_READ)),
 ):
-    """Get all appointments for current tenant."""
+    """Get appointments for current tenant with deterministic ordering and pagination metadata."""
+    start_bound = _parse_range_bound(start_date, "start_date", is_end=False)
+    end_bound = _parse_range_bound(end_date, "end_date", is_end=True)
+    if start_bound is not None and end_bound is not None and end_bound < start_bound:
+        raise HTTPException(status_code=400, detail="end_date must be on or after start_date")
+
+    effective_doctor_id = current_user.id if current_user.role == "doctor" else doctor_id
+
     try:
-        doctor_id = current_user.id if current_user.role == "doctor" else None
+        from backend import models
 
-        if cursor is not None or limit != 100:
-            from backend.core.pagination import CursorParams, apply_cursor_pagination, build_cursor_response
-            from backend.core.response import cursor_paginated_response
-            from backend import models
-
-            query = await crud.get_appointments(db, current_user.tenant_id, doctor_id=doctor_id, return_query=True)
-            cursor_params = CursorParams(cursor=cursor, limit=limit if limit != 100 else 20)
-
-            paginated_query = apply_cursor_pagination(query, models.Appointment, cursor_params, sort_column_name="date_time", descending=True)
-            result = await db.execute(paginated_query)
-            results = result.scalars().all()
-
-            items, next_cursor, has_more = build_cursor_response(results, cursor_params.limit, sort_column_name="date_time")
-            return cursor_paginated_response(
-                data=items,
-                limit=cursor_params.limit,
-                next_cursor=next_cursor,
-                has_more=has_more,
-                message="Appointments retrieved successfully"
-            )
-        else:
+        # Offset mode preserved explicitly when skip > 0 without cursor (T-033).
+        if cursor is None and skip > 0:
             results = await crud.get_appointments(
-                db, current_user.tenant_id, skip=skip, limit=limit, doctor_id=doctor_id
+                db,
+                current_user.tenant_id,
+                skip=skip,
+                limit=limit,
+                doctor_id=effective_doctor_id,
+                patient_id=patient_id,
+                status=status,
+                start_bound=start_bound,
+                end_bound=end_bound,
+                include_overlapping=include_overlapping,
             )
             return success_response(data=results, message="Appointments retrieved successfully")
+
+        query = await crud.get_appointments(
+            db,
+            current_user.tenant_id,
+            doctor_id=effective_doctor_id,
+            patient_id=patient_id,
+            status=status,
+            start_bound=start_bound,
+            end_bound=end_bound,
+            include_overlapping=include_overlapping,
+            return_query=True,
+        )
+        cursor_params = CursorParams(cursor=cursor, limit=limit)
+        paginated_query = apply_cursor_pagination(
+            query,
+            models.Appointment,
+            cursor_params,
+            sort_column_name="date_time",
+            sort_columns=("date_time", "id"),
+            descending=True,
+        )
+        result = await db.execute(paginated_query)
+        rows = result.scalars().all()
+        if include_overlapping and start_bound is not None:
+            rows = [
+                r for r in rows
+                if r.date_time is not None
+                and (r.date_time + timedelta(minutes=int(r.duration_minutes or 30))) > start_bound
+            ]
+
+        items, next_cursor, has_more = build_cursor_response(
+            rows,
+            cursor_params.limit,
+            sort_column_name="date_time",
+            sort_columns=("date_time", "id"),
+        )
+        return cursor_paginated_response(
+            data=items,
+            limit=cursor_params.limit,
+            next_cursor=next_cursor,
+            has_more=has_more,
+            message="Appointments retrieved successfully",
+        )
+    except MalformedCursorError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
+    except HTTPException:
+        raise
     except Exception as e:
         error_log = SystemError(
             level=ErrorLevel.ERROR,
@@ -147,6 +238,103 @@ async def read_appointments(
         await db.commit()
         logger.error("Appointment Fetch Failed: %s", sanitize_text(str(e)))
         raise HTTPException(status_code=500, detail="Failed to fetch appointments")
+
+
+@router.get(
+    "/summary",
+    response_model=StandardResponse[dict],
+    summary="Clinic-day appointment summary",
+)
+async def get_appointments_summary(
+    business_date: Optional[str] = None,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.APPOINTMENT_READ)),
+):
+    """Return authoritative clinic-day counts with alias grouping."""
+    from backend import models
+
+    tenant_id = current_user.tenant_id
+    tz_name = await get_tenant_timezone(db, tenant_id)
+    if business_date:
+        try:
+            target_date = date.fromisoformat(business_date.strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid business_date; expected YYYY-MM-DD") from exc
+    else:
+        target_date = tenant_local_date(tz_name)
+
+    day_start = datetime.combine(target_date, time.min)
+    day_end = datetime.combine(target_date + timedelta(days=1), time.min)
+    stmt = (
+        select(models.Appointment.status)
+        .join(models.Patient, models.Appointment.patient_id == models.Patient.id)
+        .where(
+            models.Patient.tenant_id == tenant_id,
+            models.Patient.is_deleted == False,  # noqa: E712
+            models.Appointment.is_deleted == False,  # noqa: E712
+            models.Appointment.date_time >= day_start,
+            models.Appointment.date_time < day_end,
+        )
+    )
+    if current_user.role == "doctor":
+        stmt = stmt.where(models.Appointment.doctor_id == current_user.id)
+
+    statuses = [str(s or "").strip().lower() for s in (await db.execute(stmt)).scalars().all()]
+    waiting = sum(1 for s in statuses if s in {"waiting", "arrived"})
+    in_chair = sum(1 for s in statuses if s in {"in-chair", "in progress"})
+    completed = sum(1 for s in statuses if s == "completed")
+    cancelled = sum(1 for s in statuses if s in {"cancelled", "canceled", "no show", "no_show"})
+    scheduled = len(statuses) - waiting - in_chair - completed - cancelled
+
+    return success_response(
+        data={
+            "business_date": target_date.isoformat(),
+            "timezone": tz_name,
+            "total": len(statuses),
+            "scheduled": scheduled,
+            "waiting": waiting,
+            "in_chair": in_chair,
+            "completed": completed,
+            "cancelled": cancelled,
+        },
+        message="Appointments summary retrieved successfully",
+    )
+
+
+@router.get(
+    "/{appointment_id}",
+    response_model=StandardResponse[schemas.Appointment],
+    summary="Get appointment by ID",
+)
+async def read_appointment_detail(
+    appointment_id: int,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.APPOINTMENT_READ)),
+):
+    """Fetch a single appointment for off-page deep links enforcing tenant & doctor scope."""
+    from sqlalchemy.orm import joinedload
+    from backend import models
+
+    stmt = (
+        select(models.Appointment)
+        .join(models.Patient, models.Appointment.patient_id == models.Patient.id)
+        .where(
+            models.Appointment.id == appointment_id,
+            models.Patient.tenant_id == current_user.tenant_id,
+            models.Patient.is_deleted == False,  # noqa: E712
+            models.Appointment.is_deleted == False,  # noqa: E712
+        )
+        .options(
+            joinedload(models.Appointment.patient),
+            joinedload(models.Appointment.doctor),
+        )
+    )
+    if current_user.role == "doctor":
+        stmt = stmt.where(models.Appointment.doctor_id == current_user.id)
+    appt = (await db.execute(stmt)).scalars().first()
+    if appt is None:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+    return success_response(data=appt, message="Appointment retrieved successfully")
 
 
 @router.get("/debug-errors")
