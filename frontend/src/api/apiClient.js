@@ -60,6 +60,8 @@ function getCsrfTokenFromCookie() {
 // instead of hanging or appearing to succeed. Form state is preserved because
 // mutations simply reject; nothing is ever queued for silent replay.
 export const OFFLINE_WRITE_BLOCKED_EVENT = 'dentix:offline-write-blocked';
+export const CLIENT_UPGRADE_REQUIRED_EVENT = 'dentix:client-upgrade-required';
+export const CLIENT_CONTRACT_VERSION = '2';
 
 export function createOfflineWriteError() {
     const error = new Error('OFFLINE_WRITE_BLOCKED');
@@ -79,8 +81,9 @@ const OFFLINE_EXEMPT_PATHS = [
 api.interceptors.request.use(config => {
     const method = (config.method || 'get').toUpperCase();
 
+    const isBrowserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)
-        && useConnectivityStore.getState().state === CONNECTION_STATES.OFFLINE
+        && (useConnectivityStore.getState().state === CONNECTION_STATES.OFFLINE || isBrowserOffline)
         && !config._allowOffline) {
         const url = config.url || '';
         const isExempt = OFFLINE_EXEMPT_PATHS.some(p => url.includes(p));
@@ -90,6 +93,14 @@ api.interceptors.request.use(config => {
             // NetworkStatusBanner (keeps i18n out of the api import chain).
             window.dispatchEvent(new CustomEvent(OFFLINE_WRITE_BLOCKED_EVENT));
             return Promise.reject(createOfflineWriteError());
+        }
+    }
+
+    // Attach v2 client contract version header to all state-changing requests.
+    if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)) {
+        config.headers = config.headers || {};
+        if (!config.headers['X-Client-Contract-Version']) {
+            config.headers['X-Client-Contract-Version'] = CLIENT_CONTRACT_VERSION;
         }
     }
 
@@ -333,6 +344,15 @@ api.interceptors.response.use(
         // still believes the user is signed in.
         if (error.response?.status === 401 && originalRequest?._retry && !isAuthRequest) {
             await purgeSessionAndRedirect('session_expired', { redirect: !originalRequest._silentAuth });
+        }
+
+        if (error.response?.status === 426 && typeof window !== 'undefined') {
+            window.dispatchEvent(
+                new CustomEvent(CLIENT_UPGRADE_REQUIRED_EVENT, {
+                    detail: error.response?.data?.detail || null,
+                }),
+            );
+            return Promise.reject(error);
         }
 
         if (error.response?.status === 500) {

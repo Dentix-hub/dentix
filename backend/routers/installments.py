@@ -6,6 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
+from backend.core.client_contract import (
+    enforce_v2_financial_write_contract,
+    parse_restore_epoch_header,
+)
 from backend.core.permissions import Permission, require_permission
 from backend.core.response import success_response
 from backend.database import get_async_db
@@ -56,7 +60,11 @@ async def create_plan(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.PAYMENT_CREATE)),
 ):
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="installment.plan.create",
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key and current_user.tenant_id:
         try:
@@ -68,6 +76,7 @@ async def create_plan(
                 target_id=str(payload.patient_id),
                 idempotency_key=idempotency_key,
                 payload=payload.model_dump(mode="python"),
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()
@@ -106,7 +115,11 @@ async def collect_plan_installment(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.PAYMENT_CREATE)),
 ):
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="installment.collect",
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key and current_user.tenant_id:
         try:
@@ -118,6 +131,7 @@ async def collect_plan_installment(
                 target_id=str(plan_id),
                 idempotency_key=idempotency_key,
                 payload=payload.model_dump(mode="python"),
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()
@@ -145,7 +159,11 @@ async def allocate_plan_payment(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.PAYMENT_CREATE)),
 ):
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="installment.allocate",
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key and current_user.tenant_id:
         try:
@@ -157,6 +175,7 @@ async def allocate_plan_payment(
                 target_id=str(plan_id),
                 idempotency_key=idempotency_key,
                 payload=payload.model_dump(mode="python"),
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()

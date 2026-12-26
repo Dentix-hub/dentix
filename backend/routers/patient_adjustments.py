@@ -6,6 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import schemas
+from backend.core.client_contract import (
+    enforce_v2_financial_write_contract,
+    parse_restore_epoch_header,
+)
 from backend.core.limiter import limiter
 from backend.core.permissions import Permission, require_permission
 from backend.core.response import StandardResponse, success_response
@@ -67,7 +71,12 @@ async def create_patient_general_discount(
     ),
 ):
     tenant_id = require_tenant_id(current_user)
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="adjustment.discount",
+        expected_identity_values=(payload.expected_clinic_file_number,),
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key:
         try:
@@ -79,6 +88,7 @@ async def create_patient_general_discount(
                 target_id=str(payload.patient_id),
                 idempotency_key=idempotency_key,
                 payload=payload.model_dump(mode="python"),
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()
@@ -128,7 +138,12 @@ async def create_patient_refund(
     ),
 ):
     tenant_id = require_tenant_id(current_user)
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="adjustment.refund",
+        expected_identity_values=(payload.expected_clinic_file_number,),
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key:
         try:
@@ -140,6 +155,7 @@ async def create_patient_refund(
                 target_id=str(payload.patient_id),
                 idempotency_key=idempotency_key,
                 payload=payload.model_dump(mode="python"),
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()
@@ -189,7 +205,15 @@ async def create_patient_credit_transfer(
     ),
 ):
     tenant_id = require_tenant_id(current_user)
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="adjustment.transfer",
+        expected_identity_values=(
+            payload.source_expected_clinic_file_number,
+            payload.destination_expected_clinic_file_number,
+        ),
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key:
         try:
@@ -201,6 +225,7 @@ async def create_patient_credit_transfer(
                 target_id=f"{payload.source_patient_id}:{payload.destination_patient_id}",
                 idempotency_key=idempotency_key,
                 payload=payload.model_dump(mode="python"),
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()

@@ -10,6 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import schemas, crud
 from backend.database import get_async_db
+from backend.core.client_contract import (
+    enforce_v2_financial_write_contract,
+    parse_restore_epoch_header,
+)
 from backend.core.permissions import Permission, require_permission
 from backend.core.tenant_context import require_tenant_id
 from backend.core.limiter import limiter
@@ -65,7 +69,12 @@ async def create_payment(
     from backend.services.patient_identity_service import PatientIdentityMismatchError
 
     tenant_id = require_tenant_id(current_user)
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="payment.create",
+        expected_identity_values=(payment.expected_clinic_file_number,),
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key:
         try:
@@ -77,6 +86,7 @@ async def create_payment(
                 target_id=str(payment.patient_id),
                 idempotency_key=idempotency_key,
                 payload=payment.model_dump(mode="python"),
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()
@@ -157,7 +167,11 @@ async def void_payment(
 
     tenant_id = require_tenant_id(current_user)
     resolved_reason = payload.reason if payload and payload.reason is not None else reason
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="payment.void",
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key:
         try:
@@ -169,6 +183,7 @@ async def void_payment(
                 target_id=str(payment_id),
                 idempotency_key=idempotency_key,
                 payload={"payment_id": payment_id, "reason": resolved_reason},
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()

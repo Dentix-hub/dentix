@@ -12,6 +12,10 @@ from backend.clinical.lab_fsm import resolve_lab_fsm_mode
 from backend.clinical.lab_alerts import get_upcoming_late_lab_alerts
 from backend.clinical.lab_performance import compute_lab_performance_metrics
 from backend.services.tenant_time_service import get_tenant_timezone
+from backend.core.client_contract import (
+    enforce_v2_financial_write_contract,
+    parse_restore_epoch_header,
+)
 from backend.core.money import as_decimal, quantize_money
 from backend.core.permissions import DOCTOR_ROLES, Permission, require_permission
 from backend.core.response import success_response
@@ -775,7 +779,11 @@ async def create_lab_payment(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.FINANCIAL_WRITE)),
 ):
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="lab_payment.create",
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key and current_user.tenant_id:
         try:
@@ -787,6 +795,7 @@ async def create_lab_payment(
                 target_id=str(lab_id),
                 idempotency_key=idempotency_key,
                 payload=payment.model_dump(mode="python"),
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()

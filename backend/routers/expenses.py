@@ -7,6 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import crud, schemas
 from ..utils.audit_logger import log_admin_action
+from backend.core.client_contract import (
+    enforce_v2_financial_write_contract,
+    parse_restore_epoch_header,
+)
 from backend.core.permissions import Permission, require_permission
 from backend.core.response import success_response
 from backend.core.tenant_context import require_tenant_id
@@ -113,7 +117,11 @@ async def create_expense(
             status_code=422,
             detail="مدفوعات المعامل تتسجل من صفحة المعامل، مش من المصروفات",
         )
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="expense.create",
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key:
         try:
@@ -125,6 +133,7 @@ async def create_expense(
                 target_id=str(tenant_id),
                 idempotency_key=idempotency_key,
                 payload=expense.model_dump(mode="python"),
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()

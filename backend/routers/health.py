@@ -55,6 +55,7 @@ def get_build_metadata() -> Dict[str, Any]:
     return {
         "version": os.getenv("APP_VERSION", "2.0.5"),
         "git_sha": os.getenv("APP_BUILD_SHA") or os.getenv("GIT_SHA") or "bba80088",
+        "client_contract_version": 2,
         "compatible_schema_revisions": sorted(get_compatible_schema_revisions()),
     }
 

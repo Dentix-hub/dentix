@@ -7,6 +7,10 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import schemas
+from backend.core.client_contract import (
+    enforce_v2_financial_write_contract,
+    parse_restore_epoch_header,
+)
 from backend.core.money import NonNegativeMoney, Percentage
 from backend.core.permissions import Permission, require_permission
 from backend.core.response import StandardResponse, error_response, success_response
@@ -321,7 +325,11 @@ async def record_salary_payment(
     if amount + allowances + bonuses + overtime - deductions < 0:
         raise HTTPException(status_code=422, detail="صافي الراتب لا يمكن أن يكون سالباً")
 
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="salary.create",
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key and current_user.tenant_id:
         try:
@@ -344,6 +352,7 @@ async def record_salary_payment(
                     "deductions": deductions,
                     "overtime": overtime,
                 },
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()
@@ -400,7 +409,11 @@ async def reverse_salary_payment(
 ):
     """Reverse a salary payment without deleting its history."""
     resolved_reason = body.reason if body and body.reason is not None else reason
-    idempotency_key = request.headers.get("Idempotency-Key")
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="salary.reverse",
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
     if idempotency_key and current_user.tenant_id:
         try:
@@ -412,6 +425,7 @@ async def reverse_salary_payment(
                 target_id=str(payment_id),
                 idempotency_key=idempotency_key,
                 payload={"payment_id": payment_id, "reason": resolved_reason},
+                expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()

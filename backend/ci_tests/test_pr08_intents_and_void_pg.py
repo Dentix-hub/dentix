@@ -163,7 +163,10 @@ def test_pr08_t022_t023_t024_t025_t026_on_pg15(monkeypatch):
                     amount=Decimal("500.00"),
                     payment_method="cash",
                 )
-                req_a = _make_request({"Idempotency-Key": "intent-t022-same-key-001"})
+                req_a = _make_request({
+                    "X-Client-Contract-Version": "2",
+                    "Idempotency-Key": "intent-t022-same-key-001",
+                })
 
                 async def _submit_payment(req, payload):
                     async with session_factory() as s:
@@ -207,8 +210,14 @@ def test_pr08_t022_t023_t024_t025_t026_on_pg15(monkeypatch):
                 # ---------------------------------------------------------------
                 # T-023: Two distinct equal intents -> 2 receipts; revoked permission denies replay
                 # ---------------------------------------------------------------
-                req_b1 = _make_request({"Idempotency-Key": "intent-t023-key-one-001"})
-                req_b2 = _make_request({"Idempotency-Key": "intent-t023-key-two-002"})
+                req_b1 = _make_request({
+                    "X-Client-Contract-Version": "2",
+                    "Idempotency-Key": "intent-t023-key-one-001",
+                })
+                req_b2 = _make_request({
+                    "X-Client-Contract-Version": "2",
+                    "Idempotency-Key": "intent-t023-key-two-002",
+                })
                 p_b1 = await _submit_payment(req_b1, payload_a)
                 p_b2 = await _submit_payment(req_b2, payload_a)
                 assert p_b1["data"].id != p_b2["data"].id
