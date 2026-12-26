@@ -255,7 +255,16 @@ async def delete_patient_permanently(
         raise HTTPException(status_code=404, detail="Patient not found")
     patient_name = patient.name
     patient_data = schemas.Patient.model_validate(patient)
-    await crud.delete_patient_permanently(db, patient_id, tenant_id=current_user.tenant_id)
+    from backend.core.financial_containment import LinkedPatientDeletionBlockedError
+
+    try:
+        await crud.delete_patient_permanently(db, patient_id, tenant_id=current_user.tenant_id)
+    except LinkedPatientDeletionBlockedError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
     log_admin_action(
         db=db, admin_user=current_user, action="hard_delete", entity_type="patient",
         entity_id=patient_id, details=f"PERMANENTLY deleted patient {patient_name} and all data",

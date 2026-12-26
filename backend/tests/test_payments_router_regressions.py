@@ -17,6 +17,7 @@ class _EmptyResult:
 class FakeDb:
     def __init__(self):
         self.rolled_back = False
+        self.deleted = False
 
     async def execute(self, *args, **kwargs):
         return _EmptyResult()
@@ -26,22 +27,17 @@ class FakeDb:
 
 
 @pytest.mark.asyncio
-async def test_delete_payment_missing_returns_404_and_rolls_back_audit(monkeypatch):
+async def test_delete_payment_blocked_returns_409_without_audit_or_mutation(monkeypatch):
     db = FakeDb()
     user = SimpleNamespace(id=7, tenant_id=4, role="admin")
+    audit_calls = []
 
-    monkeypatch.setattr(payments, "log_admin_action", lambda **kwargs: None)
-
-    async def fake_delete_payment(db_arg, payment_id, tenant_id):
-        assert db_arg is db
-        assert payment_id == 99
-        assert tenant_id == 4
-        return None
-
-    monkeypatch.setattr(payments.crud, "delete_payment", fake_delete_payment)
+    monkeypatch.setattr(payments, "log_admin_action", lambda **kwargs: audit_calls.append(kwargs))
 
     with pytest.raises(HTTPException) as exc:
         await payments.delete_payment(99, db=db, current_user=user)
 
-    assert exc.value.status_code == 404
-    assert db.rolled_back is True
+    assert exc.value.status_code == 409
+    assert exc.value.detail["code"] == "payment_delete_disabled_use_void"
+    assert audit_calls == []
+    assert db.deleted is False

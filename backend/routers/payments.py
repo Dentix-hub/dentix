@@ -184,44 +184,15 @@ async def delete_payment(
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PAYMENT_VOID)),
 ):
-    tenant_id = require_tenant_id(current_user)
-    from sqlalchemy import select
-    from backend import models
+    from backend.core.financial_containment import PaymentDeletionBlockedError
 
-    reverted_item_ids = sorted(
-        {
-            int(row_id)
-            for row_id in (
-                await db.execute(
-                    select(models.InstallmentPaymentAllocation.installment_item_id).where(
-                        models.InstallmentPaymentAllocation.tenant_id == tenant_id,
-                        models.InstallmentPaymentAllocation.payment_id == payment_id,
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        }
+    require_tenant_id(current_user)
+    err = PaymentDeletionBlockedError(
+        "Direct payment deletion is disabled; use dated void/reversal instead."
     )
-    details = f"Deleted payment #{payment_id}"
-    if reverted_item_ids:
-        details += f" (reverted installment items: {reverted_item_ids})"
-
-    log_admin_action(
-        db=db,
-        admin_user=current_user,
-        action="delete",
-        entity_type="payment",
-        entity_id=payment_id,
-        details=details,
-    )
-    deleted = await crud.delete_payment(db, payment_id, tenant_id)
-    if not deleted:
-        await db.rollback()
-        raise HTTPException(status_code=404, detail="Payment not found")
-    return success_response(
-        data={"payment_id": payment_id},
-        message="Payment deleted successfully",
+    raise HTTPException(
+        status_code=409,
+        detail={"code": err.code, "message": err.message},
     )
 
 

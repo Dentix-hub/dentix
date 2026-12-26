@@ -179,6 +179,15 @@ async def delete_patient_permanently(db: AsyncSession, patient_id: int, tenant_i
         )
         db_patient = result.scalars().first()
     if db_patient:
+        from backend.core.financial_containment import (
+            LinkedPatientDeletionBlockedError,
+            patient_has_financial_history,
+        )
+
+        if await patient_has_financial_history(db, patient_id, tenant_id):
+            raise LinkedPatientDeletionBlockedError(
+                "Patient has linked financial history and cannot be permanently deleted."
+            )
         patient_session_ids = (
             select(models.CareSession.id).where(
                 models.CareSession.patient_id == patient_id,

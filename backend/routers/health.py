@@ -37,6 +37,27 @@ router = APIRouter(prefix="/health", tags=["Health"])
 # Track when the app started
 APP_START_TIME = time.time()
 
+DEFAULT_COMPATIBLE_SCHEMA_REVISIONS: frozenset[str] = frozenset({"20261222b002"})
+
+
+def get_compatible_schema_revisions() -> frozenset[str]:
+    """Return the set of schema revisions this build is safe to serve."""
+    raw = os.getenv("COMPATIBLE_SCHEMA_REVISIONS", "").strip()
+    if raw:
+        parsed = frozenset(part.strip() for part in raw.split(",") if part.strip())
+        if parsed:
+            return parsed
+    return DEFAULT_COMPATIBLE_SCHEMA_REVISIONS
+
+
+def get_build_metadata() -> Dict[str, Any]:
+    """Return build metadata exposed on readiness probes."""
+    return {
+        "version": os.getenv("APP_VERSION", "2.0.5"),
+        "git_sha": os.getenv("APP_BUILD_SHA") or os.getenv("GIT_SHA") or "bba80088",
+        "compatible_schema_revisions": sorted(get_compatible_schema_revisions()),
+    }
+
 
 # ============================================
 # RESPONSE MODELS
@@ -97,6 +118,33 @@ async def check_database(db: AsyncSession) -> ComponentHealth:
     except Exception as e:
         logger.error(f"Database health check failed: {e}")
         return ComponentHealth(status="down", message=f"Database error: {str(e)}")
+
+
+async def check_schema_revision(db: AsyncSession) -> ComponentHealth:
+    """Verify the database Alembic revision matches this build's compatible set."""
+    compatible = get_compatible_schema_revisions()
+    try:
+        row = (await db.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))).fetchone()
+        current = str(row[0]).strip() if row and row[0] else None
+    except Exception as exc:
+        logger.error("Schema revision check failed: %s", type(exc).__name__)
+        return ComponentHealth(
+            status="down",
+            message="Database schema revision table missing or unreadable",
+            details={"current_revision": None, "compatible_revisions": sorted(compatible)},
+        )
+
+    if not current or current not in compatible:
+        return ComponentHealth(
+            status="down",
+            message="Database schema revision incompatible or missing",
+            details={"current_revision": current, "compatible_revisions": sorted(compatible)},
+        )
+    return ComponentHealth(
+        status="up",
+        message="Schema revision compatible",
+        details={"current_revision": current},
+    )
 
 
 async def check_migrations(db: AsyncSession) -> ComponentHealth:
@@ -305,24 +353,53 @@ async def liveness_probe():
 
 @router.get("/ready")
 async def readiness_probe(db: AsyncSession = Depends(get_async_db)):
-    """
-    Kubernetes readiness probe.
-    Returns 200 if the application is ready to receive traffic.
-    Checks database connectivity.
-    """
-    try:
-        # Quick database check
-        result = (await db.execute(text("SELECT 1"))).fetchone()
-        if result:
-            return {
-                "status": "ready",
-                "checks": {"database": {"status": "up"}}
+    """Kubernetes readiness probe: checks DB + schema revision, isolates optional AI."""
+    build = get_build_metadata()
+    db_health = await check_database(db)
+    schema_health = (
+        await check_schema_revision(db)
+        if db_health.status == "up"
+        else ComponentHealth(status="down", message="Skipped due to database outage")
+    )
+    ai_health = await check_ai_service()
+    payload = {
+        "build": build,
+        "checks": {
+            "database": db_health.model_dump(),
+            "schema_revision": schema_health.model_dump(),
+        },
+        "optional_dependencies": {
+            "ai": {
+                "status": ai_health.status,
+                "isolated": True,
+                "message": ai_health.message,
             }
-        else:
-            raise HTTPException(status_code=503, detail="Database not ready")
-    except Exception as e:
-        logger.error(f"Readiness check failed: {e}")
-        raise HTTPException(status_code=503, detail="Service not ready")
+        },
+    }
+    if db_health.status != "up" or schema_health.status != "up":
+        raise HTTPException(
+            status_code=503,
+            detail={"status": "not_ready", **payload},
+        )
+    return {"status": "ready", **payload}
+
+
+@router.get("/ai")
+async def ai_readiness_probe():
+    """Isolated readiness probe for optional AI capabilities."""
+    build = get_build_metadata()
+    ai_health = await check_ai_service()
+    payload = {
+        "isolated_to": "ai",
+        "build": build,
+        "ai": ai_health.model_dump(),
+    }
+    if ai_health.status != "up":
+        raise HTTPException(
+            status_code=503,
+            detail={"status": "unavailable", **payload},
+        )
+    return {"status": "ready", **payload}
 
 
 @router.get("/startup")
