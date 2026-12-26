@@ -133,3 +133,17 @@ export const exportFinanceSummary = (params) => exportOperationalCsv('summary', 
 export const exportPatientAccounts = (params) => exportOperationalCsv('patient-accounts', params);
 export const exportExpensesReport = (params) => exportOperationalCsv('expenses', params);
 export const exportProvidersReport = (params) => exportOperationalCsv('providers', params);
+
+// PR-18: Doctor compensation policies, period locks, and commission postings
+export const getDoctorPolicies = (doctorId = null) =>
+    api.get('/api/v1/accounting/doctor-policies', {
+        params: doctorId ? { doctor_id: doctorId } : {},
+    });
+export const createDoctorPolicy = (payload) =>
+    api.post('/api/v1/accounting/doctor-policies', payload);
+export const getCommissionPeriodLocks = () =>
+    api.get('/api/v1/accounting/period-locks');
+export const closeCommissionPeriod = (periodMonth, notes = null) =>
+    api.post(`/api/v1/accounting/period-locks/${encodeURIComponent(periodMonth)}/close`, notes ? { notes } : {});
+export const getCommissionPostings = (params = {}) =>
+    api.get('/api/v1/accounting/commission-postings', { params });

@@ -36,7 +36,19 @@ from backend.services.patient_account_adjustment_service import (
 )
 from backend.services.tenant_time_service import get_tenant_timezone
 from backend.utils.audit_logger import log_admin_action
-from backend.utils.tenant_time import resolve_timezone, tenant_day_utc_bounds_naive
+from backend.utils.tenant_time import (
+    resolve_timezone,
+    tenant_day_utc_bounds_naive,
+    tenant_local_date,
+)
+
+PAYROLL_ELIGIBLE_ROLES: tuple[str, ...] = (
+    "receptionist",
+    "nurse",
+    "assistant",
+    "accountant",
+    "manager",
+)
 
 
 class _NumericSafeUserProxy:
@@ -844,7 +856,7 @@ class AccountingService:
         stmt = select(models.User).where(
             models.User.tenant_id == self.tenant_id,
             models.User.is_deleted == False,  # noqa: E712
-            models.User.role.in_(["receptionist", "nurse", "assistant", "accountant"]),
+            models.User.role.in_(PAYROLL_ELIGIBLE_ROLES),
         )
         staff = (await self.db.execute(stmt)).scalars().all()
         period_start, period_end = await self._local_dates_for_range(start, end)
@@ -888,13 +900,21 @@ class AccountingService:
 
         return rows, round(sum(float(row["total_due"]) for row in rows), 2)
 
-    async def get_salary_status_for_month(self, month: str) -> Dict[str, Any]:
+    async def get_salary_status_for_month(
+        self,
+        month: str,
+        *,
+        now_utc: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
         """Get salary status for eligible employees; months prior to hire have zero due."""
         try:
             year, mon = map(int, month.split("-"))
             days_in_month = monthrange(year, mon)[1]
         except Exception:
             raise ValueError("Invalid month format. Expected YYYY-MM")
+
+        timezone_name = await get_tenant_timezone(self.db, self.tenant_id)
+        today = tenant_local_date(timezone_name, now_utc=now_utc)
 
         stmt_p = (
             select(models.SalaryPayment)
@@ -910,10 +930,9 @@ class AccountingService:
         for p in payments:
             payments_by_user[p.user_id].append(p)
 
-        eligible_roles = ["receptionist", "nurse", "assistant", "accountant", "manager"]
         emp_filters = [
             models.User.tenant_id == self.tenant_id,
-            models.User.role.in_(eligible_roles),
+            models.User.role.in_(PAYROLL_ELIGIBLE_ROLES),
         ]
         if payments_by_user:
             emp_filters.append(
@@ -928,11 +947,11 @@ class AccountingService:
         employees = (await self.db.execute(select(models.User).where(*emp_filters))).scalars().all()
 
         result = []
-        today = date.today()
         month_start = date(year, mon, 1)
         month_end = date(year, mon, days_in_month)
         for emp in employees:
             base_salary = float(as_decimal(emp.fixed_salary))
+            per_appt_fee = float(as_decimal(emp.per_appointment_fee))
             hire_date = self._coerce_date(emp.hire_date)
 
             is_new_this_month = bool(
@@ -946,7 +965,7 @@ class AccountingService:
                 if entitlement_start <= month_end
                 else 0
             )
-            month_end_entitlement = (
+            fixed_month_end_entitlement = (
                 base_salary * (days_worked / days_in_month)
                 if days_worked > 0
                 else 0.0
@@ -959,29 +978,45 @@ class AccountingService:
                 if accrued_start <= accrued_end
                 else 0
             )
-            accrued_to_date = (
+            fixed_accrued_to_date = (
                 base_salary * (accrued_days / days_in_month)
                 if accrued_days > 0
                 else 0.0
             )
             if month_end < today:
-                accrued_to_date = month_end_entitlement
+                fixed_accrued_to_date = fixed_month_end_entitlement
 
+            appointment_count = 0
+            appointment_earnings = 0.0
+            if per_appt_fee > 0 and entitlement_start <= month_end and not starts_in_future:
+                appointment_count = await self._appointments_after_hire_in_period(
+                    entitlement_start, month_end
+                )
+                appointment_earnings = round(per_appt_fee * appointment_count, 2)
+
+            month_end_entitlement = fixed_month_end_entitlement + appointment_earnings
+            accrued_to_date = fixed_accrued_to_date + appointment_earnings
             prorated_salary = round(month_end_entitlement, 2)
 
             emp_payments = payments_by_user.get(emp.id, [])
-            total_paid_for_emp = sum(
+            total_paid_net_for_emp = sum(
                 float(p.net_amount if p.net_amount is not None else (p.amount or 0.0))
                 for p in emp_payments
                 if not p.is_reversed
             )
+            total_paid_base_for_emp = sum(
+                float(p.amount or 0.0)
+                for p in emp_payments
+                if not p.is_reversed
+            )
             payable_amount = 0.0 if starts_in_future else round(prorated_salary, 2)
-            paid_amount = round(total_paid_for_emp, 2)
-            remaining_amount = max(0.0, round(payable_amount - paid_amount, 2))
+            paid_amount = round(total_paid_net_for_emp, 2)
+            paid_base_amount = round(total_paid_base_for_emp, 2)
+            remaining_amount = max(0.0, round(payable_amount - paid_base_amount, 2))
 
-            if remaining_amount <= 0.001 and paid_amount > 0:
+            if remaining_amount <= 0.001 and (paid_base_amount > 0 or paid_amount > 0):
                 status = "paid"
-            elif paid_amount > 0:
+            elif paid_base_amount > 0 or paid_amount > 0:
                 status = "partial"
             else:
                 status = "unpaid"
@@ -1018,12 +1053,16 @@ class AccountingService:
                 "username": emp.username,
                 "role": emp.role,
                 "base_salary": base_salary,
+                "per_appointment_fee": per_appt_fee,
+                "appointments_in_month": appointment_count,
+                "appointment_earnings": appointment_earnings,
                 "days_in_month": days_in_month,
                 "is_new_this_month": is_new_this_month,
                 "days_worked": days_worked,
                 "prorated_salary": payable_amount,
                 "payable_amount": payable_amount,
                 "paid_amount": paid_amount,
+                "paid_base_amount": paid_base_amount,
                 "remaining_amount": remaining_amount,
                 "status": status,
                 "month_end_entitlement": round(month_end_entitlement, 2),
@@ -1037,6 +1076,8 @@ class AccountingService:
             if hire_date and hire_date > month_end:
                 row["is_new_this_month"] = False
                 row["days_worked"] = 0
+                row["appointments_in_month"] = 0
+                row["appointment_earnings"] = 0.0
                 row["prorated_salary"] = 0.0
                 row["payable_amount"] = 0.0
                 row["remaining_amount"] = 0.0
@@ -1046,7 +1087,7 @@ class AccountingService:
                 row["is_paid"] = paid_amount > 0
             result.append(row)
 
-        return {"month": month, "employees": result}
+        return {"month": month, "timezone": timezone_name, "employees": result}
 
     async def process_salary_payment(
         self,
@@ -1061,14 +1102,20 @@ class AccountingService:
         bonuses: float = 0.0,
         deductions: float = 0.0,
         overtime: float = 0.0,
+        *,
+        now_utc: Optional[datetime] = None,
     ) -> Dict[str, Any]:
-        """Record a salary payment with pre-hire, future-hire, and overpayment guards."""
+        """Record a salary payment with clinic-local hire checks, variable fees, and separated adjustment caps."""
         try:
             year, mon = map(int, month.split("-"))
+            month_start = date(year, mon, 1)
             month_end = date(year, mon, monthrange(year, mon)[1])
             days_in_month = month_end.day
         except Exception:
             return {"error": "صيغة الشهر غير صحيحة. يجب أن تكون YYYY-MM"}
+
+        timezone_name = await get_tenant_timezone(self.db, self.tenant_id)
+        today = tenant_local_date(timezone_name, now_utc=now_utc)
 
         hire_date_check = (
             await self.db.execute(
@@ -1081,11 +1128,8 @@ class AccountingService:
         hire_date_check = self._coerce_date(hire_date_check)
         if hire_date_check and hire_date_check > month_end:
             return {"error": "لا يوجد راتب مستحق لهذا الشهر لأن تاريخ التعيين لاحق له"}
-        if hire_date_check and hire_date_check > date.today():
+        if hire_date_check and hire_date_check > today:
             return {"error": "لا يمكن صرف الراتب قبل تاريخ التعيين"}
-
-        if amount is None or amount <= 0:
-            return {"error": "يرجى إدخال مبلغ صحيح أكبر من صفر"}
 
         allowances = float(allowances or 0.0)
         bonuses = float(bonuses or 0.0)
@@ -1096,6 +1140,11 @@ class AccountingService:
                 "error": "قيم البدلات والمكافآت والخصومات والإضافي يجب أن تكون صفراً أو أكثر",
                 "status_code": 422,
             }
+
+        has_positive_adjustment = (allowances + bonuses + overtime) > 0.0
+        if amount is None or amount < 0 or (amount == 0 and not has_positive_adjustment):
+            return {"error": "يرجى إدخال مبلغ صحيح أكبر من صفر"}
+
         net_amount = round(amount + allowances + bonuses + overtime - deductions, 2)
         if net_amount < 0:
             return {
@@ -1106,14 +1155,14 @@ class AccountingService:
         if days_worked is not None and (days_worked < 1 or days_worked > 31):
             return {"error": "عدد الأيام المحتسبة غير صحيح (يجب أن يكون بين 1 و 31)"}
 
-        eligible_roles = ["receptionist", "nurse", "assistant", "accountant"]
+        # Lock User row FIRST (matches reverse_salary_payment to prevent deadlocks).
         stmt_emp = (
             select(models.User)
             .where(
                 models.User.id == user_id,
                 models.User.tenant_id == self.tenant_id,
                 models.User.is_deleted == False,  # noqa: E712
-                models.User.role.in_(eligible_roles),
+                models.User.role.in_(PAYROLL_ELIGIBLE_ROLES),
             )
             .with_for_update()
         )
@@ -1122,13 +1171,22 @@ class AccountingService:
             return {"error": "الموظف غير موجود أو غير مؤهل لمسير الرواتب"}
 
         base_salary = float(as_decimal(emp.fixed_salary))
+        per_appt_fee = float(as_decimal(emp.per_appointment_fee))
         prorated_salary = base_salary
         hire_date = self._coerce_date(emp.hire_date)
+        entitlement_start = max(month_start, hire_date) if hire_date else month_start
         if hire_date and hire_date.year == year and hire_date.month == mon:
             effective_days = days_in_month - hire_date.day + 1
             prorated_salary = base_salary * (effective_days / days_in_month)
 
-        payable_amount = round(prorated_salary, 2)
+        appointment_earnings = 0.0
+        if per_appt_fee > 0 and entitlement_start <= month_end:
+            appointment_count = await self._appointments_after_hire_in_period(
+                entitlement_start, month_end
+            )
+            appointment_earnings = round(per_appt_fee * appointment_count, 2)
+
+        payable_amount = round(prorated_salary + appointment_earnings, 2)
 
         stmt_existing = select(models.SalaryPayment).where(
             models.SalaryPayment.user_id == user_id,
@@ -1137,18 +1195,19 @@ class AccountingService:
             models.SalaryPayment.is_reversed.is_(False),
         )
         existing_payments = (await self.db.execute(stmt_existing)).scalars().all()
-        already_paid = sum(
-            float(p.net_amount if p.net_amount is not None else (p.amount or 0.0))
+        # Cap strictly on base + fees (`amount`), separate from discretionary adjustments.
+        already_paid_base = sum(
+            float(p.amount or 0.0)
             for p in existing_payments
         )
 
-        if (already_paid + amount) > (payable_amount + 0.05):
-            remaining = max(0.0, round(payable_amount - already_paid, 2))
+        if amount > 0 and (already_paid_base + amount) > (payable_amount + 0.05):
+            remaining = max(0.0, round(payable_amount - already_paid_base, 2))
             return {
-                "error": f"المبلغ المطلوب ({amount}) يتجاوز المتبقي للراتب ({remaining}). الراتب المستحق: {payable_amount}، المسدد: {already_paid}"
+                "error": f"المبلغ المطلوب ({amount}) يتجاوز المتبقي للراتب ({remaining}). الراتب المستحق: {payable_amount}، المسدد: {already_paid_base}"
             }
 
-        is_partial_actual = is_partial or ((already_paid + amount) < (payable_amount - 0.05))
+        is_partial_actual = is_partial or ((already_paid_base + amount) < (payable_amount - 0.05))
 
         payment = models.SalaryPayment(
             user_id=user_id,
@@ -1219,7 +1278,31 @@ class AccountingService:
         reason: Optional[str],
         current_user: models.User,
     ) -> Dict[str, Any]:
-        """Mark a salary payment reversed without deleting its history."""
+        """Mark a salary payment reversed without deleting its history.
+
+        Locks the owning User row BEFORE SalaryPayment to match process_salary_payment
+        and eliminate lock-order deadlocks under concurrent pay/reverse requests.
+        """
+        owner_user_id = (
+            await self.db.execute(
+                select(models.SalaryPayment.user_id).where(
+                    models.SalaryPayment.id == payment_id,
+                    models.SalaryPayment.tenant_id == self.tenant_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if owner_user_id is None:
+            return {"error": "لم يتم العثور على سجل الدفع", "status_code": 404}
+
+        await self.db.execute(
+            select(models.User.id)
+            .where(
+                models.User.id == owner_user_id,
+                models.User.tenant_id == self.tenant_id,
+            )
+            .with_for_update()
+        )
+
         stmt = (
             select(models.SalaryPayment)
             .where(
