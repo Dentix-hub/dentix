@@ -1,7 +1,7 @@
 """Laboratory and lab-order management."""
 
 from decimal import Decimal
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -231,6 +231,8 @@ async def get_lab_orders(
     laboratory_id: int = None,
     status: str = None,
     patient_id: int | None = None,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
@@ -254,7 +256,7 @@ async def get_lab_orders(
         stmt = stmt.where(models.LabOrder.status == status)
     if patient_id is not None:
         stmt = stmt.where(models.LabOrder.patient_id == patient_id)
-    stmt = stmt.order_by(models.LabOrder.order_date.desc())
+    stmt = stmt.order_by(models.LabOrder.order_date.desc(), models.LabOrder.id.desc()).offset(skip).limit(limit)
     orders = (await db.execute(stmt)).scalars().all()
 
     order_ids = [o.id for o in orders]
@@ -890,6 +892,8 @@ async def create_lab_payment(
 @router.get("/laboratories/{lab_id}/payments")
 async def get_lab_payments(
     lab_id: int,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.FINANCIAL_READ)),
 ):
@@ -900,7 +904,9 @@ async def get_lab_payments(
                 models.LabPayment.laboratory_id == lab_id,
                 models.LabPayment.tenant_id == current_user.tenant_id,
             )
-            .order_by(models.LabPayment.date.desc())
+            .order_by(models.LabPayment.date.desc(), models.LabPayment.id.desc())
+            .offset(skip)
+            .limit(limit)
         )
     ).scalars().all()
     return success_response(payments)

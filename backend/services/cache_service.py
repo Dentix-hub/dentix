@@ -18,6 +18,22 @@ from backend.core.cache import cache
 
 logger = logging.getLogger("smart_clinic")
 
+_CACHE_METRICS: dict[str, int] = {
+    "hits": 0,
+    "misses": 0,
+    "invalidations": 0,
+}
+
+
+def get_cache_metrics() -> dict[str, int]:
+    """Return a snapshot of cache hit/miss/invalidation metrics."""
+    return dict(_CACHE_METRICS)
+
+
+def reset_cache_metrics() -> None:
+    for key in _CACHE_METRICS:
+        _CACHE_METRICS[key] = 0
+
 _SKIP_TYPES = (Session, AsyncSession)
 _SKIP_ATTRS = ("scope", "headers", "state")
 
@@ -126,6 +142,7 @@ def invalidate_dashboard_cache(tenant_id: int):
     writes or timezone changes.
     """
     try:
+        _CACHE_METRICS["invalidations"] += 1
         _delete_prefix(f"dashboard_stats:{tenant_id}")
         _delete_prefix(f"finance_stats:{tenant_id}")
     except Exception as e:
@@ -169,7 +186,9 @@ async def get_or_compute_tenant_cached(
     key = epoch_cache_key(prefix, tenant_id, epoch, *key_parts)
     cached_val = cache_instance.get(key)
     if cached_val is not None:
+        _CACHE_METRICS["hits"] += 1
         return cached_val
+    _CACHE_METRICS["misses"] += 1
     result = compute_fn()
     if inspect.isawaitable(result):
         result = await result

@@ -51,6 +51,42 @@ def build_csv_document(
     return stream.getvalue()
 
 
+def stream_csv_document(
+    *,
+    columns: Sequence[tuple[str, str]],
+    rows: Iterable[Mapping[str, Any]],
+    metadata: Mapping[str, Any] | None = None,
+    chunk_size: int = 250,
+):
+    """Yield UTF-8 CSV chunks (with BOM) in bounded memory for large exports (PR-21)."""
+    batch_limit = max(1, int(chunk_size))
+    buf = StringIO(newline="")
+    writer = csv.writer(buf)
+
+    for key, value in (metadata or {}).items():
+        writer.writerow([sanitize_csv_text(str(key)), sanitize_csv_text(value)])
+    if metadata:
+        writer.writerow([])
+    writer.writerow([label for _, label in columns])
+    yield ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+    buf = StringIO(newline="")
+    writer = csv.writer(buf)
+    count = 0
+    for row in rows:
+        writer.writerow(
+            [sanitize_csv_text(row.get(field, "")) for field, _ in columns]
+        )
+        count += 1
+        if count >= batch_limit:
+            yield buf.getvalue().encode("utf-8")
+            buf = StringIO(newline="")
+            writer = csv.writer(buf)
+            count = 0
+    if count > 0:
+        yield buf.getvalue().encode("utf-8")
+
+
 class FinanceReportService:
     """Analytical reports derived from the Finance Summary source of truth."""
 
