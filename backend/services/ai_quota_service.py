@@ -1312,6 +1312,26 @@ class AIQuotaService:
                 )
             )
 
+    @staticmethod
+    def record_pre_reservation_denial(
+        *,
+        tenant_id: int,
+        reason: str,
+        daily_limit: int | None = None,
+        remaining_quota: int | None = None,
+    ) -> Dict[str, Any]:
+        """Return a structured pre-reservation denial without creating or releasing any reservation."""
+        return {
+            "allowed": False,
+            "denied_before_reservation": True,
+            "reservation_created": False,
+            "release_created": False,
+            "tenant_id": tenant_id,
+            "reason": reason,
+            "daily_limit": daily_limit,
+            "remaining_quota": remaining_quota,
+        }
+
     @classmethod
     async def async_lookup_reservation_by_idempotency_key(
         cls,

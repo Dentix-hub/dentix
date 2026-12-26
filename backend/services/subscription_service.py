@@ -156,6 +156,8 @@ class SubscriptionService:
             if tenant.subscription_end_date
             else None,
             "is_active": tenant.subscription_status == "active",
+            "pinned_policy_revision": int(getattr(tenant, "policy_revision", 1) or 1),
+            "current_plan_revision": int(getattr(plan, "policy_revision", 1) or 1) if plan else None,
         }
 
     @staticmethod
@@ -966,6 +968,7 @@ class SubscriptionService:
             raise HTTPException(409, "Authenticated payment actor is required")
         for field in (*SubscriptionService._payment_period_snapshot(proposal), "plan", "billing_day_anchor"):
             setattr(tenant, field, getattr(proposal, field))
+        tenant.policy_revision = int(getattr(plan, "policy_revision", 1) or 1)
         payment = models.SubscriptionPayment(
             **payment_data.model_dump(exclude={"payment_date", "idempotency_key", "preview_marker", "preview_at"}),
             payment_date=payment_data.payment_date or SubscriptionService._utc_now_naive(),

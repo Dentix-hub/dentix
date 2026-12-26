@@ -5,6 +5,10 @@ import {
     useConnectivityStore,
 } from './connectivityStore';
 import { probeBackend } from './probeBackend';
+import {
+    refetchAuthoritativeOnFocus,
+    subscribeCrossTabSync,
+} from '../crossTabSync';
 
 const recoveryListeners = new Set();
 
@@ -64,9 +68,16 @@ function startController() {
     window.addEventListener('online', () => {
         evaluate();
     });
-    document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') evaluate();
+    window.addEventListener('focus', () => {
+        refetchAuthoritativeOnFocus(queryClient);
     });
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            evaluate();
+            refetchAuthoritativeOnFocus(queryClient);
+        }
+    });
+    subscribeCrossTabSync(queryClient);
 }
 
 /**

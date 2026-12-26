@@ -75,8 +75,11 @@ async def assign_plan(db, tenant_id, plan_id, current_user):
         )
 
     old_plan = tenant.plan
+    old_revision = int(getattr(tenant, "policy_revision", 1) or 1)
+    pinned_revision = int(getattr(plan, "policy_revision", 1) or 1)
     tenant.plan = plan.name
     tenant.plan_id = plan.id
+    tenant.policy_revision = pinned_revision
     # Preserves existing paid/trial time and NEVER alters is_active:
     if not tenant.subscription_end_date:
         try:
@@ -97,8 +100,8 @@ async def assign_plan(db, tenant_id, plan_id, current_user):
             target_username=tenant.name,
             performed_by_id=current_user.id,
             performed_by_username=current_user.username,
-            old_value=f"plan={old_plan}",
-            new_value=f"plan={plan.name}",
+            old_value=f"plan={old_plan},policy_revision={old_revision}",
+            new_value=f"plan={plan.name},pinned_policy_revision={pinned_revision}",
             tenant_id=tenant.id,
         )
     )

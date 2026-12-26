@@ -3,6 +3,7 @@ import {
     beginUnresolvedOperation,
     markOperationResolved,
 } from '../pwa/operationRecoveryStore';
+import { publishDomainInvalidation } from '../pwa/crossTabSync';
 
 function isTerminalClientError(error) {
     const status = error?.response?.status;
@@ -34,6 +35,13 @@ export async function executeFinancialOperation({
     try {
         const res = await requestFn(headers, ref);
         markOperationResolved(ref.operationId);
+        if (operation === 'payment.create' || operation === 'payment.void') {
+            publishDomainInvalidation({
+                scope: 'payment',
+                patientId: operation === 'payment.create' ? targetId : null,
+                restoreEpoch,
+            });
+        }
         return res;
     } catch (error) {
         // Keep unresolved operation ref on network/timeout/5xx disconnects so
