@@ -23,6 +23,7 @@ import {
   buildSpeakable,
 } from './seo-shared.mjs';
 import {
+  pricingAnswer,
   renderFaqSection,
   renderQuickAnswer,
   renderSourceNote,
@@ -527,7 +528,7 @@ function buildFaqHub(lang, helpers) {
           id: 'subscriptions',
           title: 'الاشتراك والخصوصية والدعم',
           items: [
-            { question: 'كيف أعرف تفاصيل الاشتراك والباقة المناسبة لعيادتي؟', answer: 'لا تُنشر الأسعار على الموقع؛ تواصل مع فريق Dentix عبر واتساب +201010285288 أو البريد support@dentixs.app لمعرفة الباقة المتاحة والتكلفة ومدة الاشتراك قبل التفعيل.' },
+            { question: 'كيف أعرف تفاصيل الاشتراك والباقة المناسبة لعيادتي؟', answer: pricingAnswer.ar },
             { question: 'كيف يحافظ Dentix على سرية وعزل بيانات العيادة؟', answer: 'تخضع السجلات الطبية لعزل بيانات بين العيادات وتشفير حديث، ويمكن مراجعة تفاصيل حماية البيانات في صفحة سياسة الخصوصية.' },
           ],
         },
@@ -565,7 +566,7 @@ function buildFaqHub(lang, helpers) {
           id: 'subscriptions',
           title: 'Subscriptions, Privacy & Support',
           items: [
-            { question: 'How do Dentix subscription plans and pricing work?', answer: 'Prices are not published on this website. Message the Dentix team on WhatsApp +201010285288 or email support@dentixs.app to confirm available options, cost, and duration before activation.' },
+            { question: 'How do Dentix subscription plans and pricing work?', answer: pricingAnswer.en },
             { question: 'How is each clinic’s patient data protected?', answer: 'All clinical records are safeguarded with strict tenant isolation between clinics and modern encryption. Details are published in the Privacy Policy.' },
           ],
         },

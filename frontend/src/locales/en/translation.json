@@ -2645,7 +2645,7 @@
         },
         "register": {
             "title": "Register New Clinic",
-            "subtitle": "Create an account for your clinic and start managing patients",
+            "subtitle": "Try Professional free for 14 days. No card required. Plans start at EGP 200 a month.",
             "clinic_name": "Clinic Name",
             "clinic_name_placeholder": "e.g. Al-Shifa Clinic",
             "contact_phone": "Contact Phone",

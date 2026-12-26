@@ -162,7 +162,7 @@
           <li><a href="#how-it-works">أسلوب العمل</a></li>
           <li><a href="#features">شاشات البرنامج</a></li>
           <li><a href="#channels">شروحات الفيديو</a></li>
-          <li><a href="/ar/plans">الباقات</a></li>
+          <li><a href="#pricing">الباقات</a></li>
           <li><a href="/ar/contact">تواصل</a></li>
         </ul>
         <div class="nav-actions">
@@ -178,7 +178,7 @@
               <a href="#how-it-works">أسلوب العمل</a>
               <a href="#features">شاشات البرنامج</a>
               <a href="#channels">شروحات الفيديو</a>
-              <a href="/ar/plans">الباقات</a>
+              <a href="#pricing">الباقات</a>
               <a href="/ar/contact">تواصل</a>
               <a class="btn btn-primary" href="/register">إنشاء حساب عيادة</a>
             </div>
@@ -189,23 +189,63 @@
   </header>
 
   <main id="main">
-    <!-- Act 1: Obsidian Architecture Hero + Auto-Playing Real Dentix Reel -->
+    <!-- Interactive tour with a no-script slideshow fallback -->
     <section class="hero-section" id="overview">
       <div class="container">
-        <div class="hero-header">
-          <h1 class="hero-title">نظّم عيادتك، <span>وركّز مع مرضاك.</span></h1>
-          <p class="hero-description">المواعيد، ملفات المرضى، مخطط الأسنان، وحسابات اليوم كلها قدامك في شاشة واحدة بسيطة يفهمها الدكتور والاستقبال من أول يوم.</p>
-          <div class="hero-cta-group">
-            <a class="btn btn-primary btn-hero" href="/register">إنشاء حساب عيادة<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-            <a class="btn btn-secondary btn-lg" href="#features">تصفح كل الشاشات</a>
+        <div class="clinic-stage">
+          <div class="hero-header">
+            <p class="stage-label">برنامج إدارة عيادات الأسنان</p>
+            <h1 class="hero-title">نظّم عيادتك، <span>وركّز مع مرضاك.</span></h1>
+            <p class="hero-description">من أول حجز لحد تقفيل اليوم، تابِع مواعيدك، وسجّل العلاج على مخطط الأسنان، واعرف المدفوع والمتبقي لكل مريض.</p>
+            <div class="hero-cta-group">
+              <a class="btn btn-hero stage-start" href="/register">ابدأ 14 يوم مجانًا</a>
+              <a class="btn btn-secondary btn-lg" href="#features" id="explore-screens">استكشف الشاشات</a>
+            </div>
+            <p class="stage-offer">التجربة على الباقة الاحترافية، بدون بطاقة بنكية.</p>
+            <div class="stage-links">
+              <a href="#pricing">الباقات من 200 ج.م شهريًا</a>
+              <a href="https://wa.me/201010285288" target="_blank" rel="noopener noreferrer">اسألنا على واتساب <span aria-hidden="true">↗</span></a>
+            </div>
           </div>
-          <ul class="hero-proof" aria-label="مميزات البدء السريع">
-            <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>مخطط أسنان ومواعيد وحسابات</li>
-            <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>عربي وإنجليزي لكل مستخدم</li>
-            <li><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>من المتصفح أو تطبيق <bdi>PWA</bdi> بدون تثبيت</span></li>
-          </ul>
-        </div>
-
+          <section id="tour" class="screen-tour" aria-label="جولة تفاعلية في البرنامج" hidden>
+            <div class="tour-tabs" role="group" aria-label="اختر الشاشة">
+              <button type="button" aria-controls="tour-chart" data-screen="chart">مخطط الأسنان</button>
+              <button type="button" aria-controls="tour-appointments" data-screen="appointments">المواعيد</button>
+              <button type="button" aria-controls="tour-patients" data-screen="patients">المرضى</button>
+              <button type="button" aria-controls="tour-finance" data-screen="finance">الحسابات</button>
+            </div>
+            <div class="tour-frame" id="tour-chart" hidden>
+              <img src="/marketing/screens/chart-ar.webp" alt="لقطة من برنامج Dentix · مخطط الأسنان" width="1440" height="1000" fetchpriority="high">
+              <button type="button" class="tour-point" data-x="15" data-y="65" aria-label="1 · تاج على الضرس" data-note="اللون الأصفر على الضرس العلوي بيوضح مكان التاج. مفتاح الألوان تحت المخطط بيشرح باقي العلامات." aria-controls="tour-detail">1</button>
+              <button type="button" class="tour-point" data-x="61" data-y="36" aria-label="2 · تسلسل الزيارات" data-note="من تبويب «الجدول الزمني» تقدر ترجع لترتيب الزيارات في ملف المريض." aria-controls="tour-detail">2</button>
+              <button type="button" class="tour-point" data-x="26" data-y="45" aria-label="3 · أكثر من سن" data-note="لو الإجراء على أكتر من سن، ابدأ من زر التحديد المتعدد فوق المخطط." aria-controls="tour-detail">3</button>
+            </div>
+            <div class="tour-frame" id="tour-appointments" hidden>
+              <img src="/marketing/screens/appointments-ar.webp" alt="لقطة من برنامج Dentix · المواعيد" width="1440" height="1000" loading="lazy">
+              <button type="button" class="tour-point" data-x="7" data-y="18" aria-label="1 · حجز موعد" data-note="من الزر ده بيبدأ الاستقبال حجز معاد جديد من نفس شاشة الجدول." aria-controls="tour-detail">1</button>
+              <button type="button" class="tour-point" data-x="41" data-y="31" aria-label="2 · مين مستني؟" data-note="هنا مريض واحد في الانتظار ومريض على الكرسي. كل حالة ليها عدّاد مستقل." aria-controls="tour-detail">2</button>
+              <button type="button" class="tour-point" data-x="29" data-y="80" aria-label="3 · أسبوع العيادة" data-note="كل عمود يوم، وكل مربع حجز. بص على الحجز الأخضر وشوف الوقت والمساحة الفاضية حواليه." aria-controls="tour-detail">3</button>
+            </div>
+            <div class="tour-frame" id="tour-patients" hidden>
+              <img src="/marketing/screens/patients-ar.webp" alt="لقطة من برنامج Dentix · المرضى" width="1440" height="1000" loading="lazy">
+              <button type="button" class="tour-point" data-x="48" data-y="28" aria-label="1 · بحث سريع" data-note="ابدأ بالاسم أو رقم التليفون بدل ما تدوّر في كل صف." aria-controls="tour-detail">1</button>
+              <button type="button" class="tour-point" data-x="53" data-y="56" aria-label="2 · رقم الملف" data-note="لو اسمين متشابهين، طابق رقم الملف في الصف قبل ما تفتح السجل." aria-controls="tour-detail">2</button>
+              <button type="button" class="tour-point" data-x="9" data-y="18" aria-label="3 · أول زيارة" data-note="لو المريض جديد، إضافة ملفه بتبدأ من الزر اللي فوق قائمة المرضى." aria-controls="tour-detail">3</button>
+            </div>
+            <div class="tour-frame" id="tour-finance" hidden>
+              <img src="/marketing/screens/finance-ar.webp" alt="لقطة من برنامج Dentix · الحسابات" width="1440" height="1000" loading="lazy">
+              <button type="button" class="tour-point" data-x="49" data-y="43" aria-label="1 · اتحصّل كام؟" data-note="الإيراد 48,500 ج.م، لكن المحصّل 42,300 ج.م. الفرق 6,200 ج.م ظاهر في مديونيات المرضى." aria-controls="tour-detail">1</button>
+              <button type="button" class="tour-point" data-x="31" data-y="43" aria-label="2 · المصروفات" data-note="خرج من العيادة 14,800 ج.م خلال الفترة المعروضة. اطرحها من المحصّل لمعرفة صافي التدفق." aria-controls="tour-detail">2</button>
+              <button type="button" class="tour-point" data-x="13" data-y="43" aria-label="3 · صافي التدفق" data-note="بعد المصروفات، الصافي 27,500 ج.م. ده الفرق بين اللي دخل واللي خرج في الفترة المختارة." aria-controls="tour-detail">3</button>
+            </div>
+            <div class="tour-legend">
+              <div id="tour-detail" aria-live="polite" aria-atomic="true">
+                <strong>اضغط على أي رقم للتكبير والشرح</strong>
+                <p>شاشات حقيقية من Dentix ببيانات تجريبية. بدّل بين الشاشات من فوق.</p>
+              </div>
+              <button type="button" class="tour-back" hidden>الشاشة كاملة</button>
+            </div>
+          </section>
         <div class="hero-reel-wrap">
         <input class="choice" type="checkbox" id="reel-pause">
         <div class="hero-reel" aria-label="عرض تلقائي لشاشات برنامج Dentix الحقيقية">
@@ -240,6 +280,7 @@
           </div>
         </div>
         <p class="reel-caption">لقطات حقيقية من داخل <bdi>Dentix</bdi> ببيانات تجريبية. <label class="reel-toggle" for="reel-pause"><span class="reel-toggle-pause">إيقاف العرض مؤقتاً</span><span class="reel-toggle-play">تشغيل العرض</span></label></p>
+        </div>
         </div>
       </div>
     </section>
@@ -572,6 +613,30 @@
           <p>ابدأ على <strong>الباقة الاحترافية</strong> لمدة <strong>14</strong> يوماً مجاناً بدون الحاجة لبطاقة بنكية.</p>
         </div>
 
+        <div class="plan-picker" hidden>
+          <label>كام حساب دخول محتاج؟
+            <select id="team-size">
+              <option value="2">1 – 2</option>
+              <option value="5">3 – 5</option>
+              <option value="15">6 – 15</option>
+              <option value="16">أكتر من 15</option>
+            </select>
+          </label>
+          <label>طلبات الذكاء الاصطناعي يوميًا
+            <select id="ai-usage">
+              <option value="2">0 – 2</option>
+              <option value="10">3 – 10</option>
+              <option value="30">11 – 30</option>
+              <option value="31">أكتر من 30</option>
+            </select>
+          </label>
+          <div aria-live="polite">
+            <span>أقل باقة تناسبك</span>
+            <output for="team-size ai-usage"></output>
+            <a href="https://wa.me/201010285288" hidden>اسألنا على واتساب عن احتياجاتك</a>
+          </div>
+        </div>
+
         <div class="pricing-grid">
           <article class="pricing-card" data-plan="essential" data-price-egp="200" data-max-users="2" data-ai-daily-limit="2">
             <div class="pricing-card-head">
@@ -671,7 +736,7 @@
           </details>
           <details class="faq-item">
             <summary class="faq-question">الأسعار والباقات إزاي؟<span aria-hidden="true">+</span></summary>
-            <div class="faq-answer">تقدر تشوف <a href="/ar/plans">خيارات الاشتراك</a> أو تبعت لنا على واتساب، وبنرشح لك الباقة المناسبة لعدد الأطباء وحجم عيادتك.</div>
+            <div class="faq-answer">تقدر تشوف <a href="#pricing">خيارات الاشتراك</a> أو تبعت لنا على واتساب، وبنرشح لك الباقة المناسبة لعدد الأطباء وحجم عيادتك.</div>
           </details>
         </div>
       </div>
@@ -682,7 +747,7 @@
         <div class="closing-card">
           <div class="closing-copy">
             <h2>جرّب Dentix في عيادتك النهارده</h2>
-            <p>افتح حساب العيادة في دقيقتين، أو كلمنا على واتساب لو حابب تشوف شرح سريع.</p>
+            <p>جرّب الباقة الاحترافية 14 يوم مجانًا، أو اطلب شرح سريع على واتساب.</p>
           </div>
           <div class="closing-actions">
             <a class="btn btn-white btn-hero" href="/register">إنشاء حساب عيادة<svg class="ico icon-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
