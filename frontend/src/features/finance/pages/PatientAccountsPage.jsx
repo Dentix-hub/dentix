@@ -125,7 +125,7 @@ export default function PatientAccountsPage() {
             outstanding_only: outstandingOnly,
             locale: i18n.language?.startsWith('ar') ? 'ar' : 'en',
         };
-        if (fileNumber) params.patient_id = fileNumber;
+        if (fileNumber) params.file_number = fileNumber;
         else if (search?.trim()) params.search = search.trim();
         if (from) params.start_date = from;
         if (to) params.end_date = to;
@@ -404,6 +404,12 @@ export default function PatientAccountsPage() {
             <RecordPaymentModal
                 isOpen={isRecordModalOpen}
                 initialPatientId={recordPaymentForPatient?.patient_id || recordPaymentForPatient?.id || ''}
+                initialPatient={recordPaymentForPatient ? {
+                    id: recordPaymentForPatient.patient_id || recordPaymentForPatient.id,
+                    name: recordPaymentForPatient.patient_name || recordPaymentForPatient.name,
+                    clinic_file_number: recordPaymentForPatient.clinic_file_number ?? recordPaymentForPatient.file_number ?? null,
+                    file_number: recordPaymentForPatient.clinic_file_number ?? recordPaymentForPatient.file_number ?? null,
+                } : null}
                 remainingBalance={recordPaymentForPatient?.all_time_outstanding ?? null}
                 onClose={() => {
                     setIsRecordModalOpen(false);

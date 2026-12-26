@@ -23,6 +23,8 @@ export default function PatientAccountAdjustmentModal({
     const [amount, setAmount] = useState('');
     const [doctorId, setDoctorId] = useState('');
     const [destinationPatientId, setDestinationPatientId] = useState('');
+    const [destinationExpectedFile, setDestinationExpectedFile] = useState(undefined);
+    const [isDestResolving, setIsDestResolving] = useState(false);
     const [destinationDoctorId, setDestinationDoctorId] = useState('');
     const [date, setDate] = useState('');
     const [notes, setNotes] = useState('');
@@ -167,6 +169,9 @@ export default function PatientAccountAdjustmentModal({
                 await transferMutation.mutateAsync({
                     source_patient_id: Number(patientId),
                     destination_patient_id: destId,
+                    ...(destinationExpectedFile !== undefined
+                        ? { destination_expected_clinic_file_number: destinationExpectedFile }
+                        : {}),
                     amount: parsedAmount,
                     source_doctor_id: doctorId ? Number(doctorId) : null,
                     destination_doctor_id: destinationDoctorId
@@ -227,11 +232,14 @@ export default function PatientAccountAdjustmentModal({
 
                 {mode === 'transfer' && (
                     <PatientSelect
+                        mode="finance"
                         patients={destinationOptions}
                         value={destinationPatientId}
-                        onChange={(e) =>
-                            setDestinationPatientId(e?.target?.value || '')
-                        }
+                        onChange={(e) => {
+                            setDestinationPatientId(e?.target?.value || '');
+                            setDestinationExpectedFile(e?.target?.expected_clinic_file_number);
+                        }}
+                        onLoadingChange={setIsDestResolving}
                         label={t(
                             'patientDetails.billing.adjustments.destination_patient',
                             'Destination Patient (Recipient)',
@@ -342,7 +350,7 @@ export default function PatientAccountAdjustmentModal({
                     <Button type="button" variant="secondary" onClick={onClose}>
                         {t('common.cancel', 'Cancel')}
                     </Button>
-                    <Button type="submit" disabled={isSubmitting}>
+                    <Button type="submit" disabled={isSubmitting || (mode === 'transfer' && (!destinationPatientId || isDestResolving))}>
                         {isSubmitting
                             ? t('common.saving', 'Saving...')
                             : t('common.save', 'Save')}
