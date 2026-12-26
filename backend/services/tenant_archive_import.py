@@ -72,7 +72,17 @@ async def _reserve_historical_ids(db, table, old_ids, live_mapping):
     return dict(zip(sorted(old_ids), reserved, strict=True))
 
 
-async def replace_clinic_business_data(db, *, tenant_id, data, staff_mapping, external_ids=None, missing_sections=()):
+async def replace_clinic_business_data(
+    db,
+    *,
+    tenant_id,
+    data,
+    staff_mapping,
+    external_ids=None,
+    missing_sections=(),
+    explicit_file_floor=0,
+    explicit_receipt_floor=0,
+):
     if db.bind.dialect.name != 'postgresql':
         raise ArchiveError('الاستعادة الآمنة تتطلب قاعدة بيانات PostgreSQL')
     # Every ordinary business write acquires a shared gate in a database
@@ -224,5 +234,34 @@ async def replace_clinic_business_data(db, *, tenant_id, data, staff_mapping, ex
         ).with_for_update())).scalar_one()
         for key in financial_fields:
             setattr(user, key, _convert(models.User.__table__.c[key], reference[key]))
+    # PR-05 (T-014/T-015): advance monotonic counters to max(existing, live, archived, explicit).
+    # NULL clinic_file_number values remain unassigned and are never backfilled here.
+    from backend.services.number_counter_service import (
+        KIND_PATIENT_FILE,
+        KIND_PAYMENT_RECEIPT,
+        advance_counter_floor,
+    )
+    archived_file_max = max(
+        (int(row['clinic_file_number']) for row in data.get('patients', []) if row.get('clinic_file_number') is not None),
+        default=0,
+    )
+    archived_receipt_max = max(
+        (int(row['receipt_number']) for row in data.get('payments', []) if row.get('receipt_number') is not None),
+        default=0,
+    )
+    await advance_counter_floor(
+        db,
+        tenant_id,
+        KIND_PATIENT_FILE,
+        archived_floor=archived_file_max,
+        explicit_floor=int(explicit_file_floor or 0),
+    )
+    await advance_counter_floor(
+        db,
+        tenant_id,
+        KIND_PAYMENT_RECEIPT,
+        archived_floor=archived_receipt_max,
+        explicit_floor=int(explicit_receipt_floor or 0),
+    )
     await db.flush()
     return {name: len(data[name]) for name in order}, mapping

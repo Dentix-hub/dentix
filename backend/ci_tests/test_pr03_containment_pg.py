@@ -89,7 +89,7 @@ def test_t007_and_t008_on_real_isolated_pg15():
                     # Schema revision check passes at migrated head.
                     rev_ok = await health.check_schema_revision(db)
                     assert rev_ok.status == "up"
-                    assert rev_ok.details["current_revision"] == "20261222b002"
+                    assert rev_ok.details["current_revision"] == "20261226a001"
             finally:
                 await engine.dispose()
 

@@ -357,30 +357,10 @@ async def update_treatment(
 
 # --- Payment CRUD ---
 async def _next_receipt_number(db: AsyncSession, tenant_id: int) -> int:
-    """Allocate the next per-tenant receipt number.
+    """Allocate the next per-tenant receipt number via TenantNumberCounter (PR-05)."""
+    from backend.services.number_counter_service import KIND_PAYMENT_RECEIPT, reserve_next_number
 
-    PostgreSQL locks the tenant row so concurrent payments cannot compute the
-    same maximum. SQLite serializes writers at the database level, so a plain
-    aggregate is sufficient there.
-    """
-    bind = getattr(db, "bind", None)
-    if bind is None and hasattr(db, "get_bind"):
-        try:
-            bind = db.get_bind()
-        except Exception:  # pragma: no cover - defensive for mock sessions
-            bind = None
-    dialect = getattr(getattr(bind, "dialect", None), "name", None)
-    if dialect == "postgresql":
-        await db.execute(
-            text("SELECT id FROM tenants WHERE id = :tenant_id FOR UPDATE"),
-            {"tenant_id": tenant_id},
-        )
-    current_max = await db.scalar(
-        select(func.coalesce(func.max(models.Payment.receipt_number), 0)).where(
-            models.Payment.tenant_id == tenant_id
-        )
-    )
-    return int(current_max or 0) + 1
+    return await reserve_next_number(db, tenant_id, KIND_PAYMENT_RECEIPT)
 
 
 async def create_payment(

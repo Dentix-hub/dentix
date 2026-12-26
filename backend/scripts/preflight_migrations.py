@@ -116,6 +116,7 @@ RLS_TABLES = (
     "audit_logs",
     "support_messages",
     "tenant_features",
+    "tenant_number_counters",
     "background_jobs",
     "system_errors",
     "ai_logs",

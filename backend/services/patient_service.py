@@ -60,24 +60,10 @@ def _is_postgresql_session(db: object) -> bool:
 
 
 async def _next_clinic_file_number(db: AsyncSession, tenant_id: int) -> int:
-    """Allocate the next per-tenant clinic file number.
+    """Allocate the next per-tenant clinic file number via TenantNumberCounter (PR-05)."""
+    from backend.services.number_counter_service import KIND_PATIENT_FILE, reserve_next_number
 
-    PostgreSQL locks the tenant row to serialize concurrent registrations;
-    SQLite already serializes writers, so a plain aggregate is sufficient.
-    """
-    if _is_postgresql_session(db):
-        await db.execute(
-            text("SELECT id FROM tenants WHERE id = :tenant_id FOR UPDATE"),
-            {"tenant_id": tenant_id},
-        )
-    current_max = (
-        await db.execute(
-            select(func.coalesce(func.max(models.Patient.clinic_file_number), 0)).where(
-                models.Patient.tenant_id == tenant_id
-            )
-        )
-    ).scalar()
-    return int(current_max or 0) + 1
+    return await reserve_next_number(db, tenant_id, KIND_PATIENT_FILE)
 
 
 class PatientService:

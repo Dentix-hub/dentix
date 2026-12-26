@@ -122,24 +122,13 @@ async def create_patient(db: AsyncSession, patient: schemas.PatientCreate, tenan
     _validate_tenant(tenant_id)
     patient_data = patient.dict()
     patient_data.pop("gender", None)
-    bind = getattr(db, "bind", None)
-    dialect = getattr(getattr(bind, "dialect", None), "name", None)
-    if dialect == "postgresql":
-        await db.execute(
-            text("SELECT id FROM tenants WHERE id = :tenant_id FOR UPDATE"),
-            {"tenant_id": tenant_id},
-        )
-    current_max = (
-        await db.execute(
-            select(func.coalesce(func.max(models.Patient.clinic_file_number), 0)).where(
-                models.Patient.tenant_id == tenant_id
-            )
-        )
-    ).scalar()
+    from backend.services.number_counter_service import KIND_PATIENT_FILE, reserve_next_number
+
+    next_file_number = await reserve_next_number(db, tenant_id, KIND_PATIENT_FILE)
     db_patient = models.Patient(
         **patient_data,
         tenant_id=tenant_id,
-        clinic_file_number=int(current_max or 0) + 1,
+        clinic_file_number=next_file_number,
     )
     db.add(db_patient)
     await db.commit()
