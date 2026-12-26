@@ -55,36 +55,45 @@ def upgrade() -> None:
             postgresql_using="total_amount_consumed::numeric(14,4)",
         )
 
-    op.add_column(
-        "stock_movements",
-        sa.Column("unit_cost_snapshot", sa.Numeric(18, 6), nullable=True),
-    )
-    op.add_column(
-        "stock_movements",
-        sa.Column(
-            "is_legacy_unknown_ratio",
-            sa.Boolean(),
-            nullable=False,
-            server_default=sa.text("false"),
-        ),
-    )
-    op.add_column(
-        "stock_movements",
-        sa.Column("notes", sa.Text(), nullable=True),
-    )
-    op.add_column(
-        "material_sessions",
-        sa.Column("opened_quantity", sa.Numeric(14, 4), nullable=True),
-    )
-    op.add_column(
-        "material_sessions",
-        sa.Column(
-            "waste_quantity",
-            sa.Numeric(14, 4),
-            nullable=False,
-            server_default="0",
-        ),
-    )
+    inspector = sa.inspect(bind)
+    sm_cols = {c["name"] for c in inspector.get_columns("stock_movements")}
+    ms_cols = {c["name"] for c in inspector.get_columns("material_sessions")}
+
+    if "unit_cost_snapshot" not in sm_cols:
+        op.add_column(
+            "stock_movements",
+            sa.Column("unit_cost_snapshot", sa.Numeric(18, 6), nullable=True),
+        )
+    if "is_legacy_unknown_ratio" not in sm_cols:
+        op.add_column(
+            "stock_movements",
+            sa.Column(
+                "is_legacy_unknown_ratio",
+                sa.Boolean(),
+                nullable=False,
+                server_default=sa.text("false"),
+            ),
+        )
+    if "notes" not in sm_cols:
+        op.add_column(
+            "stock_movements",
+            sa.Column("notes", sa.Text(), nullable=True),
+        )
+    if "opened_quantity" not in ms_cols:
+        op.add_column(
+            "material_sessions",
+            sa.Column("opened_quantity", sa.Numeric(14, 4), nullable=True),
+        )
+    if "waste_quantity" not in ms_cols:
+        op.add_column(
+            "material_sessions",
+            sa.Column(
+                "waste_quantity",
+                sa.Numeric(14, 4),
+                nullable=False,
+                server_default="0",
+            ),
+        )
 
     if bind.dialect.name == "postgresql":
         # Explicitly tag legacy PURCHASE movements recorded in package counts instead of base units.

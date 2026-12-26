@@ -17,10 +17,13 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "patients",
-        sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
-    )
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if not any(c["name"] == "version" for c in inspector.get_columns("patients")):
+        op.add_column(
+            "patients",
+            sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
+        )
 
 
 def downgrade() -> None:

@@ -22,46 +22,59 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
-    op.create_table(
-        "tenant_number_counters",
-        sa.Column("id", sa.Integer(), primary_key=True, nullable=False),
-        sa.Column("tenant_id", sa.Integer(), sa.ForeignKey("tenants.id"), nullable=False),
-        sa.Column("kind", sa.String(length=32), nullable=False),
-        sa.Column("last_issued", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("updated_at", sa.DateTime(), nullable=False, server_default=sa.func.now()),
-        sa.UniqueConstraint("tenant_id", "kind", name="uq_tenant_number_counters_tenant_kind"),
-        sa.CheckConstraint(
-            "kind IN ('patient_file', 'payment_receipt')",
-            name="ck_tenant_number_counters_kind",
-        ),
-        sa.CheckConstraint(
-            "last_issued >= 0",
-            name="ck_tenant_number_counters_nonnegative",
-        ),
-    )
-    op.create_index(
-        "ix_tenant_number_counters_id",
-        "tenant_number_counters",
-        ["id"],
-        unique=False,
-    )
-    op.create_index(
-        "ix_tenant_number_counters_tenant_id",
-        "tenant_number_counters",
-        ["tenant_id"],
-        unique=False,
-    )
+    inspector = sa.inspect(bind)
+    table_existed = inspector.has_table("tenant_number_counters")
+
+    if not table_existed:
+        op.create_table(
+            "tenant_number_counters",
+            sa.Column("id", sa.Integer(), primary_key=True, nullable=False),
+            sa.Column("tenant_id", sa.Integer(), sa.ForeignKey("tenants.id"), nullable=False),
+            sa.Column("kind", sa.String(length=32), nullable=False),
+            sa.Column("last_issued", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column("updated_at", sa.DateTime(), nullable=False, server_default=sa.func.now()),
+            sa.UniqueConstraint("tenant_id", "kind", name="uq_tenant_number_counters_tenant_kind"),
+            sa.CheckConstraint(
+                "kind IN ('patient_file', 'payment_receipt')",
+                name="ck_tenant_number_counters_kind",
+            ),
+            sa.CheckConstraint(
+                "last_issued >= 0",
+                name="ck_tenant_number_counters_nonnegative",
+            ),
+        )
+        op.create_index(
+            "ix_tenant_number_counters_id",
+            "tenant_number_counters",
+            ["id"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_tenant_number_counters_tenant_id",
+            "tenant_number_counters",
+            ["tenant_id"],
+            unique=False,
+        )
 
     if bind.dialect.name == "postgresql":
         op.execute("ALTER TABLE tenant_number_counters ENABLE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE tenant_number_counters FORCE ROW LEVEL SECURITY")
         op.execute(
             """
-            CREATE POLICY tenant_number_counters_tenant_policy
-            ON tenant_number_counters
-            FOR ALL
-            USING (tenant_id = NULLIF(current_setting('rls.tenant_id', true), '')::integer)
-            WITH CHECK (tenant_id = NULLIF(current_setting('rls.tenant_id', true), '')::integer)
+            DO $$
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_policies
+                    WHERE tablename = 'tenant_number_counters'
+                      AND policyname = 'tenant_number_counters_tenant_policy'
+                ) THEN
+                    CREATE POLICY tenant_number_counters_tenant_policy
+                    ON tenant_number_counters
+                    FOR ALL
+                    USING (tenant_id = NULLIF(current_setting('rls.tenant_id', true), '')::integer)
+                    WITH CHECK (tenant_id = NULLIF(current_setting('rls.tenant_id', true), '')::integer);
+                END IF;
+            END $$;
             """
         )
         # Seed high-water floors from live tables without ever regressing existing values.

@@ -48,27 +48,32 @@ def upgrade() -> None:
             "Reconcile before applying M-07."
         )
 
-    if bind.dialect.name == "postgresql":
-        op.create_check_constraint(
-            "ck_stock_items_quantity_nonnegative",
-            "stock_items",
-            "quantity >= 0",
-        )
-    else:
-        with op.batch_alter_table("stock_items") as batch_op:
-            batch_op.create_check_constraint(
+    inspector = sa.inspect(bind)
+    existing_checks = {c["name"] for c in inspector.get_check_constraints("stock_items")}
+    if "ck_stock_items_quantity_nonnegative" not in existing_checks:
+        if bind.dialect.name == "postgresql":
+            op.create_check_constraint(
                 "ck_stock_items_quantity_nonnegative",
+                "stock_items",
                 "quantity >= 0",
             )
+        else:
+            with op.batch_alter_table("stock_items") as batch_op:
+                batch_op.create_check_constraint(
+                    "ck_stock_items_quantity_nonnegative",
+                    "quantity >= 0",
+                )
 
-    op.create_index(
-        "uq_material_sessions_one_active_per_stock_item",
-        "material_sessions",
-        ["tenant_id", "stock_item_id"],
-        unique=True,
-        postgresql_where=sa.text("status = 'ACTIVE'"),
-        sqlite_where=sa.text("status = 'ACTIVE'"),
-    )
+    existing_indexes = {i["name"] for i in inspector.get_indexes("material_sessions")}
+    if "uq_material_sessions_one_active_per_stock_item" not in existing_indexes:
+        op.create_index(
+            "uq_material_sessions_one_active_per_stock_item",
+            "material_sessions",
+            ["tenant_id", "stock_item_id"],
+            unique=True,
+            postgresql_where=sa.text("status = 'ACTIVE'"),
+            sqlite_where=sa.text("status = 'ACTIVE'"),
+        )
 
 
 def downgrade() -> None:
