@@ -681,6 +681,7 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
         .where(
             models.Patient.tenant_id == tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
+            models.Payment.is_voided.is_(False),
         )
     )
     if doctor_id:
@@ -855,6 +856,7 @@ async def get_dashboard_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
         .where(
             models.Patient.tenant_id == tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
+            models.Payment.is_voided.is_(False),
             models.Payment.date >= chart_start,
             models.Payment.date < chart_end,
         )

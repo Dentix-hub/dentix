@@ -206,6 +206,7 @@ from .clinical_rollout import (
 from .billing import (
     PaymentBase,
     PaymentCreate,
+    PaymentVoidRequest,
     Payment,
     ExpenseBase,
     ExpenseCreate,
@@ -403,6 +404,7 @@ __all__ = [
     # Billing
     "PaymentBase",
     "PaymentCreate",
+    "PaymentVoidRequest",
     "Payment",
     "ExpenseBase",
     "ExpenseCreate",

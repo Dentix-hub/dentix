@@ -14,9 +14,13 @@ from backend.core.permissions import Permission, require_permission
 from backend.core.tenant_context import require_tenant_id
 from backend.core.limiter import limiter
 from backend.core.response import success_response, StandardResponse
-from backend.core.idempotency import idempotent
 from ..utils.audit_logger import log_admin_action
-from ..services.billing_service import BillingService
+from ..services.billing_service import (
+    BillingService,
+    PaymentAlreadyVoidedError,
+    PaymentVoidConflictError,
+)
+from ..services.financial_intent_service import FinancialIntentError, FinancialIntentService
 from ..services.financial_visibility_service import get_financial_visibility_service
 from backend.services.tenant_time_service import get_tenant_timezone
 from backend.utils.tenant_time import tenant_day_utc_bounds_naive
@@ -49,19 +53,51 @@ def _parse_date(value: str, field_name: str):
     description="Record a new payment for a patient. Auto-assigns doctor if not provided. Audit logged.",
 )
 @limiter.limit("15/minute")
-@idempotent(expire=120)
 async def create_payment(
     request: Request,
     payment: schemas.PaymentCreate,
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PAYMENT_CREATE)),
 ):
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload
+    from backend import models
+    from backend.services.patient_identity_service import PatientIdentityMismatchError
+
     tenant_id = require_tenant_id(current_user)
+    idempotency_key = request.headers.get("Idempotency-Key")
+    intent = None
+    if idempotency_key:
+        try:
+            resolution = await FinancialIntentService.reserve_or_replay(
+                db,
+                tenant_id=tenant_id,
+                actor_id=current_user.id,
+                operation="payment.create",
+                target_id=str(payment.patient_id),
+                idempotency_key=idempotency_key,
+                payload=payment.model_dump(mode="python"),
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
+        if resolution.replayed:
+            orig_id = (resolution.result_ref or {}).get("payment_id")
+            stmt = (
+                select(models.Payment)
+                .where(models.Payment.id == orig_id, models.Payment.tenant_id == tenant_id)
+                .options(joinedload(models.Payment.patient))
+            )
+            orig = (await db.execute(stmt)).scalars().first()
+            return success_response(data=orig, message="Payment recorded successfully")
+        intent = resolution.intent
+
     service = BillingService(db, tenant_id)
     doctor_id = payment.doctor_id
     try:
-        from backend.services.patient_identity_service import PatientIdentityMismatchError
-
         result = await service.create_payment(payment, doctor_id=doctor_id, commit=False)
         log_admin_action(
             db=db,
@@ -71,11 +107,18 @@ async def create_payment(
             entity_id=result.id if hasattr(result, "id") else None,
             details=f"Payment of {payment.amount} for patient {payment.patient_id}",
         )
+        if intent is not None:
+            await FinancialIntentService.complete_intent(
+                db,
+                intent,
+                {
+                    "payment_id": result.id,
+                    "receipt_number": result.receipt_number,
+                    "patient_id": result.patient_id,
+                    "amount": str(result.amount),
+                },
+            )
         await db.commit()
-
-        from sqlalchemy import select
-        from sqlalchemy.orm import joinedload
-        from backend import models
 
         stmt = (
             select(models.Payment)
@@ -89,7 +132,98 @@ async def create_payment(
         await db.rollback()
         raise HTTPException(status_code=409, detail={"code": e.code, "message": e.message}) from e
     except ValueError as e:
+        await db.rollback()
         raise HTTPException(status_code=404, detail=str(e)) from e
+
+
+@router.post(
+    "/{payment_id}/void",
+    response_model=StandardResponse[schemas.Payment],
+    summary="Auditably void a payment",
+    description="Marks a payment as voided without deleting its row or receipt number and reverses installment allocations once.",
+)
+@limiter.limit("15/minute")
+async def void_payment(
+    request: Request,
+    payment_id: int,
+    payload: Optional[schemas.PaymentVoidRequest] = None,
+    reason: Optional[str] = Query(default=None, max_length=500),
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.PAYMENT_VOID)),
+):
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload
+    from backend import models
+
+    tenant_id = require_tenant_id(current_user)
+    resolved_reason = payload.reason if payload and payload.reason is not None else reason
+    idempotency_key = request.headers.get("Idempotency-Key")
+    intent = None
+    if idempotency_key:
+        try:
+            resolution = await FinancialIntentService.reserve_or_replay(
+                db,
+                tenant_id=tenant_id,
+                actor_id=current_user.id,
+                operation="payment.void",
+                target_id=str(payment_id),
+                idempotency_key=idempotency_key,
+                payload={"payment_id": payment_id, "reason": resolved_reason},
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
+        if resolution.replayed:
+            stmt = (
+                select(models.Payment)
+                .where(models.Payment.id == payment_id, models.Payment.tenant_id == tenant_id)
+                .options(joinedload(models.Payment.patient))
+            )
+            orig = (await db.execute(stmt)).scalars().first()
+            return success_response(data=orig, message="Payment voided successfully")
+        intent = resolution.intent
+
+    service = BillingService(db, tenant_id)
+    try:
+        payment = await service.void_payment(
+            payment_id,
+            current_user,
+            reason=resolved_reason,
+            commit=False,
+        )
+        if intent is not None:
+            await FinancialIntentService.complete_intent(
+                db,
+                intent,
+                {
+                    "payment_id": payment.id,
+                    "receipt_number": payment.receipt_number,
+                    "is_voided": True,
+                },
+            )
+        await db.commit()
+        from backend.services.cache_service import invalidate_dashboard_cache
+
+        invalidate_dashboard_cache(tenant_id)
+        stmt = (
+            select(models.Payment)
+            .where(models.Payment.id == payment.id, models.Payment.tenant_id == tenant_id)
+            .options(joinedload(models.Payment.patient))
+        )
+        loaded = (await db.execute(stmt)).scalars().first()
+        return success_response(data=loaded, message="Payment voided successfully")
+    except LookupError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PaymentAlreadyVoidedError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
+    except PaymentVoidConflictError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
 
 
 @router.get(

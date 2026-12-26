@@ -333,6 +333,7 @@ class AccountingService:
             .where(
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                models.Payment.is_voided.is_(False),
                 models.Payment.date >= start,
                 models.Payment.date <= end,
             )
@@ -475,6 +476,7 @@ class AccountingService:
             .where(
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                models.Payment.is_voided.is_(False),
                 models.Payment.date >= start,
                 models.Payment.date <= end,
             )
@@ -1339,6 +1341,7 @@ class AccountingService:
                             ),
                             models.Patient.id.in_(
                                 select(models.Payment.patient_id).where(
+                                    models.Payment.is_voided.is_(False),
                                     models.Payment.date >= normalized_start,
                                     models.Payment.date <= normalized_end,
                                 )
@@ -1388,7 +1391,7 @@ class AccountingService:
                 func.coalesce(func.sum(models.Payment.amount), 0.0).label("all_paid"),
             )
             .join(models.Patient, models.Payment.patient_id == models.Patient.id)
-            .where(*patient_scope_filters)
+            .where(models.Payment.is_voided.is_(False), *patient_scope_filters)
             .group_by(models.Payment.patient_id)
         ).subquery()
 
@@ -1430,6 +1433,7 @@ class AccountingService:
                 )
                 .join(models.Patient, models.Payment.patient_id == models.Patient.id)
                 .where(
+                    models.Payment.is_voided.is_(False),
                     models.Payment.date >= start,
                     models.Payment.date <= end,
                     *patient_scope_filters,

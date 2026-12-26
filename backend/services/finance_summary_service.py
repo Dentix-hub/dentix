@@ -229,6 +229,7 @@ class FinanceSummaryService:
             .where(
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                models.Payment.is_voided.is_(False),
             )
             .group_by(models.Payment.patient_id)
             .subquery()
@@ -395,6 +396,7 @@ class FinanceSummaryService:
             .where(
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                models.Payment.is_voided.is_(False),
                 models.Payment.date >= period.utc_start,
                 models.Payment.date < period.utc_end_exclusive,
             )

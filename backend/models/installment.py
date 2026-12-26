@@ -190,6 +190,15 @@ class InstallmentPaymentAllocation(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
     )
+    is_voided = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+        index=True,
+    )
+    voided_at = Column(DateTime(timezone=True), nullable=True)
+    void_reason = Column(Text, nullable=True)
 
     __table_args__ = (
         CheckConstraint("amount > 0", name="ck_ipa_amount_positive"),

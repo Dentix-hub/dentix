@@ -2,7 +2,7 @@
 
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +13,7 @@ from backend.core.response import StandardResponse, error_response, success_resp
 from backend.schemas.finance import CompensationSettingsPatch
 from backend.services.accounting_service import AccountingService
 from backend.services.finance_report_service import FinanceReportService, build_csv_document
+from backend.services.financial_intent_service import FinancialIntentError, FinancialIntentService
 from backend.services.finance_summary_service import (
     CompensationSettingsService,
     FinanceSummaryService,
@@ -297,6 +298,7 @@ async def get_salaries_status(
 
 @router.post("/salaries", response_model=StandardResponse[dict])
 async def record_salary_payment(
+    request: Request,
     user_id: int,
     month: str = Query(..., description="Month in format YYYY-MM"),
     amount: float = 0.0,
@@ -319,6 +321,40 @@ async def record_salary_payment(
     if amount + allowances + bonuses + overtime - deductions < 0:
         raise HTTPException(status_code=422, detail="صافي الراتب لا يمكن أن يكون سالباً")
 
+    idempotency_key = request.headers.get("Idempotency-Key")
+    intent = None
+    if idempotency_key and current_user.tenant_id:
+        try:
+            resolution = await FinancialIntentService.reserve_or_replay(
+                db,
+                tenant_id=current_user.tenant_id,
+                actor_id=current_user.id,
+                operation="salary.create",
+                target_id=f"{user_id}:{month}",
+                idempotency_key=idempotency_key,
+                payload={
+                    "user_id": user_id,
+                    "month": month,
+                    "amount": amount,
+                    "is_partial": is_partial,
+                    "days_worked": days_worked,
+                    "notes": notes,
+                    "allowances": allowances,
+                    "bonuses": bonuses,
+                    "deductions": deductions,
+                    "overtime": overtime,
+                },
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        if resolution.replayed:
+            return success_response(
+                data=resolution.result_ref,
+                message="تم تسجيل الدفع بنجاح",
+            )
+        intent = resolution.intent
+
     service = AccountingService(db, current_user.tenant_id)
     result = await service.process_salary_payment(
         user_id,
@@ -334,7 +370,15 @@ async def record_salary_payment(
         overtime=overtime,
     )
     if "error" in result:
+        await db.rollback()
         return error_response(message=result["error"], status_code=400)
+    if intent is not None:
+        await FinancialIntentService.complete_intent(
+            db,
+            intent,
+            {"payment_id": result["payment_id"], "user_id": user_id, "month": month},
+        )
+        await db.commit()
     return success_response(
         data={"payment_id": result["payment_id"]},
         message="تم تسجيل الدفع بنجاح",
@@ -347,6 +391,7 @@ class SalaryReversalRequest(BaseModel):
 
 @router.post("/salaries/{payment_id}/reverse", response_model=StandardResponse[dict])
 async def reverse_salary_payment(
+    request: Request,
     payment_id: int,
     body: Optional[SalaryReversalRequest] = Body(default=None),
     reason: Optional[str] = Query(default=None),
@@ -355,6 +400,26 @@ async def reverse_salary_payment(
 ):
     """Reverse a salary payment without deleting its history."""
     resolved_reason = body.reason if body and body.reason is not None else reason
+    idempotency_key = request.headers.get("Idempotency-Key")
+    intent = None
+    if idempotency_key and current_user.tenant_id:
+        try:
+            resolution = await FinancialIntentService.reserve_or_replay(
+                db,
+                tenant_id=current_user.tenant_id,
+                actor_id=current_user.id,
+                operation="salary.reverse",
+                target_id=str(payment_id),
+                idempotency_key=idempotency_key,
+                payload={"payment_id": payment_id, "reason": resolved_reason},
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        if resolution.replayed:
+            return success_response(resolution.result_ref)
+        intent = resolution.intent
+
     service = AccountingService(db, current_user.tenant_id)
     result = await service.reverse_salary_payment(
         payment_id=payment_id,
@@ -362,10 +427,18 @@ async def reverse_salary_payment(
         current_user=current_user,
     )
     if result.get("error"):
+        await db.rollback()
         raise HTTPException(
             status_code=result.get("status_code", 400),
             detail=result["error"],
         )
+    if intent is not None:
+        await FinancialIntentService.complete_intent(
+            db,
+            intent,
+            {"payment_id": payment_id, "is_reversed": True},
+        )
+        await db.commit()
     return success_response(result)
 
 

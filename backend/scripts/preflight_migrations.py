@@ -147,6 +147,7 @@ RLS_TABLES = (
     "installment_plans",
     "installment_items",
     "installment_payment_allocations",
+    "financial_intents",
     "treatment_plan_share_links",
     "share_access_audit",
 )

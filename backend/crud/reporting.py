@@ -72,6 +72,7 @@ async def get_today_debtors(
         .where(
             models.Patient.tenant_id == tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
+            models.Payment.is_voided.is_(False),
             models.Payment.patient_id.in_(list(costs)),
             models.Payment.date >= utc_start,
             models.Payment.date < utc_end,
@@ -153,6 +154,7 @@ async def get_today_payments(
         .where(
             models.Patient.tenant_id == tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
+            models.Payment.is_voided.is_(False),
             models.Payment.date >= utc_start,
             models.Payment.date < utc_end,
         )
@@ -238,6 +240,7 @@ async def get_financial_stats(
         .where(
             models.Patient.tenant_id == tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
+            models.Payment.is_voided.is_(False),
         )
     )
     payment_stmt = _patient_scope(payment_stmt, doctor_patient_scope_id)
@@ -448,6 +451,7 @@ async def get_dashboard_stats(
         .where(
             models.Patient.tenant_id == tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
+            models.Payment.is_voided.is_(False),
         )
     )
     chart_stmt = _patient_scope(chart_stmt, doctor_patient_scope_id)

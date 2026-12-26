@@ -383,6 +383,7 @@ class PatientAccountAdjustmentService:
                 models.Payment.patient_id == patient_id,
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted.is_(False),
+                models.Payment.is_voided.is_(False),
                 models.Payment.doctor_id.isnot(None),
                 models.User.tenant_id == self.tenant_id,
                 models.User.role.in_(DOCTOR_ROLES),
@@ -436,6 +437,7 @@ class PatientAccountAdjustmentService:
                 models.Patient.id == patient_id,
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted.is_(False),
+                models.Payment.is_voided.is_(False),
             )
         )
         gross_paid_raw = (await self.db.execute(pay_stmt)).scalar()

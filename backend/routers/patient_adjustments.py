@@ -6,12 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import schemas
-from backend.core.idempotency import idempotent
 from backend.core.limiter import limiter
 from backend.core.permissions import Permission, require_permission
 from backend.core.response import StandardResponse, success_response
 from backend.core.tenant_context import require_tenant_id
 from backend.database import get_async_db
+from backend.services.financial_intent_service import FinancialIntentError, FinancialIntentService
 from backend.services.patient_account_adjustment_service import (
     PatientAccountAdjustmentService,
 )
@@ -58,7 +58,6 @@ async def get_patient_account_adjustments(
     summary="Record a general discount on a patient account (Admin/Manager only)",
 )
 @limiter.limit("15/minute")
-@idempotent(expire=120)
 async def create_patient_general_discount(
     request: Request,
     payload: schemas.PatientDiscountCreate,
@@ -68,16 +67,49 @@ async def create_patient_general_discount(
     ),
 ):
     tenant_id = require_tenant_id(current_user)
+    idempotency_key = request.headers.get("Idempotency-Key")
+    intent = None
+    if idempotency_key:
+        try:
+            resolution = await FinancialIntentService.reserve_or_replay(
+                db,
+                tenant_id=tenant_id,
+                actor_id=current_user.id,
+                operation="adjustment.discount",
+                target_id=str(payload.patient_id),
+                idempotency_key=idempotency_key,
+                payload=payload.model_dump(mode="python"),
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        if resolution.replayed:
+            service = PatientAccountAdjustmentService(db, tenant_id)
+            rows = await service.list_patient_adjustments(payload.patient_id, include_voided=True)
+            adj_id = (resolution.result_ref or {}).get("adjustment_id")
+            match = next((r for r in rows if r["id"] == adj_id), rows[0] if rows else None)
+            return success_response(data=match, message="Patient general discount recorded successfully")
+        intent = resolution.intent
+
     service = PatientAccountAdjustmentService(db, tenant_id)
     try:
         item = await service.create_general_discount(payload, current_user)
+        if intent is not None:
+            await FinancialIntentService.complete_intent(
+                db,
+                intent,
+                {"adjustment_id": item["id"], "patient_id": item["patient_id"], "amount": str(item["amount"])},
+            )
+            await db.commit()
         return success_response(
             data=item,
             message="Patient general discount recorded successfully",
         )
     except LookupError as exc:
+        await db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        await db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -87,7 +119,6 @@ async def create_patient_general_discount(
     summary="Record a cash refund to a patient (Admin/Manager only)",
 )
 @limiter.limit("15/minute")
-@idempotent(expire=120)
 async def create_patient_refund(
     request: Request,
     payload: schemas.PatientRefundCreate,
@@ -97,16 +128,49 @@ async def create_patient_refund(
     ),
 ):
     tenant_id = require_tenant_id(current_user)
+    idempotency_key = request.headers.get("Idempotency-Key")
+    intent = None
+    if idempotency_key:
+        try:
+            resolution = await FinancialIntentService.reserve_or_replay(
+                db,
+                tenant_id=tenant_id,
+                actor_id=current_user.id,
+                operation="adjustment.refund",
+                target_id=str(payload.patient_id),
+                idempotency_key=idempotency_key,
+                payload=payload.model_dump(mode="python"),
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        if resolution.replayed:
+            service = PatientAccountAdjustmentService(db, tenant_id)
+            rows = await service.list_patient_adjustments(payload.patient_id, include_voided=True)
+            adj_id = (resolution.result_ref or {}).get("adjustment_id")
+            match = next((r for r in rows if r["id"] == adj_id), rows[0] if rows else None)
+            return success_response(data=match, message="Patient refund recorded successfully")
+        intent = resolution.intent
+
     service = PatientAccountAdjustmentService(db, tenant_id)
     try:
         item = await service.create_refund(payload, current_user)
+        if intent is not None:
+            await FinancialIntentService.complete_intent(
+                db,
+                intent,
+                {"adjustment_id": item["id"], "patient_id": item["patient_id"], "amount": str(item["amount"])},
+            )
+            await db.commit()
         return success_response(
             data=item,
             message="Patient refund recorded successfully",
         )
     except LookupError as exc:
+        await db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        await db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -116,7 +180,6 @@ async def create_patient_refund(
     summary="Atomically transfer paid credit between two patients (Admin/Manager only)",
 )
 @limiter.limit("15/minute")
-@idempotent(expire=120)
 async def create_patient_credit_transfer(
     request: Request,
     payload: schemas.PatientCreditTransferCreate,
@@ -126,20 +189,80 @@ async def create_patient_credit_transfer(
     ),
 ):
     tenant_id = require_tenant_id(current_user)
+    idempotency_key = request.headers.get("Idempotency-Key")
+    intent = None
+    if idempotency_key:
+        try:
+            resolution = await FinancialIntentService.reserve_or_replay(
+                db,
+                tenant_id=tenant_id,
+                actor_id=current_user.id,
+                operation="adjustment.transfer",
+                target_id=f"{payload.source_patient_id}:{payload.destination_patient_id}",
+                idempotency_key=idempotency_key,
+                payload=payload.model_dump(mode="python"),
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        if resolution.replayed:
+            group_id = (resolution.result_ref or {}).get("transfer_group_id")
+            if not group_id:
+                return success_response(
+                    data=[],
+                    message="Patient credit transfer completed successfully",
+                )
+            from sqlalchemy import select
+            from backend import models
+
+            rows = list(
+                (
+                    await db.execute(
+                        select(models.PatientAccountAdjustment)
+                        .where(
+                            models.PatientAccountAdjustment.tenant_id == tenant_id,
+                            models.PatientAccountAdjustment.transfer_group_id == group_id,
+                        )
+                        .order_by(models.PatientAccountAdjustment.id.asc())
+                    )
+                ).scalars().all()
+            )
+            service = PatientAccountAdjustmentService(db, tenant_id)
+            serialized = await service._serialize_rows(rows)
+            return success_response(
+                data=serialized,
+                message="Patient credit transfer completed successfully",
+            )
+        intent = resolution.intent
+
     service = PatientAccountAdjustmentService(db, tenant_id)
     try:
         from backend.services.patient_identity_service import PatientIdentityMismatchError
 
         items = await service.create_credit_transfer(payload, current_user)
+        if intent is not None:
+            await FinancialIntentService.complete_intent(
+                db,
+                intent,
+                {
+                    "transfer_group_id": items[0]["transfer_group_id"] if items else None,
+                    "adjustment_ids": [i["id"] for i in items],
+                    "amount": str(payload.amount),
+                },
+            )
+            await db.commit()
         return success_response(
             data=items,
             message="Patient credit transfer completed successfully",
         )
     except PatientIdentityMismatchError as exc:
+        await db.rollback()
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
     except LookupError as exc:
+        await db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        await db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 

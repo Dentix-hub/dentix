@@ -1,7 +1,7 @@
 """Laboratory and lab-order management."""
 
 from decimal import Decimal
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -29,6 +29,7 @@ from backend.services.patient_access_service import (
     visible_patient_ids_query,
 )
 from backend.services.cache_service import invalidate_dashboard_cache
+from backend.services.financial_intent_service import FinancialIntentError, FinancialIntentService
 
 router = APIRouter()
 TREATMENT_LINK_PREFIX = "Link:LabOrder:"
@@ -768,15 +769,53 @@ async def get_lab_stats(
 
 @router.post("/laboratories/{lab_id}/payments")
 async def create_lab_payment(
+    request: Request,
     lab_id: int,
     payment: schemas.LabPaymentCreate,
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.FINANCIAL_WRITE)),
 ):
+    idempotency_key = request.headers.get("Idempotency-Key")
+    intent = None
+    if idempotency_key and current_user.tenant_id:
+        try:
+            resolution = await FinancialIntentService.reserve_or_replay(
+                db,
+                tenant_id=current_user.tenant_id,
+                actor_id=current_user.id,
+                operation="lab_payment.create",
+                target_id=str(lab_id),
+                idempotency_key=idempotency_key,
+                payload=payment.model_dump(mode="python"),
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        if resolution.replayed:
+            lp_id = (resolution.result_ref or {}).get("lab_payment_id")
+            orig = (
+                await db.execute(
+                    select(models.LabPayment).where(
+                        models.LabPayment.id == lp_id,
+                        models.LabPayment.tenant_id == current_user.tenant_id,
+                    )
+                )
+            ).scalars().first()
+            return success_response(orig if orig else resolution.result_ref)
+        intent = resolution.intent
+
     try:
         db_payment = await LabService(db, current_user.tenant_id).create_lab_payment(lab_id, payment)
     except LabServiceError as exc:
+        await db.rollback()
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    if intent is not None:
+        await FinancialIntentService.complete_intent(
+            db,
+            intent,
+            {"lab_payment_id": db_payment.id, "laboratory_id": lab_id, "amount": str(db_payment.amount)},
+        )
+        await db.commit()
     invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(db_payment)
 

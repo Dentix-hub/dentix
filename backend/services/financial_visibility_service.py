@@ -171,7 +171,11 @@ class FinancialVisibilityService:
 
         stmt = (
             select(Payment.amount)
-            .where(Payment.tenant_id == self.tenant_id, Payment.doctor_id == target_id)
+            .where(
+                Payment.tenant_id == self.tenant_id,
+                Payment.doctor_id == target_id,
+                Payment.is_voided.is_(False),
+            )
         )
         result = await self.db.execute(stmt)
         rows = result.all()

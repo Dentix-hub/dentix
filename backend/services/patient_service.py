@@ -173,7 +173,10 @@ class PatientService:
                 (as_decimal(t.cost) - as_decimal(t.discount) for t in p.treatments),
                 Decimal("0"),
             )
-            total_paid = sum((as_decimal(pm.amount) for pm in p.payments), Decimal("0"))
+            total_paid = sum(
+                (as_decimal(pm.amount) for pm in p.payments if not getattr(pm, "is_voided", False)),
+                Decimal("0"),
+            )
             balance = total_cost - total_paid
             if balance > 0:
                 debtors.append({"id": p.id, "name": p.name, "phone": p.phone or "", "balance": balance})
@@ -205,7 +208,12 @@ class PatientService:
 
         last_visit = _normalize_date(patient.created_at)
         if include_financials:
-            result_p = await _db.execute(select(models.Payment).where(models.Payment.patient_id == patient.id))
+            result_p = await _db.execute(
+                select(models.Payment).where(
+                    models.Payment.patient_id == patient.id,
+                    models.Payment.is_voided.is_(False),
+                )
+            )
             payments = result_p.scalars().all()
             result_t = await _db.execute(select(models.Treatment).where(models.Treatment.patient_id == patient.id))
             all_treatments = result_t.scalars().all()

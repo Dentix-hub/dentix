@@ -62,12 +62,19 @@ class PaymentCreate(PaymentBase):
     )
 
 
+class PaymentVoidRequest(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
 class Payment(PaymentBase):
     id: int
     date: datetime
     patient_name: Optional[str] = None
     patient_file_number: Optional[int] = None
     receipt_number: Optional[int] = None
+    is_voided: bool = False
+    voided_at: Optional[datetime] = None
+    void_reason: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

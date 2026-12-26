@@ -191,6 +191,7 @@ class Tenant(Base):
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     policy_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    restore_epoch: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
     )

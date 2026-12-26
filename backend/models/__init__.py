@@ -35,6 +35,7 @@ from .clinical import (
     TreatmentSession,
 )
 from .financial import Payment, Expense, SalaryPayment, LabPayment, PatientAccountAdjustment
+from .financial_intent import FinancialIntent
 from .price_list import PriceList, PriceListItem, InsuranceProvider, PriceListType
 from .system import (
     AuditLog,
