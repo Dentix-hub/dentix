@@ -652,3 +652,167 @@ async def export_period_comparison_csv(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+# --- PR-17 / M-10, M-11: Doctor Compensation Policies, Period Locks, & Postings ---
+
+class DoctorPolicyCreatePayload(BaseModel):
+    doctor_id: int
+    model: str
+    rate: NonNegativeMoney = 0
+    monthly_base: NonNegativeMoney = 0
+    effective_from: str
+    effective_to: Optional[str] = None
+    policy_ref: Optional[str] = None
+    doctor_departed_on: Optional[str] = None
+    post_departure_policy_ref: Optional[str] = None
+
+
+class PeriodLockClosePayload(BaseModel):
+    notes: Optional[str] = None
+
+
+def _serialize_policy(row) -> dict:
+    return {
+        "id": row.id,
+        "doctor_id": row.doctor_id,
+        "model": row.model,
+        "rate": float(row.rate),
+        "monthly_base": float(row.monthly_base),
+        "effective_from": row.effective_from.isoformat() if row.effective_from else None,
+        "effective_to": row.effective_to.isoformat() if row.effective_to else None,
+        "policy_ref": row.policy_ref,
+        "doctor_departed_on": row.doctor_departed_on.isoformat() if row.doctor_departed_on else None,
+        "post_departure_policy_ref": row.post_departure_policy_ref,
+    }
+
+
+def _serialize_period_lock(row) -> dict:
+    return {
+        "id": row.id,
+        "period_month": row.period_month,
+        "is_closed": bool(row.is_closed),
+        "closed_at": row.closed_at.isoformat() if row.closed_at else None,
+        "closed_by_user_id": row.closed_by_user_id,
+        "notes": row.notes,
+    }
+
+
+def _serialize_posting(row) -> dict:
+    return {
+        "id": row.id,
+        "doctor_id": row.doctor_id,
+        "treatment_id": row.treatment_id,
+        "payment_allocation_id": row.payment_allocation_id,
+        "policy_id": row.policy_id,
+        "policy_ref": row.policy_ref,
+        "model": row.model,
+        "basis_date": row.basis_date.isoformat() if row.basis_date else None,
+        "posting_period": row.posting_period,
+        "basis_type": row.basis_type,
+        "rate_snapshot": float(row.rate_snapshot),
+        "base_amount_after": float(row.base_amount_after),
+        "delta_amount": float(row.delta_amount),
+        "status": row.status,
+        "hold_reason": row.hold_reason,
+    }
+
+
+@router.post("/doctor-policies", response_model=StandardResponse[dict])
+async def create_doctor_policy(
+    payload: DoctorPolicyCreatePayload,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+):
+    from datetime import date as _date
+    from backend.services.commission_service import CommissionService, CommissionServiceError
+
+    try:
+        eff_from = _date.fromisoformat(payload.effective_from)
+        eff_to = _date.fromisoformat(payload.effective_to) if payload.effective_to else None
+        departed_on = (
+            _date.fromisoformat(payload.doctor_departed_on)
+            if payload.doctor_departed_on
+            else None
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid ISO date format (expected YYYY-MM-DD).") from exc
+
+    svc = CommissionService(db, current_user.tenant_id)
+    try:
+        row = await svc.create_policy(
+            doctor_id=payload.doctor_id,
+            model=payload.model,
+            rate=payload.rate,
+            monthly_base=payload.monthly_base,
+            effective_from=eff_from,
+            effective_to=eff_to,
+            policy_ref=payload.policy_ref,
+            doctor_departed_on=departed_on,
+            post_departure_policy_ref=payload.post_departure_policy_ref,
+            created_by_user_id=current_user.id,
+        )
+    except CommissionServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return success_response(data=_serialize_policy(row), message="Doctor compensation policy created")
+
+
+@router.get("/doctor-policies", response_model=StandardResponse[dict])
+async def list_doctor_policies(
+    doctor_id: Optional[int] = Query(default=None),
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.COMPENSATION_READ)),
+):
+    from backend.services.commission_service import CommissionService
+
+    rows = await CommissionService(db, current_user.tenant_id).list_policies(doctor_id=doctor_id)
+    return success_response(data={"policies": [_serialize_policy(r) for r in rows]})
+
+
+@router.post("/period-locks/{period_month}/close", response_model=StandardResponse[dict])
+async def close_commission_period(
+    period_month: str,
+    payload: PeriodLockClosePayload = Body(default_factory=PeriodLockClosePayload),
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
+):
+    from backend.services.commission_service import CommissionService, CommissionServiceError
+
+    try:
+        row = await CommissionService(db, current_user.tenant_id).close_period(
+            period_month,
+            closed_by_user_id=current_user.id,
+            notes=payload.notes,
+        )
+    except CommissionServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return success_response(data=_serialize_period_lock(row), message="Period locked")
+
+
+@router.get("/period-locks", response_model=StandardResponse[dict])
+async def list_commission_period_locks(
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.COMPENSATION_READ)),
+):
+    from backend.services.commission_service import CommissionService
+
+    rows = await CommissionService(db, current_user.tenant_id).list_period_locks()
+    return success_response(data={"period_locks": [_serialize_period_lock(r) for r in rows]})
+
+
+@router.get("/commission-postings", response_model=StandardResponse[dict])
+async def list_commission_postings(
+    doctor_id: Optional[int] = Query(default=None),
+    posting_period: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.COMPENSATION_READ)),
+):
+    from backend.services.commission_service import CommissionService
+
+    rows = await CommissionService(db, current_user.tenant_id).list_postings(
+        doctor_id=doctor_id,
+        posting_period=posting_period,
+        status=status,
+    )
+    return success_response(data={"postings": [_serialize_posting(r) for r in rows]})

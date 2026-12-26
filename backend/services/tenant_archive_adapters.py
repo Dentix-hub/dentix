@@ -22,6 +22,13 @@ PR04_ADDED_SECTIONS = frozenset({
     'installment_payment_allocations',
     'medical_alert_confirmations',
 })
+PR17_ADDED_SECTIONS = frozenset({
+    'payment_allocations',
+    'doctor_compensation_policies',
+    'commission_period_locks',
+    'doctor_commission_postings',
+})
+DISCLOSED_ADDED_SECTIONS = PR04_ADDED_SECTIONS | PR17_ADDED_SECTIONS
 NEW_ATTACHMENT_DEFAULTS = {
     'storage_provider': 'legacy', 'storage_uuid': None, 'drive_original_id': None,
     'drive_thumbnail_id': None, 'original_size': None, 'original_sha256': None,
@@ -40,7 +47,7 @@ def adapt_archive_version(payload, revision):
     needs_pr04_disclosure = (
         isinstance(payload, dict)
         and isinstance(payload.get('data'), dict)
-        and any(section not in payload['data'] for section in PR04_ADDED_SECTIONS)
+        and any(section not in payload['data'] for section in DISCLOSED_ADDED_SECTIONS)
     )
     if (
         not adapt_attachments
@@ -103,11 +110,11 @@ def adapt_archive_version(payload, revision):
         for row in data.get('lab_orders', []):
             if isinstance(row, dict):
                 row.setdefault('tooth_prescription', None)
-    # Disclose omitted PR-04 sections explicitly so preview/restore never confuse
+    # Disclose omitted PR-04 / PR-17 sections explicitly so preview/restore never confuse
     # an older archive omitting a section with an explicit empty list [].
     if isinstance(data, dict):
         disclosed = set(adapted.get('missing_sections') or ())
-        for section in sorted(PR04_ADDED_SECTIONS):
+        for section in sorted(DISCLOSED_ADDED_SECTIONS):
             if section not in data:
                 data[section] = []
                 disclosed.add(section)
