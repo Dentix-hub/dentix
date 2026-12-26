@@ -1,8 +1,9 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
-from typing import List, Optional, Tuple
+from typing import Iterable, List, Optional, Tuple
 from datetime import datetime, timezone, timedelta
-from sqlalchemy import func, select, or_, case
+from sqlalchemy import func, select, or_, case, text
+from sqlalchemy.exc import IntegrityError
 import inspect
 import logging
 
@@ -43,6 +44,51 @@ class InventoryService:
         if result is None:
             raise RuntimeError("No database session provided to InventoryService. Please pass db parameter to method calls.")
         return result
+
+    @staticmethod
+    def _is_postgres(db: AsyncSession) -> bool:
+        bind = getattr(db, "bind", None)
+        if bind is None:
+            sync_sess = getattr(db, "sync_session", None)
+            bind = getattr(sync_sess, "bind", None) if sync_sess is not None else None
+        dialect = getattr(bind, "dialect", None) if bind is not None else None
+        return getattr(dialect, "name", None) == "postgresql"
+
+    async def _lock_material_set(
+        self, db: AsyncSession, tenant_id: int, material_ids: Iterable[int]
+    ) -> None:
+        """Acquire deterministic sorted PG advisory locks for an entire material set."""
+        if not self._is_postgres(db):
+            return
+        for mid in sorted({int(m) for m in material_ids if m is not None}):
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+                {"lock_key": f"inv_mat:{tenant_id}:{mid}"},
+            )
+
+    async def _lock_transfer_destination(
+        self, db: AsyncSession, tenant_id: int, warehouse_id: int, batch_id: int
+    ) -> None:
+        """Serialize destination StockItem creation/updates per (tenant, warehouse, batch)."""
+        if not self._is_postgres(db):
+            return
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+            {"lock_key": f"inv_dest:{tenant_id}:{int(warehouse_id)}:{int(batch_id)}"},
+        )
+
+    async def _lock_stock_item(
+        self, db: AsyncSession, tenant_id: int, stock_item_id: int
+    ) -> Optional[StockItem]:
+        stmt = (
+            select(StockItem)
+            .options(joinedload(StockItem.batch).joinedload(Batch.material))
+            .where(StockItem.id == stock_item_id, StockItem.tenant_id == tenant_id)
+            .execution_options(populate_existing=True)
+        )
+        if self._is_postgres(db):
+            stmt = stmt.with_for_update(of=StockItem)
+        return (await db.execute(stmt)).scalars().first()
 
     async def ensure_commercial_writes_enabled(self, tenant_id: int, db: AsyncSession = None) -> None:
         """Enforce commercial entitlement for inventory mutations."""
@@ -650,13 +696,26 @@ class InventoryService:
         """
         db = self._get_db(db)
 
-        # Load stock_item and its batch/material relations
-        from sqlalchemy.orm import joinedload
+        # Load stock_item and its batch/material relations, acquiring material -> row locks deterministically.
+        pre_stmt = (
+            select(Batch.material_id, StockItem.tenant_id)
+            .join(Batch, StockItem.batch_id == Batch.id)
+            .where(StockItem.id == stock_item_id)
+        )
+        pre_row = (await db.execute(pre_stmt)).first()
+        if not pre_row:
+            raise ValueError("Stock Item not found")
+        pre_material_id, pre_tenant_id = pre_row
+        await self._lock_material_set(db, pre_tenant_id, [pre_material_id])
+
         stmt_item = (
             select(StockItem)
             .options(joinedload(StockItem.batch).joinedload(Batch.material))
             .where(StockItem.id == stock_item_id)
+            .execution_options(populate_existing=True)
         )
+        if self._is_postgres(db):
+            stmt_item = stmt_item.with_for_update(of=StockItem)
         stock_item = (await db.execute(stmt_item)).scalars().first()
         if not stock_item:
             raise ValueError("Stock Item not found")
@@ -719,6 +778,14 @@ class InventoryService:
             patient_id=patient_id,
         )
         db.add(session)
+        try:
+            await db.flush()
+        except IntegrityError:
+            await db.rollback()
+            existing = await self.get_active_session(stock_item_id, db)
+            if existing:
+                return existing
+            raise
         if commit:
             await db.commit()
             await db.refresh(session)
@@ -779,6 +846,7 @@ class InventoryService:
         if quantity is None or quantity <= 0:
             raise ValueError("Quantity must be greater than zero")
         db = self._get_db(db)
+        await self._lock_material_set(db, tenant_id, [material_id])
         explicit_warehouse_id = warehouse_id
         preferred_clinic_wh_id = None
         if not explicit_warehouse_id:
@@ -867,8 +935,12 @@ class InventoryService:
         # FIFO Sort
         stmt_items = stmt_items.order_by(Batch.expiry_date.asc())
 
-        # Load relations eagerly
-        stmt_items = stmt_items.options(joinedload(StockItem.batch).joinedload(Batch.material))
+        # Load relations eagerly and lock candidate StockItem rows after material lock.
+        stmt_items = stmt_items.options(
+            joinedload(StockItem.batch).joinedload(Batch.material)
+        ).execution_options(populate_existing=True)
+        if self._is_postgres(db):
+            stmt_items = stmt_items.with_for_update(of=StockItem)
 
         result_items = await db.execute(stmt_items)
         stock_items_raw = result_items.scalars().all()
@@ -896,12 +968,13 @@ class InventoryService:
 
         stock_items = items_with_session + items_without_session
 
-        # S.1: Check for Active Session (Virtual Stock)
-        has_active_session = len(items_with_session) > 0
+        # S.1: Virtual availability applies ONLY to DIVISIBLE/REUSABLE sessions.
+        # NON_DIVISIBLE materials must ALWAYS prove exact physical sufficiency (T-043).
+        is_virtual_session_type = str(mat.type or "").strip().upper() in ("DIVISIBLE", "REUSABLE")
+        has_active_session = len(items_with_session) > 0 and is_virtual_session_type
 
         total_available = sum(si.quantity for si in stock_items)
 
-        # Only enforce strict quantity check if we DON'T have any active open session
         if total_available < quantity and not has_active_session:
             raise ValueError(
                 f"Insufficient stock. Available: {total_available}, Requested: {quantity}"
@@ -966,6 +1039,11 @@ class InventoryService:
                     session.status = "CLOSED"
                     session.closed_at = utc_now_naive()
 
+        if remaining_to_consume > 0:
+            raise ValueError(
+                f"Insufficient stock for {mat.name}. Short by: {remaining_to_consume}"
+            )
+
         # Low-stock bell alert: deduplicated per material while an unread alert exists.
         await db.flush()
         remaining_stock = await db.scalar(
@@ -1007,6 +1085,59 @@ class InventoryService:
         if commit:
             await db.commit()
         return movements
+
+    async def consume_materials_batch(
+        self,
+        items: List[dict | Tuple[int, float]],
+        tenant_id: int,
+        user_id: int,
+        *,
+        reference_id: Optional[str] = None,
+        patient_id: Optional[int] = None,
+        warehouse_id: Optional[int] = None,
+        auto_open: bool = False,
+        db: AsyncSession = None,
+        commit: bool = True,
+    ) -> List[StockMovement]:
+        """Atomically consume a set of materials, locking the ENTIRE sorted set up front (T-043)."""
+        await self.ensure_commercial_writes_enabled(tenant_id, db)
+        db = self._get_db(db)
+        normalized_items: list[dict] = []
+        for entry in items:
+            if isinstance(entry, dict):
+                normalized_items.append(dict(entry))
+            else:
+                mat_id, qty = entry
+                normalized_items.append({"material_id": int(mat_id), "quantity": qty})
+
+        all_material_ids = [int(it["material_id"]) for it in normalized_items]
+        await self._lock_material_set(db, tenant_id, all_material_ids)
+
+        all_movements: list[StockMovement] = []
+        try:
+            for it in normalized_items:
+                moves = await self.consume_stock(
+                    material_id=int(it["material_id"]),
+                    quantity=it["quantity"],
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    batch_id=it.get("batch_id"),
+                    warehouse_id=it.get("warehouse_id", warehouse_id),
+                    auto_open=it.get("auto_open", auto_open),
+                    reference_id=it.get("reference_id", reference_id),
+                    patient_id=it.get("patient_id", patient_id),
+                    db=db,
+                    commit=False,
+                )
+                all_movements.extend(moves)
+        except Exception:
+            if commit:
+                await db.rollback()
+            raise
+
+        if commit:
+            await db.commit()
+        return all_movements
 
     async def reverse_stock_by_reference(
         self,
@@ -1253,12 +1384,28 @@ class InventoryService:
             raise ValueError("Quantity must be greater than zero")
         db = self._get_db(db)
 
-        # 1. Source Item
+        # 1. Pre-read material & batch ids so we lock in canonical order: material -> destination -> stock_item.
+        pre_row = (
+            await db.execute(
+                select(Batch.material_id, StockItem.batch_id)
+                .join(Batch, StockItem.batch_id == Batch.id)
+                .where(StockItem.id == stock_item_id, StockItem.tenant_id == tenant_id)
+            )
+        ).first()
+        if not pre_row:
+            raise ValueError("Source stock item not found")
+        pre_material_id, pre_batch_id = pre_row
+        await self._lock_material_set(db, tenant_id, [pre_material_id])
+        await self._lock_transfer_destination(db, tenant_id, target_warehouse_id, pre_batch_id)
+
         stmt_src = (
             select(StockItem)
             .options(joinedload(StockItem.batch))
             .where(StockItem.id == stock_item_id, StockItem.tenant_id == tenant_id)
+            .execution_options(populate_existing=True)
         )
+        if self._is_postgres(db):
+            stmt_src = stmt_src.with_for_update(of=StockItem)
         source_item = (await db.execute(stmt_src)).scalars().first()
         if not source_item:
             raise ValueError("Source stock item not found")

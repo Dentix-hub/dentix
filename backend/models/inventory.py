@@ -145,6 +145,9 @@ class Batch(Base):
 
 class StockItem(Base):
     __tablename__ = "stock_items"
+    __table_args__ = (
+        CheckConstraint("quantity >= 0", name="ck_stock_items_quantity_nonnegative"),
+    )
 
     __rls_policies__ = [
         Permissive(
@@ -176,6 +179,16 @@ class MaterialSession(Base):
     """
 
     __tablename__ = "material_sessions"
+    __table_args__ = (
+        Index(
+            "uq_material_sessions_one_active_per_stock_item",
+            "tenant_id",
+            "stock_item_id",
+            unique=True,
+            postgresql_where=text("status = 'ACTIVE'"),
+            sqlite_where=text("status = 'ACTIVE'"),
+        ),
+    )
 
     __rls_policies__ = [
         Permissive(
