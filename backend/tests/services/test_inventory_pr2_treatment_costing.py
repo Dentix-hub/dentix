@@ -499,3 +499,126 @@ def test_indivisible_material_normalization_costing_and_update_quantity(client, 
     mats_repaired = client.get(f"/api/v1/treatments/{tid}/materials", headers=headers).json()["data"]
     assert mats_repaired[0]["quantity_used"] == pytest.approx(1.0)
     assert mats_repaired[0]["cost_calculated"] == pytest.approx(50.0)
+
+
+def test_treatment_edit_succeeds_when_remaining_stock_is_zero(client, db_session):
+    """Regression: reversing stock must flush before validate_treatment_stock under autoflush=False."""
+    uid = _uid()
+    tenant = models.Tenant(name=f"PR2 ZERO {uid}", is_active=True)
+    db_session.add(tenant)
+    db_session.flush()
+
+    admin = models.User(
+        username=f"admin_zero_{uid}",
+        email=f"admin_zero_{uid}@pr2.test",
+        hashed_password=get_password_hash("testpass123"),
+        role="admin",
+        tenant_id=tenant.id,
+        is_active=True,
+    )
+    db_session.add(admin)
+    db_session.flush()
+
+    patient = models.Patient(
+        tenant_id=tenant.id,
+        name="Pat Zero",
+        age=31,
+        phone=f"011{uid}",
+        assigned_doctor_id=admin.id,
+        is_deleted=False,
+    )
+    wh = Warehouse(tenant_id=tenant.id, name="Clinic", type="CLINIC")
+    mat = Material(
+        tenant_id=tenant.id,
+        name="Exact Stock Glove",
+        type="NON_DIVISIBLE",
+        base_unit="pcs",
+        packaging_ratio=1.0,
+        standard_price=Decimal("50.00"),
+    )
+    db_session.add_all([patient, wh, mat])
+    db_session.flush()
+
+    batch = Batch(
+        tenant_id=tenant.id,
+        material_id=mat.id,
+        batch_number=f"Z-{uid}",
+        expiry_date=date(2030, 1, 1),
+        cost_per_unit=Decimal("50.00"),
+    )
+    db_session.add(batch)
+    db_session.flush()
+    si = StockItem(tenant_id=tenant.id, warehouse_id=wh.id, batch_id=batch.id, quantity=2.0)
+    db_session.add(si)
+    db_session.commit()
+
+    headers = _headers(admin)
+
+    # 1. Consume all 2 units -> remaining stock is 0.0
+    create_tx = client.post(
+        "/api/v1/treatments",
+        json={
+            "patient_id": patient.id,
+            "tooth_number": 26,
+            "procedure": "Checkup",
+            "cost": 300,
+            "consumedMaterials": [{"material_id": mat.id, "quantity": 2}],
+        },
+        headers=headers,
+    )
+    assert create_tx.status_code == 200, create_tx.text
+    tid = create_tx.json()["data"]["id"]
+
+    db_session.refresh(si)
+    assert si.quantity == pytest.approx(0.0)
+
+    # 2. Reduce quantity from 2 -> 1 while remaining stock is 0 -> must succeed and restore 1 unit
+    reduce_tx = client.put(
+        f"/api/v1/treatments/{tid}",
+        json={
+            "patient_id": patient.id,
+            "tooth_number": 26,
+            "procedure": "Checkup",
+            "cost": 300,
+            "consumedMaterials": [{"material_id": mat.id, "quantity": 1}],
+        },
+        headers=headers,
+    )
+    assert reduce_tx.status_code == 200, reduce_tx.text
+    db_session.refresh(si)
+    assert si.quantity == pytest.approx(1.0)
+    rows = client.get(f"/api/v1/treatments/{tid}/materials", headers=headers).json()["data"]
+    assert rows[0]["quantity_used"] == pytest.approx(1.0)
+    assert rows[0]["cost_calculated"] == pytest.approx(50.0)
+
+    # 3. Increase quantity back from 1 -> 2 while remaining stock is 1 -> must succeed (stock -> 0)
+    increase_tx = client.put(
+        f"/api/v1/treatments/{tid}",
+        json={
+            "patient_id": patient.id,
+            "tooth_number": 26,
+            "procedure": "Checkup",
+            "cost": 300,
+            "consumedMaterials": [{"material_id": mat.id, "quantity": 2}],
+        },
+        headers=headers,
+    )
+    assert increase_tx.status_code == 200, increase_tx.text
+    db_session.refresh(si)
+    assert si.quantity == pytest.approx(0.0)
+
+    # 4. Requesting 5 (> total 2) must fail with 400 and roll back reversal cleanly (stock stays 0)
+    overflow_tx = client.put(
+        f"/api/v1/treatments/{tid}",
+        json={
+            "patient_id": patient.id,
+            "tooth_number": 26,
+            "procedure": "Checkup",
+            "cost": 300,
+            "consumedMaterials": [{"material_id": mat.id, "quantity": 5}],
+        },
+        headers=headers,
+    )
+    assert overflow_tx.status_code == 400, overflow_tx.text
+    db_session.refresh(si)
+    assert si.quantity == pytest.approx(0.0)

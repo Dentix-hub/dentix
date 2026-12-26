@@ -4793,7 +4793,8 @@
             "surface": "الأسطح",
             "tooth": "السن بالكامل"
         },
-        "multi_tooth_materials_per_tooth_notice": "تنبيه: الكميات المدخلة تُطبَّق لكل سن منفصل."
+        "multi_tooth_materials_per_tooth_notice": "تنبيه: الكميات المدخلة تُطبَّق لكل سن منفصل.",
+        "per_tooth_deduction_badge": "لكل سن (×{{count}} أسنان)"
     },
     "insurance": {
         "title": "شركات التأمين",

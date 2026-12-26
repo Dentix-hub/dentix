@@ -12,6 +12,7 @@ const QuickTreatmentInventorySection = ({
     onOpenManualMaterial,
     disableAutoSync = false,
     isMultiToothSeparate = false,
+    multiToothCount = 1,
     t,
 }) => (
     <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-900/30">
@@ -39,6 +40,9 @@ const QuickTreatmentInventorySection = ({
                     <Package className="h-4 w-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
                     <span>
                         سيتم خصم {consumedMaterials.length} مواد ({consumedMaterials.length} materials will be deducted)
+                        {isMultiToothSeparate && multiToothCount > 1 && (
+                            <> — {t('quick_treatment_sheet.per_tooth_deduction_badge', 'لكل سن (×{{count}} أسنان)', { count: multiToothCount })}</>
+                        )}
                     </span>
                 </span>
                 <button
@@ -52,10 +56,11 @@ const QuickTreatmentInventorySection = ({
             </div>
         )}
 
-        {isMultiToothSeparate && consumedMaterials.length > 0 && (
+        {isMultiToothSeparate && (
             <p
                 role="note"
-                className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200"
+                data-testid="quick-treatment-multi-tooth-notice"
+                className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200"
             >
                 {t(
                     'quick_treatment_sheet.multi_tooth_materials_per_tooth_notice',

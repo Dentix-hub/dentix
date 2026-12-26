@@ -2118,6 +2118,7 @@ export default function QuickTreatmentSheet({
                         safeProcedures={safeProcedures}
                         disableAutoSync={isEditing || isLoadingEditMaterials}
                         isMultiToothSeparate={isMultiTooth && !isCombinedTreatment}
+                        multiToothCount={effectiveTeeth.length}
                         onOpenManualMaterial={() => {
                             setSmartConsumptionMode('manual');
                             setIsSmartConsumptionOpen(true);

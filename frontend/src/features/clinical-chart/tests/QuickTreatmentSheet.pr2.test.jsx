@@ -9,7 +9,15 @@ vi.mock('@/features/inventory/MaterialConsumptionPanel', () => ({
     ),
 }));
 
-const t = (_key, fallback) => fallback || _key;
+const t = (_key, fallback, vars) => {
+    let text = fallback || _key;
+    if (vars && typeof text === 'string') {
+        Object.entries(vars).forEach(([k, v]) => {
+            text = text.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), String(v));
+        });
+    }
+    return text;
+};
 
 describe('PR2 QuickTreatment payload & inventory section', () => {
     beforeEach(() => {
@@ -51,12 +59,14 @@ describe('PR2 QuickTreatment payload & inventory section', () => {
                 onOpenManualMaterial={vi.fn()}
                 disableAutoSync
                 isMultiToothSeparate
+                multiToothCount={2}
                 t={t}
             />
         );
 
         expect(screen.getByText('1.5 وزن')).toBeInTheDocument();
-        expect(screen.getByRole('note')).toHaveTextContent('لكل سن منفصل');
+        expect(screen.getByTestId('quick-treatment-bom-summary')).toHaveTextContent('لكل سن (×2 أسنان)');
+        expect(screen.getByTestId('quick-treatment-multi-tooth-notice')).toHaveTextContent('لكل سن منفصل');
         expect(screen.getByTestId('mock-mcp')).toHaveAttribute('data-disable-auto-sync', 'true');
         fireEvent.click(screen.getByRole('button', { name: /حذف Composite/ }));
     });

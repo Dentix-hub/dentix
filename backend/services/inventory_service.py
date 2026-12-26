@@ -1074,6 +1074,9 @@ class InventoryService:
 
             reversals.append(reverse_move)
 
+        if reversals:
+            await db.flush()
+
         return reversals
 
     async def get_expiry_alerts(self, tenant_id: int, days: int = 30, db: AsyncSession = None):
