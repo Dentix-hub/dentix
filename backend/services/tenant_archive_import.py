@@ -7,11 +7,13 @@ It never commits; failures must roll back the entire caller transaction.
 from datetime import date, datetime
 from decimal import Decimal
 from graphlib import TopologicalSorter
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import Date, DateTime, Numeric, delete, select, text
+from sqlalchemy import Date, DateTime, Numeric, delete, select, text, update
 
 from backend import models
 from backend.services.tenant_archive import ArchiveError
+from backend.services.tenant_archive_export import SAFE_CLINIC_SETTINGS_COLUMNS
 from backend.services.tenant_archive_embedded_refs import (
     learning_procedure_ids, remap_draft_payload, remap_event_payload, remap_learning_data, remap_next_visit_note, remap_price_snapshot, remap_stock_reference, remap_treatment_note,
 )
@@ -82,6 +84,8 @@ async def replace_clinic_business_data(
     missing_sections=(),
     explicit_file_floor=0,
     explicit_receipt_floor=0,
+    clinic_settings=None,
+    archived_counter_floors=None,
 ):
     if db.bind.dialect.name != 'postgresql':
         raise ArchiveError('الاستعادة الآمنة تتطلب قاعدة بيانات PostgreSQL')
@@ -119,13 +123,20 @@ async def replace_clinic_business_data(
         cls = classes[name]
         table = models.Base.metadata.tables[name]
         table_map = mapping.setdefault(name, {})
-        for source in data[name]:
+        rows_to_insert = data[name]
+        if name == 'payment_allocations':
+            rows_to_insert = sorted(rows_to_insert, key=lambda r: r['id'])
+        for source in rows_to_insert:
             values = {}
             later = {}
             for key, value in source.items():
                 if key == 'id':
                     continue
                 col = table.c[key]
+                if name == 'payment_allocations' and key == 'reversal_of_id':
+                    later[key] = value
+                    values[key] = None
+                    continue
                 if name == 'material_learning_logs' and key == 'calculation_data':
                     later[key] = value
                     values[key] = None
@@ -205,6 +216,18 @@ async def replace_clinic_business_data(
             row.notes = remap_next_visit_note(later['notes'], mapping)
         elif name == 'care_session_drafts':
             row.draft_payload = remap_draft_payload(later['draft_payload'], mapping)
+        elif name == 'payment_allocations' and later.get('reversal_of_id') is not None:
+            try:
+                row.reversal_of_id = mapping['payment_allocations'][later['reversal_of_id']]
+            except KeyError as exc:
+                raise ArchiveError(
+                    'تحتوي النسخة الاحتياطية على مرجع غير صالح (payment_allocations.reversal_of_id)',
+                    section='payment_allocations',
+                    field='reversal_of_id',
+                    referenced_section='payment_allocations',
+                    category='invalid_reference',
+                    counts=1,
+                ) from exc
         for key, referenced in CLINICAL_REFERENCE_COLUMNS.get(name, {}).items():
             if later.get(key) is not None:
                 try:
@@ -234,13 +257,61 @@ async def replace_clinic_business_data(
         ).with_for_update())).scalar_one()
         for key in financial_fields:
             setattr(user, key, _convert(models.User.__table__.c[key], reference[key]))
-    # PR-05 (T-014/T-015): advance monotonic counters to max(existing, live, archived, explicit).
+    # Restore safe clinic branding & timezone settings only (never secrets/billing/epoch).
+    tenant = (
+        await db.execute(
+            select(models.Tenant).where(models.Tenant.id == tenant_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if tenant is not None:
+        if isinstance(clinic_settings, dict):
+            tz_val = clinic_settings.get('timezone')
+            if tz_val is not None:
+                if not isinstance(tz_val, str) or not tz_val.strip():
+                    raise ArchiveError('المنطقة الزمنية للعيادة غير صالحة في النسخة الاحتياطية')
+                try:
+                    ZoneInfo(tz_val.strip())
+                except ZoneInfoNotFoundError as exc:
+                    raise ArchiveError('المنطقة الزمنية للعيادة غير معروفة في النسخة الاحتياطية') from exc
+            for key in SAFE_CLINIC_SETTINGS_COLUMNS:
+                if key in clinic_settings:
+                    setattr(tenant, key, clinic_settings[key])
+        # PR-19 (T-061/T-063): bump restore_epoch atomically inside the restore tx.
+        new_epoch = int(tenant.restore_epoch or 0) + 1
+        tenant.restore_epoch = new_epoch
+        await db.flush()
+        # Hold obsolete queued outbox events for operator review rather than dispatching stale data.
+        await db.execute(
+            update(models.DomainEvent)
+            .where(
+                models.DomainEvent.tenant_id == tenant_id,
+                models.DomainEvent.status.in_(('pending', 'processing')),
+            )
+            .values(
+                status='held_for_review',
+                error_message='held_due_to_tenant_restore',
+            )
+        )
+        # Fence pre-restore pending financial intents so stale retries cannot execute.
+        await db.execute(
+            update(models.FinancialIntent)
+            .where(
+                models.FinancialIntent.tenant_id == tenant_id,
+                models.FinancialIntent.restore_epoch < new_epoch,
+                models.FinancialIntent.status == 'pending',
+            )
+            .values(status='fenced')
+        )
+
+    # PR-05 / PR-19 (T-014/T-015/T-062): advance monotonic counters to
+    # max(existing, live, archived_row_max, archived_counter_floor, explicit).
     # NULL clinic_file_number values remain unassigned and are never backfilled here.
     from backend.services.number_counter_service import (
         KIND_PATIENT_FILE,
         KIND_PAYMENT_RECEIPT,
         advance_counter_floor,
     )
+    floors_meta = archived_counter_floors if isinstance(archived_counter_floors, dict) else {}
     archived_file_max = max(
         (int(row['clinic_file_number']) for row in data.get('patients', []) if row.get('clinic_file_number') is not None),
         default=0,
@@ -249,18 +320,20 @@ async def replace_clinic_business_data(
         (int(row['receipt_number']) for row in data.get('payments', []) if row.get('receipt_number') is not None),
         default=0,
     )
+    archived_file_floor = max(archived_file_max, int(floors_meta.get(KIND_PATIENT_FILE) or 0))
+    archived_receipt_floor = max(archived_receipt_max, int(floors_meta.get(KIND_PAYMENT_RECEIPT) or 0))
     await advance_counter_floor(
         db,
         tenant_id,
         KIND_PATIENT_FILE,
-        archived_floor=archived_file_max,
+        archived_floor=archived_file_floor,
         explicit_floor=int(explicit_file_floor or 0),
     )
     await advance_counter_floor(
         db,
         tenant_id,
         KIND_PAYMENT_RECEIPT,
-        archived_floor=archived_receipt_max,
+        archived_floor=archived_receipt_floor,
         explicit_floor=int(explicit_receipt_floor or 0),
     )
     await db.flush()

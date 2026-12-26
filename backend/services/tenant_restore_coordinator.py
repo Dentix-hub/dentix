@@ -93,6 +93,8 @@ async def run_confirmed_restore(db, *, tenant_id, operation_id, installation_id,
                     staff_mapping=staff,
                     external_ids=external_ids,
                     missing_sections=missing,
+                    clinic_settings=payload.get('clinic_settings'),
+                    archived_counter_floors=payload.get('counter_floors'),
                 )
         else:
             counts, mapping = await replace_clinic_business_data(
@@ -102,6 +104,8 @@ async def run_confirmed_restore(db, *, tenant_id, operation_id, installation_id,
                 staff_mapping=staff,
                 external_ids=external_ids,
                 missing_sections=missing,
+                clinic_settings=payload.get('clinic_settings'),
+                archived_counter_floors=payload.get('counter_floors'),
             )
         operation.status = 'completed'
         operation.encrypted_payload = None

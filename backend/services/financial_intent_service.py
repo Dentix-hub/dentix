@@ -186,6 +186,14 @@ class FinancialIntentService:
                 "Idempotency-Key already used with a different request payload."
             )
 
+        # PR-19 (T-061): block stale retries from pre-restore epochs even if the
+        # client omitted X-Restore-Epoch, preventing phantom success.
+        if int(row.restore_epoch or 0) < current_epoch:
+            raise RestoreEpochMismatchError(
+                f"Financial intent belongs to stale restore epoch {row.restore_epoch} "
+                f"(current epoch {current_epoch}); reconcile before retrying."
+            )
+
         if row.status == "completed":
             return IntentResolution(
                 replayed=True,
@@ -216,3 +224,35 @@ class FinancialIntentService:
         intent.result_ref = result_ref
         intent.completed_at = utc_now_naive()
         await db.flush()
+
+    @staticmethod
+    async def list_fenced_or_stale_intents(
+        db: AsyncSession,
+        tenant_id: int,
+    ) -> list[dict[str, Any]]:
+        """Surface intents created under an older restore epoch for reconciliation."""
+        current_epoch = await FinancialIntentService.get_tenant_restore_epoch(db, tenant_id)
+        rows = (
+            await db.execute(
+                select(models.FinancialIntent)
+                .where(
+                    models.FinancialIntent.tenant_id == tenant_id,
+                    models.FinancialIntent.restore_epoch < current_epoch,
+                )
+                .order_by(models.FinancialIntent.id.asc())
+            )
+        ).scalars().all()
+        return [
+            {
+                "id": row.id,
+                "actor_id": row.actor_id,
+                "operation": row.operation,
+                "target_id": row.target_id,
+                "idempotency_key": row.idempotency_key,
+                "status": row.status,
+                "restore_epoch": int(row.restore_epoch or 0),
+                "current_epoch": current_epoch,
+                "result_ref": dict(row.result_ref or {}) if row.result_ref else None,
+            }
+            for row in rows
+        ]

@@ -126,7 +126,7 @@ def test_registry_rejects_invalid_money_and_column_types():
     payload = {'data': {name: [] for name in ARCHIVE_COLUMNS}}
     payload['data']['staff_references'] = []
     payload['data']['expenses'] = [{'id': 1, 'tenant_id': 7, 'item_name': 'synthetic', 'cost': '10.25'}]
-    payload['data']['stock_items'] = [{'id': 2, 'tenant_id': 7, 'quantity': 1.25}]
+    payload['data']['stock_items'] = [{'id': 2, 'tenant_id': 7, 'quantity': '1.25'}]
     data = validate_archive_sections(payload, tenant_id=7, require_complete=False)
     validate_archive_values(data)
     data['expenses'][0]['cost'] = 'NaN'
@@ -176,10 +176,10 @@ def test_restore_gate_covers_each_archived_business_table():
     migration = importlib.import_module('backend.alembic.versions.d42a71e9bc83_restore_transaction_gate')
     unification = importlib.import_module('backend.alembic.versions.b1c2d3e4f5a6_care_session_workflow_unification')
     isolation = importlib.import_module('backend.alembic.versions.9f1a2b3c4d5e_isolate_material_categories_per_tenant')
-    from backend.services.tenant_archive_adapters import PR04_ADDED_SECTIONS
+    from backend.services.tenant_archive_adapters import DISCLOSED_ADDED_SECTIONS
     covered_tables = (
         set(migration.TENANT_TABLES) | set(unification.TENANT_TABLES) | set(isolation.TENANT_TABLES)
-    ) - {'users'} | {'price_list_items'} | set(PR04_ADDED_SECTIONS)
+    ) - {'users'} | {'price_list_items'} | set(DISCLOSED_ADDED_SECTIONS)
     assert set(ARCHIVE_COLUMNS) == covered_tables
 
 

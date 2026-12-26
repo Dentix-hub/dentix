@@ -130,3 +130,48 @@ def invalidate_dashboard_cache(tenant_id: int):
         _delete_prefix(f"finance_stats:{tenant_id}")
     except Exception as e:
         logger.error(f"Failed to invalidate dashboard/finance cache for tenant {tenant_id}: {e}")
+
+
+def epoch_cache_key(prefix: str, tenant_id: int, restore_epoch: int, *parts: object) -> str:
+    """Build a restore-epoch-scoped cache key safe across independent workers (PR-19 / T-063)."""
+    tail = ":".join(str(p) for p in parts)
+    base = f"{prefix}:{int(tenant_id)}:e{int(restore_epoch)}"
+    return f"{base}:{tail}" if tail else base
+
+
+async def get_or_compute_tenant_cached(
+    db: AsyncSession,
+    *,
+    cache_instance,
+    prefix: str,
+    tenant_id: int,
+    compute_fn,
+    expire: int = 60,
+    key_parts: tuple[object, ...] = (),
+):
+    """Read/populate a worker-local or shared cache keyed by DB ``tenants.restore_epoch``.
+
+    When another worker executes a restore and increments ``restore_epoch``,
+    this worker automatically misses the stale entry and recomputes fresh state.
+    """
+    from sqlalchemy import select
+    from backend import models
+    import inspect
+
+    epoch = int(
+        (
+            await db.execute(
+                select(models.Tenant.restore_epoch).where(models.Tenant.id == tenant_id)
+            )
+        ).scalar_one_or_none()
+        or 0
+    )
+    key = epoch_cache_key(prefix, tenant_id, epoch, *key_parts)
+    cached_val = cache_instance.get(key)
+    if cached_val is not None:
+        return cached_val
+    result = compute_fn()
+    if inspect.isawaitable(result):
+        result = await result
+    cache_instance.set(key, result, expire=expire)
+    return result
