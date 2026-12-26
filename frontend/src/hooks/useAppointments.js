@@ -149,8 +149,28 @@ export function useNextVisitRequests(filters = {}, options = {}) {
     return useQuery({
         queryKey: queryKeys.nextVisitRequests(filters),
         queryFn: async () => {
-            const res = await getReceptionNextVisitRequests(filters);
-            return res.data;
+            const pageLimit = 50;
+            const maxPages = 50;
+            const collected = [];
+            const seenIds = new Set();
+            let skip = 0;
+
+            for (let page = 0; page < maxPages; page += 1) {
+                const res = await getReceptionNextVisitRequests({
+                    ...filters,
+                    skip,
+                    limit: pageLimit,
+                });
+                const rows = Array.isArray(res?.data) ? res.data : [];
+                for (const row of rows) {
+                    if (row?.id !== undefined && seenIds.has(row.id)) continue;
+                    if (row?.id !== undefined) seenIds.add(row.id);
+                    collected.push(row);
+                }
+                if (rows.length < pageLimit) break;
+                skip += pageLimit;
+            }
+            return collected;
         },
         enabled: isNativeWritesEnabled && (options.enabled !== false),
         staleTime: 15 * 1000,

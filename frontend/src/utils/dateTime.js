@@ -35,6 +35,83 @@ export function selectAppointmentsForBusinessDate(appointments, businessDate) {
     return appointments.filter((appointment) => appointment?.date_time?.startsWith(businessDate));
 }
 
+function _pad2(value) {
+    return String(value).padStart(2, '0');
+}
+
+function _parseWallClockParts(value) {
+    if (!value || typeof value !== 'string') return null;
+    const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(value.trim());
+    if (!match) return null;
+    return {
+        year: Number(match[1]),
+        month: Number(match[2]),
+        day: Number(match[3]),
+        hour: Number(match[4]),
+        minute: Number(match[5]),
+        second: Number(match[6] || 0),
+    };
+}
+
+/**
+ * Pure wall-clock arithmetic for appointment end time (never shifts through viewer browser TZ).
+ * Example: 2027-05-10T23:30:00 + 60m -> 2027-05-11T00:30:00.
+ */
+export function computeWallClockEndIso(startWallClockIso, durationMinutes = 30) {
+    const parts = _parseWallClockParts(startWallClockIso);
+    if (!parts) return null;
+    const ms = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
+        + Number(durationMinutes || 30) * 60000;
+    const end = new Date(ms);
+    return `${end.getUTCFullYear()}-${_pad2(end.getUTCMonth() + 1)}-${_pad2(end.getUTCDate())}T${_pad2(end.getUTCHours())}:${_pad2(end.getUTCMinutes())}:${_pad2(end.getUTCSeconds())}`;
+}
+
+/**
+ * Return true if an appointment's wall-clock interval [start, end) overlaps
+ * the clinic-local calendar day [businessDate 00:00:00, nextDay 00:00:00).
+ */
+export function appointmentOverlapsBusinessDate(appointment, businessDate) {
+    if (!appointment?.date_time || !businessDate) return false;
+    const startParts = _parseWallClockParts(appointment.date_time);
+    const dayMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(businessDate).trim());
+    if (!startParts || !dayMatch) return false;
+    const apptStart = Date.UTC(
+        startParts.year, startParts.month - 1, startParts.day,
+        startParts.hour, startParts.minute, startParts.second,
+    );
+    const apptEnd = apptStart + Number(appointment.duration_minutes || 30) * 60000;
+    const dayStart = Date.UTC(Number(dayMatch[1]), Number(dayMatch[2]) - 1, Number(dayMatch[3]), 0, 0, 0);
+    const dayEnd = dayStart + 24 * 60 * 60000;
+    return apptStart < dayEnd && apptEnd > dayStart;
+}
+
+/**
+ * Return milliseconds until the next local midnight in the clinic timezone.
+ */
+export function msUntilNextClinicMidnight(timeZone = DEFAULT_TENANT_TIMEZONE, now = new Date()) {
+    const instant = now instanceof Date ? now : new Date(now);
+    const tz = timeZone || DEFAULT_TENANT_TIMEZONE;
+    let parts;
+    try {
+        parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: tz,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hourCycle: 'h23',
+        }).formatToParts(instant);
+    } catch {
+        return 60 * 60 * 1000;
+    }
+    const v = Object.fromEntries(parts.filter((p) => p.type !== 'literal').map((p) => [p.type, Number(p.value)]));
+    const elapsedMs = ((v.hour * 3600) + (v.minute * 60) + v.second) * 1000 + instant.getMilliseconds();
+    const remaining = (24 * 60 * 60 * 1000) - elapsedMs;
+    return Math.max(1000, remaining + 250);
+}
+
 const NAIVE_DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const NAIVE_TIMESTAMP_PATTERN = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
 

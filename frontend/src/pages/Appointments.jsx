@@ -37,6 +37,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryClient';
 import { createAppointment, deleteAppointment } from '@/api';
+import { getAppointmentById } from '@/api/appointments';
 import { getDoctors } from '@/api/admin';
 import {
     useAppointments,
@@ -52,7 +53,11 @@ import { useUpcomingLabAlerts } from '@/hooks/useUpcomingLabAlerts';
 import { createPermissionState } from '@/auth/usePermissions';
 import { usePatients, useCreatePatient } from '@/hooks/usePatients';
 import { getTodayDateTimeStr } from '@/utils/toothUtils';
-import { getDateInTimeZone, selectAppointmentsForBusinessDate } from '@/utils/dateTime';
+import {
+    getDateInTimeZone,
+    msUntilNextClinicMidnight,
+    selectAppointmentsForBusinessDate,
+} from '@/utils/dateTime';
 import {
     Button,
     Input,
@@ -215,7 +220,25 @@ export default function Appointments() {
     }, [user, newAppt.doctor_id]);
 
     const queryClient = useQueryClient();
-    const { data: appointments = [], isLoading: apptsLoading, refetch: refetchAppointments } = useAppointments();
+    const { data: appointments = [], isLoading: apptsLoading, isError: apptsError, refetch: refetchAppointments } = useAppointments();
+    const [clinicToday, setClinicToday] = useState(() => getDateInTimeZone(tenantTimezone));
+    const [deepLinkError, setDeepLinkError] = useState('');
+
+    useEffect(() => {
+        setClinicToday(getDateInTimeZone(tenantTimezone));
+        let timerId;
+        const scheduleNextMidnight = () => {
+            const delay = msUntilNextClinicMidnight(tenantTimezone);
+            timerId = window.setTimeout(() => {
+                setClinicToday(getDateInTimeZone(tenantTimezone));
+                scheduleNextMidnight();
+            }, delay);
+        };
+        scheduleNextMidnight();
+        return () => {
+            if (timerId) window.clearTimeout(timerId);
+        };
+    }, [tenantTimezone]);
     const { data: patients = [], isLoading: patientsLoading, refetch: refetchPatients } = usePatients();
     const { data: nextVisitRequests = [], isLoading: nvrLoading } = useNextVisitRequests({ status: 'all' });
     const canViewLabs = useMemo(() => createPermissionState(user).canViewModule('labs'), [user]);
@@ -270,17 +293,47 @@ export default function Appointments() {
     }, []);
 
     useEffect(() => {
-        if (!appointmentParam || apptsLoading || appointments.length === 0) return;
+        if (!appointmentParam || apptsLoading) return;
         const matched = appointments.find((a) => String(a.id) === String(appointmentParam));
+        const clearParam = () => {
+            setSearchParams((prev) => {
+                const next = new URLSearchParams(prev);
+                next.delete('appointment');
+                return next;
+            }, { replace: true });
+        };
+
         if (matched) {
+            setDeepLinkError('');
             handleOpenEdit(matched);
+            clearParam();
+            return;
         }
-        setSearchParams((prev) => {
-            const next = new URLSearchParams(prev);
-            next.delete('appointment');
-            return next;
-        }, { replace: true });
-    }, [appointmentParam, apptsLoading, appointments, handleOpenEdit, setSearchParams]);
+
+        let cancelled = false;
+        getAppointmentById(appointmentParam)
+            .then((res) => {
+                if (cancelled) return;
+                const detail = res?.data;
+                if (detail) {
+                    setDeepLinkError('');
+                    handleOpenEdit(detail);
+                } else {
+                    setDeepLinkError(t('appointments.messages.deep_link_not_found', 'Appointment could not be found.'));
+                }
+            })
+            .catch(() => {
+                if (!cancelled) {
+                    setDeepLinkError(t('appointments.messages.deep_link_error', 'Failed to load requested appointment.'));
+                }
+            })
+            .finally(() => {
+                if (!cancelled) clearParam();
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [appointmentParam, apptsLoading, appointments, handleOpenEdit, setSearchParams, t]);
 
     const handleUpdateAppointment = async () => {
         if (!editModal.appt) return;
@@ -521,17 +574,16 @@ export default function Appointments() {
     );
 
     const stats = useMemo(() => {
-        const today = getDateInTimeZone(tenantTimezone);
-        const todayAppts = selectAppointmentsForBusinessDate(appointments, today);
-        const waitingCount = appointments.filter(a => a.status === 'Waiting').length;
-        const inChairCount = appointments.filter(a => a.status === 'In-Chair').length;
+        const todayAppts = selectAppointmentsForBusinessDate(appointments, clinicToday);
+        const waitingCount = todayAppts.filter((a) => a.status === 'Waiting' || a.status === 'Arrived').length;
+        const inChairCount = todayAppts.filter((a) => a.status === 'In-Chair' || a.status === 'In Progress').length;
         return [
             { label: t('appointments.stats.today_total'), value: todayAppts.length, icon: Calendar, color: 'blue' },
             { label: t('appointments.stats.waiting'), value: waitingCount, icon: Clock, color: waitingCount > 0 ? 'amber' : 'slate' },
             { label: t('appointments.stats.in_chair'), value: inChairCount, icon: User, color: inChairCount > 0 ? 'teal' : 'slate' },
             { label: t('appointments.stats.completed_today'), value: todayAppts.filter(a => a.status === 'Completed').length, icon: CheckCircle, color: 'emerald' },
         ];
-    }, [appointments, t, tenantTimezone]);
+    }, [appointments, t, clinicToday]);
 
     return (
         <div className="min-w-0 space-y-5 pb-8 sm:space-y-6 sm:pb-12">
@@ -580,6 +632,23 @@ export default function Appointments() {
                     onDismiss={handleDismissRequest}
                     defaultCollapsed={true}
                 />
+            )}
+
+            {viewMode !== 'follow-ups' && (apptsError || deepLinkError) && (
+                <div
+                    role="alert"
+                    data-testid="appointments-incomplete-banner"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm font-medium text-amber-800 dark:text-amber-300"
+                >
+                    <span>
+                        {deepLinkError || t('appointments.messages.incomplete_range', 'Could not load the full appointment range. Some appointments may be missing.')}
+                    </span>
+                    {apptsError && (
+                        <Button type="button" size="sm" variant="secondary" onClick={() => refetchAppointments()}>
+                            {t('common.retry', 'Retry')}
+                        </Button>
+                    )}
+                </div>
             )}
 
             {viewMode === 'follow-ups' ? (
@@ -1087,14 +1156,15 @@ function AppointmentList({
                     <div className="grid gap-3 md:hidden">
                         {filteredAppointments.map(appt => {
                             const patient = patients.find(p => p.id === appt.patient_id);
+                            const displayName = appt.patient_name || patient?.name || t('common.unknown', 'Unknown');
                             return (
                                 <article key={appt.id} className="min-w-0 rounded-card border border-border bg-surface p-3.5 shadow-low">
                                     <div className="flex min-w-0 items-start gap-3">
                                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-primary-200/70 bg-primary-50 text-sm font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200">
-                                            {patient?.name?.charAt(0) || '?'}
+                                            {displayName?.charAt(0) || '?'}
                                         </div>
                                         <div className="min-w-0 flex-1">
-                                            <h3 className="truncate text-sm font-semibold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</h3>
+                                            <h3 className="truncate text-sm font-semibold text-text-primary" dir="auto">{displayName}</h3>
                                             <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary tabular-nums">
                                                 <Clock size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
                                                 <span dir="ltr" className="min-w-0 truncate">{formatAppointmentDateTime(appt.date_time)}</span>
@@ -1172,14 +1242,15 @@ function AppointmentList({
                                 <tbody className="divide-y divide-border">
                                     {filteredAppointments.map(appt => {
                                         const patient = patients.find(p => p.id === appt.patient_id);
+                                        const displayName = appt.patient_name || patient?.name || t('common.unknown', 'Unknown');
                                         return (
                                             <tr key={appt.id} className="transition-colors hover:bg-surface-hover">
                                                 <td className="px-4 py-3.5">
                                                     <div className="flex min-w-0 items-center gap-3">
                                                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-primary-200/70 bg-primary-50 text-sm font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200">
-                                                            {patient?.name?.charAt(0) || '?'}
+                                                            {displayName?.charAt(0) || '?'}
                                                         </div>
-                                                        <span className="max-w-48 truncate font-semibold text-text-primary" dir="auto">{patient?.name || t('common.unknown', 'Unknown')}</span>
+                                                        <span className="max-w-48 truncate font-semibold text-text-primary" dir="auto">{displayName}</span>
                                                     </div>
                                                     <LateLabWorkBadge
                                                         alerts={alertsByAppointmentId?.get(appt.id)}

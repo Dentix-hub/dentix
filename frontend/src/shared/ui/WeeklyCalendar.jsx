@@ -7,6 +7,7 @@ import interactionPlugin from '@fullcalendar/interaction';
 import listPlugin from '@fullcalendar/list';
 import { FlaskConical } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { computeWallClockEndIso } from '@/utils/dateTime';
 import './WeeklyCalendar.css';
 
 const WeeklyCalendar = ({
@@ -15,6 +16,7 @@ const WeeklyCalendar = ({
     onEventClick,
     onEventDrop,
     onSelectSlot,
+    onRangeChange,
 }) => {
     const { t, i18n } = useTranslation();
     const isRtl = i18n.language?.startsWith('ar');
@@ -24,7 +26,7 @@ const WeeklyCalendar = ({
             id: appt.id.toString(),
             title: appt.patient_name || t('appointments.table.patient'),
             start: appt.date_time,
-            end: new Date(new Date(appt.date_time).getTime() + (appt.duration_minutes || 30) * 60000).toISOString(),
+            end: computeWallClockEndIso(appt.date_time, appt.duration_minutes || 30) || appt.date_time,
             extendedProps: {
                 ...appt,
                 labAlerts: alertsByAppointmentId?.get?.(appt.id) || [],
@@ -87,8 +89,16 @@ const WeeklyCalendar = ({
                 weekends={true}
                 nowIndicator={true}
                 slotMinTime="08:00:00"
-                slotMaxTime="23:00:00"
+                slotMaxTime="24:00:00"
                 allDaySlot={false}
+                datesSet={(info) => {
+                    if (onRangeChange) {
+                        onRangeChange({
+                            startDate: info.startStr?.slice(0, 10),
+                            endDate: info.endStr?.slice(0, 10),
+                        });
+                    }
+                }}
                 eventClick={(info) => onEventClick && onEventClick(info.event.extendedProps)}
                 eventDrop={(info) => {
                     const { event } = info;
