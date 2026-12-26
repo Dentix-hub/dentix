@@ -1,10 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { getDoctors } from '@/api';
+import { useAuthStore } from '@/store/auth.store';
 import { Button, Input, Modal, Select } from '@/shared/ui';
 import PriceListSelector from '@/shared/ui/PriceListSelector';
 import { formatApiError } from '@/utils/formatApiError';
+
+const NON_CLINICAL_ROLES = new Set([
+    'receptionist',
+    'assistant',
+    'nurse',
+    'accountant',
+    'manager',
+]);
 
 const MEDICAL_CONDITION_KEYS = [
     'none',
@@ -21,10 +30,13 @@ const MEDICAL_CONDITION_KEYS = [
 
 export default function EditPatientModal({ isOpen, onClose, onSave, initialData }) {
     const { t } = useTranslation();
+    const userRole = useAuthStore((s) => s.user?.role);
+    const canEditClinical = !userRole || !NON_CLINICAL_ROLES.has(String(userRole).toLowerCase());
     const [formData, setFormData] = useState({});
     const [hasExactDob, setHasExactDob] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [formError, setFormError] = useState('');
+    const initSnapshotRef = useRef({ open: false, patientId: null });
     const todayIso = new Date().toISOString().split('T')[0];
 
     const doctorsQuery = useQuery({
@@ -38,7 +50,19 @@ export default function EditPatientModal({ isOpen, onClose, onSave, initialData 
     });
 
     useEffect(() => {
-        if (isOpen && initialData) {
+        if (!isOpen) {
+            initSnapshotRef.current = { open: false, patientId: null };
+            return;
+        }
+        if (initialData) {
+            const patientId = initialData.id ?? null;
+            const prev = initSnapshotRef.current;
+            // Only hydrate form state when the modal opens or switches patients,
+            // preserving unsaved edits across 409 version-conflict responses.
+            if (prev.open && prev.patientId === patientId) {
+                return;
+            }
+            initSnapshotRef.current = { open: true, patientId };
             const exactDobKnown = Boolean(
                 initialData.date_of_birth
                 && initialData.date_of_birth_precision === 'exact',
@@ -100,11 +124,20 @@ export default function EditPatientModal({ isOpen, onClose, onSave, initialData 
             name: trimmedName,
             phone: formData.phone?.trim() || '',
             address: formData.address?.trim() || '',
-            medical_history: formData.medical_history?.trim() || '',
             age: parseOptionalInt(formData.age),
             assigned_doctor_id: parseOptionalInt(formData.assigned_doctor_id),
             default_price_list_id: parseOptionalInt(formData.default_price_list_id),
         };
+
+        if (initialData?.version !== undefined && initialData?.version !== null) {
+            payload.version = initialData.version;
+        }
+
+        if (canEditClinical) {
+            payload.medical_history = formData.medical_history?.trim() || '';
+        } else {
+            delete payload.medical_history;
+        }
 
         if (hasExactDob) {
             payload.date_of_birth = formData.date_of_birth?.trim() || null;
@@ -212,6 +245,7 @@ export default function EditPatientModal({ isOpen, onClose, onSave, initialData 
                     dir="auto"
                 />
 
+                {canEditClinical && (
                 <div className="space-y-2 rounded-control border border-border bg-surface-subtle p-3">
                     <label className="block text-type-label text-text-secondary" htmlFor="edit-patient-medical-history">
                         {t('patients.form.medical_history')}
@@ -245,6 +279,7 @@ export default function EditPatientModal({ isOpen, onClose, onSave, initialData 
                         dir="auto"
                     />
                 </div>
+                )}
 
                 <div className="rounded-control border border-border bg-surface-subtle p-3">
                     <label className="mb-2 block text-type-label text-text-secondary">

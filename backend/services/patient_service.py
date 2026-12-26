@@ -22,6 +22,18 @@ from backend.utils.patient_search_normalization import (
 )
 
 DOCTOR_ELIGIBLE_ROLES = {"doctor", "admin", "super_admin"}
+CLINICAL_PATIENT_FIELDS = frozenset({"medical_history", "notes"})
+CLINICAL_PATIENT_EDITOR_ROLES = frozenset({"doctor", "admin", "super_admin"})
+
+
+class PatientVersionConflictError(Exception):
+    """Raised when an update supplies a stale patient version."""
+
+    code = "patient_version_conflict"
+
+    def __init__(self, message: str, *, current_version: int) -> None:
+        self.current_version = current_version
+        super().__init__(message)
 
 
 def _calculate_age(date_of_birth: date) -> int:
@@ -400,9 +412,24 @@ class PatientService:
 
         allowed_fields = policy.allowed_fields if policy and policy.allowed_fields else []
         update_data = updates.model_dump(exclude_unset=True)
+        expected_version = update_data.pop("version", None)
+        normalized_role = str(updater_role or "").strip().lower()
+        if normalized_role not in CLINICAL_PATIENT_EDITOR_ROLES:
+            restricted = sorted(CLINICAL_PATIENT_FIELDS.intersection(update_data))
+            if restricted:
+                raise PermissionError(
+                    f"Clinical patient field(s) {restricted} can only be edited by clinical staff."
+                )
         for field in update_data:
             if allowed_fields and field not in allowed_fields:
                 raise PermissionError(f"Field '{field}' is protected/read-only for this action.")
+
+        current_ver = patient.version if isinstance(getattr(patient, "version", None), int) else 1
+        if expected_version is not None and int(expected_version) != current_ver:
+            raise PatientVersionConflictError(
+                "Patient record was modified by another user. Reload and review before saving.",
+                current_version=current_ver,
+            )
 
         if "name" in update_data:
             patient.name_search_normalized = normalize_patient_name_for_search(update_data["name"])
@@ -460,6 +487,8 @@ class PatientService:
 
         for field, value in update_data.items():
             setattr(patient, field, value)
+        if update_data:
+            patient.version = current_ver + 1
         await _db.commit()
         await _db.refresh(patient)
         return patient

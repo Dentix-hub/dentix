@@ -189,11 +189,22 @@ async def update_patient(
 ):
     await _ensure_patient_visible(db, current_user, patient_id)
     try:
+        from backend.services.patient_service import PatientVersionConflictError
+
         updated_patient = await patient_service.update_patient(
             db=db, patient_id=patient_id, updates=patient,
             tenant_id=current_user.tenant_id, updater_role=current_user.role,
         )
         return success_response(data=updated_patient, message="Patient updated successfully")
+    except PatientVersionConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": exc.code,
+                "message": str(exc),
+                "current_version": exc.current_version,
+            },
+        ) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:

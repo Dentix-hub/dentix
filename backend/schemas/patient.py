@@ -75,6 +75,7 @@ class PatientUpdate(BaseModel):
     default_price_list_id: Optional[int] = None
     assigned_doctor_id: Optional[int] = None
     date_of_birth: Optional[date] = None
+    version: Optional[int] = Field(None, ge=1)
 
     @field_validator("age", "assigned_doctor_id", "default_price_list_id", "date_of_birth", mode="before")
     @classmethod
@@ -113,6 +114,7 @@ class MedicalAlert(BaseModel):
 class Patient(PatientBase):
     id: int
     clinic_file_number: Optional[int] = None
+    version: int = 1
     created_at: Optional[datetime] = None
     date_of_birth_precision: Optional[str] = None
     age_recorded_at: Optional[datetime] = None
@@ -134,6 +136,7 @@ class Patient(PatientBase):
 class PatientSummary(BaseModel):
     id: int
     clinic_file_number: Optional[int] = None
+    version: int = 1
     name: str
     age: Optional[int] = None
     phone: Optional[str] = None

@@ -646,21 +646,11 @@ async def update_appointment(
         tenant_id=tenant_id,
     )
 
-    if date_changed and current_user and getattr(current_user, "id", None):
-        try:
-            from backend.services.onboarding_service import OnboardingService
-            await OnboardingService.record_event(
-                db, tenant_id=tenant_id, user_id=current_user.id, event_key="appointment_rescheduled", auto_commit=False
-            )
-        except Exception:
-            pass
-
     try:
         await db.commit()
         await db.refresh(db_appt, attribute_names=["patient", "doctor"])
         invalidate_dashboard_cache(tenant_id)
         schedule_dashboard_precompute(tenant_id)
-        return db_appt
     except StaleDataError:
         await db.rollback()
         raise HTTPException(
@@ -673,3 +663,13 @@ async def update_appointment(
     except Exception as e:
         await db.rollback()
         raise e
+
+    if date_changed and current_user and getattr(current_user, "id", None):
+        from backend.services.onboarding_service import OnboardingService
+
+        await OnboardingService.record_event_isolated(
+            tenant_id=tenant_id,
+            user_id=current_user.id,
+            event_key="appointment_rescheduled",
+        )
+    return db_appt
