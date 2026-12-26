@@ -136,6 +136,13 @@ class LabHandoffCreate(BaseModel):
     idempotency_key: Optional[str] = None
 
 
+ALLOWED_CANCELLATION_SETTLEMENT_POLICIES = {
+    "supplier_credit",
+    "supplier_refund",
+    "forfeited_cost",
+}
+
+
 class LabOrderUpdate(BaseModel):
     laboratory_id: Optional[int] = None
     work_item_id: Optional[int] = None
@@ -150,6 +157,8 @@ class LabOrderUpdate(BaseModel):
     status: Optional[str] = None
     status_reason: Optional[str] = None
     is_revision: bool = False
+    cancellation_settlement_policy: Optional[str] = None
+    supplier_credit_amount: Optional[NonNegativeMoney] = None
     notes: Optional[str] = None
     delivery_date: Optional[datetime] = None
     received_date: Optional[datetime] = None
@@ -161,6 +170,38 @@ class LabOrderUpdate(BaseModel):
             return None
         return normalize_lab_order_status(v)
 
+    @field_validator("cancellation_settlement_policy")
+    @classmethod
+    def validate_settlement_policy(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip().lower()
+        if cleaned not in ALLOWED_CANCELLATION_SETTLEMENT_POLICIES:
+            raise ValueError(
+                f"Invalid cancellation_settlement_policy: '{v}'. "
+                f"Allowed: {sorted(ALLOWED_CANCELLATION_SETTLEMENT_POLICIES)}"
+            )
+        return cleaned
+
+
+class LabOrderCancelRequest(BaseModel):
+    settlement_decision: Optional[str] = None
+    supplier_credit_amount: Optional[NonNegativeMoney] = None
+    reason: Optional[str] = None
+
+    @field_validator("settlement_decision")
+    @classmethod
+    def validate_decision(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip().lower()
+        if cleaned not in ALLOWED_CANCELLATION_SETTLEMENT_POLICIES:
+            raise ValueError(
+                f"Invalid settlement_decision: '{v}'. "
+                f"Allowed: {sorted(ALLOWED_CANCELLATION_SETTLEMENT_POLICIES)}"
+            )
+        return cleaned
+
 
 class LabOrder(LabOrderBase):
     id: int
@@ -171,6 +212,8 @@ class LabOrder(LabOrderBase):
     is_existing: Optional[bool] = None
     paid_amount: NonNegativeMoney = Decimal("0.00")
     remaining_amount: NonNegativeMoney = Decimal("0.00")
+    supplier_credit_amount: NonNegativeMoney = Decimal("0.00")
+    cancellation_settlement_policy: Optional[str] = None
     payment_status: str = "unpaid"
     revision_count: int = 0
     allowed_next_states: Optional[list[str]] = None

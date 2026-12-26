@@ -32,6 +32,11 @@ logger = logging.getLogger(__name__)
 TREATMENT_LINK_PREFIX = "Link:LabOrder:"
 
 
+ALLOWED_CANCELLATION_SETTLEMENT_POLICIES = frozenset(
+    {"supplier_credit", "supplier_refund", "forfeited_cost"}
+)
+
+
 class LabServiceError(ValueError):
     """Domain error carrying an HTTP status code while remaining a ValueError."""
 
@@ -39,6 +44,13 @@ class LabServiceError(ValueError):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
+
+
+class LabCancellationSettlementRequiredError(LabServiceError):
+    """Raised when cancelling a paid lab order without an explicit settlement decision."""
+
+    def __init__(self, detail: str = "Paid lab order cancellation requires an explicit settlement decision (supplier_credit, supplier_refund, or forfeited_cost)."):
+        super().__init__(409, detail)
 
 
 async def get_order_payment_map(
@@ -110,6 +122,12 @@ def format_lab_order_dict(
     )
     order_dict["paid_amount"] = float(paid_d)
     order_dict["remaining_amount"] = float(remaining_d)
+    order_dict["supplier_credit_amount"] = float(
+        quantize_money(as_decimal(getattr(order, "supplier_credit_amount", 0) or 0))
+    )
+    order_dict["cancellation_settlement_policy"] = getattr(
+        order, "cancellation_settlement_policy", None
+    )
     order_dict["payment_status"] = payment_status
     order_dict["revision_count"] = int(getattr(order, "revision_count", 0) or 0)
     order_dict["allowed_next_states"] = (
@@ -610,6 +628,10 @@ class LabService:
         update_data = data.model_dump(exclude_unset=True)
         status_reason = update_data.pop("status_reason", None)
         is_revision = bool(update_data.pop("is_revision", False))
+        cancellation_settlement_policy = update_data.pop(
+            "cancellation_settlement_policy", None
+        )
+        supplier_credit_amount = update_data.pop("supplier_credit_amount", None)
         # FSM exclusively manages received_date and revision_count.
         update_data.pop("received_date", None)
         update_data.pop("revision_count", None)
@@ -693,6 +715,39 @@ class LabService:
                 )
 
         if target_status is not None:
+            if (target_status or "").lower() == "cancelled" and (order.status or "").lower() != "cancelled":
+                total_paid = await self.db.scalar(
+                    select(func.coalesce(func.sum(models.LabPayment.amount), 0)).where(
+                        models.LabPayment.tenant_id == self.tenant_id,
+                        models.LabPayment.lab_order_id == order.id,
+                    )
+                )
+                total_paid_d = quantize_money(as_decimal(total_paid))
+                policy = cancellation_settlement_policy or order.cancellation_settlement_policy
+                if total_paid_d > Decimal("0.00"):
+                    if not policy or policy not in ALLOWED_CANCELLATION_SETTLEMENT_POLICIES:
+                        raise LabCancellationSettlementRequiredError()
+                    if policy == "supplier_credit":
+                        credit_d = (
+                            quantize_money(as_decimal(supplier_credit_amount))
+                            if supplier_credit_amount is not None
+                            else total_paid_d
+                        )
+                        if credit_d < Decimal("0.00") or credit_d > total_paid_d:
+                            raise LabServiceError(
+                                422,
+                                "Supplier credit amount must be between 0 and total paid amount.",
+                            )
+                        order.supplier_credit_amount = credit_d
+                    else:
+                        order.supplier_credit_amount = Decimal("0.00")
+                    order.cancellation_settlement_policy = policy
+                elif policy:
+                    if policy not in ALLOWED_CANCELLATION_SETTLEMENT_POLICIES:
+                        raise LabServiceError(422, f"Invalid settlement policy: {policy}")
+                    order.cancellation_settlement_policy = policy
+                    order.supplier_credit_amount = Decimal("0.00")
+
             try:
                 await apply_status_change(
                     self.db,
@@ -734,6 +789,189 @@ class LabService:
         invalidate_dashboard_cache(self.tenant_id)
         await self.db.refresh(order)
         return order
+
+    async def cancel_lab_order(
+        self,
+        order_id: int,
+        *,
+        settlement_decision: Optional[str] = None,
+        supplier_credit_amount: Optional[Decimal] = None,
+        reason: Optional[str] = None,
+        actor_user_id: int | None = None,
+        current_user=None,
+        source: str = "service",
+        commit: bool = True,
+    ) -> models.LabOrder:
+        """Cancel a lab order, requiring an explicit settlement decision if paid."""
+        await self.ensure_commercial_writes_enabled()
+        order = await self.get_lab_order(order_id, for_update=True)
+        if not order:
+            raise LabServiceError(404, "Lab order not found")
+
+        total_paid = await self.db.scalar(
+            select(func.coalesce(func.sum(models.LabPayment.amount), 0)).where(
+                models.LabPayment.tenant_id == self.tenant_id,
+                models.LabPayment.lab_order_id == order.id,
+            )
+        )
+        total_paid_d = quantize_money(as_decimal(total_paid))
+        policy = (settlement_decision or "").strip().lower() or None
+
+        if total_paid_d > Decimal("0.00"):
+            if not policy or policy not in ALLOWED_CANCELLATION_SETTLEMENT_POLICIES:
+                raise LabCancellationSettlementRequiredError()
+            if policy == "supplier_credit":
+                credit_d = (
+                    quantize_money(as_decimal(supplier_credit_amount))
+                    if supplier_credit_amount is not None
+                    else total_paid_d
+                )
+                if credit_d < Decimal("0.00") or credit_d > total_paid_d:
+                    raise LabServiceError(
+                        422,
+                        "Supplier credit amount must be between 0 and total paid amount.",
+                    )
+                order.supplier_credit_amount = credit_d
+            else:
+                order.supplier_credit_amount = Decimal("0.00")
+            order.cancellation_settlement_policy = policy
+        elif policy is not None:
+            if policy not in ALLOWED_CANCELLATION_SETTLEMENT_POLICIES:
+                raise LabServiceError(422, f"Invalid settlement policy: {policy}")
+            order.cancellation_settlement_policy = policy
+            order.supplier_credit_amount = Decimal("0.00")
+
+        if (order.status or "").lower() != "cancelled":
+            fsm_mode = await resolve_lab_fsm_mode(self.db, self.tenant_id)
+            try:
+                await apply_status_change(
+                    self.db,
+                    order,
+                    "cancelled",
+                    user=current_user or actor_user_id,
+                    reason=reason,
+                    is_revision=False,
+                    source=source,
+                    mode=fsm_mode,
+                )
+            except LabFsmViolationError as exc:
+                raise LabServiceError(422, exc.detail) from exc
+
+        await self.db.flush()
+        await self._sync_linked_treatment(order, current_user=current_user, commit=False)
+        if commit:
+            await self.db.commit()
+            invalidate_dashboard_cache(self.tenant_id)
+            await self.db.refresh(order)
+        return order
+
+    async def get_lab_payable_and_credit(
+        self,
+        laboratory_id: Optional[int] = None,
+        *,
+        patient_id: Optional[int] = None,
+    ) -> Dict[str, Decimal]:
+        """Compute gross payable, active/unallocated paid, supplier credit, and net payable."""
+        order_filters = [
+            models.LabOrder.tenant_id == self.tenant_id,
+            models.LabOrder.status != "cancelled",
+        ]
+        cancelled_filters = [
+            models.LabOrder.tenant_id == self.tenant_id,
+            models.LabOrder.status == "cancelled",
+        ]
+        if laboratory_id is not None:
+            order_filters.append(models.LabOrder.laboratory_id == laboratory_id)
+            cancelled_filters.append(models.LabOrder.laboratory_id == laboratory_id)
+        if patient_id is not None:
+            order_filters.append(models.LabOrder.patient_id == patient_id)
+            cancelled_filters.append(models.LabOrder.patient_id == patient_id)
+
+        gross_payable = quantize_money(
+            as_decimal(
+                (
+                    await self.db.execute(
+                        select(func.coalesce(func.sum(models.LabOrder.cost), 0)).where(
+                            *order_filters
+                        )
+                    )
+                ).scalar()
+                or 0
+            )
+        )
+        supplier_credit = quantize_money(
+            as_decimal(
+                (
+                    await self.db.execute(
+                        select(
+                            func.coalesce(func.sum(models.LabOrder.supplier_credit_amount), 0)
+                        ).where(*cancelled_filters)
+                    )
+                ).scalar()
+                or 0
+            )
+        )
+
+        # Payments allocated to non-cancelled orders.
+        active_pay_stmt = (
+            select(func.coalesce(func.sum(models.LabPayment.amount), 0))
+            .join(models.LabOrder, models.LabPayment.lab_order_id == models.LabOrder.id)
+            .where(
+                models.LabPayment.tenant_id == self.tenant_id,
+                *order_filters,
+            )
+        )
+        active_paid = quantize_money(
+            as_decimal((await self.db.execute(active_pay_stmt)).scalar() or 0)
+        )
+
+        # Unallocated payments apply only when not filtering by patient.
+        unallocated_paid = Decimal("0.00")
+        if patient_id is None:
+            unalloc_filters = [
+                models.LabPayment.tenant_id == self.tenant_id,
+                models.LabPayment.lab_order_id.is_(None),
+            ]
+            if laboratory_id is not None:
+                unalloc_filters.append(models.LabPayment.laboratory_id == laboratory_id)
+            unallocated_paid = quantize_money(
+                as_decimal(
+                    (
+                        await self.db.execute(
+                            select(func.coalesce(func.sum(models.LabPayment.amount), 0)).where(
+                                *unalloc_filters
+                            )
+                        )
+                    ).scalar()
+                    or 0
+                )
+            )
+
+        # Cancelled-order payments tracked for visibility (not double-counted).
+        cancelled_pay_stmt = (
+            select(func.coalesce(func.sum(models.LabPayment.amount), 0))
+            .join(models.LabOrder, models.LabPayment.lab_order_id == models.LabOrder.id)
+            .where(
+                models.LabPayment.tenant_id == self.tenant_id,
+                *cancelled_filters,
+            )
+        )
+        cancelled_paid = quantize_money(
+            as_decimal((await self.db.execute(cancelled_pay_stmt)).scalar() or 0)
+        )
+
+        net_payable = quantize_money(
+            gross_payable - active_paid - unallocated_paid - supplier_credit
+        )
+        return {
+            "gross_payable": gross_payable,
+            "active_paid": active_paid,
+            "unallocated_paid": unallocated_paid,
+            "cancelled_paid": cancelled_paid,
+            "supplier_credit": supplier_credit,
+            "total_paid": quantize_money(active_paid + unallocated_paid + cancelled_paid),
+            "net_payable": net_payable,
+        }
 
     async def delete_lab_order(self, order_id: int, *, current_user=None) -> bool:
         """Delete one lab order and only its exact linked treatment."""

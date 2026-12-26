@@ -30,7 +30,7 @@ from backend.core.disposable_target_guard import (
 from backend.core.target_guard import UnsafeTargetError, sanitize_target_url
 from backend.services.tenant_backup_config import supported_archive_revisions
 
-EXPECTED_ALEMBIC_HEAD = "20261226a005"
+EXPECTED_ALEMBIC_HEAD = "20261226a006"
 ARCHIVE_OMITTED_TABLES: tuple[str, ...] = (
     "patient_account_adjustments",
     "installment_plans",

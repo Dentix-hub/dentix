@@ -17,7 +17,7 @@ from datetime import date, datetime, timezone
 from typing import List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
-from sqlalchemy import or_, select, delete
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from fastapi import HTTPException
@@ -29,6 +29,12 @@ from backend.core.money import as_decimal, money_json_default, quantize_money
 from backend.services.cache_service import invalidate_dashboard_cache
 
 logger = logging.getLogger(__name__)
+
+
+class LinkedLabDecisionRequiredError(ValueError):
+    """Raised when deleting a treatment with active linked lab orders without an explicit decision."""
+
+    status_code = 409
 
 
 class TreatmentService:
@@ -2027,8 +2033,81 @@ class TreatmentService:
 
         return updated_treatment
 
-    async def delete_treatment(self, treatment_id: int, *, commit: bool = True) -> dict:
-        """Delete and reverse stock; commit=False joins the caller's transaction."""
+    async def compute_treatment_contribution(self, treatment_id: int) -> dict:
+        """Compute net treatment contribution: gross - discount - lab_cost - material_cost."""
+        from backend.models import inventory as inv_models
+
+        treatment = (
+            await self.db.execute(
+                select(models.Treatment).where(
+                    models.Treatment.id == treatment_id,
+                    models.Treatment.tenant_id == self.tenant_id,
+                )
+            )
+        ).scalars().first()
+        if not treatment:
+            raise HTTPException(status_code=404, detail="Treatment not found")
+
+        gross = quantize_money(as_decimal(treatment.cost))
+        discount = quantize_money(as_decimal(treatment.discount))
+        net = quantize_money(gross - discount)
+
+        lab_cost = quantize_money(
+            as_decimal(
+                (
+                    await self.db.execute(
+                        select(func.coalesce(func.sum(models.LabOrder.cost), 0)).where(
+                            models.LabOrder.tenant_id == self.tenant_id,
+                            models.LabOrder.treatment_id == treatment_id,
+                            or_(
+                                models.LabOrder.status.is_(None),
+                                models.LabOrder.status != "cancelled",
+                            ),
+                        )
+                    )
+                ).scalar()
+                or 0
+            )
+        )
+
+        mat_row = (
+            await self.db.execute(
+                select(
+                    func.coalesce(func.sum(inv_models.TreatmentMaterialUsage.cost_calculated), 0),
+                    func.count(inv_models.TreatmentMaterialUsage.id).filter(
+                        inv_models.TreatmentMaterialUsage.cost_calculated.is_(None)
+                    ),
+                ).where(
+                    inv_models.TreatmentMaterialUsage.tenant_id == self.tenant_id,
+                    inv_models.TreatmentMaterialUsage.treatment_id == treatment_id,
+                )
+            )
+        ).one()
+        material_cost = quantize_money(as_decimal(mat_row[0] or 0))
+        pending_material_cost_count = int(mat_row[1] or 0)
+
+        contribution = quantize_money(net - lab_cost - material_cost)
+        return {
+            "treatment_id": treatment_id,
+            "gross": gross,
+            "discount": discount,
+            "net": net,
+            "lab_cost": lab_cost,
+            "material_cost": material_cost,
+            "pending_material_cost_count": pending_material_cost_count,
+            "contribution": contribution,
+        }
+
+    async def delete_treatment(
+        self,
+        treatment_id: int,
+        *,
+        commit: bool = True,
+        linked_lab_decision: Optional[str] = None,
+        lab_settlement_decision: Optional[str] = None,
+        supplier_credit_amount: Optional[Decimal] = None,
+    ) -> dict:
+        """Delete and reverse stock; require explicit decision if linked lab orders exist."""
         from backend import crud
         from backend.models import inventory as inv_models
 
@@ -2038,6 +2117,41 @@ class TreatmentService:
             models.Treatment.tenant_id == self.tenant_id,
         )
         treatment = (await self.db.execute(stmt_t)).scalars().first()
+
+        # 0.5. PR-16 / T-051: Protect linked non-cancelled lab orders from silent orphan/cost loss.
+        stmt_linked_labs = select(models.LabOrder).where(
+            models.LabOrder.tenant_id == self.tenant_id,
+            models.LabOrder.treatment_id == treatment_id,
+            or_(
+                models.LabOrder.status.is_(None),
+                models.LabOrder.status != "cancelled",
+            ),
+        )
+        linked_labs = list((await self.db.execute(stmt_linked_labs)).scalars().all())
+        if linked_labs:
+            decision = (linked_lab_decision or "").strip().lower() or None
+            if decision not in ("unlink_lab_order", "cancel_lab_order"):
+                raise LinkedLabDecisionRequiredError(
+                    "Treatment has linked non-cancelled lab order(s); provide linked_lab_decision "
+                    "('unlink_lab_order' or 'cancel_lab_order')."
+                )
+            if decision == "unlink_lab_order":
+                for order in linked_labs:
+                    order.treatment_id = None
+                await self.db.flush()
+            else:
+                from backend.services.lab_service import LabService
+                lab_svc = LabService(self.db, self.tenant_id)
+                for order in linked_labs:
+                    await lab_svc.cancel_lab_order(
+                        order.id,
+                        settlement_decision=lab_settlement_decision,
+                        supplier_credit_amount=supplier_credit_amount,
+                        reason=f"Linked treatment #{treatment_id} deleted",
+                        current_user=self.current_user,
+                        source="treatment_delete",
+                        commit=False,
+                    )
 
         # 1. Reverse stock movements for this treatment
         for reference in (f"TREATMENT:{treatment_id}", f"TREATMENT_MATERIALS:{treatment_id}"):

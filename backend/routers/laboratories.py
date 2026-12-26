@@ -538,6 +538,64 @@ async def update_lab_order(
     return success_response(result)
 
 
+@router.post("/lab-orders/{order_id}/cancel")
+async def cancel_lab_order(
+    order_id: int,
+    payload: schemas.LabOrderCancelRequest,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
+):
+    existing = (
+        await db.execute(
+            select(models.LabOrder).where(
+                models.LabOrder.id == order_id,
+                models.LabOrder.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalars().first()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Lab order not found")
+    await ensure_patient_visible(db, current_user, existing.patient_id, detail="Lab order not found")
+
+    try:
+        order = await LabService(db, current_user.tenant_id).cancel_lab_order(
+            order_id,
+            settlement_decision=payload.settlement_decision,
+            supplier_credit_amount=payload.supplier_credit_amount,
+            reason=payload.reason,
+            actor_user_id=current_user.id,
+            current_user=current_user,
+            source="router",
+        )
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    invalidate_dashboard_cache(current_user.tenant_id)
+    fsm_mode = await resolve_lab_fsm_mode(db, current_user.tenant_id)
+    payment_map = await get_order_payment_map(db, current_user.tenant_id, [order.id])
+    return success_response(
+        format_lab_order_dict(
+            order,
+            paid_amount=payment_map.get(order.id, Decimal("0.00")),
+            fsm_mode=fsm_mode,
+        )
+    )
+
+
+@router.get("/laboratories/{lab_id}/payable")
+async def get_lab_payable_summary(
+    lab_id: int,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
+):
+    svc = LabService(db, current_user.tenant_id)
+    lab = await svc.get_laboratory(lab_id)
+    if not lab:
+        raise HTTPException(status_code=404, detail="Laboratory not found")
+    summary = await svc.get_lab_payable_and_credit(laboratory_id=lab_id)
+    return success_response({k: float(v) for k, v in summary.items()})
+
+
 @router.delete("/lab-orders/{order_id}")
 async def delete_lab_order(
     order_id: int,

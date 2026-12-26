@@ -192,10 +192,12 @@ async def query_adjustment_summary_totals(
             stmt = stmt.where(models.PatientAccountAdjustment.date <= end)
 
     row = (await db.execute(stmt)).one()
+    refunds = quantize_money(as_decimal(row.refunds))
     return {
         "general_discounts": quantize_money(as_decimal(row.general_discounts)),
         "cash_delta": quantize_money(as_decimal(row.cash_delta)),
-        "refunds": quantize_money(as_decimal(row.refunds)),
+        "external_cash_delta": quantize_money(-refunds),
+        "refunds": refunds,
         "transfers_out": quantize_money(as_decimal(row.transfers_out)),
         "transfers_in": quantize_money(as_decimal(row.transfers_in)),
     }

@@ -28,7 +28,7 @@ from backend.services.tenant_restore_coordinator import run_confirmed_restore
 from backend.services.tenant_restore_preview import confirm_restore_preview, create_restore_preview
 from scripts.ops.synthetic_pg_harness import DisposablePostgresCluster
 
-HEAD_REV = "20261226a005"
+HEAD_REV = "20261226a006"
 KEY = b"k" * 32
 KEYS = {"current": KEY}
 INSTALLATION = "synth-pr04-install"
