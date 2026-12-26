@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, ConfigDict, field_serializer
+from pydantic import BaseModel, Field, ConfigDict, field_serializer, field_validator
 from typing import Optional, List
 from datetime import date, datetime
 from enum import Enum
@@ -19,12 +19,29 @@ class MaterialType(str, Enum):
     REUSABLE = "REUSABLE"
 
 
+def normalize_material_type(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    upper = cleaned.upper()
+    if upper in ("INDIVISIBLE", "NON_DIVISIBLE"):
+        return "NON_DIVISIBLE"
+    if upper in ("DIVISIBLE", "REUSABLE"):
+        return upper
+    return cleaned
+
+
 # --- MATERIAL CATEGORY ---
 class MaterialCategoryCreate(BaseModel):
     name_en: str
     name_ar: str
     default_type: str = "DIVISIBLE"
     default_unit: str = "g"
+
+    @field_validator("default_type", mode="before")
+    @classmethod
+    def _normalize_default_type(cls, value: Optional[str]) -> str:
+        return normalize_material_type(value) or "DIVISIBLE"
 
 
 class MaterialCategoryOut(BaseModel):
@@ -68,6 +85,11 @@ class MaterialBase(BaseModel):
     category_id: Optional[int] = None
     brand: Optional[str] = None
 
+    @field_validator("type", mode="before")
+    @classmethod
+    def _normalize_type(cls, value: Optional[str]) -> Optional[str]:
+        return normalize_material_type(value)
+
 
 class MaterialCreate(MaterialBase):
     alert_threshold: int = Field(10, ge=0)
@@ -85,6 +107,11 @@ class MaterialUpdate(BaseModel):
     max_uses: Optional[int] = Field(None, ge=1)
     category_id: Optional[int] = None
     brand: Optional[str] = None
+
+    @field_validator("type", mode="before")
+    @classmethod
+    def _normalize_type(cls, value: Optional[str]) -> Optional[str]:
+        return normalize_material_type(value)
 
 
 class MaterialRead(MaterialBase):
@@ -312,3 +339,13 @@ class SuggestedMaterialAlternative(BaseModel):
     name: str
     brand: Optional[str] = None
     in_stock: bool = True
+
+
+class CheckAvailabilityItem(BaseModel):
+    material_id: int
+    quantity: float = Field(default=0, ge=0)
+
+
+class CheckAvailabilityRequest(BaseModel):
+    materials: List[CheckAvailabilityItem] = Field(default_factory=list)
+    patient_id: Optional[int] = None

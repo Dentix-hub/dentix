@@ -7,6 +7,7 @@ from typing import List, Optional, Dict, Any
 
 from ..database import get_async_db
 from ..schemas import User
+from ..schemas.inventory import CheckAvailabilityRequest
 from ..core.permissions import require_permission, Permission
 from ..core.tenant_context import require_tenant_id
 from ..services.inventory_learning_service import InventoryLearningService
@@ -81,20 +82,22 @@ async def get_category_based_suggestions(
 
 @router.post("/check-availability")
 async def check_availability(
-    request_data: Dict[str, Any],
+    request_data: CheckAvailabilityRequest,
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(require_permission(Permission.INVENTORY_READ)),
 ):
     """Pre-flight check for tenant-owned materials availability."""
+    if isinstance(request_data, dict):
+        request_data = CheckAvailabilityRequest.model_validate(request_data)
     tenant_id = require_tenant_id(current_user)
-    materials = request_data.get("materials", [])
-    patient_id = request_data.get("patient_id")
+    materials = request_data.materials
+    patient_id = request_data.patient_id
     today_local = None
     results = []
 
     for item in materials:
-        mat_id = item.get("material_id")
-        qty_needed = item.get("quantity", 0)
+        mat_id = item.material_id
+        qty_needed = item.quantity
 
         material_result = await db.execute(
             select(inv_models.Material).where(

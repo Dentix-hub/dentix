@@ -825,7 +825,7 @@ class InventoryService:
 
         # Only enforce integer check if NO active session
         if (
-            mat.type == "NON_DIVISIBLE"
+            str(mat.type or "").strip().upper() not in ("DIVISIBLE", "REUSABLE")
             and not float(quantity).is_integer()
             and not has_active_session_for_material
         ):
@@ -960,7 +960,7 @@ class InventoryService:
             logger.info(f"[CONSUME_DEBUG] Stock deducted: material={mat_name}, amount={consume_amount}, new_qty={si.quantity}")
 
             # 4. Close Check (Non-Divisible Auto Close — in-transaction, no commit or learning weights)
-            if mat_type == "NON_DIVISIBLE" and si.quantity <= 0:
+            if str(mat_type or "").strip().upper() not in ("DIVISIBLE", "REUSABLE") and si.quantity <= 0:
                 if session:
                     session.status = "CLOSED"
                     session.closed_at = utc_now_naive()

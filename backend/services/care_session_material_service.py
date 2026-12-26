@@ -266,7 +266,7 @@ class CareSessionMaterialService(CareSessionService):
                 quantity_used = None
                 cost_calculated = None
                 package_session_id = None
-                if mat.type == "NON_DIVISIBLE":
+                if str(mat.type or "").strip().upper() not in ("DIVISIBLE", "REUSABLE"):
                     quantity_used = item.quantity
                     cost = await self._movement_cost(movements)
                     cost_calculated = quantize_money(cost) if cost is not None else None

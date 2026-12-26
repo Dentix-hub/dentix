@@ -1848,30 +1848,49 @@ class TreatmentService:
             ).scalars().all()
         if materials_provided:
             if isinstance(self.db, AsyncSession) and existing_usages_rows:
-                existing_sig = sorted(
-                    (
-                        u.material_id,
-                        round(
-                            float(
-                                u.quantity_used
-                                if u.quantity_used is not None
-                                else (u.weight_score or 1.0)
-                            ),
-                            6,
-                        ),
-                        u.session_id,
+                existing_mat_ids = {u.material_id for u in existing_usages_rows}
+                mat_type_rows = await self.db.execute(
+                    select(inv_models.Material.id, inv_models.Material.type).where(
+                        inv_models.Material.id.in_(existing_mat_ids),
+                        inv_models.Material.tenant_id == self.tenant_id,
                     )
+                )
+                mat_type_map = {
+                    mid: str(mtype or "").strip().upper()
+                    for mid, mtype in mat_type_rows.all()
+                }
+                has_untracked_unit_row = any(
+                    u.quantity_used is None
+                    and mat_type_map.get(u.material_id) not in ("DIVISIBLE", "REUSABLE")
                     for u in existing_usages_rows
                 )
-                incoming_sig = sorted(
-                    (
-                        m.material_id,
-                        round(float(m.quantity), 6),
-                        getattr(m, "session_id", None),
+                if has_untracked_unit_row:
+                    materials_changed = True
+                else:
+                    existing_sig = sorted(
+                        (
+                            u.material_id,
+                            round(
+                                float(
+                                    u.quantity_used
+                                    if u.quantity_used is not None
+                                    else (u.weight_score or 1.0)
+                                ),
+                                6,
+                            ),
+                            u.session_id,
+                        )
+                        for u in existing_usages_rows
                     )
-                    for m in treatment_data.consumedMaterials
-                )
-                materials_changed = existing_sig != incoming_sig
+                    incoming_sig = sorted(
+                        (
+                            m.material_id,
+                            round(float(m.quantity), 6),
+                            getattr(m, "session_id", None),
+                        )
+                        for m in treatment_data.consumedMaterials
+                    )
+                    materials_changed = existing_sig != incoming_sig
             elif isinstance(self.db, AsyncSession) and not existing_usages_rows:
                 materials_changed = len(treatment_data.consumedMaterials) > 0
             else:
@@ -2095,11 +2114,12 @@ class TreatmentService:
             if not mat:
                 continue
 
-            mat_type = getattr(item, 'material_type', None) or mat.type
+            mat_type = str(getattr(item, 'material_type', None) or mat.type or "").strip().upper()
+            is_session_tracked = mat_type in ("DIVISIBLE", "REUSABLE")
             session_id = getattr(item, 'session_id', None)
 
             # Auto-resolve session_id for divisible/reusable materials if not provided
-            if mat_type in ("DIVISIBLE", "REUSABLE") and not session_id:
+            if is_session_tracked and not session_id:
                 # Look for active session in the database
                 active_session_query = (
                     select(inv_models.MaterialSession)
@@ -2132,8 +2152,8 @@ class TreatmentService:
             quantity_used = None
             cost_calculated = None
 
-            if mat_type == "NON_DIVISIBLE":
-                # For non-divisible, quantity is used immediately
+            if not is_session_tracked:
+                # For non-divisible / indivisible unit-tracked materials, quantity is used immediately
                 quantity_used = item.quantity
 
                 if movements_by_material is not None:
