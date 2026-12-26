@@ -311,3 +311,37 @@ def test_pr3_inventory_cost_redaction_and_availability_none(client, db_session):
         mstock = client.get(f"/api/v1/inventory/materials/{mat.id}/stock", headers=h)
         assert mstock.status_code == 200
         assert float(mstock.json()["data"][0]["batch"]["cost_per_unit"]) == pytest.approx(100.0)
+
+    # Receptionist created via UsersManager with v2 module permissions (finance: write, reports: none)
+    # must still have all inventory prices redacted (regression for EXPENSE_READ leak).
+    import json as _json
+    from backend.core.permissions import default_module_access_for_role
+
+    recep_v2 = models.User(
+        username=f"recep_v2_{uid}",
+        email=f"recep_v2_{uid}@pr3.test",
+        hashed_password=get_password_hash("testpass123"),
+        role="receptionist",
+        permissions=_json.dumps(
+            {"version": 2, "modules": default_module_access_for_role("receptionist")}
+        ),
+        tenant_id=tenant.id,
+        is_active=True,
+    )
+    db_session.add(recep_v2)
+    db_session.commit()
+
+    rh = _headers(recep_v2)
+    assert client.get("/api/v1/inventory/materials", headers=rh).json()["data"][0]["standard_price"] is None
+    assert client.get(f"/api/v1/inventory/categories/{cat.id}/materials", headers=rh).json()["data"][0]["standard_price"] is None
+    assert client.get("/api/v1/inventory/stock", headers=rh).json()["data"][0]["standard_price"] is None
+    assert client.get("/api/v1/inventory/sessions/active", headers=rh).json()["data"][0]["stock_item"]["batch"]["cost_per_unit"] is None
+    assert client.get(f"/api/v1/inventory/materials/{mat.id}/stock", headers=rh).json()["data"][0]["batch"]["cost_per_unit"] is None
+
+    # Malformed body on check-availability returns 422 (not 500)
+    bad_avail = client.post(
+        "/api/v1/inventory/smart/check-availability",
+        json={"materials": [mat.id]},
+        headers=_headers(users["doctor"]),
+    )
+    assert bad_avail.status_code == 422, bad_avail.text

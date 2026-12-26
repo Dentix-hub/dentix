@@ -209,7 +209,7 @@ async def save_treatment_materials(
             continue
         quantity_used = None
         cost_calculated = None
-        if material.type == "NON_DIVISIBLE" and item.quantity_used:
+        if str(material.type or "").strip().upper() not in ("DIVISIBLE", "REUSABLE") and item.quantity_used:
             quantity_used = item.quantity_used
             try:
                 created_moves = await inventory_service.consume_stock(

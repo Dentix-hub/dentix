@@ -349,3 +349,153 @@ def test_post_treatment_materials_reverses_treatment_prefix_and_computes_cost(cl
 
     db_session.refresh(si)
     assert si.quantity == pytest.approx(4.0)
+
+
+def test_indivisible_material_normalization_costing_and_update_quantity(client, db_session):
+    """Regression: INDIVISIBLE normalizes on create and existing INDIVISIBLE DB rows cost & update cleanly."""
+    uid = _uid()
+    tenant = models.Tenant(name=f"PR2 INDIV {uid}", is_active=True)
+    db_session.add(tenant)
+    db_session.flush()
+
+    admin = models.User(
+        username=f"admin_indiv_{uid}",
+        email=f"admin_indiv_{uid}@pr2.test",
+        hashed_password=get_password_hash("testpass123"),
+        role="admin",
+        tenant_id=tenant.id,
+        is_active=True,
+    )
+    db_session.add(admin)
+    db_session.flush()
+
+    patient = models.Patient(
+        tenant_id=tenant.id,
+        name="Pat Indiv",
+        age=28,
+        phone=f"015{uid}",
+        assigned_doctor_id=admin.id,
+        is_deleted=False,
+    )
+    wh = Warehouse(tenant_id=tenant.id, name="Clinic", type="CLINIC")
+    # Simulate an existing DB row created earlier with type="INDIVISIBLE"
+    legacy_indiv = Material(
+        tenant_id=tenant.id,
+        name="QA Glove",
+        type="INDIVISIBLE",
+        base_unit="pcs",
+        packaging_ratio=1.0,
+        standard_price=Decimal("50.00"),
+    )
+    db_session.add_all([patient, wh, legacy_indiv])
+    db_session.flush()
+
+    batch = Batch(
+        tenant_id=tenant.id,
+        material_id=legacy_indiv.id,
+        batch_number=f"GLV-{uid}",
+        expiry_date=date(2030, 1, 1),
+        cost_per_unit=Decimal("50.00"),
+    )
+    db_session.add(batch)
+    db_session.flush()
+    si = StockItem(tenant_id=tenant.id, warehouse_id=wh.id, batch_id=batch.id, quantity=4.0)
+    db_session.add(si)
+    db_session.commit()
+
+    headers = _headers(admin)
+
+    # 1. Creating a new material via API with type="INDIVISIBLE" normalizes to "NON_DIVISIBLE"
+    create_mat = client.post(
+        "/api/v1/inventory/materials",
+        json={
+            "name": "Normalized Mask",
+            "type": "INDIVISIBLE",
+            "base_unit": "pcs",
+            "packaging_ratio": 1.0,
+            "standard_price": 10.0,
+        },
+        headers=headers,
+    )
+    assert create_mat.status_code == 200, create_mat.text
+    assert create_mat.json()["data"]["type"] == "NON_DIVISIBLE"
+
+    # 2. Create treatment using 2 units of legacy INDIVISIBLE material -> stock 4 -> 2, cost = 100
+    create_tx = client.post(
+        "/api/v1/treatments",
+        json={
+            "patient_id": patient.id,
+            "tooth_number": 16,
+            "procedure": "Checkup",
+            "cost": 300,
+            "consumedMaterials": [{"material_id": legacy_indiv.id, "quantity": 2}],
+        },
+        headers=headers,
+    )
+    assert create_tx.status_code == 200, create_tx.text
+    tid = create_tx.json()["data"]["id"]
+
+    db_session.refresh(si)
+    assert si.quantity == pytest.approx(2.0)
+
+    mats_after_create = client.get(f"/api/v1/treatments/{tid}/materials", headers=headers)
+    assert mats_after_create.status_code == 200
+    rows_create = mats_after_create.json()["data"]
+    assert len(rows_create) == 1
+    assert rows_create[0]["quantity_used"] == pytest.approx(2.0)
+    assert rows_create[0]["cost_calculated"] == pytest.approx(100.0)
+
+    # 3. Update treatment quantity from 2 -> 1 -> restores 1 unit (stock 2 -> 3), cost = 50
+    update_tx = client.put(
+        f"/api/v1/treatments/{tid}",
+        json={
+            "patient_id": patient.id,
+            "tooth_number": 16,
+            "procedure": "Checkup",
+            "cost": 300,
+            "consumedMaterials": [{"material_id": legacy_indiv.id, "quantity": 1}],
+        },
+        headers=headers,
+    )
+    assert update_tx.status_code == 200, update_tx.text
+
+    db_session.refresh(si)
+    assert si.quantity == pytest.approx(3.0)
+
+    mats_after_update = client.get(f"/api/v1/treatments/{tid}/materials", headers=headers)
+    assert mats_after_update.status_code == 200
+    rows_update = mats_after_update.json()["data"]
+    assert len(rows_update) == 1
+    assert rows_update[0]["quantity_used"] == pytest.approx(1.0)
+    assert rows_update[0]["cost_calculated"] == pytest.approx(50.0)
+
+    # 4. Pre-existing corrupted row (quantity_used=None, weight_score=1.0 on INDIVISIBLE)
+    # must still trigger repair when PUT sends quantity=1.
+    usage_row = (
+        db_session.query(TreatmentMaterialUsage)
+        .filter(TreatmentMaterialUsage.treatment_id == tid)
+        .one()
+    )
+    usage_row.quantity_used = None
+    usage_row.cost_calculated = None
+    usage_row.weight_score = 1.0
+    db_session.commit()
+
+    repair_tx = client.put(
+        f"/api/v1/treatments/{tid}",
+        json={
+            "patient_id": patient.id,
+            "tooth_number": 16,
+            "procedure": "Checkup",
+            "cost": 300,
+            "consumedMaterials": [{"material_id": legacy_indiv.id, "quantity": 1}],
+        },
+        headers=headers,
+    )
+    assert repair_tx.status_code == 200, repair_tx.text
+    db_session.refresh(si)
+    assert si.quantity == pytest.approx(3.0)
+
+    mats_repaired = client.get(f"/api/v1/treatments/{tid}/materials", headers=headers).json()["data"]
+    assert mats_repaired[0]["quantity_used"] == pytest.approx(1.0)
+    assert mats_repaired[0]["cost_calculated"] == pytest.approx(50.0)

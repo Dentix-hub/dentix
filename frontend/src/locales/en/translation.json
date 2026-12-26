@@ -1656,7 +1656,7 @@
         "table": {
             "material": "Material",
             "type": "Type",
-            "standard_price": "Standard Price",
+            "standard_price": "Reference Package Price",
             "current_stock": "Current Stock",
             "status": "Status",
             "sessions": "Sessions",
@@ -1730,7 +1730,7 @@
             "unit_label": "Unit",
             "unit_placeholder": "Ex: ml, mg, kit",
             "alert_threshold": "Alert Threshold",
-            "standard_price": "Standard Price",
+            "standard_price": "Reference Package Price",
             "packaging_ratio_divisible": "Package Volume (Net)",
             "packaging_ratio_indivisible": "Units per Package",
             "ratio_placeholder_divisible": "Ex: 4 (for 4g)",

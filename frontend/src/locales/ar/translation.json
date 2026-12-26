@@ -1656,7 +1656,7 @@
         "table": {
             "material": "المادة",
             "type": "النوع",
-            "standard_price": "السعر المعياري",
+            "standard_price": "سعر العبوة المرجعي",
             "current_stock": "الكمية الحالية",
             "status": "الحالة",
             "sessions": "جلسات الاستهلاك",
@@ -1742,7 +1742,7 @@
             "unit_label": "وحدة القياس",
             "unit_placeholder": "مثال: ml, mg, kit",
             "alert_threshold": "حد التنبيه (Alert)",
-            "standard_price": "السعر المعياري",
+            "standard_price": "سعر العبوة المرجعي",
             "packaging_ratio_divisible": "حجم العبوة (الصافي)",
             "packaging_ratio_indivisible": "العدد داخل العلبة",
             "ratio_placeholder_divisible": "مثال: 4 (لـ 4 جرام)",

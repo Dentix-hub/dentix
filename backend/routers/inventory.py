@@ -24,7 +24,7 @@ router = APIRouter(prefix="/inventory", tags=["Inventory"])
 
 def _can_view_inventory_costs(user) -> bool:
     perms = resolve_user_permissions(user)
-    return Permission.REPORT_READ in perms or Permission.EXPENSE_READ in perms
+    return Permission.REPORT_READ in perms
 
 
 def _redact_material_read(material, can_view_costs: bool):
