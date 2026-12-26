@@ -71,7 +71,7 @@ async def run_confirmed_restore(db, *, tenant_id, operation_id, installation_id,
         data, staff = await validate_archive_compatibility(
             db, payload, tenant_id=tenant_id, external_ids=external_ids,
         )
-        if not archive_counts_match(header.get('counts'), data):
+        if not archive_counts_match(header.get('counts'), data, missing_sections=missing):
             raise ArchiveError('أعداد سجلات النسخة الاحتياطية غير متطابقة')
         # T037: clinic-archive barrier. Assistant state is excluded from the
         # payload, but live nullable references to archived patients/care
@@ -81,13 +81,38 @@ async def run_confirmed_restore(db, *, tenant_id, operation_id, installation_id,
             detach_assistant_context_for_clinic_restore,
         )
         await detach_assistant_context_for_clinic_restore(db, tenant_id=tenant_id)
-        counts, mapping = await replace_clinic_business_data(db, tenant_id=tenant_id, data=data, staff_mapping=staff, external_ids=external_ids, missing_sections=missing)
+        # Replace clinic rows atomically. Use bypass_rls() on PG when available so
+        # append-only tables (e.g. medical_alert_confirmations) can be restored
+        # inside the single atomic transaction without relaxing runtime RLS.
+        if db.bind.dialect.name == 'postgresql' and hasattr(db, 'bypass_rls'):
+            async with db.bypass_rls() as restore_db:
+                counts, mapping = await replace_clinic_business_data(
+                    restore_db,
+                    tenant_id=tenant_id,
+                    data=data,
+                    staff_mapping=staff,
+                    external_ids=external_ids,
+                    missing_sections=missing,
+                )
+        else:
+            counts, mapping = await replace_clinic_business_data(
+                db,
+                tenant_id=tenant_id,
+                data=data,
+                staff_mapping=staff,
+                external_ids=external_ids,
+                missing_sections=missing,
+            )
         operation.status = 'completed'
         operation.encrypted_payload = None
         operation.completed_at = datetime.now(timezone.utc)
         await db.commit()
         from backend.services.drive_image_cache import image_cache
+        from backend.cache import invalidate_cache
+        from backend.services.cache_service import invalidate_dashboard_cache
         image_cache.invalidate(tenant_id=tenant_id)
+        invalidate_dashboard_cache(tenant_id)
+        invalidate_cache(f"tenant:{tenant_id}")
         return counts, mapping
     except Exception:
         await db.rollback()

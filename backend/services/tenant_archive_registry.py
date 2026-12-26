@@ -24,6 +24,9 @@ ARCHIVE_COLUMNS = {
     'clinical_work_item_targets': frozenset('id tenant_id work_item_id target_kind tooth_key surface_code root_id canal_id target_role created_at'.split()),
     'clinical_work_items': frozenset('id tenant_id patient_id kind code lab_choice status notes created_by_user_id version_id created_at updated_at'.split()),
     'expenses': frozenset('id item_name cost category date tenant_id notes'.split()),
+    'installment_items': frozenset('id tenant_id plan_id sequence_no due_date amount is_down_payment notes created_at updated_at'.split()),
+    'installment_payment_allocations': frozenset('id tenant_id payment_id installment_item_id amount created_by_user_id created_at'.split()),
+    'installment_plans': frozenset('id tenant_id patient_id treatment_plan_id title total_amount down_payment status notes created_by_user_id cancelled_at created_at updated_at'.split()),
     'insurance_providers': frozenset('id tenant_id name code contact_email contact_phone address notes is_active created_at'.split()),
     'lab_orders': frozenset('id patient_id laboratory_id work_item_id treatment_id work_type tooth_number tooth_prescription shade material cost price_to_patient status revision_count notes order_date delivery_date received_date tenant_id doctor_id'.split()),
     'lab_payments': frozenset('id laboratory_id lab_order_id amount date notes method tenant_id'.split()),
@@ -32,7 +35,9 @@ ARCHIVE_COLUMNS = {
     'material_learning_logs': frozenset('id tenant_id session_id material_id total_consumed calculation_data created_at'.split()),
     'material_sessions': frozenset('id tenant_id stock_item_id patient_id opened_at status is_disposed disposal_reason remaining_est current_uses doctor_id closed_at total_amount_consumed'.split()),
     'materials': frozenset('id tenant_id name type base_unit alert_threshold standard_price max_uses category_id brand packaging_ratio is_deleted deleted_at'.split()),
+    'medical_alert_confirmations': frozenset('id tenant_id patient_id user_id alert_key procedure_ref confirmed_at'.split()),
     'next_visit_requests': frozenset('id tenant_id patient_id care_session_id work_item_id requested_by_user_id reason suggested_duration_minutes preferred_time_window_start preferred_time_window_end status notes associated_work_item_ids assigned_doctor_id stopped_at stopped_reason stopped_by_user_id postponed_to_date postponed_reason postponed_by_user_id handoff_at handoff_reason handoff_by_user_id handoff_to_user_id created_at updated_at'.split()),
+    'patient_account_adjustments': frozenset('id tenant_id patient_id adjustment_type amount doctor_id counterparty_patient_id transfer_group_id date notes created_by_user_id is_voided voided_at voided_by_user_id void_reason created_at'.split()),
     'patients': frozenset('id name age phone email address medical_history notes created_at date_of_birth date_of_birth_precision age_recorded_at is_deleted deleted_at tenant_id assigned_doctor_id default_price_list_id clinic_file_number'.split()),
     'payments': frozenset('id patient_id doctor_id amount date notes tenant_id payment_method receipt_number'.split()),
     'prescriptions': frozenset('id tenant_id patient_id medications notes date'.split()),
@@ -90,17 +95,18 @@ CLINICAL_REFERENCE_LIST_COLUMNS = {
     'next_visit_requests': {'associated_work_item_ids': 'clinical_work_items'},
 }
 
-def archive_counts_match(header_counts, data):
-    """Allow legacy archives to omit a zero-count additive section key.
-
-    Older authenticated archives predate tenant-owned material categories, so
-    their signed header counts do not contain ``material_categories`` while the
-    adapter materializes that section as an empty list. Every recorded count
-    must still exist and match exactly, and any unrecorded section must be empty.
-    """
+def archive_counts_match(header_counts, data, *, missing_sections=()):
+    """Allow omitted keys ONLY for legacy material_categories or disclosed missing_sections."""
     if not isinstance(header_counts, dict) or not set(header_counts).issubset(data):
         return False
-    return all(header_counts.get(name, 0) == len(rows) for name, rows in data.items())
+    allowed_omissions = set(missing_sections or ()) | {'material_categories'}
+    for name, rows in data.items():
+        if name not in header_counts:
+            if name not in allowed_omissions or len(rows) != 0:
+                return False
+        elif header_counts[name] != len(rows):
+            return False
+    return True
 
 
 def validate_archive_sections(payload, *, tenant_id, require_complete=True):
@@ -233,6 +239,56 @@ def validate_archive_references(data, *, tenant_id, external_ids=None):
                         section=name, field=column, referenced_section=referenced,
                         category='invalid_reference', counts=1,
                     )
+
+    # PR-04 / T-009: enforce paired transfer_out / transfer_in integrity.
+    from decimal import Decimal
+    transfer_groups = {}
+    for row in data.get('patient_account_adjustments', []):
+        adj_type = row.get('adjustment_type')
+        if adj_type in ('transfer_out', 'transfer_in'):
+            gid = row.get('transfer_group_id')
+            if not gid or not isinstance(gid, str):
+                raise ArchiveError(
+                    'تحويل رصيد غير مكتمل في النسخة الاحتياطية',
+                    section='patient_account_adjustments',
+                    field='transfer_group_id',
+                    category='invalid_transfer_pair',
+                    counts=1,
+                )
+            transfer_groups.setdefault(gid, []).append(row)
+    for gid, legs in transfer_groups.items():
+        if len(legs) != 2:
+            raise ArchiveError(
+                'تحويل رصيد غير مقترن في النسخة الاحتياطية',
+                section='patient_account_adjustments',
+                field='transfer_group_id',
+                category='invalid_transfer_pair',
+                counts=len(legs),
+            )
+        by_type = {leg.get('adjustment_type'): leg for leg in legs}
+        if set(by_type) != {'transfer_out', 'transfer_in'}:
+            raise ArchiveError(
+                'طرفا تحويل الرصيد غير متطابقين في النسخة الاحتياطية',
+                section='patient_account_adjustments',
+                field='adjustment_type',
+                category='invalid_transfer_pair',
+                counts=2,
+            )
+        out_leg, in_leg = by_type['transfer_out'], by_type['transfer_in']
+        symmetric = (
+            out_leg.get('patient_id') == in_leg.get('counterparty_patient_id')
+            and in_leg.get('patient_id') == out_leg.get('counterparty_patient_id')
+        )
+        same_amount = Decimal(str(out_leg.get('amount'))) == Decimal(str(in_leg.get('amount')))
+        same_void = bool(out_leg.get('is_voided')) == bool(in_leg.get('is_voided'))
+        if not (symmetric and same_amount and same_void):
+            raise ArchiveError(
+                'بيانات طرفي تحويل الرصيد غير متناسقة في النسخة الاحتياطية',
+                section='patient_account_adjustments',
+                field='transfer_group_id',
+                category='invalid_transfer_pair',
+                counts=2,
+            )
 
 
 def _is_valid_scalar(kind, value):

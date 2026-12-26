@@ -38,10 +38,16 @@ def _order():
 
 
 def _convert(column, value):
+    from datetime import timezone as _tz
     if value is None:
         return None
     if isinstance(column.type, DateTime):
-        return datetime.fromisoformat(value.replace('Z', '+00:00'))
+        dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if not getattr(column.type, 'timezone', False) and dt.tzinfo is not None:
+            return dt.astimezone(_tz.utc).replace(tzinfo=None)
+        if getattr(column.type, 'timezone', False) and dt.tzinfo is None:
+            return dt.replace(tzinfo=_tz.utc)
+        return dt
     if isinstance(column.type, Date):
         return date.fromisoformat(value)
     if isinstance(column.type, Numeric) and isinstance(value, str):

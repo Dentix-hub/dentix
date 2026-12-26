@@ -89,11 +89,22 @@ def adapt_legacy_json(source, *, tenant_id):
 
 
 def missing_legacy_sections(payload):
-    """Validate the legacy disclosure before it can affect replacement."""
+    """Validate disclosed missing sections for legacy or version-adapted archives."""
     if not payload.get('legacy_unverified'):
-        if set(payload) != {'data'}:
+        if set(payload) == {'data'}:
+            return []
+        if set(payload) != {'data', 'missing_sections'}:
             raise ArchiveError('بيانات النسخة الاحتياطية غير مدعومة')
-        return []
+        missing = payload.get('missing_sections')
+        if (
+            not isinstance(missing, list)
+            or any(not isinstance(name, str) for name in missing)
+            or len(set(missing)) != len(missing)
+            or set(missing) - set(ARCHIVE_COLUMNS)
+            or any(payload['data'].get(name) != [] for name in missing)
+        ):
+            raise ArchiveError('أقسام النسخة الاحتياطية غير صالحة')
+        return missing
     if payload.get('legacy_unverified') is not True or set(payload) != {'data', 'legacy_unverified', 'missing_sections', 'legacy_exported_at'}:
         raise ArchiveError('بيانات النسخة الاحتياطية القديمة غير صالحة')
     missing = payload.get('missing_sections')

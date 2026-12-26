@@ -40,46 +40,66 @@ def _cloudinary_is_fully_configured() -> bool:
     return all((os.getenv(key) or "").strip() for key in _CLOUDINARY_ENV_KEYS)
 
 
+def _require_durable_uploads() -> bool:
+    """Return True when non-durable local disk fallback must be refused (PR-04 / T-013)."""
+    return (
+        os.getenv("REQUIRE_DURABLE_UPLOADS", "").strip().lower() in {"1", "true", "yes"}
+        or os.getenv("ENVIRONMENT", "").strip().lower() == "production"
+        or _cloudinary_is_fully_configured()
+    )
+
+
 def _store_attachment_content(
     *,
     file: UploadFile,
     safe_filename: str,
     tenant_id: int,
 ) -> str:
-    """Persist one validated upload, falling back safely to local storage.
+    """Persist one validated upload, refusing silent non-durable fallback when required."""
+    cloud_configured = _cloudinary_is_fully_configured()
+    if cloud_configured:
+        try:
+            file.file.seek(0)
+            upload_result = cloudinary.uploader.upload(
+                file.file,
+                folder=f"smart_clinic_uploads/tenant_{tenant_id}",
+                resource_type="auto",
+                public_id=safe_filename.rsplit(".", 1)[0],
+            )
+            secure_url = (upload_result or {}).get("secure_url")
+            if not secure_url or not str(secure_url).strip():
+                raise RuntimeError("Cloudinary response missing secure_url")
 
-    A partial Cloudinary configuration must never turn an otherwise valid
-    patient upload into a database 500. Likewise, a provider response without
-    a usable ``secure_url`` is treated as a storage failure rather than being
-    persisted as a NULL file path.
-    """
-    try:
-        if not _cloudinary_is_fully_configured():
-            raise RuntimeError("Cloudinary not fully configured")
+            logger.info("Uploaded patient attachment to configured cloud storage")
+            return str(secure_url)
+        except Exception as exc:
+            logger.error(
+                "Configured cloud storage upload failed (%s); refusing non-durable fallback",
+                type(exc).__name__,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "durable_storage_unavailable",
+                    "message": "Configured cloud storage is unavailable; refusing non-durable upload.",
+                },
+            ) from exc
 
-        file.file.seek(0)
-        upload_result = cloudinary.uploader.upload(
-            file.file,
-            folder=f"smart_clinic_uploads/tenant_{tenant_id}",
-            resource_type="auto",
-            public_id=safe_filename.rsplit(".", 1)[0],
+    if _require_durable_uploads():
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "durable_storage_unconfigured",
+                "message": "Durable cloud storage is required but not configured.",
+            },
         )
-        secure_url = (upload_result or {}).get("secure_url")
-        if not secure_url or not str(secure_url).strip():
-            raise RuntimeError("Cloudinary response missing secure_url")
 
-        logger.info("Uploaded patient attachment to configured cloud storage")
-        return str(secure_url)
-    except Exception as exc:
-        logger.warning(
-            "Cloud storage failed/skipped (%s); using tenant-scoped local storage",
-            type(exc).__name__,
-        )
-        return save_file_locally(
-            file=file,
-            safe_filename=safe_filename,
-            tenant_id=tenant_id,
-        )
+    logger.warning("Using tenant-scoped local storage (non-production, durable uploads not required)")
+    return save_file_locally(
+        file=file,
+        safe_filename=safe_filename,
+        tenant_id=tenant_id,
+    )
 
 
 async def _authorize_attachment_file_access(

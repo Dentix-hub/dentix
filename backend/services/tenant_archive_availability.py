@@ -17,22 +17,53 @@ async def attachment_availability(db, *, tenant_id, rows):
     await db.commit()
     missing = 0
     unverified = 0
+    available = 0
+    diag_counts = {}
     drive_rows = []
     root = _get_upload_root().resolve()
+
+    def _record_diag(provider: str, reason: str) -> None:
+        key = (provider, reason)
+        diag_counts[key] = diag_counts.get(key, 0) + 1
+
     for row in rows:
         if row.get('storage_provider') == 'google_drive':
-            if row.get('storage_status') != 'ready' or not connected or row.get('google_account_sub') != sub:
+            if row.get('storage_status') != 'ready':
                 missing += 1
+                _record_diag('google_drive', 'storage_not_ready')
+            elif not connected or row.get('google_account_sub') != sub:
+                missing += 1
+                _record_diag('google_drive', 'account_disconnected_or_mismatch')
             else:
                 drive_rows.append(row)
         elif row.get('file_path', '').startswith('https://'):
             unverified += 1
+            _record_diag('cloud_url', 'remote_object_unverified')
         else:
             path = (root / row['file_path']).resolve()
-            if not path.is_relative_to(root / f'tenant_{tenant_id}') or not path.is_file():
+            if not path.is_relative_to(root / f'tenant_{tenant_id}'):
                 missing += 1
+                _record_diag('legacy_local', 'invalid_tenant_path')
+            elif not path.is_file():
+                missing += 1
+                _record_diag('legacy_local', 'missing_local_object')
+            else:
+                available += 1
+
+    def _build_result():
+        return {
+            'total': len(rows),
+            'available': available,
+            'missing': missing,
+            'unverified': unverified,
+            'diagnostics': [
+                {'storage_provider': provider, 'reason': reason, 'count': count}
+                for (provider, reason), count in sorted(diag_counts.items())
+            ],
+        }
+
     if not drive_rows:
-        return {'missing': missing, 'unverified': unverified}
+        return _build_result()
     installation = os.getenv('DENTIX_INSTALLATION_ID', '').strip()
     try:
         provider = await drive_io(ClinicDriveProvider, refresh)
@@ -53,6 +84,11 @@ async def attachment_availability(db, *, tenant_id, rows):
                             and props.get('dentix_sha256') == digest and item.get('sha256Checksum') == digest)
             if not matches(original, 'original', row.get('original_sha256')) or not matches(thumbnail, 'thumbnail', row.get('thumbnail_sha256')):
                 missing += 1
+                _record_diag('google_drive', 'missing_or_checksum_mismatch')
+            else:
+                available += 1
     except (DriveFailure, OSError, ValueError):
         unverified += len(drive_rows)
-    return {'missing': missing, 'unverified': unverified}
+        for _ in drive_rows:
+            _record_diag('google_drive', 'provider_unavailable')
+    return _build_result()
