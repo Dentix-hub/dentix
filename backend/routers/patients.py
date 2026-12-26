@@ -58,6 +58,19 @@ def _parse_recent_ids(raw_ids: str) -> list[int]:
     return parsed
 
 
+@router.get("/finance-lookup", response_model=StandardResponse[List[dict]], summary="Masked finance patient lookup")
+async def finance_patient_lookup(
+    q: str = Query("", max_length=120),
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.PAYMENT_READ)),
+):
+    tenant_id = require_tenant_id(current_user)
+    service = PatientSearchService(db, tenant_id, current_user)
+    items = await service.finance_lookup(q=q, limit=limit)
+    return success_response(data=items, message="Finance patient lookup retrieved")
+
+
 @router.post("", response_model=StandardResponse[schemas.Patient], summary="Create a new patient")
 @limiter.limit("10/minute")
 async def create_patient(

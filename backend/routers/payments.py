@@ -60,6 +60,8 @@ async def create_payment(
     service = BillingService(db, tenant_id)
     doctor_id = payment.doctor_id
     try:
+        from backend.services.patient_identity_service import PatientIdentityMismatchError
+
         result = await service.create_payment(payment, doctor_id=doctor_id, commit=False)
         log_admin_action(
             db=db,
@@ -83,6 +85,9 @@ async def create_payment(
         db_res = await db.execute(stmt)
         result = db_res.scalars().first()
         return success_response(data=result, message="Payment recorded successfully")
+    except PatientIdentityMismatchError as e:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail={"code": e.code, "message": e.message}) from e
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
 
@@ -101,19 +106,15 @@ async def read_payments(
     end_date: Optional[str] = None,
     patient_id: Optional[int] = None,
     file_number: Optional[int] = None,
+    receipt_number: Optional[int] = None,
     payment_id: Optional[int] = None,
     doctor_id: Optional[int] = None,
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PAYMENT_READ)),
 ):
-    """List visible payments with reproducible patient/file/receipt filters.
-
-    ``Patient.file_number`` is currently the stable patient primary key, so the
-    explicit file-number filter maps to Patient.id without inventing a second
-    identifier. Numeric free-text search also checks both payment receipt ID and
-    patient file number while retaining the existing name/notes search.
-    """
+    """List visible payments with separate patient_id, clinic_file_number, receipt_number, and payment_id filters."""
     from backend import models
+    from backend.utils.patient_search_normalization import normalize_digits
 
     tenant_id = require_tenant_id(current_user)
     visibility = get_financial_visibility_service(db, current_user, tenant_id)
@@ -122,7 +123,9 @@ async def read_payments(
     if patient_id is not None:
         query = query.where(models.Payment.patient_id == patient_id)
     if file_number is not None:
-        query = query.where(models.Patient.id == file_number)
+        query = query.where(models.Patient.clinic_file_number == file_number)
+    if receipt_number is not None:
+        query = query.where(models.Payment.receipt_number == receipt_number)
     if payment_id is not None:
         query = query.where(models.Payment.id == payment_id)
     if doctor_id is not None:
@@ -130,7 +133,7 @@ async def read_payments(
 
     if search:
         normalized_search = search.strip()
-        text_search = normalized_search.lstrip("#")
+        text_search = normalize_digits(normalized_search).lstrip("#").strip()
         search_pattern = f"%{normalized_search}%"
         predicates = [
             models.Patient.name.ilike(search_pattern),
@@ -140,8 +143,9 @@ async def read_payments(
             identifier = int(text_search)
             predicates.extend(
                 [
+                    models.Payment.receipt_number == identifier,
                     models.Payment.id == identifier,
-                    models.Patient.id == identifier,
+                    models.Patient.clinic_file_number == identifier,
                 ]
             )
         query = query.where(or_(*predicates))

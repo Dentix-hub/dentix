@@ -110,10 +110,11 @@ class PatientSearchService:
             return query
 
         if query_type == "file_number":
-            patient_id = extract_file_number(q)
-            if patient_id is None:
+            file_num = extract_file_number(q)
+            if file_num is None:
                 return query.where(models.Patient.id == -1)
-            return query.where(models.Patient.id == patient_id)
+            # Canonical resolution: strictly clinic_file_number with zero PK fallback.
+            return query.where(models.Patient.clinic_file_number == file_num)
 
         if query_type == "phone":
             phone_hash = patient_phone_search_hash(q)
@@ -141,7 +142,8 @@ class PatientSearchService:
             doctor_name = getattr(doctor, "full_name", None) or getattr(doctor, "username", None)
         return {
             "id": patient.id,
-            "file_number": patient.id,
+            "clinic_file_number": patient.clinic_file_number,
+            "file_number": patient.clinic_file_number,
             "name": patient.name,
             "age": _current_age(patient),
             "phone": patient.phone or None,
@@ -153,6 +155,30 @@ class PatientSearchService:
             "created_at": patient.created_at,
             "medical_alert": patient.medical_alert,
         }
+
+    async def finance_lookup(self, q: str = "", limit: int = 25) -> list[dict]:
+        """Minimal, masked, visibility-scoped patient lookup for finance roles (T-019).
+
+        Never returns clinical fields (medical_history, medical_alert, notes,
+        email, or address).
+        """
+        from backend.services.patient_identity_service import mask_phone_minimum
+
+        query = await self._base_query()
+        query = self._apply_search(query, q)
+        bounded_limit = max(1, min(int(limit or 25), 100))
+        query = query.order_by(models.Patient.clinic_file_number.asc().nullslast(), models.Patient.id.asc()).limit(bounded_limit)
+        rows = (await self.db.execute(query)).scalars().all()
+        return [
+            {
+                "id": p.id,
+                "clinic_file_number": p.clinic_file_number,
+                "file_number": p.clinic_file_number,
+                "name": p.name,
+                "phone_masked": mask_phone_minimum(p.phone),
+            }
+            for p in rows
+        ]
 
     async def get_directory(
         self,

@@ -132,6 +132,17 @@ class BillingService:
         if not patient:
             raise ValueError("Patient not found")
 
+        expected_file = getattr(payment, "expected_clinic_file_number", None)
+        if expected_file is not None:
+            from backend.services.patient_identity_service import verify_patient_identity
+
+            await verify_patient_identity(
+                self.db,
+                self.tenant_id,
+                payment.patient_id,
+                expected_clinic_file_number=expected_file,
+            )
+
         # Payment.date is optional in the API. Materialize it here instead of
         # relying on a SQLAlchemy column default after PaymentCreate has already
         # supplied an explicit None. Persist instant-like timestamps as UTC-naive

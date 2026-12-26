@@ -9,7 +9,9 @@ from backend.core.permissions import Permission, has_permission
 from backend.services.patient_service import PatientService
 from backend.services.visibility_service import get_visibility_service, PatientVisibilityService
 from backend.utils.patient_search_normalization import (
+    classify_patient_search_query,
     escaped_like_pattern,
+    extract_file_number,
     normalize_patient_name_for_search,
 )
 from backend.ai.errors import AIValidationError, AINotFoundError, AIExecutionError
@@ -170,20 +172,29 @@ class PatientToolAdapter:
             raise AIValidationError("كلمة البحث مطلوبة", code="missing_parameter")
 
         if self.visibility_service and self.db:
-            normalized_query = normalize_patient_name_for_search(query.strip())
-            pattern = escaped_like_pattern(normalized_query)
+            raw_query = query.strip()
             vis_query = await self.visibility_service.get_visible_patient_query()
-            stmt = (
-                vis_query.where(
-                    or_(
-                        models.Patient.name_search_normalized.ilike(pattern, escape="\\"),
-                        (
-                            models.Patient.name_search_normalized.is_(None)
-                            & models.Patient.name.ilike(f"%{query.strip()}%")
-                        ),
-                    )
-                ).limit(20)
-            )
+            explicit_file = params.get("file_number")
+            if explicit_file is not None:
+                file_num = extract_file_number(str(explicit_file))
+                stmt = vis_query.where(models.Patient.clinic_file_number == file_num).limit(20)
+            elif classify_patient_search_query(raw_query) == "file_number":
+                file_num = extract_file_number(raw_query)
+                stmt = vis_query.where(models.Patient.clinic_file_number == file_num).limit(20)
+            else:
+                normalized_query = normalize_patient_name_for_search(raw_query)
+                pattern = escaped_like_pattern(normalized_query)
+                stmt = (
+                    vis_query.where(
+                        or_(
+                            models.Patient.name_search_normalized.ilike(pattern, escape="\\"),
+                            (
+                                models.Patient.name_search_normalized.is_(None)
+                                & models.Patient.name.ilike(f"%{raw_query}%")
+                            ),
+                        )
+                    ).limit(20)
+                )
             result = await self.db.execute(stmt)
             patients = result.scalars().all()
         else:
@@ -193,7 +204,14 @@ class PatientToolAdapter:
             "success": True,
             "message": f"نتائج البحث عن '{query}': {len(patients)} مريض",
             "patients": [
-                {"id": p.id, "name": p.name, "phone": str(p.phone), "age": p.age}
+                {
+                    "id": p.id,
+                    "clinic_file_number": p.clinic_file_number,
+                    "file_number": p.clinic_file_number,
+                    "name": p.name,
+                    "phone": str(p.phone),
+                    "age": p.age,
+                }
                 for p in patients
             ],
         }

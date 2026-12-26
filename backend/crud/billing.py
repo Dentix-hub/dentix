@@ -381,6 +381,7 @@ async def create_payment(
         return None
 
     payment_dict = payment.dict()
+    payment_dict.pop("expected_clinic_file_number", None)
 
     # Auto-assign doctor_id if not provided - get from most recent treatment
     if not payment_dict.get("doctor_id") and not doctor_id:

@@ -128,11 +128,15 @@ async def create_patient_credit_transfer(
     tenant_id = require_tenant_id(current_user)
     service = PatientAccountAdjustmentService(db, tenant_id)
     try:
+        from backend.services.patient_identity_service import PatientIdentityMismatchError
+
         items = await service.create_credit_transfer(payload, current_user)
         return success_response(
             data=items,
             message="Patient credit transfer completed successfully",
         )
+    except PatientIdentityMismatchError as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

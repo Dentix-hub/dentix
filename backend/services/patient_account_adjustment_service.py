@@ -743,6 +743,24 @@ class PatientAccountAdjustmentService:
             [payload.source_patient_id, payload.destination_patient_id],
             for_update=True,
         )
+        from backend.services.patient_identity_service import verify_patient_identity
+
+        source_expected = getattr(payload, "source_expected_clinic_file_number", None)
+        dest_expected = getattr(payload, "destination_expected_clinic_file_number", None)
+        if source_expected is not None:
+            await verify_patient_identity(
+                self.db,
+                self.tenant_id,
+                payload.source_patient_id,
+                expected_clinic_file_number=source_expected,
+            )
+        if dest_expected is not None:
+            await verify_patient_identity(
+                self.db,
+                self.tenant_id,
+                payload.destination_patient_id,
+                expected_clinic_file_number=dest_expected,
+            )
         source_summary = await self._compute_patient_summary(payload.source_patient_id)
         if amount > source_summary["net_paid"]:
             raise ValueError(
