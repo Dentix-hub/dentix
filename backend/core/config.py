@@ -205,3 +205,9 @@ def get_ai_provider_profile_sha256() -> Optional[str]:
     val = os.getenv("AI_PROVIDER_PROFILE_SHA256", "").strip().lower()
     return val or None
 
+
+def get_ai_provider_profile_b64() -> Optional[str]:
+    """Return base64-encoded external AI provider verification profile JSON."""
+    val = os.getenv("AI_PROVIDER_PROFILE_B64", "").strip()
+    return val or None
+

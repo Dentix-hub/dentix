@@ -96,6 +96,7 @@ def configure_synthetic_provider_env(
     actual_sha256 = hashlib.sha256(raw).hexdigest().lower()
 
     monkeypatch.setenv("GROQ_API_KEY", env_override_key if env_override_key is not None else api_key)
+    monkeypatch.delenv("AI_PROVIDER_PROFILE_B64", raising=False)
     monkeypatch.setenv("AI_PROVIDER_PROFILE_PATH", str(profile_file))
     monkeypatch.setenv(
         "AI_PROVIDER_PROFILE_SHA256",
