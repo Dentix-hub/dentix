@@ -3,6 +3,7 @@ from sqlalchemy.orm import joinedload
 from typing import List, Optional, Tuple
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import func, select, or_, case
+import inspect
 import logging
 
 from backend.core.money import as_decimal, quantize_money
@@ -1075,7 +1076,9 @@ class InventoryService:
             reversals.append(reverse_move)
 
         if reversals:
-            await db.flush()
+            flush_result = db.flush()
+            if inspect.isawaitable(flush_result):
+                await flush_result
 
         return reversals
 
