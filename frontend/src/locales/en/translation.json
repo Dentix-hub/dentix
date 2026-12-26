@@ -4818,7 +4818,8 @@
             "surface": "Surface",
             "tooth": "Whole tooth"
         },
-        "multi_tooth_materials_per_tooth_notice": "Note: Entered quantities apply to each separate tooth."
+        "multi_tooth_materials_per_tooth_notice": "Note: Entered quantities apply to each separate tooth.",
+        "per_tooth_deduction_badge": "per tooth (×{{count}} teeth)"
     },
     "notifications": {
         "mark_read": "Mark as read",
