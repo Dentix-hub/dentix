@@ -35,7 +35,11 @@ from backend.models.system import SystemError, ErrorLevel, ErrorSource
 from backend.core.logging_sanitizer import sanitize_text, sanitize_stack_trace
 from backend.crud.appointment import AppointmentConflictError, PastAppointmentError
 from backend.services.tenant_time_service import get_tenant_timezone
-from backend.utils.tenant_time import tenant_local_date
+from backend.utils.tenant_time import (
+    InvalidClinicLocalTimeError,
+    tenant_local_date,
+    validate_and_normalize_clinic_datetime,
+)
 
 logger = logging.getLogger("smart_clinic")
 
@@ -100,9 +104,20 @@ async def create_appointment(
             raise HTTPException(status_code=404, detail="Patient not found")
 
         data = await crud.create_appointment(db=db, appointment=appointment, tenant_id=tenant_id)
-        return success_response(data=data, message="Appointment created successfully")
+        tz_name = await get_tenant_timezone(db, tenant_id)
+        _, dst_meta = validate_and_normalize_clinic_datetime(appointment.date_time, tz_name)
+        msg = "Appointment created successfully"
+        if dst_meta.get("is_dst_fold"):
+            msg += " (DST fold resolved deterministically to first occurrence)"
+        return success_response(data=data, message=msg)
     except HTTPException:
         raise
+    except InvalidClinicLocalTimeError as e:
+        await db.rollback()
+        raise HTTPException(
+            status_code=422,
+            detail={"code": e.code, "message": str(e)},
+        ) from e
     except AppointmentConflictError as e:
         await db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e
@@ -386,6 +401,12 @@ async def update_appointment(
         return success_response(data=updated, message="Appointment updated successfully")
     except HTTPException:
         raise
+    except InvalidClinicLocalTimeError as e:
+        await db.rollback()
+        raise HTTPException(
+            status_code=422,
+            detail={"code": e.code, "message": str(e)},
+        ) from e
     except AppointmentConflictError as e:
         await db.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e

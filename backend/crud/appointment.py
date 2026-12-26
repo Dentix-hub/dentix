@@ -13,13 +13,15 @@ from backend.crud.billing import schedule_dashboard_precompute
 from backend.services.event_service import event_service
 from backend.utils.audit_logger import log_admin_action
 from backend.utils.tenant_time import (
+    InvalidClinicLocalTimeError,
     clinic_local_now_naive,
-    resolve_timezone,
     to_clinic_local_naive,
+    validate_and_normalize_clinic_datetime,
 )
 from backend.services.tenant_time_service import get_tenant_timezone
 
 NON_CONFLICTING_STATUSES = {"cancelled", "canceled", "no show", "no_show"}
+FINAL_APPOINTMENT_STATUSES = {"completed", "cancelled", "canceled", "no show", "no_show"}
 PAST_BOOKING_GRACE = timedelta(minutes=5)
 
 
@@ -60,8 +62,13 @@ def _ensure_not_past(
         )
 
 
-async def _acquire_appointment_lock(db: AsyncSession, tenant_id: int, doctor_id: Optional[int]) -> None:
-    """Acquire transaction-level PostgreSQL advisory lock per (tenant, doctor). No-op on SQLite."""
+async def _acquire_appointment_resource_locks(
+    db: AsyncSession,
+    tenant_id: int,
+    doctor_ids: list[Optional[int]] | tuple[Optional[int], ...],
+    patient_ids: list[Optional[int]] | tuple[Optional[int], ...],
+) -> None:
+    """Acquire deterministic sorted PG advisory locks for all participating doctors & patients."""
     bind = getattr(db, "bind", None)
     if bind is None and hasattr(db, "get_bind"):
         try:
@@ -69,13 +76,27 @@ async def _acquire_appointment_lock(db: AsyncSession, tenant_id: int, doctor_id:
         except Exception:
             bind = None
     dialect_name = getattr(getattr(bind, "dialect", None), "name", None)
-    if dialect_name == "postgresql":
-        doc_key = doctor_id if doctor_id is not None else 0
-        lock_key = f"appt_lock:{tenant_id}:{doc_key}"
+    if dialect_name != "postgresql":
+        return
+
+    keys: set[str] = set()
+    for did in doctor_ids:
+        doc_key = str(int(did)) if did is not None else "unassigned"
+        keys.add(f"appt_doc:{tenant_id}:{doc_key}")
+    for pid in patient_ids:
+        if pid is not None:
+            keys.add(f"appt_pat:{tenant_id}:{int(pid)}")
+
+    for lock_key in sorted(keys):
         await db.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
             {"lock_key": lock_key},
         )
+
+
+async def _acquire_appointment_lock(db: AsyncSession, tenant_id: int, doctor_id: Optional[int]) -> None:
+    """Backward-compatible wrapper acquiring the doctor resource lock."""
+    await _acquire_appointment_resource_locks(db, tenant_id, [doctor_id], [])
 
 
 async def check_appointment_conflict(
@@ -101,7 +122,12 @@ async def check_appointment_conflict(
     duration = duration_minutes or 30
     normalized_end = normalized_start + timedelta(minutes=duration)
 
-    await _acquire_appointment_lock(db, tenant_id, doctor_id)
+    await _acquire_appointment_resource_locks(
+        db,
+        tenant_id,
+        [doctor_id],
+        [patient_id] if patient_id is not None else [],
+    )
 
     # Candidate query within a safe 24-hour window, scoped explicitly by tenant_id
     stmt = (
@@ -312,13 +338,15 @@ async def create_appointment(
         if patient is None:
             raise ValueError("Patient not found in tenant")
 
-    # Normalize to clinic-local wall clock before any conflict/past checks.
+    # Normalize and validate clinic-local wall clock (DST gap rejected, fold deterministic).
     timezone_name = await get_tenant_timezone(db, tenant_id)
-    normalized_start = to_clinic_local_naive(appointment.date_time, timezone_name)
+    normalized_start, _dst_meta = validate_and_normalize_clinic_datetime(
+        appointment.date_time, timezone_name
+    )
     allow_past = bool(getattr(appointment, "allow_past", False))
     _ensure_not_past(normalized_start, timezone_name, allow_past=allow_past)
 
-    # Double Booking Prevention (rechecked under transaction-level PG advisory lock)
+    # Double Booking Prevention (rechecked under deterministic PG advisory locks)
     if appointment.doctor_id or check_unassigned_conflict:
         try:
             await check_appointment_conflict(
@@ -330,68 +358,41 @@ async def create_appointment(
                 patient_id=appointment.patient_id,
             )
         except HTTPException:
-            raise AppointmentConflictError("Doctor is already booked at this time.")
+            raise AppointmentConflictError("Doctor or patient is already booked at this time.")
 
     data = appointment.model_dump(exclude={"allow_past"})
     data["date_time"] = normalized_start
     data["tenant_id"] = tenant_id
     db_appointment = models.Appointment(**data)
     db.add(db_appointment)
+    await db.flush()
+
+    event_service.emit_event(
+        db,
+        event_type="appointment.created",
+        aggregate_type="appointment",
+        aggregate_id=str(db_appointment.id),
+        payload={
+            "appointment_id": db_appointment.id,
+            "patient_id": db_appointment.patient_id,
+            "doctor_id": db_appointment.doctor_id,
+            "duration_minutes": db_appointment.duration_minutes,
+            "time": db_appointment.date_time.isoformat() if db_appointment.date_time else None,
+        },
+        tenant_id=tenant_id,
+    )
 
     if not commit:
-        await db.flush()
-        event_service.emit_event(
-            db,
-            event_type="appointment.created",
-            aggregate_type="appointment",
-            aggregate_id=str(db_appointment.id),
-            payload={
-                "appointment_id": db_appointment.id,
-                "patient_id": db_appointment.patient_id,
-                "doctor_id": db_appointment.doctor_id,
-                "duration_minutes": db_appointment.duration_minutes,
-                "time": db_appointment.date_time.isoformat() if db_appointment.date_time else None,
-            },
-            tenant_id=tenant_id,
-        )
         return db_appointment
 
     await db.commit()
-    # REGRESSION (2026-06-19): Eager-load patient relationship after commit.
-    # The Pydantic response schema declares Appointment.patient and
-    # Appointment.patient_name (a Python @property that reads self.patient.name).
-    # Accessing either after the route returns (i.e., outside the async
-    # greenlet context) raises sqlalchemy.exc.MissingGreenlet. joinedload
-    # populates the relationship during the same query so the post-await
-    # Pydantic walk has everything it needs.
     await db.refresh(
         db_appointment,
         attribute_names=["patient", "doctor"],
     )
-    # Also explicitly force the patient row's `name` column to load while we
-    # still hold the greenlet (the patient_name property reads `self.patient.name`).
     _ = db_appointment.patient.name if db_appointment.patient else None
-
-    # Fetch tenant_id from patient for cache invalidation
-    stmt_patient = select(models.Patient).where(models.Patient.id == db_appointment.patient_id)
-    result_patient = await db.execute(stmt_patient)
-    patient = result_patient.scalars().first()
-    if patient:
-        invalidate_dashboard_cache(patient.tenant_id)
-        schedule_dashboard_precompute(patient.tenant_id)
-        event_service.emit_event(
-            db,
-            event_type="appointment.created",
-            aggregate_type="appointment",
-            aggregate_id=str(db_appointment.id),
-            payload={
-                "appointment_id": db_appointment.id,
-                "patient_id": db_appointment.patient_id,
-                "time": db_appointment.date_time.isoformat() if db_appointment.date_time else None,
-            },
-            tenant_id=patient.tenant_id,
-        )
-        await db.commit()
+    invalidate_dashboard_cache(tenant_id)
+    schedule_dashboard_precompute(tenant_id)
     return db_appointment
 
 
@@ -418,10 +419,15 @@ async def update_appointment_status(
         return None
 
     previous_status = (db_appt.status or "").strip().lower()
+    normalized_status = status.strip().lower()
+    if previous_status in FINAL_APPOINTMENT_STATUSES and normalized_status != previous_status:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot transition appointment from final status '{db_appt.status}' to '{status}'",
+        )
     db_appt.status = status
 
     # Synchronize linked NextVisitRequest safety lifecycle (G11-M09, G11-M10)
-    normalized_status = status.strip().lower()
     token = f"[APPOINTMENT:{appointment_id}]"
     stmt_nvr = select(models.NextVisitRequest).where(
         models.NextVisitRequest.tenant_id == tenant_id,
@@ -573,7 +579,9 @@ async def update_appointment(
     timezone_name = await get_tenant_timezone(db, tenant_id)
 
     if update_data.get("date_time") is not None:
-        update_data["date_time"] = to_clinic_local_naive(update_data["date_time"], timezone_name)
+        update_data["date_time"], _dst_meta = validate_and_normalize_clinic_datetime(
+            update_data["date_time"], timezone_name
+        )
 
     # 1. Validate tenant ownership of related entities
     if "patient_id" in update_data and update_data["patient_id"] is not None:
@@ -601,25 +609,27 @@ async def update_appointment(
         if (await db.execute(pl_stmt)).scalars().first() is None:
             raise HTTPException(status_code=404, detail="Price list not found or belongs to another tenant")
 
-    # 2. Only allow date/time/doctor/duration edits for open statuses
-    final_statuses = {"completed", "cancelled", "canceled", "no show", "no_show"}
+    # 2. Protect final history against edits or reactivation via PUT /appointments/{id}
+    final_statuses = FINAL_APPOINTMENT_STATUSES
     current_status = (db_appt.status or "").strip().lower()
-    if current_status in final_statuses:
-        date_changed = "date_time" in update_data and update_data["date_time"] != db_appt.date_time
-        doc_changed = "doctor_id" in update_data and update_data["doctor_id"] != db_appt.doctor_id
-        duration_changed = "duration_minutes" in update_data and update_data["duration_minutes"] != db_appt.duration_minutes
-        patient_changed = "patient_id" in update_data and update_data["patient_id"] != db_appt.patient_id
-        if date_changed or doc_changed or duration_changed or patient_changed:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Cannot edit appointment details for an appointment with final status '{db_appt.status}'",
-            )
-
-    # 3. Conflict check when date_time, duration_minutes, or doctor_id changes
     date_changed = "date_time" in update_data and update_data["date_time"] != db_appt.date_time
     doc_changed = "doctor_id" in update_data and update_data["doctor_id"] != db_appt.doctor_id
     duration_changed = "duration_minutes" in update_data and update_data["duration_minutes"] != db_appt.duration_minutes
+    patient_changed = "patient_id" in update_data and update_data["patient_id"] != db_appt.patient_id
+    new_status_raw = update_data.get("status")
+    status_changed = (
+        new_status_raw is not None
+        and str(new_status_raw).strip().lower() != current_status
+    )
 
+    if current_status in final_statuses:
+        if date_changed or doc_changed or duration_changed or patient_changed or status_changed:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot edit or reactivate appointment with final status '{db_appt.status}'",
+            )
+
+    # 3. Acquire deterministic resource locks for old AND new doctor/patient, then check conflicts
     target_doctor_id = update_data.get("doctor_id", db_appt.doctor_id)
     target_start = update_data.get("date_time", db_appt.date_time)
     target_duration = update_data.get("duration_minutes", db_appt.duration_minutes)
@@ -638,7 +648,13 @@ async def update_appointment(
         if not is_historical:
             _ensure_not_past(target_start, timezone_name, allow_past=allow_past)
 
-    if date_changed or doc_changed or duration_changed:
+    if date_changed or doc_changed or duration_changed or patient_changed:
+        await _acquire_appointment_resource_locks(
+            db,
+            tenant_id,
+            [db_appt.doctor_id, target_doctor_id],
+            [db_appt.patient_id, target_patient_id],
+        )
         await check_appointment_conflict(
             db=db,
             tenant_id=tenant_id,

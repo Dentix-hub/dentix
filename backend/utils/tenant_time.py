@@ -205,6 +205,12 @@ def tenant_local_now(
     return _normalize_now_utc(now_utc).astimezone(tz)
 
 
+class InvalidClinicLocalTimeError(ValueError):
+    """Raised when a naive clinic-local datetime falls in a DST gap."""
+
+    code = "dst_gap_nonexistent_time"
+
+
 def to_clinic_local_naive(value: datetime | None, timezone_name: str | None) -> datetime | None:
     """Normalize an incoming datetime to clinic-local wall clock (naive).
 
@@ -217,6 +223,60 @@ def to_clinic_local_naive(value: datetime | None, timezone_name: str | None) -> 
     if value.tzinfo is not None:
         return value.astimezone(resolve_timezone(timezone_name)).replace(tzinfo=None)
     return value
+
+
+def validate_and_normalize_clinic_datetime(
+    value: datetime | None,
+    timezone_name: str | None,
+) -> tuple[datetime | None, dict]:
+    """Validate DST rules and normalize a datetime to clinic-local naive wall clock.
+
+    - Non-existent DST gap times (e.g., Cairo ``2025-04-25 00:30``) raise
+      :class:`InvalidClinicLocalTimeError`.
+    - Ambiguous DST fold times (e.g., Cairo ``2025-10-30 23:30``) resolve
+      deterministically to ``fold=0`` (first occurrence) with disclosure metadata.
+    """
+    if value is None:
+        return None, {"is_dst_fold": False, "is_dst_gap": False}
+
+    tz = resolve_timezone(timezone_name)
+    if value.tzinfo is not None:
+        local_aware = value.astimezone(tz)
+        local_naive = local_aware.replace(tzinfo=None)
+        u0 = local_naive.replace(tzinfo=tz, fold=0).astimezone(timezone.utc)
+        u1 = local_naive.replace(tzinfo=tz, fold=1).astimezone(timezone.utc)
+        is_fold = u0 != u1
+        meta: dict = {
+            "is_dst_fold": is_fold,
+            "is_dst_gap": False,
+            "timezone": tz.key,
+        }
+        if is_fold:
+            meta["resolved_fold"] = int(local_aware.fold)
+            meta["warning"] = "dst_ambiguous_fold_resolved_explicit_offset"
+        return local_naive, meta
+
+    # Naive clinic-local wall clock: check DST gap and fold.
+    cand0 = value.replace(tzinfo=tz, fold=0)
+    cand1 = value.replace(tzinfo=tz, fold=1)
+    rt0 = cand0.astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None)
+    rt1 = cand1.astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None)
+    if rt0 != value and rt1 != value:
+        raise InvalidClinicLocalTimeError(
+            f"Local time {value.isoformat()} does not exist in timezone {tz.key} due to DST transition."
+        )
+
+    u0 = cand0.astimezone(timezone.utc)
+    u1 = cand1.astimezone(timezone.utc)
+    if u0 != u1:
+        return value, {
+            "is_dst_fold": True,
+            "is_dst_gap": False,
+            "resolved_fold": 0,
+            "timezone": tz.key,
+            "warning": "dst_ambiguous_fold_resolved_first_occurrence",
+        }
+    return value, {"is_dst_fold": False, "is_dst_gap": False, "timezone": tz.key}
 
 
 def clinic_local_now_naive(
