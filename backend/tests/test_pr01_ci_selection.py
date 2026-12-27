@@ -159,3 +159,127 @@ def test_t004_inventory_report_cli_returns_all_lanes():
             assert key in payload[lane]
             assert isinstance(payload[lane][key], int)
     assert payload["pg_candidates"]["files_count"] >= 35
+
+
+def test_phase0_schedule_and_workflow_dispatch_force_full_pg():
+    for evt in ("schedule", "workflow_dispatch"):
+        result = classifier.classify_files([], event_name=evt)
+        assert result["force_full"] is True
+        assert result["pg_required"] is True
+        assert result["pg_suites"] == ["full"]
+
+
+def test_phase0_all_pr_numbered_pg_files_have_explicit_ci_registry():
+    import re
+
+    ci_tests = PROJECT_ROOT / "backend" / "ci_tests"
+    disk_pr_files = sorted(
+        str(p.relative_to(PROJECT_ROOT))
+        for p in ci_tests.glob("test_pr*.py")
+        if re.match(r"^test_pr\d+", p.name)
+    )
+    release_set = set(classifier.PR_RELEASE_GATE_PG_SUITES)
+    diag_set = set(classifier.DIAGNOSTIC_BASELINE_PG_SUITES)
+    assert release_set.isdisjoint(diag_set), "A PR suite cannot be both release gate and diagnostic"
+    assert set(disk_pr_files) == (release_set | diag_set), (
+        f"Orphaned/mismatched PR PG suites: disk-only={sorted(set(disk_pr_files) - (release_set | diag_set))}, "
+        f"registry-only={sorted((release_set | diag_set) - set(disk_pr_files))}"
+    )
+    resolved_full = ledger.resolve_pg_suites("full", PROJECT_ROOT)
+    for rel in classifier.PR_RELEASE_GATE_PG_SUITES:
+        assert rel in resolved_full
+    assert "backend/ci_tests/test_phase0_red_regressions_pg.py" in resolved_full
+
+
+def test_phase0_ci_workflow_consumes_pg_suites_and_has_no_continue_on_error_on_mandatory_gates():
+    import yaml
+
+    wf = yaml.load((PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    assert "schedule" in wf["on"]
+    assert "workflow_dispatch" in wf["on"]
+
+    backend_steps = wf["jobs"]["backend"]["steps"]
+    pr_pg_step = next(s for s in backend_steps if "PR PostgreSQL release-gate suites" in s.get("name", ""))
+    assert "continue-on-error" not in pr_pg_step
+    assert "needs.classify-scope.outputs.pg_suites" in pr_pg_step.get("env", {}).get("PG_SUITES_SPEC", "")
+    assert "--fail-on-zero-collected" in pr_pg_step["run"]
+    assert "--fail-on-unexpected-skip" in pr_pg_step["run"]
+
+    ai_step = next(s for s in backend_steps if s.get("name") == "AI tests (mandatory)")
+    assert "continue-on-error" not in ai_step
+    assert "--allow-known-failures" not in ai_step["run"]
+    assert "--fail-on-zero-collected" in ai_step["run"]
+
+    e2e_steps = wf["jobs"]["e2e"]["steps"]
+    real_app_step = next(s for s in e2e_steps if "real-app E2E" in s.get("name", ""))
+    assert "continue-on-error" not in real_app_step
+
+
+def test_phase0_ledger_negative_controls_zero_collected_and_unexpected_skip(tmp_path):
+    empty_file = tmp_path / "test_empty_nc.py"
+    empty_file.write_text("# intentionally empty\n", encoding="utf-8")
+    out_zero = tmp_path / "zero.json"
+    proc_zero = subprocess.run(
+        [
+            sys.executable, str(LEDGER_PATH),
+            "--run-lane", "nc-zero",
+            "--fail-on-zero-collected",
+            "--json-output", str(out_zero),
+            "--", str(empty_file),
+        ],
+        cwd=PROJECT_ROOT, capture_output=True, text=True,
+    )
+    assert proc_zero.returncode != 0
+    data_zero = json.loads(out_zero.read_text(encoding="utf-8"))
+    assert data_zero["collected"] == 0
+    assert "zero_tests_collected" in data_zero["gate_failures"]
+
+    skip_file = tmp_path / "test_skip_nc.py"
+    skip_file.write_text(
+        "import pytest\n\n@pytest.mark.skip(reason='nc')\ndef test_s():\n    assert True\n",
+        encoding="utf-8",
+    )
+    out_skip = tmp_path / "skip.json"
+    proc_skip = subprocess.run(
+        [
+            sys.executable, str(LEDGER_PATH),
+            "--run-lane", "nc-skip",
+            "--fail-on-unexpected-skip",
+            "--json-output", str(out_skip),
+            "--", str(skip_file),
+        ],
+        cwd=PROJECT_ROOT, capture_output=True, text=True,
+    )
+    assert proc_skip.returncode != 0
+    data_skip = json.loads(out_skip.read_text(encoding="utf-8"))
+    assert data_skip["skipped"] == 1
+    assert any(f.startswith("unexpected_skips_detected:") for f in data_skip["gate_failures"])
+
+    fail_file = tmp_path / "test_fail_nc.py"
+    fail_file.write_text("def test_f():\n    assert 1 == 2\n", encoding="utf-8")
+    out_fail = tmp_path / "fail.json"
+    proc_fail = subprocess.run(
+        [
+            sys.executable, str(LEDGER_PATH),
+            "--run-lane", "nc-fail",
+            "--json-output", str(out_fail),
+            "--", str(fail_file),
+        ],
+        cwd=PROJECT_ROOT, capture_output=True, text=True,
+    )
+    assert proc_fail.returncode != 0
+    data_fail = json.loads(out_fail.read_text(encoding="utf-8"))
+    assert data_fail["failed"] == 1
+    assert any(f.startswith("pytest_exit_nonzero:") for f in data_fail["gate_failures"])
+
+    # Empty pg_suites spec fails closed
+    proc_empty_spec = subprocess.run(
+        [
+            sys.executable, str(LEDGER_PATH),
+            "--run-lane", "nc-empty-spec",
+            "--resolve-pg-suites", "",
+        ],
+        cwd=PROJECT_ROOT, capture_output=True, text=True,
+    )
+    assert proc_empty_spec.returncode == 2
+

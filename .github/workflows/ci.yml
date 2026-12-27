@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main, staging ]
     types: [ opened, synchronize, reopened, ready_for_review, labeled ]
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
 
 concurrency:
   group: dentix-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -287,17 +290,93 @@ jobs:
             --tb=short \
             --confcutdir=backend/ci_tests
 
-      - name: AI tests and CI inventory ledger (diagnostic)
-        if: always()
+      - name: Ensure PostgreSQL server binaries for disposable PG harness
+        shell: bash
+        run: |
+          if [ ! -x /usr/lib/postgresql/15/bin/initdb ] && [ ! -x /usr/lib/postgresql/16/bin/initdb ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql postgresql-client
+          fi
+          ls -la /usr/lib/postgresql/*/bin/initdb
+
+      - name: PR PostgreSQL release-gate suites and Phase 0 regressions (mandatory)
+        if: needs.classify-scope.outputs.pg_required == 'true' || needs.classify-scope.outputs.force_full != 'false'
+        env:
+          APP_DATABASE_URL_PREFIX: postgresql://dentix_ci_app
+          APP_DATABASE_URL_SUFFIX: :dentix_ci_app_pass@localhost:5432/dentix_test
+          SYSTEM_DATABASE_URL_PREFIX: postgresql://dentix_ci_system
+          SYSTEM_DATABASE_URL_SUFFIX: :dentix_ci_system_pass@localhost:5432/dentix_test
+          DB_SSL_MODE: disable
+          SECRET_KEY: test-secret-key-for-ci-only-at-least-32
+          ENVIRONMENT: test
+          RATE_LIMIT_MODE: 'off'
+          ENABLE_IN_PROCESS_WORKERS: 'false'
+          PYTHONPATH: .
+          PG_SUITES_SPEC: ${{ needs.classify-scope.outputs.pg_suites || 'full' }}
+        run: |
+          export DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
+          export TEST_DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
+          export SYSTEM_DATABASE_URL="${SYSTEM_DATABASE_URL_PREFIX}${SYSTEM_DATABASE_URL_SUFFIX}"
+          python .github/scripts/run_ci_test_ledger.py \
+            --run-lane pg-pr-suites \
+            --resolve-pg-suites "${PG_SUITES_SPEC}" \
+            --require-pg-url \
+            --require-test-database-url \
+            --fail-on-zero-collected \
+            --fail-on-unexpected-skip \
+            --confcutdir backend/ci_tests \
+            --json-output /tmp/ci-ledger-pg-pr.json
+
+      - name: Tier A baseline gap capture (diagnostic — non-release assertion)
+        if: always() && (needs.classify-scope.outputs.pg_required == 'true' || needs.classify-scope.outputs.force_full != 'false')
         continue-on-error: true
+        env:
+          DATABASE_URL: postgresql://dentix_ci_app:dentix_ci_app_pass@localhost:5432/dentix_test
+          TEST_DATABASE_URL: postgresql://dentix_ci_app:dentix_ci_app_pass@localhost:5432/dentix_test
+          SYSTEM_DATABASE_URL: postgresql://dentix_ci_system:dentix_ci_system_pass@localhost:5432/dentix_test
+          DB_SSL_MODE: disable
+          SECRET_KEY: test-secret-key-for-ci-only-at-least-32
+          ENVIRONMENT: test
+          PYTHONPATH: .
+        run: |
+          python .github/scripts/run_ci_test_ledger.py \
+            --run-lane pg-tier-a-baseline-diagnostic \
+            --confcutdir backend/ci_tests \
+            --json-output /tmp/ci-ledger-tier-a-baseline.json \
+            -- backend/ci_tests/test_pr02_tier_a_baseline_pg.py
+
+      - name: CI test inventory ledger
+        if: always()
         env:
           DATABASE_URL: "sqlite:///:memory:"
           SECRET_KEY: test-secret-key-for-ci-only-at-least-32
           ENVIRONMENT: test
           PYTHONPATH: .
         run: |
-          python .github/scripts/run_ci_test_ledger.py --inventory-report
-          python .github/scripts/run_ci_test_ledger.py --run-lane ai --allow-known-failures -- backend/ai/tests/
+          python .github/scripts/run_ci_test_ledger.py \
+            --inventory-report \
+            --json-output /tmp/ci-ledger-inventory.json
+
+      - name: AI tests (mandatory)
+        env:
+          DATABASE_URL: "sqlite:///:memory:"
+          SECRET_KEY: test-secret-key-for-ci-only-at-least-32
+          ENVIRONMENT: test
+          PYTHONPATH: .
+        run: |
+          python .github/scripts/run_ci_test_ledger.py \
+            --run-lane ai \
+            --fail-on-zero-collected \
+            --fail-on-unexpected-skip \
+            --json-output /tmp/ci-ledger-ai.json \
+            -- backend/ai/tests/
+
+      - name: Upload CI test execution ledgers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-test-ledgers
+          path: /tmp/ci-ledger-*.json
 
       - name: Run tests with coverage
         env:
@@ -884,6 +963,20 @@ jobs:
       - name: Run production critical path
         working-directory: frontend
         run: npx playwright test e2e/critical-path.spec.ts e2e/patient-details-chart.spec.ts --config=playwright.config.ts --project=chromium --no-deps --max-failures=1 --retries=0
+
+      - name: Ensure PostgreSQL server binaries for real-app E2E harness
+        shell: bash
+        run: |
+          if [ ! -x /usr/lib/postgresql/15/bin/initdb ] && [ ! -x /usr/lib/postgresql/16/bin/initdb ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql postgresql-client
+          fi
+
+      - name: Run real-app E2E smoke and Phase 0 regressions (mandatory)
+        run: |
+          python scripts/ops/run_real_app_e2e.py \
+            frontend/e2e/real-app-smoke.spec.ts \
+            frontend/e2e/phase0-red-regressions.spec.ts
 
       - name: Run UI visual regression
         working-directory: frontend

@@ -126,45 +126,112 @@ _SERVICE_KEYWORD_FAMILIES = [
     ("ai", SERVICE_KEYWORDS_AI),
 ]
 
+# Canonical registries of PR-numbered PostgreSQL suites (Phase 0 remediation).
+# Every backend/ci_tests/test_pr[0-9]*.py file MUST belong to exactly one of
+# PR_RELEASE_GATE_PG_SUITES or DIAGNOSTIC_BASELINE_PG_SUITES.
+PR_RELEASE_GATE_PG_SUITES: List[str] = [
+    "backend/ci_tests/test_pr00_synthetic_and_audits_pg.py",
+    "backend/ci_tests/test_pr03_containment_pg.py",
+    "backend/ci_tests/test_pr04_archive_and_storage_pg.py",
+    "backend/ci_tests/test_pr05_counters_pg.py",
+    "backend/ci_tests/test_pr06_identity_pg.py",
+    "backend/ci_tests/test_pr08_intents_and_void_pg.py",
+    "backend/ci_tests/test_pr09_patient_and_onboarding_pg.py",
+    "backend/ci_tests/test_pr10_v2_contract_and_426_pg.py",
+    "backend/ci_tests/test_pr11_pagination_pg.py",
+    "backend/ci_tests/test_pr12_booking_conflicts_and_dst_pg.py",
+    "backend/ci_tests/test_pr14_inventory_locks_pg.py",
+    "backend/ci_tests/test_pr15_costing_waste_and_sessions_pg.py",
+    "backend/ci_tests/test_pr16_accounting_and_labs_pg.py",
+    "backend/ci_tests/test_pr17_commissions_and_allocations_pg.py",
+    "backend/ci_tests/test_pr18_payroll_and_fees_pg.py",
+    "backend/ci_tests/test_pr19_full_restore_and_recovery_pg.py",
+    "backend/ci_tests/test_pr20_subscriptions_and_ai_pg.py",
+    "backend/ci_tests/test_pr21_workers_perf_and_k6_pg.py",
+    "backend/ci_tests/test_pr23_tier_b_year_simulation_pg.py",
+    "backend/ci_tests/test_pr23b_dr_migration_and_tier_c_pg.py",
+]
+
+PHASE0_REGRESSION_PG_SUITES: List[str] = [
+    "backend/ci_tests/test_phase0_red_regressions_pg.py",
+]
+
+# Diagnostic-only baseline gap capture (documents known gaps; NOT a release assertion).
+DIAGNOSTIC_BASELINE_PG_SUITES: List[str] = [
+    "backend/ci_tests/test_pr02_tier_a_baseline_pg.py",
+]
+
 SERVICE_PG_SUITE_MAP: Dict[str, List[str]] = {
     "accounting": [
         "backend/ci_tests/test_finance_postgres_smoke.py",
         "backend/ci_tests/test_tenant_archive_restore_pg.py",
+        "backend/ci_tests/test_pr03_containment_pg.py",
+        "backend/ci_tests/test_pr04_archive_and_storage_pg.py",
+        "backend/ci_tests/test_pr05_counters_pg.py",
+        "backend/ci_tests/test_pr08_intents_and_void_pg.py",
+        "backend/ci_tests/test_pr10_v2_contract_and_426_pg.py",
+        "backend/ci_tests/test_pr16_accounting_and_labs_pg.py",
+        "backend/ci_tests/test_pr17_commissions_and_allocations_pg.py",
+        "backend/ci_tests/test_pr18_payroll_and_fees_pg.py",
+        "backend/ci_tests/test_pr19_full_restore_and_recovery_pg.py",
+        "backend/ci_tests/test_phase0_red_regressions_pg.py",
     ],
     "inventory": [
         "backend/tests/test_material_categories_isolation.py",
         "backend/ci_tests/test_pr00_synthetic_and_audits_pg.py",
+        "backend/ci_tests/test_pr14_inventory_locks_pg.py",
+        "backend/ci_tests/test_pr15_costing_waste_and_sessions_pg.py",
+        "backend/ci_tests/test_phase0_red_regressions_pg.py",
     ],
     "lab": [
         "backend/ci_tests/test_lab_payment_concurrency_postgres.py",
         "backend/ci_tests/test_lab_shade_material_postgres.py",
         "backend/ci_tests/test_treatment_lab_atomic_pg.py",
+        "backend/ci_tests/test_pr10_v2_contract_and_426_pg.py",
+        "backend/ci_tests/test_pr16_accounting_and_labs_pg.py",
+        "backend/ci_tests/test_phase0_red_regressions_pg.py",
     ],
     "onboarding": [
         "backend/ci_tests/test_auth_bootstrap_rls_probe.py",
         "backend/ci_tests/test_child_tenant_rls_postgres.py",
+        "backend/ci_tests/test_pr09_patient_and_onboarding_pg.py",
     ],
     "appointment": [
         "backend/ci_tests/test_appointment_concurrency_postgres.py",
         "backend/ci_tests/test_clinical_commands_concurrency_postgres.py",
+        "backend/ci_tests/test_pr11_pagination_pg.py",
+        "backend/ci_tests/test_pr12_booking_conflicts_and_dst_pg.py",
+        "backend/ci_tests/test_phase0_red_regressions_pg.py",
     ],
     "patient": [
         "backend/ci_tests/test_patient_delete_postgres.py",
         "backend/ci_tests/test_cross_tenant_http_postgres.py",
         "backend/ci_tests/test_pr00_synthetic_and_audits_pg.py",
+        "backend/ci_tests/test_pr05_counters_pg.py",
+        "backend/ci_tests/test_pr06_identity_pg.py",
+        "backend/ci_tests/test_pr09_patient_and_onboarding_pg.py",
+        "backend/ci_tests/test_phase0_red_regressions_pg.py",
     ],
     "treatment": [
         "backend/ci_tests/test_treatment_lab_atomic_pg.py",
         "backend/ci_tests/test_clinical_commands_concurrency_postgres.py",
         "backend/tests/test_treatment_mining.py",
+        "backend/ci_tests/test_pr15_costing_waste_and_sessions_pg.py",
+        "backend/ci_tests/test_pr17_commissions_and_allocations_pg.py",
+        "backend/ci_tests/test_phase0_red_regressions_pg.py",
     ],
     "installment": [
         "backend/tests/test_installments.py",
         "backend/ci_tests/test_finance_postgres_smoke.py",
+        "backend/ci_tests/test_pr08_intents_and_void_pg.py",
+        "backend/ci_tests/test_pr10_v2_contract_and_426_pg.py",
+        "backend/ci_tests/test_phase0_red_regressions_pg.py",
     ],
     "ai": [
         "backend/ai/tests/",
         "backend/tests/test_assistant_conversations_api_postgres.py",
+        "backend/ci_tests/test_pr20_subscriptions_and_ai_pg.py",
+        "backend/ci_tests/test_phase0_red_regressions_pg.py",
     ],
 }
 
@@ -397,8 +464,8 @@ def classify_files(
     if event_name == "push" and normalized_target in ("staging", "main"):
         return classification
 
-    # ── Rule 2: Manual dispatch always forces full ──
-    if event_name == "workflow_dispatch":
+    # ── Rule 2: Manual dispatch and nightly schedule always force full ──
+    if event_name in ("workflow_dispatch", "schedule"):
         classification["force_full"] = True
         return _finalize()
 
