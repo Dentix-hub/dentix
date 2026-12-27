@@ -2505,7 +2505,7 @@ async def test_t024_patch_distinguishes_legitimate_edit_from_timezone_tamper_and
 
             with admin_eng.begin() as conn:
                 conn.execute(
-                    text("SELECT pg_advisory_xact_lock(hashtextextended('appt_lock:1:101', 0))")
+                    text("SELECT pg_advisory_xact_lock(hashtextextended('appt_doc:1:101', 0))")
                 )
                 confirm_task = asyncio.create_task(
                     client_doc.post(
@@ -2632,7 +2632,7 @@ async def test_t024_slot_lock_serializes_live_visibility_and_clinician_eligibili
 
             with admin_eng.begin() as conn:
                 conn.execute(
-                    text("SELECT pg_advisory_xact_lock(hashtextextended('appt_lock:1:101', 0))")
+                    text("SELECT pg_advisory_xact_lock(hashtextextended('appt_doc:1:101', 0))")
                 )
                 confirm_task = asyncio.create_task(
                     client.post(
