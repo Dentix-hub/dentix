@@ -37,9 +37,13 @@ vi.mock('../api/billing', () => ({
     createPayment: vi.fn(),
 }));
 
-vi.mock('../api/patients', () => ({
-    getPatients: vi.fn(),
-}));
+vi.mock('../api/patients', async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...actual,
+        getPatients: vi.fn(),
+    };
+});
 
 function createTestQueryClient() {
     return new QueryClient({
@@ -252,13 +256,14 @@ describe('Finance Patient Accounts & Receivables V2', () => {
             await waitFor(() => expect(screen.getAllByText('يوسف محمود').length).toBeGreaterThan(0));
             fireEvent.click(screen.getByTitle('تسجيل دفعة'));
 
-            await waitFor(() => expect(screen.getByText('يوسف محمود (#7)')).toBeInTheDocument());
+            await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('يوسف محمود'));
             fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '500' } });
             fireEvent.click(screen.getByText('تسجيل السند'));
 
             await waitFor(() => {
                 expect(billingApi.createPayment).toHaveBeenCalledWith({
                     patient_id: 7,
+                    expected_clinic_file_number: 7,
                     amount: 500,
                     notes: undefined,
                 });

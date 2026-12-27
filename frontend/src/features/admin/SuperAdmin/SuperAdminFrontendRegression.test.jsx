@@ -35,7 +35,10 @@ vi.mock('@/api', () => ({
     },
 }));
 
-vi.mock('@/utils/logger', () => ({ default: { error: vi.fn(), log: vi.fn() } }));
+vi.mock('@/utils/logger', () => {
+    const logger = { error: vi.fn(), log: vi.fn(), warn: vi.fn() };
+    return { default: logger, logger };
+});
 
 vi.mock('./hooks/useSystemHealth', () => ({
     useSystemHealth: () => ({

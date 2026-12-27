@@ -18,6 +18,9 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if not inspector.has_table("stock_items") or not inspector.has_table("material_sessions"):
+        return
 
     # Preflight strictly refuses to silently auto-zero corrupted rows.
     neg_count = bind.execute(

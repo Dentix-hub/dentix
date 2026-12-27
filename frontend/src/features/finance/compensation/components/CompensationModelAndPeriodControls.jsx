@@ -5,7 +5,7 @@ import {
     closeCommissionPeriod,
 } from '@/api/financials';
 
-export const COMPENSATION_MODELS = [
+const COMPENSATION_MODELS = [
     { value: 'net_production', label: 'Net Production (Completion)' },
     { value: 'net_less_lab', label: 'Net Less Lab (Completion)' },
     { value: 'earned_allocations', label: 'Earned Allocations' },
@@ -151,7 +151,7 @@ export default function CompensationModelAndPeriodControls({
                 <button
                     type="submit"
                     disabled={savingPolicy}
-                    className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+                    className="rounded-md bg-primary-700 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
                 >
                     {savingPolicy ? 'Saving...' : 'Save Policy'}
                 </button>

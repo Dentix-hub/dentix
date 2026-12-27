@@ -488,6 +488,21 @@ async def export_tenant_data(db: AsyncSession, tenant_id: int) -> Dict:
         model_to_dict(session) for session in treatment_sessions
     ]
 
+    # 47-55. PR-04 / PR-17 financial, installment, alert, and commission tables
+    for section_name, model_cls in (
+        ("patient_account_adjustments", models.PatientAccountAdjustment),
+        ("installment_plans", models.InstallmentPlan),
+        ("installment_items", models.InstallmentItem),
+        ("installment_payment_allocations", models.InstallmentPaymentAllocation),
+        ("medical_alert_confirmations", models.MedicalAlertConfirmation),
+        ("payment_allocations", models.PaymentAllocation),
+        ("doctor_compensation_policies", models.DoctorCompensationPolicy),
+        ("commission_period_locks", models.CommissionPeriodLock),
+        ("doctor_commission_postings", models.DoctorCommissionPosting),
+    ):
+        res = await db.execute(select(model_cls).filter(model_cls.tenant_id == tenant_id))
+        export_data["data"][section_name] = [model_to_dict(row) for row in res.scalars().all()]
+
     return export_data
 
 

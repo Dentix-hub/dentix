@@ -1208,7 +1208,7 @@ class InventoryService:
                 outstanding_by_stock_item.get(stock_item_id, Decimal("0.0000"))
                 + _as_qty(move.change_amount)
             )
-            if move.unit_cost_snapshot is not None and stock_item_id not in cost_by_stock_item:
+            if getattr(move, "unit_cost_snapshot", None) is not None and stock_item_id not in cost_by_stock_item:
                 cost_by_stock_item[stock_item_id] = as_decimal(move.unit_cost_snapshot)
 
         # Lock affected stock items in deterministic ascending order (T-046).
@@ -1231,7 +1231,8 @@ class InventoryService:
                 raise ValueError("Stock item for reversal no longer exists")
 
             snap_cost = cost_by_stock_item.get(stock_item_id)
-            if snap_cost is None and stock_item.batch is not None:
+            batch = getattr(stock_item, "batch", None)
+            if snap_cost is None and batch is not None:
                 snap_cost = as_decimal(stock_item.batch.cost_per_unit)
 
             reverse_move = StockMovement(
@@ -1702,11 +1703,12 @@ class InventoryService:
                 )
             num_packages = int(round(pkg_count_float))
 
-            source_item.quantity -= quantity
+            qty_dec = _as_qty(quantity)
+            source_item.quantity = _as_qty(source_item.quantity) - qty_dec
             move_out = StockMovement(
                 tenant_id=tenant_id,
                 stock_item_id=source_item.id,
-                change_amount=-quantity,
+                change_amount=-qty_dec,
                 reason="TRANSFER_OUT",
                 performed_by=user_id,
             )

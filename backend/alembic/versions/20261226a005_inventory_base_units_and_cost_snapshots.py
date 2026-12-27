@@ -18,6 +18,9 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if not inspector.has_table("stock_movements") or not inspector.has_table("material_sessions"):
+        return
 
     if bind.dialect.name == "postgresql":
         op.alter_column(

@@ -100,4 +100,4 @@ async def test_double_booking_prevention(async_db_session):
     with pytest.raises(ValueError) as excinfo:
         await crud.create_appointment(async_db_session, a2_data, tenant_id=tenant_id)
 
-    assert "Doctor is already booked at this time" in str(excinfo.value)
+    assert "already booked at this time" in str(excinfo.value)

@@ -547,6 +547,7 @@
         "no_search_results": "لا توجد نتائج مطابقة للبحث",
         "no_search_results_hint": "تأكد من كتابة الاسم أو رقم الهاتف بشكل صحيح",
         "assigned_doctor": "الطبيب المعالج",
+        "unassigned_file": "غير مخصص",
         "load_more": "تحميل المزيد",
         "update_success": "تم تحديث بيانات المريض بنجاح",
         "exact_dob_known": "تاريخ الميلاد الدقيق معروف",
@@ -972,7 +973,10 @@
             "deleting": "جاري الحذف...",
             "delete_success": "تم حذف الموعد",
             "voice_unsupported": "التعرف الصوتي غير مدعوم",
-            "delete_error": "فشل حذف الموعد"
+            "delete_error": "فشل حذف الموعد",
+            "deep_link_not_found": "تعذر العثور على الموعد المطلوب.",
+            "deep_link_error": "فشل تحميل الموعد المطلوب.",
+            "incomplete_range": "تعذر تحميل النطاق الكامل للمواعيد. قد تكون بعض المواعيد مفقودة."
         },
         "treatments_count": "إجراء علاجي",
         "no_treatments_period": "لا توجد علاجات منفذة لهذا الطبيب في هذه الفترة",

@@ -162,7 +162,7 @@ class PatientSummary(BaseModel):
 
 class PatientDirectoryItem(BaseModel):
     id: int
-    file_number: int
+    file_number: Optional[int] = None
     clinic_file_number: Optional[int] = None
     name: str
     age: Optional[int] = None

@@ -33,6 +33,7 @@ def mock_db():
     """Chainable mock DB session."""
     session = MagicMock()
     session.execute = AsyncMock()
+    session.flush = AsyncMock()
     session.commit = AsyncMock()
     session.rollback = AsyncMock()
     session.refresh = AsyncMock()
@@ -89,9 +90,10 @@ class TestAppointmentCreation:
 
         await create_appointment(mock_db, sample_appointment, tenant_id=1)
 
-        mock_db.add.assert_called_once()
-        added = mock_db.add.call_args[0][0]
-        assert isinstance(added, models.Appointment)
+        added_objects = [call.args[0] for call in mock_db.add.call_args_list]
+        appointments = [obj for obj in added_objects if isinstance(obj, models.Appointment)]
+        assert len(appointments) == 1
+        added = appointments[0]
         assert added.patient_id == 1
         assert added.doctor_id == 10
         mock_db.commit.assert_called()
@@ -122,9 +124,11 @@ class TestAppointmentCreation:
 
         await create_appointment(mock_db, appointment_no_doctor, tenant_id=1)
 
-        mock_db.add.assert_called_once()
-        added = mock_db.add.call_args[0][0]
-        assert isinstance(added, models.Appointment)
+        added = next(
+            call.args[0]
+            for call in mock_db.add.call_args_list
+            if isinstance(call.args[0], models.Appointment)
+        )
         assert added.doctor_id is None
 
     async def test_create_appointment_cancelled_slot_available(self, mock_db):
@@ -141,7 +145,7 @@ class TestAppointmentCreation:
         )
 
         await create_appointment(mock_db, data, tenant_id=1)
-        mock_db.add.assert_called_once()
+        assert any(isinstance(call.args[0], models.Appointment) for call in mock_db.add.call_args_list)
 
     async def test_create_appointment_rejects_none_tenant_id(self, mock_db, sample_appointment):
         """REGRESSION (2026-06-18): tenant_id=None must fail-fast before INSERT.

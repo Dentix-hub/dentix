@@ -649,15 +649,15 @@ def test_http_endpoints_caps_validation_and_rbac_matrix(
     assert (
         client.post(
             "/api/v1/patient-adjustments/discount",
-            json={"patient_id": p1.id, "amount": 600},
-            headers=admin_hdrs,
+            json={"patient_id": p1.id, "expected_clinic_file_number": "unassigned", "amount": 600},
+            headers={**admin_hdrs, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-disc-cap-01"},
         ).status_code
         == 400
     )
     disc_res = client.post(
         "/api/v1/patient-adjustments/discount",
-        json={"patient_id": p1.id, "amount": 100, "notes": "Admin disc"},
-        headers=admin_hdrs,
+        json={"patient_id": p1.id, "expected_clinic_file_number": "unassigned", "amount": 100, "notes": "Admin disc"},
+        headers={**admin_hdrs, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-disc-ok-01"},
     )
     assert disc_res.status_code == 200
 
@@ -666,15 +666,15 @@ def test_http_endpoints_caps_validation_and_rbac_matrix(
     assert (
         client.post(
             "/api/v1/patient-adjustments/refund",
-            json={"patient_id": p1.id, "amount": 350},
-            headers=mgr_hdrs,
+            json={"patient_id": p1.id, "expected_clinic_file_number": "unassigned", "amount": 350},
+            headers={**mgr_hdrs, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-ref-cap-01"},
         ).status_code
         == 400
     )
     ref_res = client.post(
         "/api/v1/patient-adjustments/refund",
-        json={"patient_id": p1.id, "amount": 50, "notes": "Partial refund"},
-        headers=mgr_hdrs,
+        json={"patient_id": p1.id, "expected_clinic_file_number": "unassigned", "amount": 50, "notes": "Partial refund"},
+        headers={**mgr_hdrs, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-ref-ok-01"},
     )
     assert ref_res.status_code == 200
     refund_id = ref_res.json()["data"]["id"]
@@ -686,10 +686,12 @@ def test_http_endpoints_caps_validation_and_rbac_matrix(
             "/api/v1/patient-adjustments/transfer",
             json={
                 "source_patient_id": p1.id,
+                "source_expected_clinic_file_number": "unassigned",
                 "destination_patient_id": p1.id,
+                "destination_expected_clinic_file_number": "unassigned",
                 "amount": 50,
             },
-            headers=sa_hdrs,
+            headers={**sa_hdrs, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-tr-self-01"},
         ).status_code
         == 400
     )
@@ -698,10 +700,12 @@ def test_http_endpoints_caps_validation_and_rbac_matrix(
             "/api/v1/patient-adjustments/transfer",
             json={
                 "source_patient_id": p1.id,
+                "source_expected_clinic_file_number": "unassigned",
                 "destination_patient_id": p2.id,
+                "destination_expected_clinic_file_number": "unassigned",
                 "amount": 0,
             },
-            headers=sa_hdrs,
+            headers={**sa_hdrs, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-tr-zero-01"},
         ).status_code
         == 422
     )
@@ -710,10 +714,12 @@ def test_http_endpoints_caps_validation_and_rbac_matrix(
             "/api/v1/patient-adjustments/transfer",
             json={
                 "source_patient_id": p1.id,
+                "source_expected_clinic_file_number": "unassigned",
                 "destination_patient_id": p2.id,
+                "destination_expected_clinic_file_number": "unassigned",
                 "amount": 260,
             },
-            headers=sa_hdrs,
+            headers={**sa_hdrs, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-tr-cap-01"},
         ).status_code
         == 400
     )
@@ -721,17 +727,19 @@ def test_http_endpoints_caps_validation_and_rbac_matrix(
         "/api/v1/patient-adjustments/transfer",
         json={
             "source_patient_id": p1.id,
+            "source_expected_clinic_file_number": "unassigned",
             "destination_patient_id": p2.id,
+            "destination_expected_clinic_file_number": "unassigned",
             "amount": 100,
         },
-        headers=sa_hdrs,
+        headers={**sa_hdrs, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-tr-ok-01"},
     )
     assert tr_res.status_code == 200
 
     # Void endpoint via manager
     del_res = client.delete(
         f"/api/v1/patient-adjustments/{refund_id}?reason=Error",
-        headers=mgr_hdrs,
+        headers={**mgr_hdrs, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-void-ok-01"},
     )
     assert del_res.status_code == 200
 
@@ -786,8 +794,8 @@ def test_http_cross_tenant_isolation(client, db_session):
     hdrs_t2 = _headers_for(a2)
     created = client.post(
         "/api/v1/patient-adjustments/discount",
-        json={"patient_id": p1.id, "amount": 100},
-        headers=hdrs_t1,
+        json={"patient_id": p1.id, "expected_clinic_file_number": "unassigned", "amount": 100},
+        headers={**hdrs_t1, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-iso-disc-t1"},
     )
     assert created.status_code == 200
     adj_id = created.json()["data"]["id"]
@@ -802,16 +810,16 @@ def test_http_cross_tenant_isolation(client, db_session):
     assert (
         client.post(
             "/api/v1/patient-adjustments/discount",
-            json={"patient_id": p1.id, "amount": 50},
-            headers=hdrs_t2,
+            json={"patient_id": p1.id, "expected_clinic_file_number": "unassigned", "amount": 50},
+            headers={**hdrs_t2, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-iso-disc-t2"},
         ).status_code
         == 404
     )
     assert (
         client.post(
             "/api/v1/patient-adjustments/refund",
-            json={"patient_id": p1.id, "amount": 50},
-            headers=hdrs_t2,
+            json={"patient_id": p1.id, "expected_clinic_file_number": "unassigned", "amount": 50},
+            headers={**hdrs_t2, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-iso-ref-t2"},
         ).status_code
         == 404
     )
@@ -820,16 +828,19 @@ def test_http_cross_tenant_isolation(client, db_session):
             "/api/v1/patient-adjustments/transfer",
             json={
                 "source_patient_id": p2.id,
+                "source_expected_clinic_file_number": "unassigned",
                 "destination_patient_id": p1.id,
+                "destination_expected_clinic_file_number": "unassigned",
                 "amount": 50,
             },
-            headers=hdrs_t2,
+            headers={**hdrs_t2, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-iso-tr-t2"},
         ).status_code
         == 404
     )
     assert (
         client.delete(
-            f"/api/v1/patient-adjustments/{adj_id}", headers=hdrs_t2
+            f"/api/v1/patient-adjustments/{adj_id}",
+            headers={**hdrs_t2, "X-Client-Contract-Version": "2", "Idempotency-Key": "adj-iso-del-t2"},
         ).status_code
         == 404
     )

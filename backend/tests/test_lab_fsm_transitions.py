@@ -772,13 +772,13 @@ async def test_unknown_legacy_status_tolerant_reads_transitions_and_import(
     assert formatted["status"] == "Done"
     assert formatted["allowed_next_states"] is None
 
-    list_warn = await get_lab_orders(db=async_db_session, current_user=test_user)
+    list_warn = await get_lab_orders(skip=0, limit=100, db=async_db_session, current_user=test_user)
     match_warn = next(row for row in list_warn["data"] if row["id"] == order.id)
     assert match_warn["allowed_next_states"] is None
 
     # enforce: reads still do not 500; updating legacy row returns clean 422
     await _set_mode(async_db_session, test_user.tenant_id, audit=True, enforce=True)
-    list_enforce = await get_lab_orders(db=async_db_session, current_user=test_user)
+    list_enforce = await get_lab_orders(skip=0, limit=100, db=async_db_session, current_user=test_user)
     match_enforce = next(row for row in list_enforce["data"] if row["id"] == order.id)
     assert match_enforce["allowed_next_states"] is None
 
@@ -931,6 +931,8 @@ async def test_get_lab_orders_filters_by_patient_id_and_tenant(
 
     filtered_p1 = await get_lab_orders(
         patient_id=test_patient.id,
+        skip=0,
+        limit=100,
         db=async_db_session,
         current_user=test_user,
     )
@@ -940,6 +942,8 @@ async def test_get_lab_orders_filters_by_patient_id_and_tenant(
 
     filtered_cross = await get_lab_orders(
         patient_id=cross_patient.id,
+        skip=0,
+        limit=100,
         db=async_db_session,
         current_user=test_user,
     )

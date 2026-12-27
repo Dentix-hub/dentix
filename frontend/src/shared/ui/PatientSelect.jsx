@@ -36,7 +36,6 @@ export default function PatientSelect({
     const [verifiedPatient, setVerifiedPatient] = useState(null);
 
     const normalizedQuery = normalizeSearchDigits(query.trim());
-    const normalizedDebounced = normalizeSearchDigits(debouncedQuery.trim());
     const querySearchable = isSearchableQuery(query);
     const debouncedSearchable = isSearchableQuery(debouncedQuery);
 

@@ -13,6 +13,7 @@ import asyncio
 from decimal import Decimal
 from itertools import product
 import pytest
+from starlette.requests import Request
 from fastapi import HTTPException
 from sqlalchemy import func, select, text
 
@@ -113,7 +114,19 @@ async def test_concurrent_payments_never_exceed_order_cost():
                 method="Cash",
                 notes=f"Worker {worker_num}",
             )
+            req = Request(
+                {
+                    "type": "http",
+                    "method": "POST",
+                    "path": f"/api/v1/laboratories/{LAB_ID}/payments",
+                    "headers": [
+                        (b"x-client-contract-version", b"2"),
+                        (b"idempotency-key", f"lab-conc-{order_id}-w{worker_num}".encode()),
+                    ],
+                }
+            )
             return await create_lab_payment(
+                request=req,
                 lab_id=LAB_ID,
                 payment=payload,
                 db=session,
@@ -355,7 +368,20 @@ async def _record_order_payment(db, user, order_id, path, payment_id):
         laboratory_id=LAB_ID, lab_order_id=order_id, amount=Decimal("100.00"), method="Cash",
     )
     if path.startswith("router"):
-        return await create_lab_payment(lab_id=LAB_ID, payment=payload, db=db, current_user=user)
+        req = Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": f"/api/v1/laboratories/{LAB_ID}/payments",
+                "headers": [
+                    (b"x-client-contract-version", b"2"),
+                    (b"idempotency-key", f"lab-ser-{order_id}-{id(db)}".encode()),
+                ],
+            }
+        )
+        return await create_lab_payment(
+            request=req, lab_id=LAB_ID, payment=payload, db=db, current_user=user
+        )
     return await LabService(db, TENANT_ID).create_lab_payment(LAB_ID, payload)
 
 

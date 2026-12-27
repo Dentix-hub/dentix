@@ -16,6 +16,7 @@ from backend.core.permissions import Permission, require_permission
 from backend.core.response import StandardResponse, error_response, success_response
 from backend.schemas.finance import CompensationSettingsPatch
 from backend.services.accounting_service import AccountingService
+from backend.services.cache_service import invalidate_dashboard_cache
 from backend.services.finance_report_service import FinanceReportService, build_csv_document
 from backend.services.financial_intent_service import FinancialIntentError, FinancialIntentService
 from backend.services.finance_summary_service import (
@@ -388,6 +389,7 @@ async def record_salary_payment(
             {"payment_id": result["payment_id"], "user_id": user_id, "month": month},
         )
         await db.commit()
+        invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(
         data={"payment_id": result["payment_id"]},
         message="تم تسجيل الدفع بنجاح",
@@ -453,6 +455,7 @@ async def reverse_salary_payment(
             {"payment_id": payment_id, "is_reversed": True},
         )
         await db.commit()
+        invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(result)
 
 

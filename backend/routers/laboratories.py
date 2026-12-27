@@ -879,13 +879,12 @@ async def create_lab_payment(
         await db.rollback()
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     if intent is not None:
-        await FinancialIntentService.complete_intent(
-            db,
+        await LabService(db, current_user.tenant_id).complete_financial_intent(
             intent,
             {"lab_payment_id": db_payment.id, "laboratory_id": lab_id, "amount": str(db_payment.amount)},
         )
-        await db.commit()
-    invalidate_dashboard_cache(current_user.tenant_id)
+    else:
+        invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(db_payment)
 
 

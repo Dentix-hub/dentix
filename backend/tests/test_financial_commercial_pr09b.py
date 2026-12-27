@@ -263,8 +263,17 @@ def test_active_clinic_financial_writes_and_exports_permitted(client, pr09b_setu
     # 1. Record Payment (POST /payments)
     res_pay = client.post(
         "/api/v1/payments",
-        json={"patient_id": patient_active.id, "amount": 500.0, "notes": "Checkup payment"},
-        headers=headers,
+        json={
+            "patient_id": patient_active.id,
+            "expected_clinic_file_number": patient_active.clinic_file_number or "unassigned",
+            "amount": 500.0,
+            "notes": "Checkup payment",
+        },
+        headers={
+            **headers,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr09b-pay-active-1",
+        },
     )
     assert res_pay.status_code == 200, res_pay.text
     assert res_pay.json()["data"]["id"] is not None
@@ -272,6 +281,11 @@ def test_active_clinic_financial_writes_and_exports_permitted(client, pr09b_setu
     # 2. Record Expense (POST /expenses)
     res_exp = client.post(
         "/api/v1/expenses",
+        headers={
+            **headers,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr09b-exp-active-1",
+        },
         json={
             "item_name": "Latex Gloves",
             "cost": 150.0,
@@ -279,7 +293,6 @@ def test_active_clinic_financial_writes_and_exports_permitted(client, pr09b_setu
             "date": "2026-11-04",
             "notes": "Sterile box",
         },
-        headers=headers,
     )
     assert res_exp.status_code == 200, res_exp.text
 
@@ -463,8 +476,16 @@ def test_emergency_restriction_on_export_reports_blocks_exports_immediately(clie
         # Payment write remains permitted
         res_pay = client.post(
             "/api/v1/payments",
-            json={"patient_id": patient_active.id, "amount": 250.0},
-            headers=headers,
+            json={
+                "patient_id": patient_active.id,
+                "expected_clinic_file_number": patient_active.clinic_file_number or "unassigned",
+                "amount": 250.0,
+            },
+            headers={
+                **headers,
+                "X-Client-Contract-Version": "2",
+                "Idempotency-Key": "pr09b-pay-active-2",
+            },
         )
         assert res_pay.status_code == 200
     finally:
@@ -578,7 +599,15 @@ def test_finance_rbac_and_cross_tenant_isolation_preserved(client, pr09b_setup):
     # 3. Active tenant admin cannot record payment for expired tenant's patient -> 400/404/422 (cross-tenant)
     res_cross = client.post(
         "/api/v1/payments",
-        json={"patient_id": patient_expired.id, "amount": 100.0},
-        headers=_auth_header(admin_active),
+        json={
+            "patient_id": patient_expired.id,
+            "expected_clinic_file_number": "unassigned",
+            "amount": 100.0,
+        },
+        headers={
+            **_auth_header(admin_active),
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr09b-pay-cross-01",
+        },
     )
     assert res_cross.status_code in {400, 404, 422}

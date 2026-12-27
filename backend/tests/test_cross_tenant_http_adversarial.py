@@ -230,12 +230,20 @@ def test_tenant_a_cannot_read_or_mutate_tenant_b_patient_resources(
 
     assert client.post(
         "/api/v1/payments",
-        json={"patient_id": patient_b.id, "amount": 75},
-        headers=admin_headers,
+        json={
+            "patient_id": patient_b.id,
+            "expected_clinic_file_number": "unassigned",
+            "amount": 75,
+        },
+        headers={
+            **admin_headers,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "cross-adv-pay-b-01",
+        },
     ).status_code == 404
     assert client.delete(
         f"/api/v1/payments/{graph_b['payment'].id}", headers=admin_headers
-    ).status_code == 404
+    ).status_code == 409
 
     file_response = client.get(
         f"/api/v1/upload/file/{graph_b['attachment'].file_path}",

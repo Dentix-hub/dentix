@@ -34,22 +34,27 @@ def test_partial_cloudinary_configuration_uses_local_storage(monkeypatch):
     assert stored == "tenant_7/local.png"
 
 
-def test_cloudinary_response_without_secure_url_falls_back_locally(monkeypatch):
+def test_cloudinary_response_without_secure_url_refuses_non_durable_fallback(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+
     for key in upload_router._CLOUDINARY_ENV_KEYS:
         monkeypatch.setenv(key, f"value-for-{key.lower()}")
 
     monkeypatch.setattr(upload_router.cloudinary.uploader, "upload", lambda *a, **k: {})
-    monkeypatch.setattr(
-        upload_router,
-        "save_file_locally",
-        lambda **kwargs: "tenant_8/fallback.png",
-    )
 
-    stored = upload_router._store_attachment_content(
-        file=_upload_file(), safe_filename="safe.png", tenant_id=8
-    )
+    def unexpected_local_save(**kwargs):
+        raise AssertionError("Configured cloud storage failure must never silently fall back locally")
 
-    assert stored == "tenant_8/fallback.png"
+    monkeypatch.setattr(upload_router, "save_file_locally", unexpected_local_save)
+
+    with pytest.raises(HTTPException) as exc_info:
+        upload_router._store_attachment_content(
+            file=_upload_file(), safe_filename="safe.png", tenant_id=8
+        )
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.detail["code"] == "durable_storage_unavailable"
 
 
 def test_complete_cloudinary_configuration_uses_secure_url(monkeypatch):

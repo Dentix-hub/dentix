@@ -83,7 +83,7 @@ export default function PaymentsPage() {
                         #{row.receipt_number ?? row.id}
                     </span>
                     {row.receipt_number != null && Number(row.receipt_number) !== Number(row.id) && (
-                        <span className="block font-mono tabular-nums text-[10px] text-text-secondary">
+                        <span className="block font-mono tabular-nums text-xs text-text-secondary">
                             ID: {row.id}
                         </span>
                     )}

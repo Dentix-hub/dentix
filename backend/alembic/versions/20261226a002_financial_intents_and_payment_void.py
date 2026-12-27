@@ -21,9 +21,13 @@ def upgrade() -> None:
     inspector = sa.inspect(bind)
 
     def _has_col(table: str, col: str) -> bool:
+        if not inspector.has_table(table):
+            return True
         return any(c["name"] == col for c in inspector.get_columns(table))
 
     def _has_idx(table: str, idx: str) -> bool:
+        if not inspector.has_table(table):
+            return True
         return any(i["name"] == idx for i in inspector.get_indexes(table))
 
     if not _has_col("tenants", "restore_epoch"):

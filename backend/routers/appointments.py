@@ -316,6 +316,32 @@ async def get_appointments_summary(
     )
 
 
+@router.get("/debug-errors")
+async def get_debug_errors(
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_super_admin),
+):
+    """Retrieve last 10 system errors for debugging."""
+    stmt = select(SystemError).order_by(SystemError.created_at.desc()).limit(10)
+    result = await db.execute(stmt)
+    errors = result.scalars().all()
+    return success_response(data={
+        "environment": os.getenv("ENVIRONMENT", "development"),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "errors": [
+            {
+                "id": e.id,
+                "message": e.message,
+                "stack_trace": e.stack_trace,
+                "created_at": e.created_at.isoformat() if e.created_at else None,
+                "path": e.path,
+                "method": e.method
+            }
+            for e in errors
+        ]
+    })
+
+
 @router.get(
     "/{appointment_id}",
     response_model=StandardResponse[schemas.Appointment],
@@ -350,32 +376,6 @@ async def read_appointment_detail(
     if appt is None:
         raise HTTPException(status_code=404, detail="Appointment not found")
     return success_response(data=appt, message="Appointment retrieved successfully")
-
-
-@router.get("/debug-errors")
-async def get_debug_errors(
-    db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_super_admin),
-):
-    """Retrieve last 10 system errors for debugging."""
-    stmt = select(SystemError).order_by(SystemError.created_at.desc()).limit(10)
-    result = await db.execute(stmt)
-    errors = result.scalars().all()
-    return success_response(data={
-        "environment": os.getenv("ENVIRONMENT", "development"),
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "errors": [
-            {
-                "id": e.id,
-                "message": e.message,
-                "stack_trace": e.stack_trace,
-                "created_at": e.created_at.isoformat() if e.created_at else None,
-                "path": e.path,
-                "method": e.method
-            }
-            for e in errors
-        ]
-    })
 
 
 @router.put(

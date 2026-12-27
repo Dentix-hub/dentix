@@ -65,8 +65,16 @@ def test_payment_methods_and_per_tenant_receipt_numbers(client, db_session):
 
     first = client.post(
         "/api/v1/payments",
-        json={"patient_id": patient_a.id, "amount": 100},
-        headers=admin_a,
+        json={
+            "patient_id": patient_a.id,
+            "expected_clinic_file_number": patient_a.clinic_file_number or "unassigned",
+            "amount": 100,
+        },
+        headers={
+            **admin_a,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr4c-pay-a-0001",
+        },
     )
     assert first.status_code == 200, first.text
     first_data = first.json()["data"]
@@ -77,10 +85,15 @@ def test_payment_methods_and_per_tenant_receipt_numbers(client, db_session):
         "/api/v1/payments",
         json={
             "patient_id": patient_a.id,
+            "expected_clinic_file_number": patient_a.clinic_file_number or "unassigned",
             "amount": 200,
             "payment_method": "instapay",
         },
-        headers=admin_a,
+        headers={
+            **admin_a,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr4c-pay-a-0002",
+        },
     )
     assert second.status_code == 200, second.text
     second_data = second.json()["data"]
@@ -92,10 +105,15 @@ def test_payment_methods_and_per_tenant_receipt_numbers(client, db_session):
         "/api/v1/payments",
         json={
             "patient_id": patient_b.id,
+            "expected_clinic_file_number": patient_b.clinic_file_number or "unassigned",
             "amount": 300,
             "payment_method": "card",
         },
-        headers=admin_b,
+        headers={
+            **admin_b,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr4c-pay-b-0001",
+        },
     )
     assert other_tenant.status_code == 200, other_tenant.text
     other_data = other_tenant.json()["data"]
@@ -106,10 +124,15 @@ def test_payment_methods_and_per_tenant_receipt_numbers(client, db_session):
         "/api/v1/payments",
         json={
             "patient_id": patient_a.id,
+            "expected_clinic_file_number": patient_a.clinic_file_number or "unassigned",
             "amount": 50,
             "payment_method": "bitcoin",
         },
-        headers=admin_a,
+        headers={
+            **admin_a,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr4c-pay-a-invalid",
+        },
     )
     assert invalid.status_code == 422, invalid.text
 
@@ -167,7 +190,11 @@ def test_salary_adjustments_persist_and_reject_invalid_values(client, db_session
             "deductions": 30,
             "overtime": 20,
         },
-        headers=admin_headers,
+        headers={
+            **admin_headers,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr4c-salary-create-1",
+        },
     )
     assert response.status_code == 200, response.text
     assert response.json()["success"] is True
@@ -193,7 +220,11 @@ def test_salary_adjustments_persist_and_reject_invalid_values(client, db_session
             "amount": 1000,
             "allowances": -1,
         },
-        headers=admin_headers,
+        headers={
+            **admin_headers,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr4c-salary-neg-adj",
+        },
     )
     assert negative_adjustment.status_code == 422, negative_adjustment.text
 
@@ -205,7 +236,11 @@ def test_salary_adjustments_persist_and_reject_invalid_values(client, db_session
             "amount": 10,
             "deductions": 100,
         },
-        headers=admin_headers,
+        headers={
+            **admin_headers,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr4c-salary-neg-net",
+        },
     )
     assert negative_net.status_code == 422, negative_net.text
 
@@ -282,7 +317,11 @@ async def test_salary_reversal_excludes_payment_and_is_tenant_scoped(
     reversed_response = client.post(
         f"/api/v1/accounting/salaries/{payment_a_id}/reverse",
         json={"reason": "duplicate payment"},
-        headers=admin_a,
+        headers={
+            **admin_a,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr4c-salary-rev-01",
+        },
     )
     assert reversed_response.status_code == 200, reversed_response.text
     reversed_payment = reversed_response.json()["data"]["payment"]
@@ -301,14 +340,22 @@ async def test_salary_reversal_excludes_payment_and_is_tenant_scoped(
     repeat = client.post(
         f"/api/v1/accounting/salaries/{payment_a_id}/reverse",
         json={"reason": "again"},
-        headers=admin_a,
+        headers={
+            **admin_a,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr4c-salary-rev-02",
+        },
     )
     assert repeat.status_code == 409, repeat.text
 
     cross_tenant = client.post(
         f"/api/v1/accounting/salaries/{payment_b_id}/reverse",
         json={"reason": "wrong clinic"},
-        headers=admin_a,
+        headers={
+            **admin_a,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr4c-salary-rev-03",
+        },
     )
     assert cross_tenant.status_code == 404, cross_tenant.text
 

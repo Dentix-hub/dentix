@@ -1477,6 +1477,13 @@ class LabService:
         await self.db.refresh(payment)
         return payment
 
+    async def complete_financial_intent(self, intent, result_ref: dict) -> None:
+        from backend.services.financial_intent_service import FinancialIntentService
+
+        await FinancialIntentService.complete_intent(self.db, intent, result_ref)
+        await self.db.commit()
+        invalidate_dashboard_cache(self.tenant_id)
+
 
 async def get_lab_service(db: AsyncSession, tenant_id: int) -> LabService:
     return LabService(db, tenant_id)
