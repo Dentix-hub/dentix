@@ -67,7 +67,14 @@ def test_create_expense_endpoint_rejects_laboratory(auth_client, category_varian
         "date": "2026-08-10",
         "notes": "Attempted manual lab expense",
     }
-    response = auth_client.post("/api/v1/expenses", json=payload)
+    response = auth_client.post(
+        "/api/v1/expenses",
+        json=payload,
+        headers={
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": f"lab-debt-l3-rej-{category_variant.strip().lower().replace(' ', '-')}",
+        },
+    )
     assert response.status_code == 422, f"Expected 422, got {response.status_code}"
     assert FORBIDDEN_LAB_MESSAGE in response.text
 
@@ -114,7 +121,14 @@ def test_create_expense_legitimate_categories_succeed(auth_client, category):
         "category": category,
         "date": "2026-08-15",
     }
-    response = auth_client.post("/api/v1/expenses", json=payload)
+    response = auth_client.post(
+        "/api/v1/expenses",
+        json=payload,
+        headers={
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": f"lab-debt-l3-{category.lower()}",
+        },
+    )
     assert response.status_code == 200, f"Failed for legitimate category {category}: {response.text}"
     data = response.json()["data"]
     assert data["category"] == category

@@ -125,10 +125,12 @@ test('HF staging passes production-like auth/patient/appointment/finance/file/RB
   const createPayment = await page.request.post(`${API_URL}/payments`, {
     headers: {
       'X-CSRF-Token': csrf!,
+      'X-Client-Contract-Version': '2',
       'Idempotency-Key': `staging-smoke-${suffix}`,
     },
     data: {
       patient_id: patient.id,
+      expected_clinic_file_number: patient.clinic_file_number ?? 'unassigned',
       amount: 1,
       notes: 'production-like staging smoke',
     },

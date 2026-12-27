@@ -72,8 +72,8 @@ async def test_unprojected_treatment_deletion_preserves_stock_and_learning_histo
     payload = await export_clinic_archive_data(db, tid)
     assert not payload['data']['treatments'] and not payload['data']['clinical_events']
     movements = payload['data']['stock_movements']
-    assert len(movements) == 2 and sum(row['change_amount'] for row in movements) == 0
-    assert payload['data']['stock_items'][0]['quantity'] == 10
+    assert len(movements) == 2 and sum(Decimal(str(row['change_amount'])) for row in movements) == Decimal('0')
+    assert Decimal(str(payload['data']['stock_items'][0]['quantity'])) == Decimal('10')
     assert json.loads(payload['data']['material_learning_logs'][0]['calculation_data'])['dist_log'][0]['treatment_id'] == old_id
     await _preview(db, tid, user.id, payload)
     # A complete closed-session calculation independently retains its history

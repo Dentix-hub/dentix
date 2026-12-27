@@ -63,6 +63,7 @@ class Patient(Base):
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     clinic_file_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
     tenant_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("tenants.id"), nullable=True, index=True

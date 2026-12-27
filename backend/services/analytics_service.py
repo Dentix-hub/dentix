@@ -162,6 +162,7 @@ class AnalyticsService:
                 .where(
                     models.Patient.tenant_id == self.tenant_id,
                     models.Patient.is_deleted == False,  # noqa: E712
+                    models.Payment.is_voided.is_(False),
                     models.Payment.date >= utc_start,
                     models.Payment.date < utc_end,
                 )
@@ -242,6 +243,7 @@ class AnalyticsService:
                 .where(
                     models.Patient.tenant_id == self.tenant_id,
                     models.Patient.is_deleted == False,  # noqa: E712
+                    models.Payment.is_voided.is_(False),
                     models.Payment.date >= utc_start,
                     models.Payment.date < utc_end,
                 )

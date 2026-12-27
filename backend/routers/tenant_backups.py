@@ -120,11 +120,17 @@ async def preview_clinic_restore(request: Request, db: AsyncSession = Depends(ge
         from backend.services.tenant_archive_adapters import adapt_archive_version
         from backend.services.tenant_archive_availability import attachment_availability
         decoded = adapt_archive_version(decoded, header.get('schema_revision'))
+        missing_sections = list(decoded.get('missing_sections', []))
+        section_statuses = {
+            name: ('unknown_missing' if name in missing_sections else 'present')
+            for name in counts
+        }
         availability = await attachment_availability(db, tenant_id=tenant_id, rows=decoded['data']['attachments'])
         return success_response(data={
             'operation_id': operation.id, 'confirmation': confirmation, 'archive_digest': operation.archive_digest,
             'backup_date': header['created_at'], 'schema_revision': header['schema_revision'], 'counts': counts,
-            'legacy_unverified': bool(decoded.get('legacy_unverified')), 'missing_sections': decoded.get('missing_sections', []),
+            'legacy_unverified': bool(decoded.get('legacy_unverified')), 'missing_sections': missing_sections,
+            'section_statuses': section_statuses,
             'staff_mapping': [{'name': row.get('full_name') or row.get('username'), 'existing_user_id': mapping[row['id']]} for row in decoded['data']['staff_references']],
             'attachment_availability': availability, 'expires_at': operation.expires_at.isoformat(),
         })

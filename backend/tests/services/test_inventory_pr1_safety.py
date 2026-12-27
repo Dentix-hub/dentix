@@ -510,7 +510,8 @@ def test_pr1_api_material_lock_disposal_weights_and_rbac(client, db_session):
     data = close_nurse.json()["data"]
     assert data["is_disposed"] is True
     assert data["disposal_reason"] == "Bent tip"
-    assert data["remaining"] == 0
+    from decimal import Decimal
+    assert Decimal(str(data["remaining"])) == 0
 
     disposal_moves = (
         db_session.query(StockMovement)

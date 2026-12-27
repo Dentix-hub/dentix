@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import logging
 from typing import Dict, Any, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_
@@ -9,6 +10,34 @@ from backend import models
 from backend.services.feature_service import FeatureFlagService
 from backend.utils.medical_alerts import derive_medical_alerts
 from backend.core.permissions import Role
+
+logger = logging.getLogger("smart_clinic.onboarding")
+_telemetry_failure_count: int = 0
+_last_telemetry_failure: Optional[str] = None
+
+
+def get_telemetry_failure_stats() -> dict[str, Any]:
+    """Return observable onboarding telemetry failure count and last error summary."""
+    return {
+        "failure_count": _telemetry_failure_count,
+        "last_failure": _last_telemetry_failure,
+    }
+
+
+def _record_telemetry_failure(event_key: str, exc: Exception) -> None:
+    global _telemetry_failure_count, _last_telemetry_failure
+    _telemetry_failure_count += 1
+    _last_telemetry_failure = f"{event_key}:{type(exc).__name__}"
+    logger.warning("Isolated onboarding telemetry failure for %s: %s", event_key, exc)
+
+
+def _is_postgres(db: AsyncSession) -> bool:
+    bind = getattr(db, "bind", None)
+    if bind is None:
+        sync_sess = getattr(db, "sync_session", None)
+        bind = getattr(sync_sess, "bind", None) if sync_sess is not None else None
+    dialect = getattr(bind, "dialect", None) if bind is not None else None
+    return getattr(dialect, "name", None) == "postgresql"
 
 
 def utc_now_naive() -> datetime:
@@ -24,9 +53,44 @@ WHITELISTED_EVENTS = {
 
 class OnboardingService:
     @staticmethod
-    async def get_or_create_user_state(
+    async def get_user_state_readonly(
         db: AsyncSession, tenant_id: int, user_id: int
+    ) -> Optional[models.UserOnboardingState]:
+        """Read onboarding state without inserting or mutating any row."""
+        stmt = select(models.UserOnboardingState).where(
+            models.UserOnboardingState.tenant_id == tenant_id,
+            models.UserOnboardingState.user_id == user_id,
+        )
+        return (await db.execute(stmt)).scalar_one_or_none()
+
+    @staticmethod
+    async def get_or_create_user_state(
+        db: AsyncSession, tenant_id: int, user_id: int, *, lock: bool = True
     ) -> models.UserOnboardingState:
+        if _is_postgres(db):
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            ins_stmt = (
+                pg_insert(models.UserOnboardingState)
+                .values(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    dismissed=False,
+                    seen_tips=[],
+                    events={},
+                    updated_at=utc_now_naive(),
+                )
+                .on_conflict_do_nothing(index_elements=["tenant_id", "user_id"])
+            )
+            await db.execute(ins_stmt)
+            stmt = select(models.UserOnboardingState).where(
+                models.UserOnboardingState.tenant_id == tenant_id,
+                models.UserOnboardingState.user_id == user_id,
+            )
+            if lock:
+                stmt = stmt.with_for_update()
+            return (await db.execute(stmt)).scalar_one()
+
         stmt = select(models.UserOnboardingState).where(
             models.UserOnboardingState.tenant_id == tenant_id,
             models.UserOnboardingState.user_id == user_id,
@@ -49,7 +113,7 @@ class OnboardingService:
     async def set_dismissed(
         db: AsyncSession, tenant_id: int, user_id: int, dismissed: bool
     ) -> models.UserOnboardingState:
-        state = await OnboardingService.get_or_create_user_state(db, tenant_id, user_id)
+        state = await OnboardingService.get_or_create_user_state(db, tenant_id, user_id, lock=True)
         state.dismissed = dismissed
         state.updated_at = utc_now_naive()
         await db.commit()
@@ -60,7 +124,7 @@ class OnboardingService:
     async def record_tip_seen(
         db: AsyncSession, tenant_id: int, user_id: int, tip_key: str
     ) -> models.UserOnboardingState:
-        state = await OnboardingService.get_or_create_user_state(db, tenant_id, user_id)
+        state = await OnboardingService.get_or_create_user_state(db, tenant_id, user_id, lock=True)
         current_tips = list(state.seen_tips or [])
         if tip_key not in current_tips:
             current_tips.append(tip_key)
@@ -81,7 +145,7 @@ class OnboardingService:
                 detail=f"Invalid event key '{event_key}'. Whitelisted events: {sorted(WHITELISTED_EVENTS)}",
             )
 
-        state = await OnboardingService.get_or_create_user_state(db, tenant_id, user_id)
+        state = await OnboardingService.get_or_create_user_state(db, tenant_id, user_id, lock=True)
         events_dict = dict(state.events or {})
         events_dict[event_key] = utc_now_naive().isoformat()
         state.events = events_dict
@@ -93,6 +157,33 @@ class OnboardingService:
         else:
             await db.flush()
         return state
+
+    @staticmethod
+    async def record_event_isolated(
+        tenant_id: int,
+        user_id: int,
+        event_key: str,
+        *,
+        session_factory=None,
+    ) -> bool:
+        """Record an onboarding event in a separate session so failures never roll back caller commits."""
+        try:
+            if session_factory is None:
+                from backend.database import AsyncSessionLocal
+
+                session_factory = AsyncSessionLocal
+            async with session_factory() as telemetry_db:
+                await OnboardingService.record_event(
+                    telemetry_db,
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    event_key=event_key,
+                    auto_commit=True,
+                )
+            return True
+        except Exception as exc:  # noqa: BLE001 - telemetry must stay isolated
+            _record_telemetry_failure(event_key, exc)
+            return False
 
     @staticmethod
     async def get_status(
@@ -135,10 +226,10 @@ class OnboardingService:
                 "steps": [],
             }
 
-        user_state = await OnboardingService.get_or_create_user_state(
+        user_state = await OnboardingService.get_user_state_readonly(
             db, tenant_id, current_user.id
         )
-        user_events = dict(user_state.events or {})
+        user_events = dict(user_state.events or {}) if user_state else {}
 
         # Compute signals
         # M1 clinic data: Tenant.clinic_address OR clinic_phone not null
@@ -536,8 +627,8 @@ class OnboardingService:
         return {
             "enabled": True,
             "role": user_role,
-            "dismissed": bool(user_state.dismissed),
-            "seen_tips": list(user_state.seen_tips or []),
+            "dismissed": bool(user_state.dismissed) if user_state else False,
+            "seen_tips": list(user_state.seen_tips or []) if user_state else [],
             "progress": {
                 "total": total_steps,
                 "completed": completed_steps,

@@ -690,3 +690,51 @@ async def get_material_stock(
     items = result.scalars().all()
     can_view = _can_view_inventory_costs(current_user)
     return success_response(data=[_redact_stock_item_read(i, can_view) for i in items])
+
+
+@router.post("/waste", response_model=StandardResponse[schemas.inventory.StockMovementRead])
+async def record_inventory_waste(
+    stock_item_id: int,
+    quantity: float,
+    notes: str,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.INVENTORY_MANAGE)),
+):
+    """Record wasted base units with unit cost snapshot."""
+    tenant_id = require_tenant_id(current_user)
+    try:
+        move = await inventory_service.record_waste(
+            stock_item_id=stock_item_id,
+            quantity=quantity,
+            reason_notes=notes,
+            tenant_id=tenant_id,
+            user_id=current_user.id,
+            db=db,
+        )
+        return success_response(data=move, message="Waste recorded")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/adjustments", response_model=StandardResponse[schemas.inventory.StockMovementRead])
+async def record_inventory_count_correction(
+    stock_item_id: int,
+    delta_quantity: float,
+    notes: str,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.INVENTORY_MANAGE)),
+):
+    """Record an auditable physical count correction in base units."""
+    tenant_id = require_tenant_id(current_user)
+    try:
+        move = await inventory_service.record_count_correction(
+            stock_item_id=stock_item_id,
+            delta_quantity=delta_quantity,
+            reason_notes=notes,
+            tenant_id=tenant_id,
+            user_id=current_user.id,
+            db=db,
+        )
+        return success_response(data=move, message="Count correction recorded")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

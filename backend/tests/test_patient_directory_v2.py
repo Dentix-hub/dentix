@@ -8,7 +8,7 @@ from backend.utils.patient_search_normalization import (
 from backend.utils.tenant_time import tenant_local_date
 
 
-def _patient(*, tenant_id, name, phone, age=30, assigned_doctor_id=None):
+def _patient(*, tenant_id, name, phone, age=30, assigned_doctor_id=None, clinic_file_number=None):
     return models.Patient(
         tenant_id=tenant_id,
         name=name,
@@ -19,6 +19,7 @@ def _patient(*, tenant_id, name, phone, age=30, assigned_doctor_id=None):
         medical_history="",
         notes="",
         assigned_doctor_id=assigned_doctor_id,
+        clinic_file_number=clinic_file_number,
     )
 
 
@@ -59,18 +60,19 @@ def test_directory_file_number_search_is_exact(
         name="File Number Patient",
         phone="01212345678",
         assigned_doctor_id=admin_user.id,
+        clinic_file_number=101,
     )
     db_session.add(patient)
     db_session.commit()
     db_session.refresh(patient)
     response = client.get(
         "/api/v1/patients/directory",
-        params={"q": f"#{patient.id}"},
+        params={"q": "#101"},
         headers=admin_headers,
     )
     assert response.status_code == 200
     assert response.json()["data"][0]["id"] == patient.id
-    assert response.json()["data"][0]["file_number"] == patient.id
+    assert response.json()["data"][0]["file_number"] == 101
 
 
 def test_directory_phone_search_normalizes_egypt_formats(

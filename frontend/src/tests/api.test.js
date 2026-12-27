@@ -94,7 +94,16 @@ describe('API Module', () => {
     it('billing and dashboard APIs use current routes', async () => {
         const data = { patient_id: 1, amount: 500 };
         await createPayment(data);
-        expect(api.post).toHaveBeenCalledWith('/api/v1/payments', data);
+        expect(api.post).toHaveBeenCalledWith(
+            '/api/v1/payments',
+            data,
+            expect.objectContaining({
+                headers: expect.objectContaining({
+                    'X-Client-Contract-Version': '2',
+                    'Idempotency-Key': expect.any(String),
+                }),
+            }),
+        );
         await getDashboardStats();
         expect(api.get).toHaveBeenCalledWith('/api/v1/stats/dashboard');
     });
@@ -112,7 +121,16 @@ describe('API Module', () => {
         expect(api.get).toHaveBeenCalledWith('/api/v1/expenses');
         const data = { description: 'Office supplies', amount: 100 };
         await createExpense(data);
-        expect(api.post).toHaveBeenCalledWith('/api/v1/expenses', data);
+        expect(api.post).toHaveBeenCalledWith(
+            '/api/v1/expenses',
+            data,
+            expect.objectContaining({
+                headers: expect.objectContaining({
+                    'X-Client-Contract-Version': '2',
+                    'Idempotency-Key': expect.any(String),
+                }),
+            }),
+        );
     });
 
     it('notifications API invokes the client', async () => {

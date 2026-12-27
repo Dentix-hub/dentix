@@ -192,10 +192,12 @@ async def query_adjustment_summary_totals(
             stmt = stmt.where(models.PatientAccountAdjustment.date <= end)
 
     row = (await db.execute(stmt)).one()
+    refunds = quantize_money(as_decimal(row.refunds))
     return {
         "general_discounts": quantize_money(as_decimal(row.general_discounts)),
         "cash_delta": quantize_money(as_decimal(row.cash_delta)),
-        "refunds": quantize_money(as_decimal(row.refunds)),
+        "external_cash_delta": quantize_money(-refunds),
+        "refunds": refunds,
         "transfers_out": quantize_money(as_decimal(row.transfers_out)),
         "transfers_in": quantize_money(as_decimal(row.transfers_in)),
     }
@@ -383,6 +385,7 @@ class PatientAccountAdjustmentService:
                 models.Payment.patient_id == patient_id,
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted.is_(False),
+                models.Payment.is_voided.is_(False),
                 models.Payment.doctor_id.isnot(None),
                 models.User.tenant_id == self.tenant_id,
                 models.User.role.in_(DOCTOR_ROLES),
@@ -436,6 +439,7 @@ class PatientAccountAdjustmentService:
                 models.Patient.id == patient_id,
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted.is_(False),
+                models.Payment.is_voided.is_(False),
             )
         )
         gross_paid_raw = (await self.db.execute(pay_stmt)).scalar()
@@ -743,6 +747,24 @@ class PatientAccountAdjustmentService:
             [payload.source_patient_id, payload.destination_patient_id],
             for_update=True,
         )
+        from backend.services.patient_identity_service import verify_patient_identity
+
+        source_expected = getattr(payload, "source_expected_clinic_file_number", None)
+        dest_expected = getattr(payload, "destination_expected_clinic_file_number", None)
+        if source_expected is not None:
+            await verify_patient_identity(
+                self.db,
+                self.tenant_id,
+                payload.source_patient_id,
+                expected_clinic_file_number=source_expected,
+            )
+        if dest_expected is not None:
+            await verify_patient_identity(
+                self.db,
+                self.tenant_id,
+                payload.destination_patient_id,
+                expected_clinic_file_number=dest_expected,
+            )
         source_summary = await self._compute_patient_summary(payload.source_patient_id)
         if amount > source_summary["net_paid"]:
             raise ValueError(

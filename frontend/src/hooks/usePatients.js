@@ -7,6 +7,8 @@ import {
     getPatientDirectory,
     getPatients,
     getRecentPatientDirectory,
+    normalizeSearchDigits,
+    searchFinancePatients,
     updatePatient,
 } from '@/api';
 import { rememberRecentPatientId } from '@/features/patients/recentPatients';
@@ -86,16 +88,24 @@ export function usePatient(patientId) {
 }
 
 export function useSearchPatients(query, options = {}) {
-    const normalizedQuery = query?.trim() || '';
+    const { mode = 'directory', limit = 25, ...queryOptions } = options;
+    const normalizedQuery = normalizeSearchDigits(query?.trim() || '');
+    const digitsOnly = normalizedQuery.replace(/^#/, '');
+    const isNumericQuery = digitsOnly.length >= 1 && /^\d+$/.test(digitsOnly);
+    const shouldSearch = isNumericQuery || normalizedQuery.length >= 2;
     return useQuery({
-        queryKey: queryKeys.patientSearch(normalizedQuery),
+        queryKey: [...queryKeys.patientSearch(normalizedQuery), mode, limit],
         queryFn: async () => {
-            const res = await getPatientDirectory({ q: normalizedQuery, limit: 20, scope: 'all' });
+            if (mode === 'finance') {
+                const res = await searchFinancePatients({ q: normalizedQuery, limit });
+                return res.data?.data || res.data || [];
+            }
+            const res = await getPatientDirectory({ q: normalizedQuery, limit, scope: 'all' });
             return res.data || [];
         },
-        enabled: normalizedQuery.length >= 2,
+        enabled: shouldSearch,
         staleTime: 15 * 1000,
-        ...options,
+        ...queryOptions,
     });
 }
 

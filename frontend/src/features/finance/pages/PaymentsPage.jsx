@@ -78,9 +78,16 @@ export default function PaymentsPage() {
             sortable: false,
             width: '100px',
             cell: (row) => (
-                <span className="font-mono tabular-nums font-bold text-text-primary">
-                    #{row.receipt_number ?? row.id}
-                </span>
+                <div className="space-y-0.5">
+                    <span className="block font-mono tabular-nums font-bold text-text-primary">
+                        #{row.receipt_number ?? row.id}
+                    </span>
+                    {row.receipt_number != null && Number(row.receipt_number) !== Number(row.id) && (
+                        <span className="block font-mono tabular-nums text-xs text-text-secondary">
+                            ID: {row.id}
+                        </span>
+                    )}
+                </div>
             ),
         },
         {

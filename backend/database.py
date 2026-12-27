@@ -666,3 +666,30 @@ engine = create_engine(
     **sync_pool_args,
 )
 event.listen(engine, "before_cursor_execute", before_cursor_execute, retval=True)
+
+
+async def drain_db_pools() -> dict[str, bool]:
+    """Dispose async and sync SQLAlchemy connection pools cleanly on shutdown (PR-21)."""
+    async_disposed = False
+    sync_disposed = False
+    try:
+        await async_engine.dispose()
+        async_disposed = True
+    except Exception:
+        pass
+    try:
+        engine.dispose()
+        sync_disposed = True
+    except Exception:
+        pass
+    if system_async_engine is not None:
+        try:
+            await system_async_engine.dispose()
+        except Exception:
+            pass
+    if system_engine is not None:
+        try:
+            system_engine.dispose()
+        except Exception:
+            pass
+    return {"async_disposed": async_disposed, "sync_disposed": sync_disposed}

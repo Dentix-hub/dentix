@@ -144,7 +144,10 @@ class AdminService:
         appointment_count = (await self.db.execute(appointment_count_stmt)).scalar() or 0
 
         # Revenue from treatments (internal to the clinic)
-        total_revenue_stmt = select(func.sum(models.Payment.amount)).where(models.Payment.tenant_id == tenant_id)
+        total_revenue_stmt = select(func.sum(models.Payment.amount)).where(
+            models.Payment.tenant_id == tenant_id,
+            models.Payment.is_voided.is_(False),
+        )
         total_revenue = (await self.db.execute(total_revenue_stmt)).scalar() or 0
 
         user_count_stmt = select(func.count(models.User.id)).where(

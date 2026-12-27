@@ -641,8 +641,16 @@ async def test_t026_independent_canonical_balance_parity_and_decimal_precision(
             # 2. Manual payment 300.00 via canonical POST /api/v1/payments -> remaining 700.00
             manual_res = await acct_client.post(
                 "/api/v1/payments",
-                json={"patient_id": 1001, "amount": "300.00", "notes": "Manual desk payment"},
-                headers={"Idempotency-Key": "t026-manual-300"},
+                json={
+                    "patient_id": 1001,
+                    "amount": "300.00",
+                    "notes": "Manual desk payment",
+                    "expected_clinic_file_number": "unassigned",
+                },
+                headers={
+                    "Idempotency-Key": "t026-manual-300",
+                    "X-Client-Contract-Version": "2",
+                },
             )
             assert manual_res.status_code == 200, manual_res.text
 

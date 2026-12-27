@@ -32,6 +32,9 @@ jobs:
       workflow_governance: ${{ steps.classifier.outputs.workflow_governance }}
       docs_only: ${{ steps.classifier.outputs.docs_only }}
       force_full: ${{ steps.classifier.outputs.force_full }}
+      pg_required: ${{ steps.classifier.outputs.pg_required }}
+      pg_suites: ${{ steps.classifier.outputs.pg_suites }}
+      ai: ${{ steps.classifier.outputs.ai }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -250,7 +253,9 @@ jobs:
           PYTHONPATH: .
         run: |
           export DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
+          export TEST_DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
           export SYSTEM_DATABASE_URL="${SYSTEM_DATABASE_URL_PREFIX}${SYSTEM_DATABASE_URL_SUFFIX}"
+          python .github/scripts/run_ci_test_ledger.py --check-pg-url --require-test-database-url
           python -c "import asyncio; from backend.database import verify_system_database_role; asyncio.run(verify_system_database_role())"
           pytest backend/ci_tests/test_finance_postgres_smoke.py \
             -v \
@@ -281,6 +286,18 @@ jobs:
             -v \
             --tb=short \
             --confcutdir=backend/ci_tests
+
+      - name: AI tests and CI inventory ledger (diagnostic)
+        if: always()
+        continue-on-error: true
+        env:
+          DATABASE_URL: "sqlite:///:memory:"
+          SECRET_KEY: test-secret-key-for-ci-only-at-least-32
+          ENVIRONMENT: test
+          PYTHONPATH: .
+        run: |
+          python .github/scripts/run_ci_test_ledger.py --inventory-report
+          python .github/scripts/run_ci_test_ledger.py --run-lane ai --allow-known-failures -- backend/ai/tests/
 
       - name: Run tests with coverage
         env:

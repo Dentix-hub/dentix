@@ -22,6 +22,18 @@ from backend.utils.patient_search_normalization import (
 )
 
 DOCTOR_ELIGIBLE_ROLES = {"doctor", "admin", "super_admin"}
+CLINICAL_PATIENT_FIELDS = frozenset({"medical_history", "notes"})
+CLINICAL_PATIENT_EDITOR_ROLES = frozenset({"doctor", "admin", "super_admin"})
+
+
+class PatientVersionConflictError(Exception):
+    """Raised when an update supplies a stale patient version."""
+
+    code = "patient_version_conflict"
+
+    def __init__(self, message: str, *, current_version: int) -> None:
+        self.current_version = current_version
+        super().__init__(message)
 
 
 def _calculate_age(date_of_birth: date) -> int:
@@ -60,24 +72,10 @@ def _is_postgresql_session(db: object) -> bool:
 
 
 async def _next_clinic_file_number(db: AsyncSession, tenant_id: int) -> int:
-    """Allocate the next per-tenant clinic file number.
+    """Allocate the next per-tenant clinic file number via TenantNumberCounter (PR-05)."""
+    from backend.services.number_counter_service import KIND_PATIENT_FILE, reserve_next_number
 
-    PostgreSQL locks the tenant row to serialize concurrent registrations;
-    SQLite already serializes writers, so a plain aggregate is sufficient.
-    """
-    if _is_postgresql_session(db):
-        await db.execute(
-            text("SELECT id FROM tenants WHERE id = :tenant_id FOR UPDATE"),
-            {"tenant_id": tenant_id},
-        )
-    current_max = (
-        await db.execute(
-            select(func.coalesce(func.max(models.Patient.clinic_file_number), 0)).where(
-                models.Patient.tenant_id == tenant_id
-            )
-        )
-    ).scalar()
-    return int(current_max or 0) + 1
+    return await reserve_next_number(db, tenant_id, KIND_PATIENT_FILE)
 
 
 class PatientService:
@@ -187,7 +185,10 @@ class PatientService:
                 (as_decimal(t.cost) - as_decimal(t.discount) for t in p.treatments),
                 Decimal("0"),
             )
-            total_paid = sum((as_decimal(pm.amount) for pm in p.payments), Decimal("0"))
+            total_paid = sum(
+                (as_decimal(pm.amount) for pm in p.payments if not getattr(pm, "is_voided", False)),
+                Decimal("0"),
+            )
             balance = total_cost - total_paid
             if balance > 0:
                 debtors.append({"id": p.id, "name": p.name, "phone": p.phone or "", "balance": balance})
@@ -219,7 +220,12 @@ class PatientService:
 
         last_visit = _normalize_date(patient.created_at)
         if include_financials:
-            result_p = await _db.execute(select(models.Payment).where(models.Payment.patient_id == patient.id))
+            result_p = await _db.execute(
+                select(models.Payment).where(
+                    models.Payment.patient_id == patient.id,
+                    models.Payment.is_voided.is_(False),
+                )
+            )
             payments = result_p.scalars().all()
             result_t = await _db.execute(select(models.Treatment).where(models.Treatment.patient_id == patient.id))
             all_treatments = result_t.scalars().all()
@@ -406,9 +412,24 @@ class PatientService:
 
         allowed_fields = policy.allowed_fields if policy and policy.allowed_fields else []
         update_data = updates.model_dump(exclude_unset=True)
+        expected_version = update_data.pop("version", None)
+        normalized_role = str(updater_role or "").strip().lower()
+        if normalized_role not in CLINICAL_PATIENT_EDITOR_ROLES:
+            restricted = sorted(CLINICAL_PATIENT_FIELDS.intersection(update_data))
+            if restricted:
+                raise PermissionError(
+                    f"Clinical patient field(s) {restricted} can only be edited by clinical staff."
+                )
         for field in update_data:
             if allowed_fields and field not in allowed_fields:
                 raise PermissionError(f"Field '{field}' is protected/read-only for this action.")
+
+        current_ver = patient.version if isinstance(getattr(patient, "version", None), int) else 1
+        if expected_version is not None and int(expected_version) != current_ver:
+            raise PatientVersionConflictError(
+                "Patient record was modified by another user. Reload and review before saving.",
+                current_version=current_ver,
+            )
 
         if "name" in update_data:
             patient.name_search_normalized = normalize_patient_name_for_search(update_data["name"])
@@ -466,6 +487,8 @@ class PatientService:
 
         for field, value in update_data.items():
             setattr(patient, field, value)
+        if update_data:
+            patient.version = current_ver + 1
         await _db.commit()
         await _db.refresh(patient)
         return patient

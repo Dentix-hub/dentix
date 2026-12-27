@@ -206,6 +206,7 @@ from .clinical_rollout import (
 from .billing import (
     PaymentBase,
     PaymentCreate,
+    PaymentVoidRequest,
     Payment,
     ExpenseBase,
     ExpenseCreate,
@@ -304,6 +305,7 @@ from .laboratory import (
     LabOrderCreate,
     LabHandoffCreate,
     LabOrderUpdate,
+    LabOrderCancelRequest,
     LabOrder,
     LabPaymentBase,
     LabPaymentCreate,
@@ -403,6 +405,7 @@ __all__ = [
     # Billing
     "PaymentBase",
     "PaymentCreate",
+    "PaymentVoidRequest",
     "Payment",
     "ExpenseBase",
     "ExpenseCreate",
@@ -476,6 +479,7 @@ __all__ = [
     "LabOrderCreate",
     "LabHandoffCreate",
     "LabOrderUpdate",
+    "LabOrderCancelRequest",
     "LabOrder",
     "LabPaymentBase",
     "LabPaymentCreate",

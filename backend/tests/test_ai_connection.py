@@ -1,37 +1,25 @@
-import os
-import sys
-from dotenv import load_dotenv
+"""Deterministic unit tests for AI provider configuration without network or .env (PR-01)."""
 
-# Add project root to sys.path to allow 'backend' imports
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from backend.ai.config import (
+    COMPLEX_MODEL,
+    DEFAULT_MODEL,
+    MODEL_CARDS,
+    get_complex_model,
+    get_fast_model,
+)
 
-print(f"Current Working Directory: {os.getcwd()}")
 
-# Load .env
-if os.path.exists(".env"):
-    print("Found .env in current directory.")
-    load_dotenv()
-elif os.path.exists("../.env"):
-    print("Found .env in parent directory.")
-    load_dotenv("../.env")
-else:
-    print("WARNING: No .env file found!")
+def test_ai_config_default_and_complex_models_are_registered(monkeypatch):
+    monkeypatch.delenv("GROQ_FAST_MODEL", raising=False)
+    monkeypatch.delenv("GROQ_COMPLEX_MODEL", raising=False)
+    assert get_fast_model() == DEFAULT_MODEL
+    assert get_complex_model() == COMPLEX_MODEL
+    assert DEFAULT_MODEL in MODEL_CARDS
+    assert COMPLEX_MODEL in MODEL_CARDS
 
-key = os.getenv("GROQ_API_KEY")
-print(f"GROQ_API_KEY present: {bool(key)}")
-if key:
-    print(f"Key preview: {key[:4]}...{key[-4:]}")
 
-try:
-    # Attempt import using full package path
-    from backend.ai.agent.core import get_agent
-
-    print("Attempting to initialize Agent...")
-    agent = get_agent()
-    print("Agent initialized successfully.")
-
-except Exception as e:
-    print(f"ERROR: Agent initialization failed: {e}")
-    import traceback
-
-    traceback.print_exc()
+def test_ai_config_env_overrides_are_respected(monkeypatch):
+    monkeypatch.setenv("GROQ_FAST_MODEL", "llama-3.1-8b-instant")
+    monkeypatch.setenv("GROQ_COMPLEX_MODEL", "llama-3.3-70b-versatile")
+    assert get_fast_model() == "llama-3.1-8b-instant"
+    assert get_complex_model() == "llama-3.3-70b-versatile"

@@ -7,7 +7,10 @@ import { api } from '@/api';
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: key => key, i18n: { language: 'en' } }) }));
 vi.mock('react-router-dom', () => ({ useSearchParams: () => [new URLSearchParams(), vi.fn()] }));
 vi.mock('@/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
-vi.mock('@/utils/logger', () => ({ default: { error: vi.fn() } }));
+vi.mock('@/utils/logger', () => {
+    const logger = { error: vi.fn(), log: vi.fn(), warn: vi.fn() };
+    return { default: logger, logger };
+});
 vi.mock('@/features/admin/SuperAdmin/TenantDetailPanel', () => ({ default: () => null }));
 vi.mock('@/features/admin/SuperAdmin/TenantsManager', () => ({ default: ({ tenants, onManualRenew }) => tenants.map(tenant => <button key={tenant.id} onClick={() => onManualRenew(tenant)}>Open extension</button>) }));
 vi.mock('@/shared/ui', async () => {

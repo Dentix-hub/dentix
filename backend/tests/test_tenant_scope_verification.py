@@ -106,6 +106,12 @@ EXPECTED_TENANT_MODELS = {
     "InstallmentPaymentAllocation",
     "TreatmentPlanShareLink",
     "ShareAccessAudit",
+    "TenantNumberCounter",
+    "FinancialIntent",
+    "PaymentAllocation",
+    "DoctorCompensationPolicy",
+    "CommissionPeriodLock",
+    "DoctorCommissionPosting",
 }
 
 # Models filtered via parent FK join (no own tenant_id column needed)

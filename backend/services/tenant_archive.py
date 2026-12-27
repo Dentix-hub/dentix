@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 MAGIC = b'DENTIX-CLINIC\x00'
 VERSION = 1
+SUPPORTED_ARCHIVE_VERSIONS = frozenset({1, 2})
 DEFAULT_MAX_BYTES = 100 * 1024 * 1024
 MAX_HEADER_BYTES = 16 * 1024
 
@@ -67,12 +68,14 @@ def configured_keys():
     return current_id, keys, installation
 
 
-def encode_archive(payload, *, tenant_id, installation_id, schema_revision, key_id, key, max_bytes=DEFAULT_MAX_BYTES):
+def encode_archive(payload, *, tenant_id, installation_id, schema_revision, key_id, key, max_bytes=DEFAULT_MAX_BYTES, version=VERSION):
+    if isinstance(version, bool) or version not in SUPPORTED_ARCHIVE_VERSIONS:
+        raise ArchiveError('إصدار النسخة الاحتياطية غير مدعوم', category='unsupported_archive_version')
     raw = _canonical(payload)
     if len(raw) > max_bytes:
         raise ArchiveError('حجم النسخة الاحتياطية أكبر من الحد المسموح')
     header = {
-        'version': VERSION, 'schema_revision': schema_revision, 'backup_id': str(uuid.uuid4()),
+        'version': version, 'schema_revision': schema_revision, 'backup_id': str(uuid.uuid4()),
         'created_at': datetime.now(timezone.utc).isoformat(), 'tenant_id': tenant_id,
         'installation_id': installation_id, 'key_id': key_id,
         'counts': {name: len(rows) for name, rows in payload.get('data', {}).items() if isinstance(rows, list)},
@@ -99,8 +102,9 @@ def decode_archive(archive, *, tenant_id, installation_id, keys, max_bytes=DEFAU
     prefix = archive[:header_end]
     try:
         header = json.loads(archive[len(MAGIC) + 4:header_end])
-        if not isinstance(header, dict) or header.get('version') != VERSION:
-            raise ArchiveError('إصدار النسخة الاحتياطية غير مدعوم')
+        version = header.get('version') if isinstance(header, dict) else None
+        if not isinstance(header, dict) or isinstance(version, bool) or version not in SUPPORTED_ARCHIVE_VERSIONS:
+            raise ArchiveError('إصدار النسخة الاحتياطية غير مدعوم', category='unsupported_archive_version')
         key = keys[header['key_id']]
         raw = AESGCM(key).decrypt(archive[header_end:header_end + 12], archive[header_end + 12:], prefix)
         if len(raw) > max_bytes or header.get('tenant_id') != tenant_id or header.get('installation_id') != installation_id:

@@ -3,53 +3,142 @@ import { Combobox, ComboboxInput, ComboboxOptions, ComboboxOption, Transition } 
 import { Search, Check, ChevronDown, Plus, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchPatients } from '@/hooks/usePatients';
+import { normalizeSearchDigits } from '@/api/patients';
 
-export default function PatientSelect({ patients = [], value, onChange, onQuickAdd, label, placeholder, error, required }) {
+function isSearchableQuery(rawQuery) {
+    const normalized = normalizeSearchDigits(String(rawQuery || '').trim());
+    const digitsOnly = normalized.replace(/^#/, '');
+    if (digitsOnly.length >= 1 && /^\d+$/.test(digitsOnly)) return true;
+    return normalized.length >= 2;
+}
+
+function formatFileLabel(patient, unassignedLabel) {
+    const fileNum = patient?.clinic_file_number ?? patient?.file_number;
+    return fileNum !== null && fileNum !== undefined && fileNum !== '' ? `#${fileNum}` : unassignedLabel;
+}
+
+export default function PatientSelect({
+    patients = [],
+    value,
+    onChange,
+    onQuickAdd,
+    onLoadingChange,
+    mode = 'directory',
+    label,
+    placeholder,
+    error,
+    required,
+    disabled = false,
+}) {
     const { t } = useTranslation();
     const [query, setQuery] = useState('');
     const [debouncedQuery, setDebouncedQuery] = useState('');
+    const [verifiedPatient, setVerifiedPatient] = useState(null);
+
+    const normalizedQuery = normalizeSearchDigits(query.trim());
+    const querySearchable = isSearchableQuery(query);
+    const debouncedSearchable = isSearchableQuery(debouncedQuery);
 
     useEffect(() => {
         const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 250);
         return () => window.clearTimeout(timer);
     }, [query]);
 
-    const remoteSearch = useSearchPatients(debouncedQuery);
-    const remotePatients = remoteSearch.data || [];
+    const remoteSearch = useSearchPatients(debouncedQuery, { mode });
+    const remotePatients = useMemo(
+        () => (Array.isArray(remoteSearch.data) ? remoteSearch.data : []),
+        [remoteSearch.data],
+    );
+
+    const isDebouncing = querySearchable && query.trim() !== debouncedQuery;
+    const isResolving = Boolean(
+        isDebouncing || (debouncedSearchable && remoteSearch.isFetching),
+    );
+
+    useEffect(() => {
+        onLoadingChange?.(isResolving);
+    }, [isResolving, onLoadingChange]);
+
+    const parsedValue = Number.parseInt(value, 10);
+    const selectedPatient = useMemo(() => {
+        if (!Number.isFinite(parsedValue)) return null;
+        if (verifiedPatient && Number(verifiedPatient.id) === parsedValue) return verifiedPatient;
+        return (
+            patients.find((p) => Number(p.id) === parsedValue)
+            || remotePatients.find((p) => Number(p.id) === parsedValue)
+            || null
+        );
+    }, [parsedValue, patients, remotePatients, verifiedPatient]);
+
     const localRecent = useMemo(
         () => [...patients].sort((a, b) => (b.id || 0) - (a.id || 0)).slice(0, 50),
         [patients],
     );
-    const options = debouncedQuery.length >= 2 ? remotePatients : localRecent;
-    const selectedPatient = patients.find((p) => p.id === Number.parseInt(value, 10))
-        || remotePatients.find((p) => p.id === Number.parseInt(value, 10))
-        || null;
+    const options = debouncedSearchable ? remotePatients : localRecent;
+    const unassignedLabel = t('patients.unassigned_file', 'Unassigned');
+
+    const handleInputChange = (event) => {
+        const nextText = event.target.value;
+        setQuery(nextText);
+        // Editing invalidates the previously bound target until a new option is chosen.
+        if (selectedPatient && nextText !== (selectedPatient.name || '')) {
+            setVerifiedPatient(null);
+            onChange?.({
+                target: {
+                    value: '',
+                    patient: null,
+                    expected_clinic_file_number: undefined,
+                },
+            });
+        }
+    };
+
+    const handleSelect = (patient) => {
+        setVerifiedPatient(patient || null);
+        setQuery('');
+        const rawFile = patient?.clinic_file_number ?? patient?.file_number;
+        const expectedFile = patient
+            ? (rawFile !== null && rawFile !== undefined && rawFile !== '' ? rawFile : 'unassigned')
+            : undefined;
+        onChange?.({
+            target: {
+                value: patient?.id ?? '',
+                patient: patient || null,
+                expected_clinic_file_number: expectedFile,
+            },
+        });
+    };
 
     return (
-        <div className="w-full space-y-1.5">
+        <div className="w-full space-y-1.5" data-resolving={isResolving ? 'true' : 'false'}>
             {label && (
                 <label className="block text-sm font-bold text-text-primary">
                     {label}{required && <span className="text-red-500 ms-1">*</span>}
                 </label>
             )}
-            <Combobox value={selectedPatient} onChange={(p) => onChange({ target: { value: p?.id || '' } })} onClose={() => setQuery('')}>
+            <Combobox
+                value={selectedPatient}
+                onChange={handleSelect}
+                onClose={() => setQuery('')}
+                disabled={disabled}
+            >
                 <div className="relative mt-1">
                     <div className={`relative w-full overflow-hidden rounded-xl bg-surface border ${error ? 'border-red-300' : 'border-border'} focus-within:ring-2 focus-within:ring-primary/20 shadow-sm`}>
                         <ComboboxInput
                             className="w-full border-none py-3 ps-10 pe-10 text-sm font-bold text-text-primary focus:ring-0 bg-transparent outline-none placeholder:text-slate-500"
                             displayValue={(patient) => patient?.name || ''}
-                            onChange={(event) => setQuery(event.target.value)}
+                            onChange={handleInputChange}
                             placeholder={placeholder || t('common.search_patient', 'Search patient...')}
                             dir="auto"
                         />
                         <div className="absolute inset-y-0 start-0 flex items-center ps-3 pointer-events-none"><Search className="h-4 w-4 text-slate-500" /></div>
                         <div className="absolute inset-y-0 end-0 flex items-center pe-3 pointer-events-none">
-                            {remoteSearch.isFetching && debouncedQuery.length >= 2 ? <Loader2 className="h-4 w-4 animate-spin text-primary" /> : <ChevronDown className="h-4 w-4 text-slate-500" />}
+                            {isResolving ? <Loader2 className="h-4 w-4 animate-spin text-primary" /> : <ChevronDown className="h-4 w-4 text-slate-500" />}
                         </div>
                     </div>
                     <Transition as={Fragment} leave="transition ease-in duration-100" leaveFrom="opacity-100" leaveTo="opacity-0" afterLeave={() => setQuery('')}>
                         <ComboboxOptions className="absolute mt-1 max-h-64 w-full overflow-auto rounded-xl bg-white dark:bg-slate-900 py-2 text-base shadow-medium ring-1 ring-black/5 focus:outline-none sm:text-sm z-dropdown border border-border/50">
-                            {options.length === 0 && debouncedQuery !== '' ? (
+                            {options.length === 0 && normalizedQuery !== '' && !isResolving ? (
                                 <div className="py-6 px-4 text-slate-500 italic text-center text-xs font-bold">{t('common.no_results', 'No results found')}</div>
                             ) : options.map((patient) => (
                                 <ComboboxOption
@@ -64,7 +153,8 @@ export default function PatientSelect({ patients = [], value, onChange, onQuickA
                                                 <div className="flex min-w-0 flex-1 flex-col">
                                                     <span className="truncate text-sm font-bold" dir="auto">{patient.name}</span>
                                                     <span className={`text-xs font-bold ${focus ? 'text-white/70' : 'text-slate-500'}`}>
-                                                        <span dir="ltr">#{patient.file_number || patient.id}</span>{patient.phone ? <> · <span dir="ltr">{patient.phone}</span></> : null}
+                                                        <span dir="ltr">{formatFileLabel(patient, unassignedLabel)}</span>
+                                                        {(patient.phone_masked || patient.phone) ? <> · <span dir="ltr">{patient.phone_masked || patient.phone}</span></> : null}
                                                     </span>
                                                 </div>
                                             </div>

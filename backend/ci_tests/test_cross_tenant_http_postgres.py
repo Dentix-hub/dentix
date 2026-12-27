@@ -299,10 +299,18 @@ async def test_postgres_http_cross_tenant_id_substitution_is_denied():
         assert (
             await client.post(
                 "/api/v1/payments",
-                json={"patient_id": PATIENT_B, "amount": 75.0},
+                headers={
+                    "X-Client-Contract-Version": "2",
+                    "Idempotency-Key": "cross-tenant-pay-b-001",
+                },
+                json={
+                    "patient_id": PATIENT_B,
+                    "expected_clinic_file_number": "unassigned",
+                    "amount": 75.0,
+                },
             )
         ).status_code == 404
-        assert (await client.delete(f"/api/v1/payments/{PAYMENT_B}")).status_code == 404
+        assert (await client.delete(f"/api/v1/payments/{PAYMENT_B}")).status_code == 409
 
         # Attachments are patient-owned indirectly; the ID-addressable delete must not cross tenants.
         assert (await client.delete(f"/api/v1/attachments/{ATTACHMENT_B}")).status_code == 404

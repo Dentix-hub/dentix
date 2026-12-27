@@ -161,8 +161,9 @@ def _serialize_plan(plan: models.InstallmentPlan, clinic_today: date) -> dict[st
     overdue_count = 0
 
     for item in sorted(plan.items or [], key=lambda r: r.sequence_no):
+        active_allocs = [a for a in (item.allocations or []) if not getattr(a, "is_voided", False)]
         item_paid = sum(
-            (as_decimal(alloc.amount) for alloc in (item.allocations or [])),
+            (as_decimal(alloc.amount) for alloc in active_allocs),
             Decimal("0.00"),
         )
         item_paid = quantize_money(item_paid)
@@ -195,6 +196,7 @@ def _serialize_plan(plan: models.InstallmentPlan, clinic_today: date) -> dict[st
                         "id": a.id,
                         "payment_id": a.payment_id,
                         "amount": _fmt_money(a.amount),
+                        "is_voided": bool(getattr(a, "is_voided", False)),
                         "created_at": a.created_at.isoformat() if a.created_at else None,
                     }
                     for a in sorted(item.allocations or [], key=lambda r: r.id)
@@ -290,6 +292,8 @@ async def _apply_locked_allocations(
     payment = (await db.execute(pay_stmt)).scalars().first()
     if payment is None:
         raise HTTPException(status_code=404, detail="Payment not found")
+    if getattr(payment, "is_voided", False):
+        raise HTTPException(status_code=422, detail="Cannot allocate a voided payment")
     if payment.patient_id != plan.patient_id:
         raise HTTPException(status_code=422, detail="Payment belongs to a different patient")
 
@@ -310,6 +314,7 @@ async def _apply_locked_allocations(
             select(func.coalesce(func.sum(models.InstallmentPaymentAllocation.amount), 0)).where(
                 models.InstallmentPaymentAllocation.tenant_id == tenant_id,
                 models.InstallmentPaymentAllocation.payment_id == payment_id,
+                models.InstallmentPaymentAllocation.is_voided.is_(False),
             )
         )
     ).scalar_one()
@@ -347,6 +352,7 @@ async def _apply_locked_allocations(
             .where(
                 models.InstallmentPaymentAllocation.tenant_id == tenant_id,
                 models.InstallmentPaymentAllocation.installment_item_id.in_(ordered_item_ids),
+                models.InstallmentPaymentAllocation.is_voided.is_(False),
             )
             .group_by(models.InstallmentPaymentAllocation.installment_item_id)
         )
@@ -397,6 +403,7 @@ async def _apply_locked_allocations(
                 .where(
                     models.InstallmentItem.tenant_id == tenant_id,
                     models.InstallmentItem.plan_id == plan.id,
+                    models.InstallmentPaymentAllocation.is_voided.is_(False),
                 )
                 .group_by(models.InstallmentPaymentAllocation.installment_item_id)
             )
@@ -537,7 +544,10 @@ async def update_installment_items(
         edit = edits_by_id.get(item.id)
         candidate_amount = quantize_money(as_decimal(edit.amount)) if edit else quantize_money(as_decimal(item.amount))
         already_paid = quantize_money(
-            sum((as_decimal(a.amount) for a in (item.allocations or [])), Decimal("0.00"))
+            sum(
+                (as_decimal(a.amount) for a in (item.allocations or []) if not getattr(a, "is_voided", False)),
+                Decimal("0.00"),
+            )
         )
         if candidate_amount < already_paid:
             raise HTTPException(
@@ -635,9 +645,12 @@ async def allocate_existing_payment(
     plan_id: int,
     payload: InstallmentAllocateExistingRequest,
 ) -> dict[str, Any]:
+    from backend.services.billing_service import lock_patients_in_order
+
     tenant_id = await _ensure_enabled(db, current_user.tenant_id)
     plan = await _load_plan(db, tenant_id, plan_id)
     await ensure_patient_visible(db, current_user, plan.patient_id)
+    await lock_patients_in_order(db, tenant_id, [plan.patient_id])
     await _apply_locked_allocations(
         db,
         tenant_id=tenant_id,
@@ -715,7 +728,10 @@ async def list_due_installments(
     due_items: list[dict[str, Any]] = []
     for item, plan, patient in rows:
         paid_amt = quantize_money(
-            sum((as_decimal(a.amount) for a in (item.allocations or [])), Decimal("0.00"))
+            sum(
+                (as_decimal(a.amount) for a in (item.allocations or []) if not getattr(a, "is_voided", False)),
+                Decimal("0.00"),
+            )
         )
         amt = quantize_money(as_decimal(item.amount))
         status = derive_item_status(

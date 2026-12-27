@@ -43,20 +43,56 @@ async def process_event(event: DomainEvent, db=None):
 
 from prefect import task, flow
 from prefect.cache_policies import NO_CACHE
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+
+async def process_event_in_isolated_session(
+    event_id: int,
+    *,
+    session_factory,
+) -> bool:
+    """Process one claimed event on a fresh session; record failure on a separate clean session."""
+    async with session_factory() as work_session:
+        event = (
+            await work_session.execute(
+                select(DomainEvent).where(DomainEvent.id == event_id)
+            )
+        ).scalars().first()
+        if event is None:
+            return False
+        try:
+            await process_event(event, db=work_session)
+            await event_service.mark_completed(work_session, event.id)
+            logger.info("Successfully processed event %s (%s)", event.id, event.event_type)
+            return True
+        except Exception as exc:
+            await work_session.rollback()
+            err_msg = str(exc)
+
+    # Record failure on a brand-new session so a poisoned/rolled-back session
+    # never loses retry attempts or error metadata.
+    async with session_factory() as retry_session:
+        await event_service.mark_failed(retry_session, event_id, err_msg)
+    return False
+
+
 @task(retries=3, retry_delay_seconds=60, log_prints=True, cache_policy=NO_CACHE)
-async def process_pending_events(session: AsyncSession):
+async def process_pending_events(session: AsyncSession, *, session_factory=None):
     """Prefect task to process pending outbox events."""
     # Import handlers to trigger @register_handler decorators
     import backend.workers.handlers  # noqa: F401
     events = await event_service.get_pending_events(session, limit=20)
     for event in events:
+        if session_factory is not None:
+            await process_event_in_isolated_session(event.id, session_factory=session_factory)
+            continue
         try:
             await process_event(event, db=session)
             await event_service.mark_completed(session, event.id)
             logger.info(f"Successfully processed event {event.id} ({event.event_type})")
         except Exception as e:
+            await session.rollback()
             await event_service.mark_failed(session, event.id, str(e))
 
 @flow(name="outbox-event-processor", log_prints=True)

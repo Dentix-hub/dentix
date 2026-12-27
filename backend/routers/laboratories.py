@@ -1,7 +1,7 @@
 """Laboratory and lab-order management."""
 
 from decimal import Decimal
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -12,6 +12,10 @@ from backend.clinical.lab_fsm import resolve_lab_fsm_mode
 from backend.clinical.lab_alerts import get_upcoming_late_lab_alerts
 from backend.clinical.lab_performance import compute_lab_performance_metrics
 from backend.services.tenant_time_service import get_tenant_timezone
+from backend.core.client_contract import (
+    enforce_v2_financial_write_contract,
+    parse_restore_epoch_header,
+)
 from backend.core.money import as_decimal, quantize_money
 from backend.core.permissions import DOCTOR_ROLES, Permission, require_permission
 from backend.core.response import success_response
@@ -29,6 +33,7 @@ from backend.services.patient_access_service import (
     visible_patient_ids_query,
 )
 from backend.services.cache_service import invalidate_dashboard_cache
+from backend.services.financial_intent_service import FinancialIntentError, FinancialIntentService
 
 router = APIRouter()
 TREATMENT_LINK_PREFIX = "Link:LabOrder:"
@@ -226,6 +231,8 @@ async def get_lab_orders(
     laboratory_id: int = None,
     status: str = None,
     patient_id: int | None = None,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
 ):
@@ -249,7 +256,7 @@ async def get_lab_orders(
         stmt = stmt.where(models.LabOrder.status == status)
     if patient_id is not None:
         stmt = stmt.where(models.LabOrder.patient_id == patient_id)
-    stmt = stmt.order_by(models.LabOrder.order_date.desc())
+    stmt = stmt.order_by(models.LabOrder.order_date.desc(), models.LabOrder.id.desc()).offset(skip).limit(limit)
     orders = (await db.execute(stmt)).scalars().all()
 
     order_ids = [o.id for o in orders]
@@ -533,6 +540,64 @@ async def update_lab_order(
     return success_response(result)
 
 
+@router.post("/lab-orders/{order_id}/cancel")
+async def cancel_lab_order(
+    order_id: int,
+    payload: schemas.LabOrderCancelRequest,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: models.User = Depends(require_permission(Permission.LAB_WRITE)),
+):
+    existing = (
+        await db.execute(
+            select(models.LabOrder).where(
+                models.LabOrder.id == order_id,
+                models.LabOrder.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalars().first()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Lab order not found")
+    await ensure_patient_visible(db, current_user, existing.patient_id, detail="Lab order not found")
+
+    try:
+        order = await LabService(db, current_user.tenant_id).cancel_lab_order(
+            order_id,
+            settlement_decision=payload.settlement_decision,
+            supplier_credit_amount=payload.supplier_credit_amount,
+            reason=payload.reason,
+            actor_user_id=current_user.id,
+            current_user=current_user,
+            source="router",
+        )
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    invalidate_dashboard_cache(current_user.tenant_id)
+    fsm_mode = await resolve_lab_fsm_mode(db, current_user.tenant_id)
+    payment_map = await get_order_payment_map(db, current_user.tenant_id, [order.id])
+    return success_response(
+        format_lab_order_dict(
+            order,
+            paid_amount=payment_map.get(order.id, Decimal("0.00")),
+            fsm_mode=fsm_mode,
+        )
+    )
+
+
+@router.get("/laboratories/{lab_id}/payable")
+async def get_lab_payable_summary(
+    lab_id: int,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: models.User = Depends(require_permission(Permission.LAB_READ)),
+):
+    svc = LabService(db, current_user.tenant_id)
+    lab = await svc.get_laboratory(lab_id)
+    if not lab:
+        raise HTTPException(status_code=404, detail="Laboratory not found")
+    summary = await svc.get_lab_payable_and_credit(laboratory_id=lab_id)
+    return success_response({k: float(v) for k, v in summary.items()})
+
+
 @router.delete("/lab-orders/{order_id}")
 async def delete_lab_order(
     order_id: int,
@@ -768,22 +833,66 @@ async def get_lab_stats(
 
 @router.post("/laboratories/{lab_id}/payments")
 async def create_lab_payment(
+    request: Request,
     lab_id: int,
     payment: schemas.LabPaymentCreate,
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.FINANCIAL_WRITE)),
 ):
+    idempotency_key = enforce_v2_financial_write_contract(
+        request,
+        operation="lab_payment.create",
+    )
+    expected_restore_epoch = parse_restore_epoch_header(request)
+    intent = None
+    if idempotency_key and current_user.tenant_id:
+        try:
+            resolution = await FinancialIntentService.reserve_or_replay(
+                db,
+                tenant_id=current_user.tenant_id,
+                actor_id=current_user.id,
+                operation="lab_payment.create",
+                target_id=str(lab_id),
+                idempotency_key=idempotency_key,
+                payload=payment.model_dump(mode="python"),
+                expected_restore_epoch=expected_restore_epoch,
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        if resolution.replayed:
+            lp_id = (resolution.result_ref or {}).get("lab_payment_id")
+            orig = (
+                await db.execute(
+                    select(models.LabPayment).where(
+                        models.LabPayment.id == lp_id,
+                        models.LabPayment.tenant_id == current_user.tenant_id,
+                    )
+                )
+            ).scalars().first()
+            return success_response(orig if orig else resolution.result_ref)
+        intent = resolution.intent
+
     try:
         db_payment = await LabService(db, current_user.tenant_id).create_lab_payment(lab_id, payment)
     except LabServiceError as exc:
+        await db.rollback()
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    invalidate_dashboard_cache(current_user.tenant_id)
+    if intent is not None:
+        await LabService(db, current_user.tenant_id).complete_financial_intent(
+            intent,
+            {"lab_payment_id": db_payment.id, "laboratory_id": lab_id, "amount": str(db_payment.amount)},
+        )
+    else:
+        invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(db_payment)
 
 
 @router.get("/laboratories/{lab_id}/payments")
 async def get_lab_payments(
     lab_id: int,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.FINANCIAL_READ)),
 ):
@@ -794,7 +903,9 @@ async def get_lab_payments(
                 models.LabPayment.laboratory_id == lab_id,
                 models.LabPayment.tenant_id == current_user.tenant_id,
             )
-            .order_by(models.LabPayment.date.desc())
+            .order_by(models.LabPayment.date.desc(), models.LabPayment.id.desc())
+            .offset(skip)
+            .limit(limit)
         )
     ).scalars().all()
     return success_response(payments)

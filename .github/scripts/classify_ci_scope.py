@@ -81,6 +81,93 @@ HIGH_RISK_KEYWORDS_GOVERNANCE = [
     "ruff.toml", ".pre-commit-config",
 ]
 
+# Explicit service/domain routing for PR-01 (T-003): maps the 8 core services + AI
+# to their relevant PostgreSQL CI suites so changes never skip DB verification.
+SERVICE_KEYWORDS_ACCOUNTING = [
+    "accounting", "finance_parity", "finance_report", "finance_summary",
+    "patient_account_adjustment", "ledger",
+]
+SERVICE_KEYWORDS_INVENTORY = [
+    "inventory", "stock_item", "stock_movement", "material_session",
+    "material_category", "material_categories", "warehouse", "batch",
+]
+SERVICE_KEYWORDS_LAB = [
+    "lab", "labs", "lab_order", "lab_payment", "lab_fsm", "lab_late_push",
+    "laboratory", "laboratories",
+]
+SERVICE_KEYWORDS_ONBOARDING = [
+    "onboarding",
+]
+SERVICE_KEYWORDS_APPOINTMENT = [
+    "appointment", "appointments", "next_visit",
+]
+SERVICE_KEYWORDS_PATIENT = [
+    "patient", "patients", "patient_access", "patient_search",
+]
+SERVICE_KEYWORDS_TREATMENT = [
+    "treatment", "treatments", "treatment_plan", "treatment_mining",
+]
+SERVICE_KEYWORDS_INSTALLMENT = [
+    "installment", "installments",
+]
+SERVICE_KEYWORDS_AI = [
+    "ai_accounting", "ai_provider", "ai_tool", "assistant",
+]
+
+_SERVICE_KEYWORD_FAMILIES = [
+    ("accounting", SERVICE_KEYWORDS_ACCOUNTING),
+    ("inventory", SERVICE_KEYWORDS_INVENTORY),
+    ("lab", SERVICE_KEYWORDS_LAB),
+    ("onboarding", SERVICE_KEYWORDS_ONBOARDING),
+    ("appointment", SERVICE_KEYWORDS_APPOINTMENT),
+    ("patient", SERVICE_KEYWORDS_PATIENT),
+    ("treatment", SERVICE_KEYWORDS_TREATMENT),
+    ("installment", SERVICE_KEYWORDS_INSTALLMENT),
+    ("ai", SERVICE_KEYWORDS_AI),
+]
+
+SERVICE_PG_SUITE_MAP: Dict[str, List[str]] = {
+    "accounting": [
+        "backend/ci_tests/test_finance_postgres_smoke.py",
+        "backend/ci_tests/test_tenant_archive_restore_pg.py",
+    ],
+    "inventory": [
+        "backend/tests/test_material_categories_isolation.py",
+        "backend/ci_tests/test_pr00_synthetic_and_audits_pg.py",
+    ],
+    "lab": [
+        "backend/ci_tests/test_lab_payment_concurrency_postgres.py",
+        "backend/ci_tests/test_lab_shade_material_postgres.py",
+        "backend/ci_tests/test_treatment_lab_atomic_pg.py",
+    ],
+    "onboarding": [
+        "backend/ci_tests/test_auth_bootstrap_rls_probe.py",
+        "backend/ci_tests/test_child_tenant_rls_postgres.py",
+    ],
+    "appointment": [
+        "backend/ci_tests/test_appointment_concurrency_postgres.py",
+        "backend/ci_tests/test_clinical_commands_concurrency_postgres.py",
+    ],
+    "patient": [
+        "backend/ci_tests/test_patient_delete_postgres.py",
+        "backend/ci_tests/test_cross_tenant_http_postgres.py",
+        "backend/ci_tests/test_pr00_synthetic_and_audits_pg.py",
+    ],
+    "treatment": [
+        "backend/ci_tests/test_treatment_lab_atomic_pg.py",
+        "backend/ci_tests/test_clinical_commands_concurrency_postgres.py",
+        "backend/tests/test_treatment_mining.py",
+    ],
+    "installment": [
+        "backend/tests/test_installments.py",
+        "backend/ci_tests/test_finance_postgres_smoke.py",
+    ],
+    "ai": [
+        "backend/ai/tests/",
+        "backend/tests/test_assistant_conversations_api_postgres.py",
+    ],
+}
+
 # Combine all keyword families for fast iteration
 _ALL_KEYWORD_FAMILIES = [
     ("auth",              HIGH_RISK_KEYWORDS_AUTH),
@@ -192,7 +279,7 @@ def parse_labels(labels_input: Union[str, List[str], None]) -> List[str]:
             elif isinstance(obj, dict) and "name" in obj:
                 return [obj["name"]]
         except Exception:
-            return [l.strip() for l in labels_input.split(",") if l.strip()]
+            return [label.strip() for label in labels_input.split(",") if label.strip()]
     return []
 
 
@@ -219,6 +306,20 @@ def _keyword_scan(path: str) -> Dict[str, bool]:
     return hits
 
 
+def _service_scan(path: str) -> Dict[str, bool]:
+    """Scan a path for the 8 core service domains plus AI."""
+    normalized_path = _normalize_path_tokens(path)
+    hits: Dict[str, bool] = {}
+    if path.lower().startswith("backend/ai/"):
+        hits["ai"] = True
+    for domain, keywords in _SERVICE_KEYWORD_FAMILIES:
+        for kw in keywords:
+            if _contains_keyword(normalized_path, kw):
+                hits[domain] = True
+                break
+    return hits
+
+
 def _normalize_branch(branch: str) -> str:
     value = str(branch or "").strip()
     prefix = "refs/heads/"
@@ -235,14 +336,14 @@ def classify_files(
     target_branch: str = "staging",
     source_branch: str = "",
     labels: Union[str, List[str], None] = None,
-) -> Dict[str, bool]:
-    """Classify the changed files and event context into boolean CI flags."""
+) -> Dict[str, Union[bool, List[str]]]:
+    """Classify the changed files and event context into deterministic CI flags."""
     label_list = parse_labels(labels)
 
     normalized_files = [str(path).replace("\\", "/").strip() for path in changed_files]
     changed_files = [path for path in normalized_files if path]
 
-    classification = {
+    classification: Dict[str, Union[bool, List[str]]] = {
         "frontend": False,
         "backend": False,
         "mobile": False,
@@ -259,7 +360,31 @@ def classify_files(
         "workflow_governance": False,
         "docs_only": False,
         "force_full": False,
+        "accounting": False,
+        "inventory": False,
+        "lab": False,
+        "onboarding": False,
+        "appointment": False,
+        "patient": False,
+        "treatment": False,
+        "installment": False,
+        "ai": False,
+        "pg_required": False,
+        "pg_suites": [],
     }
+    selected_pg_suites: Set[str] = set()
+
+    def _finalize() -> Dict[str, Union[bool, List[str]]]:
+        if classification["force_full"]:
+            classification["pg_required"] = True
+            classification["pg_suites"] = ["full"]
+        elif selected_pg_suites:
+            classification["pg_required"] = True
+            classification["pg_suites"] = sorted(selected_pg_suites)
+        else:
+            classification["pg_required"] = False
+            classification["pg_suites"] = []
+        return classification
 
     normalized_target = _normalize_branch(target_branch)
     normalized_source = _normalize_branch(source_branch)
@@ -275,7 +400,7 @@ def classify_files(
     # ── Rule 2: Manual dispatch always forces full ──
     if event_name == "workflow_dispatch":
         classification["force_full"] = True
-        return classification
+        return _finalize()
 
     # ── Rule 3: High-risk labels force full ──
     for label in label_list:
@@ -292,12 +417,12 @@ def classify_files(
         and _is_trusted_promotion_source(normalized_source)
         and not classification["force_full"]
     ):
-        return classification
+        return _finalize()
 
     # ── Rule 5: No changed files → fail-safe full ──
     if not changed_files:
         classification["force_full"] = True
-        return classification
+        return _finalize()
 
     unrecognized = []
     docs_files = []
@@ -358,6 +483,15 @@ def classify_files(
             subsystem = "frontend" if path_lower.startswith("frontend/") else "backend"
             classification[subsystem] = True
             classification["force_full"] = True
+
+        # ── Service/domain routing for the 8 core services + AI ──
+        if not path_str.startswith("docs/") and not path_str.endswith(".md"):
+            service_hits = _service_scan(path_str)
+            for domain in service_hits:
+                classification[domain] = True
+                selected_pg_suites.update(SERVICE_PG_SUITE_MAP.get(domain, []))
+                if path_str.startswith("backend/"):
+                    classification["backend"] = True
 
         # ── Keyword-based high-risk scan (primary ambiguity fail-safe) ──
         kw_hits = _keyword_scan(path_str)
@@ -445,7 +579,7 @@ def classify_files(
     if len(docs_files) == len(changed_files) and not classification["force_full"]:
         classification["docs_only"] = True
 
-    return classification
+    return _finalize()
 
 
 def main():
@@ -472,6 +606,11 @@ def main():
         labels=labels,
     )
 
+    def _fmt(val: Union[bool, List[str]]) -> str:
+        if isinstance(val, list):
+            return ",".join(val)
+        return str(val).lower()
+
     if args.output_format == "json":
         print(json.dumps(result, indent=2))
     elif args.output_format == "github-output":
@@ -479,19 +618,19 @@ def main():
         if output_file:
             with open(output_file, "a", encoding="utf-8") as f:
                 for k, v in result.items():
-                    f.write(f"{k}={str(v).lower()}\n")
+                    f.write(f"{k}={_fmt(v)}\n")
         else:
             for k, v in result.items():
-                print(f"{k}={str(v).lower()}")
+                print(f"{k}={_fmt(v)}")
     elif args.output_format == "github-env":
         env_file = os.getenv("GITHUB_ENV")
         if env_file:
             with open(env_file, "a", encoding="utf-8") as f:
                 for k, v in result.items():
-                    f.write(f"CI_SCOPE_{k.upper()}={str(v).lower()}\n")
+                    f.write(f"CI_SCOPE_{k.upper()}={_fmt(v)}\n")
         else:
             for k, v in result.items():
-                print(f"CI_SCOPE_{k.upper()}={str(v).lower()}")
+                print(f"CI_SCOPE_{k.upper()}={_fmt(v)}")
 
 
 if __name__ == "__main__":

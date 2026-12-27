@@ -547,6 +547,7 @@
         "no_search_results": "No matching patients found",
         "no_search_results_hint": "Check the spelling of the name or phone number",
         "assigned_doctor": "Assigned Doctor",
+        "unassigned_file": "Unassigned",
         "load_more": "Load More",
         "update_success": "Patient updated successfully",
         "exact_dob_known": "Exact date of birth is known",
@@ -972,6 +973,9 @@
             "deleting": "Deleting...",
             "delete_success": "Appointment deleted",
             "delete_error": "Failed to delete appointment",
+            "deep_link_not_found": "Appointment could not be found.",
+            "deep_link_error": "Failed to load requested appointment.",
+            "incomplete_range": "Could not load the full appointment range. Some appointments may be missing.",
             "voice_unsupported": "Voice recognition not supported"
         },
         "treatments_count": "Treatments Count",

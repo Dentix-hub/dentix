@@ -30,11 +30,13 @@ async def create_restore_preview(db, *, tenant_id, actor_id, archive, installati
     if header.get('schema_revision') not in supported_revisions:
         raise ArchiveError('إصدار قاعدة بيانات النسخة الاحتياطية غير مدعوم')
     payload = adapt_archive_version(payload, header.get('schema_revision'))
+    from backend.services.tenant_archive_legacy import missing_legacy_sections
+    missing = missing_legacy_sections(payload)
     data, staff_mapping = await validate_archive_compatibility(
         db, payload, tenant_id=tenant_id, external_ids=external_ids,
     )
     counts = {name: len(rows) for name, rows in data.items()}
-    if not archive_counts_match(header.get('counts'), data):
+    if not archive_counts_match(header.get('counts'), data, missing_sections=missing):
         raise ArchiveError('أعداد سجلات النسخة الاحتياطية غير متطابقة')
     # The envelope itself is authenticated ciphertext, never plaintext JSON.
     confirmation = secrets.token_urlsafe(32)

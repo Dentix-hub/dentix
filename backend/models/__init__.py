@@ -35,6 +35,13 @@ from .clinical import (
     TreatmentSession,
 )
 from .financial import Payment, Expense, SalaryPayment, LabPayment, PatientAccountAdjustment
+from .financial_intent import FinancialIntent
+from .commission import (
+    PaymentAllocation,
+    DoctorCompensationPolicy,
+    CommissionPeriodLock,
+    DoctorCommissionPosting,
+)
 from .price_list import PriceList, PriceListItem, InsuranceProvider, PriceListType
 from .system import (
     AuditLog,
@@ -65,6 +72,7 @@ from .inventory import (
     TreatmentMaterialUsage,
 )
 from .domain_event import DomainEvent
+from .number_counter import TenantNumberCounter
 from .processed_event import ProcessedEvent
 from .state_transition_audit import StateTransitionAudit
 from .treatment_recovery_outreach import TreatmentRecoveryOutreach

@@ -3059,10 +3059,21 @@ class CareSessionService:
         # appointment CRUD so follow-ups cannot double-book a doctor or patient.
         from backend.crud.appointment import check_appointment_conflict
         from backend.services.tenant_time_service import get_tenant_timezone
-        from backend.utils.tenant_time import to_clinic_local_naive
+        from backend.utils.tenant_time import (
+            InvalidClinicLocalTimeError,
+            validate_and_normalize_clinic_datetime,
+        )
 
         timezone_name = await get_tenant_timezone(self.db, self.tenant_id)
-        local_start = to_clinic_local_naive(data.date_time, timezone_name)
+        try:
+            local_start, _dst_meta = validate_and_normalize_clinic_datetime(
+                data.date_time, timezone_name
+            )
+        except InvalidClinicLocalTimeError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": exc.code, "message": str(exc)},
+            ) from exc
         await check_appointment_conflict(
             db=self.db,
             tenant_id=self.tenant_id,

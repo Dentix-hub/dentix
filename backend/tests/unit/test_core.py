@@ -119,8 +119,21 @@ class TestHealthChecks:
         assert response.status_code == 200
         assert response.json()["status"] == "alive"
 
-    def test_readiness_probe_returns_ready(self, client):
-        """Test Kubernetes readiness probe."""
+    def test_readiness_probe_returns_ready(self, client, db_session):
+        """Test Kubernetes readiness probe with current compatible Alembic revision."""
+        from sqlalchemy import text
+        from backend.routers.health import DEFAULT_COMPATIBLE_SCHEMA_REVISIONS
+
+        db_session.execute(
+            text("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) NOT NULL)")
+        )
+        db_session.execute(text("DELETE FROM alembic_version"))
+        db_session.execute(
+            text("INSERT INTO alembic_version (version_num) VALUES (:rev)"),
+            {"rev": next(iter(DEFAULT_COMPATIBLE_SCHEMA_REVISIONS))},
+        )
+        db_session.commit()
+
         response = client.get("/api/v1/health/ready")
 
         assert response.status_code == 200

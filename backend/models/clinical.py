@@ -1,4 +1,5 @@
 from datetime import timezone
+from decimal import Decimal
 import re
 from typing import Optional
 from .base import (
@@ -375,6 +376,10 @@ class LabOrder(Base):
         CheckConstraint(
             "price_to_patient >= 0", name="ck_lab_orders_patient_price_nonnegative"
         ),
+        CheckConstraint(
+            "supplier_credit_amount >= 0",
+            name="ck_lab_orders_supplier_credit_nonnegative",
+        ),
     )
 
     __rls_policies__ = [
@@ -415,6 +420,13 @@ class LabOrder(Base):
     material = Column(String, nullable=True)
     cost = Column(Numeric(14, 2), default=0.0)
     price_to_patient = Column(Numeric(14, 2), default=0.0)
+    supplier_credit_amount = Column(
+        Numeric(14, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default=text("0.00"),
+    )
+    cancellation_settlement_policy = Column(String(32), nullable=True)
     status = Column(String, default="pending")
     revision_count = Column(Integer, nullable=False, default=0, server_default=text("0"))
     notes = Column(Text, nullable=True)

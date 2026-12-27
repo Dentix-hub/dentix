@@ -121,6 +121,7 @@ async def export_summary_csv(
 async def export_patient_accounts_csv(
     search: Optional[str] = Query(None, max_length=200),
     patient_id: Optional[int] = Query(None, ge=1),
+    file_number: Optional[int] = Query(None, ge=1),
     outstanding_only: bool = Query(False),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
@@ -132,6 +133,12 @@ async def export_patient_accounts_csv(
         raise HTTPException(status_code=400, detail="Both start_date and end_date are required together")
 
     tenant_id = require_tenant_id(current_user)
+    resolved_patient_id = patient_id
+    if file_number is not None and resolved_patient_id is None:
+        from backend.services.patient_identity_service import resolve_patient_by_file_number
+
+        matched = await resolve_patient_by_file_number(db, tenant_id, file_number)
+        resolved_patient_id = matched.id if matched is not None else -1
     service = AccountingService(db, tenant_id)
     start = end = None
     if start_date and end_date:
@@ -145,9 +152,9 @@ async def export_patient_accounts_csv(
     batch_size = 200
     total = None
     summary = {}
-    while total is None or skip < total:
+    while resolved_patient_id != -1 and (total is None or skip < total):
         page = await service.get_patients_report(
-            patient_id=patient_id,
+            patient_id=resolved_patient_id,
             search=search,
             outstanding_only=outstanding_only,
             start=start,

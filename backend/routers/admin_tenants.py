@@ -342,15 +342,30 @@ async def purge_deleted_patients(
     )
     deleted_patients = list(res_patients.scalars().all())
 
-    count = len(deleted_patients)
+    from backend.core.financial_containment import (
+        LinkedPatientDeletionBlockedError,
+        patient_has_financial_history,
+    )
+
+    purged_count = 0
+    skipped_linked_financial_count = 0
     for patient in deleted_patients:
-        await db.delete(patient)
+        try:
+            if await patient_has_financial_history(db, patient.id, tenant_id):
+                raise LinkedPatientDeletionBlockedError()
+            await db.delete(patient)
+            purged_count += 1
+        except LinkedPatientDeletionBlockedError:
+            skipped_linked_financial_count += 1
 
     await db.commit()
 
     return success_response(
-        data={"purged_count": count},
-        message=f"تم حذف {count} مريض نهائياً"
+        data={
+            "purged_count": purged_count,
+            "skipped_linked_financial_count": skipped_linked_financial_count,
+        },
+        message=f"تم حذف {purged_count} مريض نهائياً (تم تخطي {skipped_linked_financial_count} لوجود سجل مالي)"
     )
 
 

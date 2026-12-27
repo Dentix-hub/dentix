@@ -8,6 +8,20 @@ from backend import models
 from backend.services.tenant_archive_registry import ARCHIVE_COLUMNS, STAFF_REFERENCE_COLUMNS
 
 
+SAFE_CLINIC_SETTINGS_COLUMNS = (
+    "name",
+    "logo",
+    "timezone",
+    "doctor_name",
+    "doctor_title",
+    "clinic_address",
+    "clinic_phone",
+    "contact_phone",
+    "print_header_image",
+    "print_footer_image",
+)
+
+
 def _serialize(value):
     if isinstance(value, (datetime, date)):
         return value.isoformat()
@@ -82,7 +96,33 @@ async def export_clinic_archive_data(db, tenant_id, *, validate_restore=True):
         {column: _serialize(row[column]) for column in STAFF_REFERENCE_COLUMNS}
         for row in user_rows
     ]
+    tenant_row = (
+        await db.execute(
+            select(
+                *[models.Tenant.__table__.c[col] for col in SAFE_CLINIC_SETTINGS_COLUMNS]
+            ).where(models.Tenant.id == tenant_id)
+        )
+    ).mappings().one_or_none()
+    clinic_settings = (
+        {col: _serialize(tenant_row[col]) for col in SAFE_CLINIC_SETTINGS_COLUMNS}
+        if tenant_row is not None
+        else None
+    )
+    counter_rows = (
+        await db.execute(
+            select(
+                models.TenantNumberCounter.kind,
+                models.TenantNumberCounter.last_issued,
+            ).where(models.TenantNumberCounter.tenant_id == tenant_id)
+        )
+    ).all()
+    counter_floors = {str(kind): int(last_issued or 0) for kind, last_issued in counter_rows}
+
     payload = {'data': result}
+    if clinic_settings is not None:
+        payload['clinic_settings'] = clinic_settings
+    if counter_floors:
+        payload['counter_floors'] = counter_floors
     # T037: assert on the *produced* archive that no assistant conversation,
     # draft, temporary request content, quota or reservation section slipped in.
     from backend.services.assistant_restore_barrier import (

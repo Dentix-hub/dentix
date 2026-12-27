@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Optional
+from typing import Iterable, Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +21,51 @@ from backend.services.tenant_time_service import (
     TenantTimeContext,
     get_tenant_time_context,
 )
+from backend.utils.audit_logger import log_admin_action
 from backend.utils.tenant_time import tenant_day_utc_bounds_naive, utc_now_naive
+
+
+class PaymentAlreadyVoidedError(Exception):
+    """Raised when attempting to void an already-voided payment."""
+
+    code = "payment_already_voided"
+
+
+class PaymentVoidConflictError(Exception):
+    """Raised when voiding a payment would violate unspent paid balance."""
+
+    code = "payment_void_exceeds_unspent_paid_balance"
+
+
+def _is_postgres_session(db: AsyncSession) -> bool:
+    bind = getattr(db, "bind", None)
+    if bind is None:
+        sync_sess = getattr(db, "sync_session", None)
+        bind = getattr(sync_sess, "bind", None) if sync_sess is not None else None
+    dialect = getattr(bind, "dialect", None) if bind is not None else None
+    return getattr(dialect, "name", None) == "postgresql"
+
+
+async def lock_patients_in_order(
+    db: AsyncSession,
+    tenant_id: int,
+    patient_ids: Iterable[int],
+) -> list[models.Patient]:
+    """Acquire row locks on participating patients in deterministic ascending id order."""
+    ordered_ids = sorted({int(pid) for pid in patient_ids if pid is not None})
+    if not ordered_ids:
+        return []
+    stmt = (
+        select(models.Patient)
+        .where(
+            models.Patient.tenant_id == tenant_id,
+            models.Patient.id.in_(ordered_ids),
+        )
+        .order_by(models.Patient.id.asc())
+    )
+    if _is_postgres_session(db):
+        stmt = stmt.with_for_update()
+    return list((await db.execute(stmt)).scalars().all())
 
 
 class BillingService:
@@ -123,6 +167,8 @@ class BillingService:
         if payment.amount <= 0:
             raise ValueError("Payment amount must be greater than zero")
 
+        await lock_patients_in_order(self.db, self.tenant_id, [payment.patient_id])
+
         patient_stmt = select(models.Patient).where(
             models.Patient.id == payment.patient_id,
             models.Patient.tenant_id == self.tenant_id,
@@ -131,6 +177,17 @@ class BillingService:
         patient = (await self.db.execute(patient_stmt)).scalars().first()
         if not patient:
             raise ValueError("Patient not found")
+
+        expected_file = getattr(payment, "expected_clinic_file_number", None)
+        if expected_file is not None:
+            from backend.services.patient_identity_service import verify_patient_identity
+
+            await verify_patient_identity(
+                self.db,
+                self.tenant_id,
+                payment.patient_id,
+                expected_clinic_file_number=expected_file,
+            )
 
         # Payment.date is optional in the API. Materialize it here instead of
         # relying on a SQLAlchemy column default after PaymentCreate has already
@@ -185,6 +242,171 @@ class BillingService:
         if defer_post_commit_effects:
             crud_kwargs["defer_post_commit_effects"] = True
         return await billing_crud.create_payment(**crud_kwargs)
+
+    async def void_payment(
+        self,
+        payment_id: int,
+        actor_user: models.User,
+        *,
+        reason: str | None = None,
+        commit: bool = True,
+    ) -> models.Payment:
+        """Auditably void a payment, reversing linked installment allocations once."""
+        from backend.services.cache_service import invalidate_dashboard_cache
+
+        await self.ensure_commercial_writes_enabled()
+
+        # First locate patient_id so we lock Patient BEFORE Payment (matches refund/transfer lock order).
+        owner_stmt = select(models.Payment.patient_id).where(
+            models.Payment.id == payment_id,
+            models.Payment.tenant_id == self.tenant_id,
+        )
+        patient_id = (await self.db.execute(owner_stmt)).scalar_one_or_none()
+        if patient_id is None:
+            raise LookupError("Payment not found")
+
+        await lock_patients_in_order(self.db, self.tenant_id, [patient_id])
+
+        pay_stmt = select(models.Payment).where(
+            models.Payment.id == payment_id,
+            models.Payment.tenant_id == self.tenant_id,
+        )
+        if _is_postgres_session(self.db):
+            pay_stmt = pay_stmt.with_for_update()
+        payment = (await self.db.execute(pay_stmt)).scalars().first()
+        if payment is None:
+            raise LookupError("Payment not found")
+        if bool(payment.is_voided):
+            raise PaymentAlreadyVoidedError("Payment is already voided.")
+
+        # Compute unspent paid balance strictly from active payments and adjustments.
+        active_pay_stmt = select(func.coalesce(func.sum(models.Payment.amount), 0)).where(
+            models.Payment.tenant_id == self.tenant_id,
+            models.Payment.patient_id == patient_id,
+            models.Payment.is_voided.is_(False),
+        )
+        active_paid = quantize_money(as_decimal((await self.db.execute(active_pay_stmt)).scalar()))
+        adj = await query_adjustment_summary_totals(
+            self.db,
+            self.tenant_id,
+            patient_id=patient_id,
+        )
+        net_paid = quantize_money(active_paid + adj["cash_delta"])
+        payment_amount = quantize_money(as_decimal(payment.amount))
+        if net_paid - payment_amount < Decimal("0.00"):
+            raise PaymentVoidConflictError(
+                "Cannot void payment because its funds have already been refunded or transferred."
+            )
+
+        now_naive = utc_now_naive()
+        now_aware = datetime.now(timezone.utc)
+        payment.is_voided = True
+        payment.voided_at = now_naive
+        payment.voided_by_user_id = getattr(actor_user, "id", None)
+        payment.void_reason = reason
+
+        # Reverse active installment allocations once (keep original records for audit trail).
+        alloc_stmt = (
+            select(models.InstallmentPaymentAllocation)
+            .where(
+                models.InstallmentPaymentAllocation.tenant_id == self.tenant_id,
+                models.InstallmentPaymentAllocation.payment_id == payment.id,
+                models.InstallmentPaymentAllocation.is_voided.is_(False),
+            )
+            .order_by(models.InstallmentPaymentAllocation.id.asc())
+        )
+        if _is_postgres_session(self.db):
+            alloc_stmt = alloc_stmt.with_for_update()
+        active_allocs = list((await self.db.execute(alloc_stmt)).scalars().all())
+        affected_item_ids: set[int] = set()
+        for alloc in active_allocs:
+            alloc.is_voided = True
+            alloc.voided_at = now_aware
+            alloc.void_reason = reason
+            affected_item_ids.add(int(alloc.installment_item_id))
+
+        await self.db.flush()
+
+        # Re-open completed plans whose active allocations no longer cover all items.
+        if affected_item_ids:
+            plan_ids = list(
+                (
+                    await self.db.execute(
+                        select(models.InstallmentItem.plan_id)
+                        .where(
+                            models.InstallmentItem.tenant_id == self.tenant_id,
+                            models.InstallmentItem.id.in_(affected_item_ids),
+                        )
+                        .distinct()
+                    )
+                ).scalars().all()
+            )
+            if plan_ids:
+                plan_stmt = (
+                    select(models.InstallmentPlan)
+                    .where(
+                        models.InstallmentPlan.tenant_id == self.tenant_id,
+                        models.InstallmentPlan.id.in_(sorted(plan_ids)),
+                        models.InstallmentPlan.status == "completed",
+                    )
+                    .order_by(models.InstallmentPlan.id.asc())
+                )
+                if _is_postgres_session(self.db):
+                    plan_stmt = plan_stmt.with_for_update()
+                for plan in (await self.db.execute(plan_stmt)).scalars().all():
+                    plan_items = (
+                        await self.db.execute(
+                            select(models.InstallmentItem.id, models.InstallmentItem.amount).where(
+                                models.InstallmentItem.tenant_id == self.tenant_id,
+                                models.InstallmentItem.plan_id == plan.id,
+                            )
+                        )
+                    ).all()
+                    alloc_totals = dict(
+                        (
+                            await self.db.execute(
+                                select(
+                                    models.InstallmentPaymentAllocation.installment_item_id,
+                                    func.coalesce(func.sum(models.InstallmentPaymentAllocation.amount), 0),
+                                )
+                                .join(
+                                    models.InstallmentItem,
+                                    models.InstallmentPaymentAllocation.installment_item_id == models.InstallmentItem.id,
+                                )
+                                .where(
+                                    models.InstallmentItem.tenant_id == self.tenant_id,
+                                    models.InstallmentItem.plan_id == plan.id,
+                                    models.InstallmentPaymentAllocation.is_voided.is_(False),
+                                )
+                                .group_by(models.InstallmentPaymentAllocation.installment_item_id)
+                            )
+                        ).all()
+                    )
+                    if not all(
+                        quantize_money(as_decimal(alloc_totals.get(iid, 0))) >= quantize_money(as_decimal(amt))
+                        for iid, amt in plan_items
+                    ):
+                        plan.status = "active"
+
+        log_admin_action(
+            db=self.db,
+            admin_user=actor_user,
+            action="void",
+            entity_type="payment",
+            entity_id=payment.id,
+            details=f"Voided payment #{payment.id} (receipt #{payment.receipt_number}) amount={payment_amount}",
+            old_value={"is_voided": False, "amount": str(payment_amount)},
+            new_value={"is_voided": True, "void_reason": reason},
+            tenant_id=self.tenant_id,
+        )
+
+        if commit:
+            await self.db.commit()
+            await self.db.refresh(payment)
+            invalidate_dashboard_cache(self.tenant_id)
+        else:
+            await self.db.flush()
+        return payment
 
     # --- Revenue Calculations ---
     async def _calculate_revenue(self, for_today: bool = False) -> float:
@@ -282,6 +504,7 @@ class BillingService:
             .where(
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                models.Payment.is_voided.is_(False),
             )
         )
         stmt = self._apply_patient_scope(stmt)
@@ -372,6 +595,7 @@ class BillingService:
             .where(
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                models.Payment.is_voided.is_(False),
             )
         )
         revenue_stmt = self._apply_patient_scope(revenue_stmt)
@@ -409,6 +633,7 @@ class BillingService:
             .where(
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                models.Payment.is_voided.is_(False),
             )
         )
         revenue_stmt = self._apply_patient_scope(revenue_stmt)

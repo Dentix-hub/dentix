@@ -61,7 +61,7 @@ test.describe('Dentix Critical Path', () => {
     await searchBox.fill(`احمد E2E ${suffix}`);
     await expect(page.getByText(patientName, { exact: true }).first()).toBeVisible({ timeout: 10000 });
 
-    await searchBox.fill(`#${patient.id}`);
+    await searchBox.fill(`#${patient.clinic_file_number ?? patient.id}`);
     await expect(page.getByText(patientName, { exact: true }).first()).toBeVisible({ timeout: 10000 });
 
     await searchBox.fill(egyptInternationalPhone(patientPhone));
@@ -79,7 +79,7 @@ test.describe('Dentix Critical Path', () => {
     await directorySearch.fill(`no-patient-${Date.now()}`);
     await expect(page.getByText(/No matching patient|لا يوجد مريض مطابق/i)).toBeVisible({ timeout: 10000 });
 
-    await directorySearch.fill(`#${patient.id}`);
+    await directorySearch.fill(`#${patient.clinic_file_number ?? patient.id}`);
     await expect(page.getByText(patientName, { exact: true }).first()).toBeVisible({ timeout: 10000 });
     await page.getByRole('button', { name: /More actions|المزيد من الإجراءات/i }).first().click();
     await page.getByRole('menuitem', { name: /Archive patient|أرشفة المريض/i }).click();

@@ -40,54 +40,116 @@ async def known_global_references(db):
     return {'material_categories': set(categories), 'procedures': set(procedures)}
 
 
+async def _execute_confirmed_restore(
+    tx_db,
+    *,
+    tenant_id,
+    operation_id,
+    installation_id,
+    keys,
+    supported_revisions,
+    max_bytes,
+    external_ids,
+):
+    operation = (await tx_db.execute(select(models.TenantDataOperation).where(
+        models.TenantDataOperation.tenant_id == tenant_id,
+        models.TenantDataOperation.id == operation_id,
+    ).with_for_update())).scalar_one_or_none()
+    if operation is None or operation.kind != 'restore' or operation.status != 'confirmed' or not operation.encrypted_payload:
+        raise ArchiveError('عملية الاستعادة غير صالحة أو سبق تنفيذها')
+    expires = operation.expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if expires <= datetime.now(timezone.utc):
+        raise ArchiveError('انتهت صلاحية عملية الاستعادة')
+    if len(operation.encrypted_payload) > ((max_bytes + 2) // 3) * 4:
+        raise ArchiveError('حجم النسخة الاحتياطية أكبر من الحد المسموح')
+    try:
+        archive = base64.b64decode(operation.encrypted_payload, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ArchiveError('ملف النسخة الاحتياطية غير صالح') from exc
+    if not hmac.compare_digest(hashlib.sha256(archive).hexdigest(), operation.archive_digest):
+        raise ArchiveError('ملف الاستعادة لا يطابق الملف الذي تمت معاينته')
+    header, payload = decode_archive(archive, tenant_id=tenant_id, installation_id=installation_id, keys=keys, max_bytes=max_bytes)
+    if header.get('schema_revision') not in supported_revisions:
+        raise ArchiveError('إصدار قاعدة بيانات النسخة الاحتياطية غير مدعوم')
+    payload = adapt_archive_version(payload, header.get('schema_revision'))
+    missing = missing_legacy_sections(payload)
+    data, staff = await validate_archive_compatibility(
+        tx_db, payload, tenant_id=tenant_id, external_ids=external_ids,
+    )
+    if not archive_counts_match(header.get('counts'), data, missing_sections=missing):
+        raise ArchiveError('أعداد سجلات النسخة الاحتياطية غير متطابقة')
+    # T037: clinic-archive barrier. Assistant state is excluded from the
+    # payload, but live nullable references to archived patients/care
+    # sessions must be detached before business rows are replaced. This is
+    # tenant-scoped and never deletes assistant content or counters.
+    from backend.services.assistant_restore_barrier import (
+        detach_assistant_context_for_clinic_restore,
+    )
+    await detach_assistant_context_for_clinic_restore(tx_db, tenant_id=tenant_id)
+    counts, mapping = await replace_clinic_business_data(
+        tx_db,
+        tenant_id=tenant_id,
+        data=data,
+        staff_mapping=staff,
+        external_ids=external_ids,
+        missing_sections=missing,
+        clinic_settings=payload.get('clinic_settings'),
+        archived_counter_floors=payload.get('counter_floors'),
+    )
+    operation.status = 'completed'
+    operation.encrypted_payload = None
+    operation.completed_at = datetime.now(timezone.utc)
+    await tx_db.commit()
+    return counts, mapping
+
+
 async def run_confirmed_restore(db, *, tenant_id, operation_id, installation_id, keys, supported_revisions, max_bytes):
     """Restore atomically; record failure only after the business rollback."""
     try:
-        operation = (await db.execute(select(models.TenantDataOperation).where(
-            models.TenantDataOperation.tenant_id == tenant_id,
-            models.TenantDataOperation.id == operation_id,
-        ).with_for_update())).scalar_one_or_none()
-        if operation is None or operation.kind != 'restore' or operation.status != 'confirmed' or not operation.encrypted_payload:
-            raise ArchiveError('عملية الاستعادة غير صالحة أو سبق تنفيذها')
-        expires = operation.expires_at
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
-        if expires <= datetime.now(timezone.utc):
-            raise ArchiveError('انتهت صلاحية عملية الاستعادة')
-        if len(operation.encrypted_payload) > ((max_bytes + 2) // 3) * 4:
-            raise ArchiveError('حجم النسخة الاحتياطية أكبر من الحد المسموح')
-        try:
-            archive = base64.b64decode(operation.encrypted_payload, validate=True)
-        except (ValueError, binascii.Error) as exc:
-            raise ArchiveError('ملف النسخة الاحتياطية غير صالح') from exc
-        if not hmac.compare_digest(hashlib.sha256(archive).hexdigest(), operation.archive_digest):
-            raise ArchiveError('ملف الاستعادة لا يطابق الملف الذي تمت معاينته')
-        header, payload = decode_archive(archive, tenant_id=tenant_id, installation_id=installation_id, keys=keys, max_bytes=max_bytes)
-        if header.get('schema_revision') not in supported_revisions:
-            raise ArchiveError('إصدار قاعدة بيانات النسخة الاحتياطية غير مدعوم')
-        payload = adapt_archive_version(payload, header.get('schema_revision'))
-        missing = missing_legacy_sections(payload)
         external_ids = await known_global_references(db)
-        data, staff = await validate_archive_compatibility(
-            db, payload, tenant_id=tenant_id, external_ids=external_ids,
-        )
-        if not archive_counts_match(header.get('counts'), data):
-            raise ArchiveError('أعداد سجلات النسخة الاحتياطية غير متطابقة')
-        # T037: clinic-archive barrier. Assistant state is excluded from the
-        # payload, but live nullable references to archived patients/care
-        # sessions must be detached before business rows are replaced. This is
-        # tenant-scoped and never deletes assistant content or counters.
-        from backend.services.assistant_restore_barrier import (
-            detach_assistant_context_for_clinic_restore,
-        )
-        await detach_assistant_context_for_clinic_restore(db, tenant_id=tenant_id)
-        counts, mapping = await replace_clinic_business_data(db, tenant_id=tenant_id, data=data, staff_mapping=staff, external_ids=external_ids, missing_sections=missing)
-        operation.status = 'completed'
-        operation.encrypted_payload = None
-        operation.completed_at = datetime.now(timezone.utc)
-        await db.commit()
+        # Keep the entire replace + assistant detach + operation completion inside
+        # ONE physical atomic transaction. On PostgreSQL we use bypass_rls() so
+        # append-only FORCE RLS tables (e.g. medical_alert_confirmations) can be
+        # deleted/re-inserted without relaxing runtime RLS, and we commit THAT
+        # session so restored rows can never be silently dropped.
+        if db.bind.dialect.name == 'postgresql' and hasattr(db, 'bypass_rls'):
+            async with db.bypass_rls() as restore_db:
+                try:
+                    counts, mapping = await _execute_confirmed_restore(
+                        restore_db,
+                        tenant_id=tenant_id,
+                        operation_id=operation_id,
+                        installation_id=installation_id,
+                        keys=keys,
+                        supported_revisions=supported_revisions,
+                        max_bytes=max_bytes,
+                        external_ids=external_ids,
+                    )
+                except Exception:
+                    await restore_db.rollback()
+                    raise
+            # Refresh caller's identity map so subsequent queries on `db` see
+            # the committed restore outcome and replaced rows immediately.
+            db.expire_all()
+        else:
+            counts, mapping = await _execute_confirmed_restore(
+                db,
+                tenant_id=tenant_id,
+                operation_id=operation_id,
+                installation_id=installation_id,
+                keys=keys,
+                supported_revisions=supported_revisions,
+                max_bytes=max_bytes,
+                external_ids=external_ids,
+            )
         from backend.services.drive_image_cache import image_cache
+        from backend.cache import invalidate_cache
+        from backend.services.cache_service import invalidate_dashboard_cache
         image_cache.invalidate(tenant_id=tenant_id)
+        invalidate_dashboard_cache(tenant_id)
+        invalidate_cache(f"tenant:{tenant_id}")
         return counts, mapping
     except Exception:
         await db.rollback()

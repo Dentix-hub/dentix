@@ -125,11 +125,27 @@ def test_duplicate_full_salary_payment_is_rejected_without_double_insert(
     )
 
     params = {"user_id": employee.id, "month": "2026-12", "amount": 3000.0}
-    first = client.post("/api/v1/accounting/salaries", params=params, headers=admin_headers)
+    first = client.post(
+        "/api/v1/accounting/salaries",
+        params=params,
+        headers={
+            **admin_headers,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr6-salary-dup-001",
+        },
+    )
     assert first.status_code == 200, first.text
     assert first.json()["success"] is True
 
-    second = client.post("/api/v1/accounting/salaries", params=params, headers=admin_headers)
+    second = client.post(
+        "/api/v1/accounting/salaries",
+        params=params,
+        headers={
+            **admin_headers,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "pr6-salary-dup-002",
+        },
+    )
     assert second.status_code == 400, second.text
     assert second.json()["success"] is False
 

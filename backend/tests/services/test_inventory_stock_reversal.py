@@ -34,11 +34,12 @@ async def test_reverse_stock_by_reference_restores_initial_outstanding_movement(
         db=db,
     )
 
+    from decimal import Decimal
     assert len(reversals) == 1
     assert reversals[0].stock_item_id == 7
-    assert reversals[0].change_amount == pytest.approx(2.0)
+    assert Decimal(str(reversals[0].change_amount)) == Decimal("2.0000")
     assert reversals[0].reference_id == "REVERSE:TREATMENT:100"
-    assert stock_item.quantity == pytest.approx(10.0)
+    assert Decimal(str(stock_item.quantity)) == Decimal("10.0000")
     db.add.assert_called_once_with(reversals[0])
 
 
@@ -94,6 +95,7 @@ async def test_reverse_stock_by_reference_reverses_new_usage_after_prior_reversa
         db=db,
     )
 
+    from decimal import Decimal
     assert len(reversals) == 1
-    assert reversals[0].change_amount == pytest.approx(3.0)
-    assert stock_item.quantity == pytest.approx(10.0)
+    assert Decimal(str(reversals[0].change_amount)) == Decimal("3.0000")
+    assert Decimal(str(stock_item.quantity)) == Decimal("10.0000")

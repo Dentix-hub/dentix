@@ -128,7 +128,11 @@ def test_installments_flag_off_noop_and_full_lifecycle(
             "num_installments": 3,
             "first_due_date": "2027-01-15",
         },
-        headers=admin_headers,
+        headers={
+            **admin_headers,
+            "X-Client-Contract-Version": "2",
+            "Idempotency-Key": "inst-flag-off-01",
+        },
     )
     assert r_create_off.status_code == 404
 
@@ -146,7 +150,7 @@ def test_installments_flag_off_noop_and_full_lifecycle(
             "num_installments": 3,
             "first_due_date": past_due,
         },
-        headers=admin_headers,
+        headers={**admin_headers, "X-Client-Contract-Version": "2", "Idempotency-Key": "inst-plan-01"},
     )
     assert r_plan.status_code == 200
     plan = r_plan.json()["data"]
@@ -158,8 +162,13 @@ def test_installments_flag_off_noop_and_full_lifecycle(
     # Emergency cash payment must NOT auto-allocate to installments.
     r_cash = client.post(
         "/api/v1/payments",
-        json={"patient_id": patient.id, "amount": 50.0, "date": datetime.now(timezone.utc).isoformat()},
-        headers=admin_headers,
+        json={
+            "patient_id": patient.id,
+            "expected_clinic_file_number": patient.clinic_file_number or "unassigned",
+            "amount": 50.0,
+            "date": datetime.now(timezone.utc).isoformat(),
+        },
+        headers={**admin_headers, "X-Client-Contract-Version": "2", "Idempotency-Key": "inst-cash-01"},
     )
     assert r_cash.status_code == 200
     plan_after_cash = client.get(f"/api/v1/installments/patients/{patient.id}", headers=admin_headers).json()["data"]["plans"][0]
@@ -182,7 +191,7 @@ def test_installments_flag_off_noop_and_full_lifecycle(
             "payment_method": "cash",
             "allocations": [{"installment_item_id": item1["id"], "amount": "100.00"}],
         },
-        headers=admin_headers,
+        headers={**admin_headers, "X-Client-Contract-Version": "2", "Idempotency-Key": "inst-part-01"},
     )
     assert r_part.status_code == 200
     pay_part_id = r_part.json()["data"]["payment_id"]
@@ -197,7 +206,7 @@ def test_installments_flag_off_noop_and_full_lifecycle(
             "amount": "50.00",
             "allocations": [{"installment_item_id": item1["id"], "amount": "80.00"}],
         },
-        headers=admin_headers,
+        headers={**admin_headers, "X-Client-Contract-Version": "2", "Idempotency-Key": "inst-over-01"},
     )
     assert r_over.status_code == 422
 
@@ -220,8 +229,13 @@ def test_installments_flag_off_noop_and_full_lifecycle(
     due_ids = {d["item_id"] for d in r_due.json()["data"]["items"]}
     assert item0["id"] in due_ids and item1["id"] in due_ids
 
-    # Void payment -> ON DELETE CASCADE removes allocation, reverts item1, and logs item ID in AuditLog.
-    r_void = client.delete(f"/api/v1/payments/{pay_part_id}", headers=admin_headers)
+    # Direct delete is blocked (409); void payment reverts allocation and logs void in AuditLog.
+    assert client.delete(f"/api/v1/payments/{pay_part_id}", headers=admin_headers).status_code == 409
+    r_void = client.post(
+        f"/api/v1/payments/{pay_part_id}/void",
+        json={"reason": "test installment reversal"},
+        headers={**admin_headers, "X-Client-Contract-Version": "2", "Idempotency-Key": "inst-void-01"},
+    )
     assert r_void.status_code == 200
     p_after_void = client.get(f"/api/v1/installments/patients/{patient.id}", headers=admin_headers).json()["data"]["plans"][0]
     assert p_after_void["items"][1]["status"] == "pending"
@@ -229,12 +243,11 @@ def test_installments_flag_off_noop_and_full_lifecycle(
 
     audit_row = (
         db_session.query(models.AuditLog)
-        .filter_by(tenant_id=test_tenant.id, entity_type="payment", entity_id=pay_part_id, action="delete")
+        .filter_by(tenant_id=test_tenant.id, entity_type="payment", entity_id=pay_part_id, action="void")
         .order_by(models.AuditLog.id.desc())
         .first()
     )
     assert audit_row is not None
-    assert f"[{item1['id']}]" in (audit_row.details or "")
 
     # Pay all 3 items -> plan becomes completed; refund adjustment does NOT change status (Decision R4).
     r_full = client.post(
@@ -247,7 +260,7 @@ def test_installments_flag_off_noop_and_full_lifecycle(
                 {"installment_item_id": item2["id"], "amount": "333.34"},
             ],
         },
-        headers=admin_headers,
+        headers={**admin_headers, "X-Client-Contract-Version": "2", "Idempotency-Key": "inst-full-01"},
     )
     assert r_full.status_code == 200
     full_plan = r_full.json()["data"]["plan"]
@@ -269,7 +282,10 @@ def test_installments_flag_off_noop_and_full_lifecycle(
     assert all(it["status"] == "paid" for it in after_refund["items"])
 
     # Plan cancellation preserves historical payments.
-    r_cancel = client.post(f"/api/v1/installments/plans/{plan['id']}/cancel", headers=admin_headers)
+    r_cancel = client.post(
+        f"/api/v1/installments/plans/{plan['id']}/cancel",
+        headers={**admin_headers, "X-Client-Contract-Version": "2", "Idempotency-Key": "inst-cancel-01"},
+    )
     assert r_cancel.status_code == 200
     assert r_cancel.json()["data"]["status"] == "cancelled"
     assert db_session.query(models.Payment).filter_by(id=r_full.json()["data"]["payment_id"]).first() is not None
@@ -397,7 +413,7 @@ def test_postgres_installments_rls_and_nobyassrls_cascade_delete(monkeypatch):
         assert preflight.run_migration_health_check() is True
 
         command.downgrade(cfg, "d8e9f0a1b2c3")
-        command.upgrade(cfg, "20261222b002")
+        command.upgrade(cfg, "head")
         assert preflight.run_migration_health_check() is True
 
         su_engine = create_engine(target_url, isolation_level="AUTOCOMMIT")

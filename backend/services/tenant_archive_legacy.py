@@ -65,10 +65,22 @@ def adapt_legacy_json(source, *, tenant_id):
             if name == 'attachments':
                 converted_row['storage_provider'] = 'legacy'
                 converted_row['storage_status'] = 'ready'
-            if name == 'payments' and converted_row.get('payment_method') is None:
-                converted_row['payment_method'] = 'cash'
-            if name == 'lab_orders' and converted_row.get('revision_count') is None:
-                converted_row['revision_count'] = 0
+            if name == 'payments':
+                if converted_row.get('payment_method') is None:
+                    converted_row['payment_method'] = 'cash'
+                if converted_row.get('is_voided') is None:
+                    converted_row['is_voided'] = False
+            if name == 'patients' and converted_row.get('version') is None:
+                converted_row['version'] = 1
+            if name == 'lab_orders':
+                if converted_row.get('revision_count') is None:
+                    converted_row['revision_count'] = 0
+                if converted_row.get('supplier_credit_amount') is None:
+                    converted_row['supplier_credit_amount'] = '0.00'
+            if name == 'stock_movements' and converted_row.get('is_legacy_unknown_ratio') is None:
+                converted_row['is_legacy_unknown_ratio'] = False
+            if name == 'material_sessions' and converted_row.get('waste_quantity') is None:
+                converted_row['waste_quantity'] = '0'
             if name == 'salary_payments':
                 for key in ('allowances', 'bonuses', 'deductions', 'overtime'):
                     if converted_row.get(key) is None:
@@ -89,11 +101,23 @@ def adapt_legacy_json(source, *, tenant_id):
 
 
 def missing_legacy_sections(payload):
-    """Validate the legacy disclosure before it can affect replacement."""
+    """Validate disclosed missing sections for legacy or version-adapted archives."""
     if not payload.get('legacy_unverified'):
-        if set(payload) != {'data'}:
+        allowed_keys = {'data', 'missing_sections', 'clinic_settings', 'counter_floors'}
+        if 'data' not in payload or set(payload) - allowed_keys:
             raise ArchiveError('بيانات النسخة الاحتياطية غير مدعومة')
-        return []
+        if 'missing_sections' not in payload:
+            return []
+        missing = payload.get('missing_sections')
+        if (
+            not isinstance(missing, list)
+            or any(not isinstance(name, str) for name in missing)
+            or len(set(missing)) != len(missing)
+            or set(missing) - set(ARCHIVE_COLUMNS)
+            or any(payload['data'].get(name) != [] for name in missing)
+        ):
+            raise ArchiveError('أقسام النسخة الاحتياطية غير صالحة')
+        return missing
     if payload.get('legacy_unverified') is not True or set(payload) != {'data', 'legacy_unverified', 'missing_sections', 'legacy_exported_at'}:
         raise ArchiveError('بيانات النسخة الاحتياطية القديمة غير صالحة')
     missing = payload.get('missing_sections')

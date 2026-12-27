@@ -7,8 +7,8 @@ Thin router layer - all business logic delegated to TreatmentService.
 
 import logging
 from decimal import Decimal
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException, Request
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
 
@@ -64,15 +64,46 @@ async def update_treatment(
     return success_response(data=result, message="Treatment updated successfully")
 
 
-@router.delete("/{treatment_id}", response_model=StandardResponse[schemas.Treatment], summary="Delete treatment")
-async def delete_treatment(
+@router.get("/{treatment_id}/contribution", response_model=StandardResponse[dict], summary="Compute treatment contribution")
+async def get_treatment_contribution(
     treatment_id: int,
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.TREATMENT_PLAN_WRITE)),
+    current_user: schemas.User = Depends(require_permission(Permission.CLINICAL_READ)),
 ):
     await ensure_treatment_visible(db, current_user, treatment_id)
     treatment_svc = get_treatment_service(db, current_user.tenant_id, current_user)
-    result = await treatment_svc.delete_treatment(treatment_id)
+    data = await treatment_svc.compute_treatment_contribution(treatment_id)
+    return success_response(
+        data={k: (float(v) if isinstance(v, Decimal) else v) for k, v in data.items()},
+        message="Treatment contribution computed",
+    )
+
+
+@router.delete("/{treatment_id}", response_model=StandardResponse[schemas.Treatment], summary="Delete treatment")
+async def delete_treatment(
+    treatment_id: int,
+    linked_lab_decision: Optional[str] = Query(default=None),
+    lab_settlement_decision: Optional[str] = Query(default=None),
+    supplier_credit_amount: Optional[Decimal] = Query(default=None),
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.TREATMENT_PLAN_WRITE)),
+):
+    from backend.services.lab_service import LabServiceError
+    from backend.services.treatment_service import LinkedLabDecisionRequiredError
+
+    await ensure_treatment_visible(db, current_user, treatment_id)
+    treatment_svc = get_treatment_service(db, current_user.tenant_id, current_user)
+    try:
+        result = await treatment_svc.delete_treatment(
+            treatment_id,
+            linked_lab_decision=linked_lab_decision,
+            lab_settlement_decision=lab_settlement_decision,
+            supplier_credit_amount=supplier_credit_amount,
+        )
+    except LinkedLabDecisionRequiredError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except LabServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return success_response(data=result, message="Treatment deleted successfully")
 
 

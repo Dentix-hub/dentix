@@ -33,9 +33,13 @@ vi.mock('../api/billing', () => ({
     deletePayment: vi.fn(),
 }));
 
-vi.mock('../api/patients', () => ({
-    getPatients: vi.fn(),
-}));
+vi.mock('../api/patients', async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...actual,
+        getPatients: vi.fn(),
+    };
+});
 
 function createTestQueryClient() {
     return new QueryClient({
@@ -214,10 +218,9 @@ describe('Finance Payments V2 Components & Page', () => {
             );
 
             expect(screen.getByText('تسجيل دفعة مريض')).toBeDefined();
-            await waitFor(() => expect(screen.getByText('خالد عمر (#201)')).toBeDefined());
-
             const select = screen.getByRole('combobox');
-            expect(select.value).toBe('1');
+            await waitFor(() => expect(select.value).toBe('خالد عمر'));
+
             fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '650' } });
             fireEvent.change(
                 screen.getByPlaceholderText('مثال: دفعة تحت حساب تقويم الأسنان / جلسة حشو...'),
@@ -228,6 +231,7 @@ describe('Finance Payments V2 Components & Page', () => {
             await waitFor(() => {
                 expect(onSubmit).toHaveBeenCalledWith({
                     patient_id: 1,
+                    expected_clinic_file_number: 201,
                     amount: 650,
                     notes: 'دفعة نقدية',
                 });

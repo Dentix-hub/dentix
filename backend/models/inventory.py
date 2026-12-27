@@ -1,6 +1,7 @@
 from sqlalchemy import Boolean, CheckConstraint, Column, Integer, String, ForeignKey, Date, Float, Numeric, DateTime, Text, Index, column, func, text
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
+from decimal import Decimal
 from .base import Base
 from rls.schemas import Permissive, ConditionArg, Command
 
@@ -145,6 +146,9 @@ class Batch(Base):
 
 class StockItem(Base):
     __tablename__ = "stock_items"
+    __table_args__ = (
+        CheckConstraint("quantity >= 0", name="ck_stock_items_quantity_nonnegative"),
+    )
 
     __rls_policies__ = [
         Permissive(
@@ -160,7 +164,7 @@ class StockItem(Base):
     )
     batch_id = Column(Integer, ForeignKey("batches.id"), nullable=False, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False)
-    quantity = Column(Float, default=0.0)  # In Base Units
+    quantity = Column(Numeric(14, 4), nullable=False, default=Decimal("0"), server_default="0")  # In Base Units
 
     warehouse = relationship("Warehouse", back_populates="stock_items")
     batch = relationship("Batch", back_populates="stock_items")
@@ -176,6 +180,16 @@ class MaterialSession(Base):
     """
 
     __tablename__ = "material_sessions"
+    __table_args__ = (
+        Index(
+            "uq_material_sessions_one_active_per_stock_item",
+            "tenant_id",
+            "stock_item_id",
+            unique=True,
+            postgresql_where=text("status = 'ACTIVE'"),
+            sqlite_where=text("status = 'ACTIVE'"),
+        ),
+    )
 
     __rls_policies__ = [
         Permissive(
@@ -198,15 +212,17 @@ class MaterialSession(Base):
     is_disposed = Column(Boolean, default=False)  # For reusable tools
     disposal_reason = Column(String, nullable=True) # e.g. "Bent", "Broken", "Natural end"
     remaining_est = Column(
-        Float, default=1.0
-    )  # Estimated percentage or amount remaining (0.0 - 1.0 or units)
+        Numeric(14, 4), default=Decimal("1"), server_default="1"
+    )  # Estimated remaining quantity/fraction
     current_uses = Column(Integer, default=0)  # Counter for tool usage
     doctor_id = Column(Integer, ForeignKey("users.id"), nullable=True)
 
-    # Smart Learning Fields
+    # Smart Learning Fields & PR-15 Divisible Session Accounting
     closed_at = Column(DateTime, nullable=True)
+    opened_quantity = Column(Numeric(14, 4), nullable=True)
+    waste_quantity = Column(Numeric(14, 4), nullable=False, default=Decimal("0"), server_default="0")
     total_amount_consumed = Column(
-        Float, nullable=True
+        Numeric(14, 4), nullable=True
     )  # Actual amount consumed when closed
 
     stock_item = relationship("StockItem", back_populates="sessions")
@@ -229,11 +245,16 @@ class StockMovement(Base):
     stock_item_id = Column(
         Integer, ForeignKey("stock_items.id"), nullable=False, index=True
     )
-    change_amount = Column(Float, nullable=False)  # +ve or -ve
+    change_amount = Column(Numeric(14, 4), nullable=False)  # Base units (+ve or -ve)
+    unit_cost_snapshot = Column(Numeric(18, 6), nullable=True)
+    is_legacy_unknown_ratio = Column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     reason = Column(
         String, nullable=False
-    )  # PURCHASE, TRANSFER, USAGE, EXPIRED, ADJUSTMENT
+    )  # PURCHASE, TRANSFER, USAGE, EXPIRED, ADJUSTMENT, WASTE, COUNT_CORRECTION
     reference_id = Column(String, nullable=True)  # Link to Treatment ID or Order ID
+    notes = Column(Text, nullable=True)
     created_at = Column(
         DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
     )

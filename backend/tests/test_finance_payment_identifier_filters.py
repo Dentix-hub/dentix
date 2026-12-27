@@ -22,6 +22,7 @@ async def test_payment_list_filters_by_file_receipt_and_numeric_search(async_db_
     )
     patient = models.Patient(
         id=3102,
+        clinic_file_number=3102,
         name="Identifier Patient",
         age=30,
         phone="01031003102",
@@ -32,6 +33,7 @@ async def test_payment_list_filters_by_file_receipt_and_numeric_search(async_db_
     )
     other_patient = models.Patient(
         id=3103,
+        clinic_file_number=3103,
         name="Other Patient",
         age=31,
         phone="01031003103",

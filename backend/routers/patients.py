@@ -58,6 +58,19 @@ def _parse_recent_ids(raw_ids: str) -> list[int]:
     return parsed
 
 
+@router.get("/finance-lookup", response_model=StandardResponse[List[dict]], summary="Masked finance patient lookup")
+async def finance_patient_lookup(
+    q: str = Query("", max_length=120),
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_permission(Permission.PAYMENT_READ)),
+):
+    tenant_id = require_tenant_id(current_user)
+    service = PatientSearchService(db, tenant_id, current_user)
+    items = await service.finance_lookup(q=q, limit=limit)
+    return success_response(data=items, message="Finance patient lookup retrieved")
+
+
 @router.post("", response_model=StandardResponse[schemas.Patient], summary="Create a new patient")
 @limiter.limit("10/minute")
 async def create_patient(
@@ -140,18 +153,46 @@ async def read_patients(
     else:
         visibility = get_visibility_service(db, current_user, current_user.tenant_id)
         query = await visibility.get_visible_patient_query()
-    if cursor is not None or limit != 100:
-        from backend.core.pagination import CursorParams, apply_cursor_pagination, build_cursor_response
-        cursor_params = CursorParams(cursor=cursor, limit=limit if limit != 100 else 20)
-        paginated_query = apply_cursor_pagination(query, models.Patient, cursor_params, descending=True)
-        result = await db.execute(paginated_query)
-        items, next_cursor, has_more = build_cursor_response(result.scalars().all(), cursor_params.limit)
-        return cursor_paginated_response(
-            data=items, limit=cursor_params.limit, next_cursor=next_cursor,
-            has_more=has_more, message="Patients retrieved successfully",
+    if cursor is None and skip > 0:
+        result = await db.execute(query.order_by(models.Patient.id.desc()).offset(skip).limit(limit))
+        return success_response(data=result.scalars().all(), message="Patients retrieved successfully")
+
+    from backend.core.pagination import (
+        CursorParams,
+        MalformedCursorError,
+        apply_cursor_pagination,
+        build_cursor_response,
+    )
+
+    try:
+        cursor_params = CursorParams(cursor=cursor, limit=limit)
+        paginated_query = apply_cursor_pagination(
+            query,
+            models.Patient,
+            cursor_params,
+            sort_column_name="id",
+            sort_columns=("id",),
+            descending=True,
         )
-    result = await db.execute(query.order_by(models.Patient.id.desc()).offset(skip).limit(limit))
-    return success_response(data=result.scalars().all(), message="Patients retrieved successfully")
+        result = await db.execute(paginated_query)
+        items, next_cursor, has_more = build_cursor_response(
+            result.scalars().all(),
+            cursor_params.limit,
+            sort_column_name="id",
+            sort_columns=("id",),
+        )
+        return cursor_paginated_response(
+            data=items,
+            limit=cursor_params.limit,
+            next_cursor=next_cursor,
+            has_more=has_more,
+            message="Patients retrieved successfully",
+        )
+    except MalformedCursorError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
 
 
 @router.get("/{patient_id}", response_model=StandardResponse[schemas.Patient], summary="Get patient details")
@@ -176,11 +217,22 @@ async def update_patient(
 ):
     await _ensure_patient_visible(db, current_user, patient_id)
     try:
+        from backend.services.patient_service import PatientVersionConflictError
+
         updated_patient = await patient_service.update_patient(
             db=db, patient_id=patient_id, updates=patient,
             tenant_id=current_user.tenant_id, updater_role=current_user.role,
         )
         return success_response(data=updated_patient, message="Patient updated successfully")
+    except PatientVersionConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": exc.code,
+                "message": str(exc),
+                "current_version": exc.current_version,
+            },
+        ) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
@@ -255,7 +307,16 @@ async def delete_patient_permanently(
         raise HTTPException(status_code=404, detail="Patient not found")
     patient_name = patient.name
     patient_data = schemas.Patient.model_validate(patient)
-    await crud.delete_patient_permanently(db, patient_id, tenant_id=current_user.tenant_id)
+    from backend.core.financial_containment import LinkedPatientDeletionBlockedError
+
+    try:
+        await crud.delete_patient_permanently(db, patient_id, tenant_id=current_user.tenant_id)
+    except LinkedPatientDeletionBlockedError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
     log_admin_action(
         db=db, admin_user=current_user, action="hard_delete", entity_type="patient",
         entity_id=patient_id, details=f"PERMANENTLY deleted patient {patient_name} and all data",

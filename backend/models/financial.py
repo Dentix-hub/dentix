@@ -53,6 +53,16 @@ class Payment(Base):
         String(32), nullable=False, default="cash", server_default="cash"
     )
     receipt_number = Column(Integer, nullable=True)
+    is_voided = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+        index=True,
+    )
+    voided_at = Column(DateTime, nullable=True)
+    voided_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    void_reason = Column(Text, nullable=True)
 
     patient = relationship("Patient", back_populates="payments")
 

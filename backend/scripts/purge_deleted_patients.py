@@ -41,13 +41,20 @@ async def purge_deleted_patients():
             print(f"Soft-Deleted Patients found: {len(deleted_patients)}")
 
             if len(deleted_patients) > 0:
+                from backend.core.financial_containment import LinkedPatientDeletionBlockedError
+
                 print("Purging now...")
+                skipped_linked_financial_count = 0
                 for p in deleted_patients:
                     try:
                         await crud.delete_patient_permanently(db, p.id, p.tenant_id)
                         print(f"Purged: {p.name}")
+                    except LinkedPatientDeletionBlockedError:
+                        skipped_linked_financial_count += 1
+                        print(f"Skipped (linked financial history): patient_id={p.id}")
                     except Exception as e:
                         print(f"Failed to purge {p.name}: {e}")
+                print(f"Skipped due to linked financial history: {skipped_linked_financial_count}")
             else:
                 print("No soft-deleted patients found to purge.")
 

@@ -16,6 +16,13 @@ Covers:
 from decimal import Decimal
 from datetime import datetime, timezone
 import pytest
+
+from starlette.requests import Request as _TestRequest
+import itertools as _itertools
+_idem_counter = _itertools.count(1)
+def _v2_req():
+    key = f"lab-alloc-{next(_idem_counter):04d}"
+    return _TestRequest({"type": "http", "method": "POST", "path": "/api/v1/laboratories/payments", "headers": [(b"x-client-contract-version", b"2"), (b"idempotency-key", key.encode())]})
 from fastapi import HTTPException
 
 from backend import models, schemas
@@ -108,6 +115,7 @@ async def test_allocate_payment_happy_path(async_db_session, pr1_setup):
 
     # 2. Create unlinked payment («على الحساب») of 150
     pay_res = await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,
@@ -199,6 +207,7 @@ async def test_allocate_already_linked_payment_rejected_409(async_db_session, pr
 
     # Payment linked to Order 1 at creation
     pay_res = await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,
@@ -236,6 +245,7 @@ async def test_allocate_cross_tenant_and_cross_lab_rejected(async_db_session, pr
 
     # Payment in lab
     pay_res = await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,
@@ -339,6 +349,7 @@ async def test_allocate_amount_exceeds_remaining_rejected(async_db_session, pr1_
 
     # Payment of 150 (150 > 100)
     pay_res = await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,
@@ -393,6 +404,7 @@ async def test_allocate_cancelled_order_rejected(async_db_session, pr1_setup):
     )
 
     pay_res = await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,
@@ -442,6 +454,7 @@ async def test_finance_summary_and_activity_feed_identical_before_after_allocati
     order_id = order_res["data"]["id"]
 
     pay_res = await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,
@@ -517,6 +530,7 @@ async def test_undo_deallocation_works_and_unlinked_404(async_db_session, pr1_se
     order_id = order_res["data"]["id"]
 
     pay_res = await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,
@@ -605,6 +619,7 @@ async def test_lab_stats_unallocated_fields(async_db_session, pr1_setup):
 
     # 1. Linked payment of 100
     await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,
@@ -617,6 +632,7 @@ async def test_lab_stats_unallocated_fields(async_db_session, pr1_setup):
 
     # 2. Two unlinked payments of 150 and 50
     pay_unlinked1 = await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,
@@ -629,6 +645,7 @@ async def test_lab_stats_unallocated_fields(async_db_session, pr1_setup):
     p1_id = pay_unlinked1["data"].id if hasattr(pay_unlinked1["data"], "id") else pay_unlinked1["data"]["id"]
 
     await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,

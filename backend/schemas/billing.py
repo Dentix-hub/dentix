@@ -47,6 +47,8 @@ class PaymentBase(BaseModel):
 
 
 class PaymentCreate(PaymentBase):
+    expected_clinic_file_number: Optional[int | str] = None
+
     model_config = ConfigDict(
         json_schema_extra={
             "examples": [
@@ -60,12 +62,19 @@ class PaymentCreate(PaymentBase):
     )
 
 
+class PaymentVoidRequest(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
 class Payment(PaymentBase):
     id: int
     date: datetime
     patient_name: Optional[str] = None
     patient_file_number: Optional[int] = None
     receipt_number: Optional[int] = None
+    is_voided: bool = False
+    voided_at: Optional[datetime] = None
+    void_reason: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -172,6 +181,7 @@ class InvoiceTotals(BaseModel):
 
 class PatientDiscountCreate(BaseModel):
     patient_id: int
+    expected_clinic_file_number: Optional[int | str] = None
     amount: PositiveMoney
     doctor_id: Optional[int] = None
     date: Optional[datetime] = None
@@ -180,6 +190,7 @@ class PatientDiscountCreate(BaseModel):
 
 class PatientRefundCreate(BaseModel):
     patient_id: int
+    expected_clinic_file_number: Optional[int | str] = None
     amount: PositiveMoney
     doctor_id: Optional[int] = None
     date: Optional[datetime] = None
@@ -189,6 +200,8 @@ class PatientRefundCreate(BaseModel):
 class PatientCreditTransferCreate(BaseModel):
     source_patient_id: int
     destination_patient_id: int
+    source_expected_clinic_file_number: Optional[int | str] = None
+    destination_expected_clinic_file_number: Optional[int | str] = None
     amount: PositiveMoney
     source_doctor_id: Optional[int] = None
     destination_doctor_id: Optional[int] = None

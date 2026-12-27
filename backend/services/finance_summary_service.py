@@ -229,6 +229,7 @@ class FinanceSummaryService:
             .where(
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                models.Payment.is_voided.is_(False),
             )
             .group_by(models.Payment.patient_id)
             .subquery()
@@ -311,35 +312,35 @@ class FinanceSummaryService:
             credit=True,
         )
 
-    async def get_all_time_lab_debt(self, *, patient_id: Optional[int] = None) -> Decimal:
-        """Calculate total outstanding debt owed to laboratories across all non-cancelled orders less all payments."""
-        if patient_id is not None:
-            stmt_orders = select(func.coalesce(func.sum(models.LabOrder.cost), 0)).where(
-                models.LabOrder.tenant_id == self.tenant_id,
-                models.LabOrder.patient_id == patient_id,
-                models.LabOrder.status != "cancelled",
-            )
-            stmt_payments = (
-                select(func.coalesce(func.sum(models.LabPayment.amount), 0))
-                .join(models.LabOrder, models.LabPayment.lab_order_id == models.LabOrder.id)
-                .where(
-                    models.LabPayment.tenant_id == self.tenant_id,
-                    models.LabOrder.tenant_id == self.tenant_id,
-                    models.LabOrder.patient_id == patient_id,
-                )
-            )
-        else:
-            stmt_orders = select(func.coalesce(func.sum(models.LabOrder.cost), 0)).where(
-                models.LabOrder.tenant_id == self.tenant_id,
-                models.LabOrder.status != "cancelled",
-            )
-            stmt_payments = select(func.coalesce(func.sum(models.LabPayment.amount), 0)).where(
-                models.LabPayment.tenant_id == self.tenant_id,
-            )
+    async def get_patient_position_totals(
+        self,
+        *,
+        patient_id: Optional[int] = None,
+        search: Optional[str] = None,
+    ) -> Dict[str, Decimal]:
+        """Return separated gross receivables, credit liabilities, and net position."""
+        gross_receivables = await self.get_current_patient_debt(
+            patient_id=patient_id,
+            search=search,
+        )
+        patient_credit_liabilities = await self.get_total_credit_balance(
+            patient_id=patient_id,
+            search=search,
+        )
+        return {
+            "gross_receivables": gross_receivables,
+            "patient_credit_liabilities": patient_credit_liabilities,
+            "net_position": quantize_money(gross_receivables - patient_credit_liabilities),
+        }
 
-        total_orders_cost = as_decimal((await self.db.execute(stmt_orders)).scalar() or 0)
-        total_payments = as_decimal((await self.db.execute(stmt_payments)).scalar() or 0)
-        return quantize_money(total_orders_cost - total_payments)
+    async def get_all_time_lab_debt(self, *, patient_id: Optional[int] = None) -> Decimal:
+        """Calculate net outstanding payable owed to laboratories after supplier credits."""
+        from backend.services.lab_service import LabService
+
+        summary = await LabService(self.db, self.tenant_id).get_lab_payable_and_credit(
+            patient_id=patient_id
+        )
+        return summary["net_payable"]
 
     async def _production_totals(
         self,
@@ -395,6 +396,7 @@ class FinanceSummaryService:
             .where(
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
+                models.Payment.is_voided.is_(False),
                 models.Payment.date >= period.utc_start,
                 models.Payment.date < period.utc_end_exclusive,
             )
@@ -409,7 +411,10 @@ class FinanceSummaryService:
             end=period.utc_end_exclusive,
             end_exclusive=True,
         )
-        return quantize_money(as_decimal((await self.db.execute(stmt)).scalar()) + adj["cash_delta"])
+        # Clinic-wide external cash excludes internal patient-to-patient transfers so
+        # archiving/deleting one participant never distorts external collections.
+        delta = adj["external_cash_delta"] if patient_id is None else adj["cash_delta"]
+        return quantize_money(as_decimal((await self.db.execute(stmt)).scalar()) + delta)
 
     async def _salaries_paid_total(
         self,
@@ -502,16 +507,23 @@ class FinanceSummaryService:
                 )
             )
         )
-        current_debt = await self.get_current_patient_debt(patient_id=patient_id)
-        total_credit_balance = await self.get_total_credit_balance(
+        from backend.services.lab_service import LabService
+
+        position_totals = await self.get_patient_position_totals(patient_id=patient_id)
+        current_debt = position_totals["gross_receivables"]
+        total_credit_balance = position_totals["patient_credit_liabilities"]
+        net_patient_position = position_totals["net_position"]
+        lab_summary = await LabService(self.db, self.tenant_id).get_lab_payable_and_credit(
             patient_id=patient_id
         )
-        lab_debt = await self.get_all_time_lab_debt(patient_id=patient_id)
+        lab_debt = lab_summary["net_payable"]
         period_balance = quantize_money(net_invoiced - collected)
         total_deductions = quantize_money(
             doctor_due + staff_due + expenses + lab_costs
         )
         net_operational_result = quantize_money(collected - total_deductions)
+        cash_net_movement = quantize_money(collected - salaries_paid - expenses - lab_costs)
+        accrual_net_result = quantize_money(net_invoiced - doctor_due - staff_due - expenses - lab_costs)
 
         def money(value: Decimal | int | float) -> float:
             return float(quantize_money(as_decimal(value)))
@@ -527,6 +539,22 @@ class FinanceSummaryService:
                 "income.total_revenue": "net_invoiced",
                 "income.outstanding": "current_patient_debt",
             },
+            "cash_view": {
+                "external_collections_net": money(collected),
+                "salaries_paid": money(salaries_paid),
+                "lab_payments": money(lab_costs),
+                "expenses": money(expenses),
+                "net_cash_movement": money(cash_net_movement),
+            },
+            "accrual_view": {
+                "gross_production": money(gross_production),
+                "discounts": money(discounts),
+                "net_production": money(net_invoiced),
+                "doctor_dues_accrued": money(doctor_due),
+                "staff_dues_accrued": money(staff_due),
+                "expenses": money(expenses),
+                "net_accrual_result": money(accrual_net_result),
+            },
             "income": {
                 "total_revenue": money(net_invoiced),
                 "gross_revenue": money(gross_production),
@@ -535,7 +563,10 @@ class FinanceSummaryService:
                 "total_collected": money(collected),
                 "outstanding": money(current_debt),
                 "all_time_outstanding": money(current_debt),
+                "gross_receivables": money(current_debt),
                 "total_credit_balance": money(total_credit_balance),
+                "patient_credit_liabilities": money(total_credit_balance),
+                "net_patient_position": money(net_patient_position),
                 "period_balance": money(period_balance),
                 "total_appointments": valid_appointments,
                 "treatment_count": treatment_count,
@@ -560,6 +591,9 @@ class FinanceSummaryService:
             },
             "obligations": {
                 "lab_debt": money(lab_debt),
+                "lab_gross_payable": money(lab_summary["gross_payable"]),
+                "lab_supplier_credit": money(lab_summary["supplier_credit"]),
+                "lab_net_payable": money(lab_debt),
             },
             "net_operational_result": money(net_operational_result),
             # Compatibility alias retained while older Finance consumers migrate.

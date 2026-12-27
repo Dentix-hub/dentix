@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import {
-    User,
     DollarSign,
     FileText,
     AlertCircle,
@@ -10,6 +9,7 @@ import {
 } from 'lucide-react';
 import { getPatients } from '@/api/patients';
 import DentixDialog from '@/shared/ui/DentixDialog';
+import PatientSelect from '@/shared/ui/PatientSelect';
 import { formatApiError } from '@/utils/formatApiError';
 import { PAYMENT_METHODS } from '../../utils/paymentMethods';
 
@@ -20,6 +20,7 @@ import { PAYMENT_METHODS } from '../../utils/paymentMethods';
 export default function RecordPaymentModal({
     isOpen,
     initialPatientId = '',
+    initialPatient = null,
     onClose,
     onSubmit,
     isSubmitting = false,
@@ -28,6 +29,8 @@ export default function RecordPaymentModal({
     const { t } = useTranslation();
 
     const [patientId, setPatientId] = useState('');
+    const [selectedPatient, setSelectedPatient] = useState(null);
+    const [isPickerResolving, setIsPickerResolving] = useState(false);
     const [amount, setAmount] = useState('');
     const [paymentMethod, setPaymentMethod] = useState('cash');
     const [notes, setNotes] = useState('');
@@ -59,13 +62,15 @@ export default function RecordPaymentModal({
     useEffect(() => {
         if (isOpen) {
             setPatientId(initialPatientId ? String(initialPatientId) : '');
+            setSelectedPatient(initialPatient || null);
+            setIsPickerResolving(false);
             setAmount('');
             setPaymentMethod('cash');
             setNotes('');
             setError(null);
             setOverpaymentConfirmed(false);
         }
-    }, [initialPatientId, isOpen]);
+    }, [initialPatient, initialPatientId, isOpen]);
 
     useEffect(() => {
         setOverpaymentConfirmed(false);
@@ -76,7 +81,7 @@ export default function RecordPaymentModal({
         setError(null);
 
         const numAmount = parseFloat(amount);
-        if (!patientId) {
+        if (!patientId || isPickerResolving) {
             setError(t('finance.payments.error_select_patient', 'يرجى اختيار المريض'));
             return;
         }
@@ -88,9 +93,20 @@ export default function RecordPaymentModal({
             return;
         }
 
+        const matchedPatient = selectedPatient
+            || patients.find((p) => Number(p.id) === Number(patientId))
+            || null;
+        const rawFile = matchedPatient?.clinic_file_number ?? matchedPatient?.file_number;
+        const expectedClinicFileNumber = matchedPatient
+            ? (rawFile !== null && rawFile !== undefined && rawFile !== '' ? rawFile : 'unassigned')
+            : undefined;
+
         try {
             await onSubmit({
                 patient_id: parseInt(patientId, 10),
+                ...(expectedClinicFileNumber !== undefined
+                    ? { expected_clinic_file_number: expectedClinicFileNumber }
+                    : {}),
                 amount: numAmount,
                 notes: notes.trim() || undefined,
                 ...(paymentMethod && paymentMethod !== 'cash' ? { payment_method: paymentMethod } : {}),
@@ -125,29 +141,22 @@ export default function RecordPaymentModal({
 
                 <form onSubmit={handleSubmit} className="space-y-4">
                     <div className="space-y-1.5">
-                        <label htmlFor="finance-payment-patient" className="flex items-center gap-1 text-xs font-semibold text-text-secondary">
-                            <User className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                            <span>{t('finance.payments.select_patient', 'المريض')} *</span>
-                        </label>
-                        <select
-                            id="finance-payment-patient"
+                        <PatientSelect
+                            mode="finance"
+                            patients={selectedPatient ? [selectedPatient, ...patients.filter((p) => Number(p.id) !== Number(selectedPatient.id))] : patients}
                             value={patientId}
-                            onChange={(e) => setPatientId(e.target.value)}
-                            disabled={isLoadingPatients || isSubmitting}
-                            className="w-full rounded-control border border-border bg-input px-3.5 py-2.5 text-xs text-text-primary transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 sm:text-sm"
+                            onChange={(e) => {
+                                setPatientId(e?.target?.value ? String(e.target.value) : '');
+                                setSelectedPatient(e?.target?.patient || null);
+                            }}
+                            onLoadingChange={setIsPickerResolving}
+                            label={t('finance.payments.select_patient', 'المريض')}
+                            placeholder={isLoadingPatients
+                                ? t('common.loading', 'جاري تحميل قائمة المرضى...')
+                                : t('finance.payments.choose_patient', 'ابحث بالاسم أو رقم الملف...')}
+                            disabled={isSubmitting}
                             required
-                        >
-                            <option value="">
-                                {isLoadingPatients
-                                    ? t('common.loading', 'جاري تحميل قائمة المرضى...')
-                                    : t('finance.payments.choose_patient', 'اختر المريض من القائمة...')}
-                            </option>
-                            {patients.map((patient) => (
-                                <option key={patient.id} value={patient.id}>
-                                    {patient.name} {patient.file_number ? `(#${patient.file_number})` : `(#${patient.id})`}
-                                </option>
-                            ))}
-                        </select>
+                        />
                     </div>
 
                     <div className="space-y-1.5">
@@ -267,7 +276,7 @@ export default function RecordPaymentModal({
                         </button>
                         <button
                             type="submit"
-                            disabled={isSubmitting || isSubmitBlocked}
+                            disabled={isSubmitting || isSubmitBlocked || !patientId || isPickerResolving}
                             className="inline-flex items-center gap-1.5 rounded-control bg-primary px-5 py-2 text-xs font-bold text-white transition-colors hover:bg-primary/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                         >
                             <Check className="h-4 w-4" aria-hidden="true" />

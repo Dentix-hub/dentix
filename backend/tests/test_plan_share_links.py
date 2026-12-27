@@ -418,7 +418,7 @@ def test_postgres_plan_share_rls_append_only_and_system_lookup(monkeypatch):
         assert preflight.run_migration_health_check() is True
 
         command.downgrade(cfg, "e7f8a9b0c1d2")
-        command.upgrade(cfg, "20261222b002")
+        command.upgrade(cfg, "head")
         assert preflight.run_migration_health_check() is True
 
         with psycopg2.connect(target_url) as conn:

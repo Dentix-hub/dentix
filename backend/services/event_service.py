@@ -1,7 +1,7 @@
 import json
 import logging
 from typing import Any, Dict
-from sqlalchemy import select
+from sqlalchemy import Text, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import datetime, timezone, timedelta
 from backend.models.domain_event import DomainEvent
@@ -12,6 +12,24 @@ logger = logging.getLogger(__name__)
 # worker crash and is reclaimed for redelivery. Must comfortably exceed the
 # slowest legitimate handler runtime.
 PROCESSING_LEASE_SECONDS = 900
+
+_POLL_METRICS: Dict[str, int] = {
+    "polls_total": 0,
+    "idle_polls": 0,
+    "idle_commits": 0,
+    "claimed_events": 0,
+    "reclaimed_leases": 0,
+}
+
+
+def get_outbox_poll_metrics() -> Dict[str, int]:
+    """Return a snapshot of outbox polling/commit telemetry."""
+    return dict(_POLL_METRICS)
+
+
+def reset_outbox_poll_metrics() -> None:
+    for key in _POLL_METRICS:
+        _POLL_METRICS[key] = 0
 
 
 class EventService:
@@ -42,7 +60,20 @@ class EventService:
         return event
 
     @staticmethod
-    async def recover_stale_processing(db: AsyncSession, lease_seconds: int = None) -> int:
+    def get_poll_metrics() -> Dict[str, int]:
+        return get_outbox_poll_metrics()
+
+    @staticmethod
+    def reset_poll_metrics() -> None:
+        reset_outbox_poll_metrics()
+
+    @staticmethod
+    async def recover_stale_processing(
+        db: AsyncSession,
+        lease_seconds: int = None,
+        *,
+        commit: bool = True,
+    ) -> int:
         """Requeue events stuck in 'processing' (HIGH-10 crash recovery).
 
         A worker claims an event by committing status='processing' before the
@@ -61,50 +92,64 @@ class EventService:
             .values(status="pending")
         )
         result = await db.execute(stmt)
-        await db.commit()
         reclaimed = getattr(result, "rowcount", 0) or 0
+        if commit and reclaimed > 0:
+            await db.commit()
         if reclaimed:
+            _POLL_METRICS["reclaimed_leases"] += reclaimed
             logger.warning("Recovered %s stale processing outbox event(s)", reclaimed)
         return reclaimed
 
     @staticmethod
     async def get_pending_events(db: AsyncSession, limit: int = 50) -> list[DomainEvent]:
-        """
-        Fetch pending events that are ready to be processed.
-        """
+        """Fetch pending events ready to process, emitting zero commits when idle."""
         now = datetime.now(timezone.utc)
+        _POLL_METRICS["polls_total"] += 1
+        mutated_rows = 0
 
         # Reset links expire after 15 minutes. Scrub encrypted material from
         # queued/failed events even if the worker was stopped past expiry.
-        await db.execute(
+        bind = getattr(db, "bind", None)
+        if bind is None:
+            sync_sess = getattr(db, "sync_session", None)
+            bind = getattr(sync_sess, "bind", None) if sync_sess is not None else None
+        is_pg = getattr(getattr(bind, "dialect", None), "name", None) == "postgresql"
+        if is_pg:
+            from sqlalchemy.dialects.postgresql import JSONB
+            payload_not_empty = cast(DomainEvent.payload, JSONB) != cast("{}", JSONB)
+        else:
+            payload_not_empty = cast(DomainEvent.payload, Text) != "{}"
+
+        res_pw = await db.execute(
             DomainEvent.__table__.update().where(
                 DomainEvent.event_type == "auth.password_reset.requested",
                 DomainEvent.created_at < now - timedelta(minutes=15),
                 DomainEvent.status != "processing",
+                payload_not_empty,
             ).values(payload={})
         )
-        await db.commit()
+        mutated_rows += getattr(res_pw, "rowcount", 0) or 0
 
         # Purge expired encrypted restore inputs even after a worker restart.
         from backend.models.tenant_data_operation import TenantDataOperation
-        await db.execute(TenantDataOperation.__table__.update().where(
+        res_ops = await db.execute(TenantDataOperation.__table__.update().where(
             TenantDataOperation.kind.in_(['restore', 'drive_backup']),
             TenantDataOperation.status.in_(['previewed', 'confirmed', 'queued', 'running']),
             TenantDataOperation.expires_at <= now,
         ).values(status='expired', encrypted_payload=None, completed_at=now))
-        await db.commit()
+        mutated_rows += getattr(res_ops, "rowcount", 0) or 0
 
         # Discard expired unclaimed PKCE material; consumed reservations hold
         # only folder metadata and support an interrupted provisioning retry.
         from backend.models.google_oauth_attempt import GoogleOAuthAttempt
-        await db.execute(GoogleOAuthAttempt.__table__.delete().where(
+        res_oauth = await db.execute(GoogleOAuthAttempt.__table__.delete().where(
             GoogleOAuthAttempt.consumed_at.is_(None),
             GoogleOAuthAttempt.expires_at <= now,
         ))
-        await db.commit()
+        mutated_rows += getattr(res_oauth, "rowcount", 0) or 0
 
         # Reclaim events abandoned by crashed workers before claiming new ones.
-        await EventService.recover_stale_processing(db)
+        mutated_rows += await EventService.recover_stale_processing(db, commit=False)
 
         stmt = (
             select(DomainEvent)
@@ -125,7 +170,11 @@ class EventService:
             event.status = "processing"
             event.available_at = now
 
-        await db.commit()
+        if events or mutated_rows > 0:
+            await db.commit()
+            _POLL_METRICS["claimed_events"] += len(events)
+        else:
+            _POLL_METRICS["idle_polls"] += 1
         return events
 
     @staticmethod

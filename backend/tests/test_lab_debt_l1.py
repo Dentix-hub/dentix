@@ -8,6 +8,13 @@ import tempfile
 from decimal import Decimal
 from datetime import datetime, timezone
 import pytest
+
+from starlette.requests import Request as _TestRequest
+import itertools as _itertools
+_idem_counter = _itertools.count(1)
+def _v2_req():
+    key = f"lab-l1-{next(_idem_counter):04d}"
+    return _TestRequest({"type": "http", "method": "POST", "path": "/api/v1/laboratories/payments", "headers": [(b"x-client-contract-version", b"2"), (b"idempotency-key", key.encode())]})
 import sqlalchemy as sa
 from alembic.config import Config
 from alembic import command
@@ -92,6 +99,7 @@ async def test_lab_order_payment_status_matrix(async_db_session, l1_setup):
 
     # 3. partial (0 < paid < cost)
     await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,
@@ -109,6 +117,7 @@ async def test_lab_order_payment_status_matrix(async_db_session, l1_setup):
 
     # 4. paid (paid >= cost > 0)
     await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             laboratory_id=lab.id,
@@ -171,6 +180,7 @@ async def test_partial_then_full_payment(async_db_session, l1_setup):
 
     # First partial payment: 150
     pay1 = await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             lab_order_id=order_id,
@@ -190,6 +200,7 @@ async def test_partial_then_full_payment(async_db_session, l1_setup):
 
     # Second full payment: 250
     pay2 = await create_lab_payment(
+        request=_v2_req(),
         lab_id=lab.id,
         payment=schemas.LabPaymentCreate(
             lab_order_id=order_id,
@@ -216,11 +227,12 @@ async def test_overpay_rejected(async_db_session, l1_setup):
     lab = l1_setup["lab"]
     patient = l1_setup["patient"]
     user = l1_setup["user"]
+    lab_id = lab.id
 
     res = await create_lab_order(
         order=schemas.LabOrderCreate(
             patient_id=patient.id,
-            laboratory_id=lab.id,
+            laboratory_id=lab_id,
             work_type="Veneer",
             cost=Decimal("200.00"),
         ),
@@ -232,7 +244,8 @@ async def test_overpay_rejected(async_db_session, l1_setup):
     # Attempt to overpay immediately (250 > 200)
     with pytest.raises(HTTPException) as exc:
         await create_lab_payment(
-            lab_id=lab.id,
+            request=_v2_req(),
+            lab_id=lab_id,
             payment=schemas.LabPaymentCreate(
                 lab_order_id=order_id,
                 amount=Decimal("250.00"),
@@ -245,7 +258,8 @@ async def test_overpay_rejected(async_db_session, l1_setup):
 
     # Pay 150
     await create_lab_payment(
-        lab_id=lab.id,
+        request=_v2_req(),
+        lab_id=lab_id,
         payment=schemas.LabPaymentCreate(
             lab_order_id=order_id,
             amount=Decimal("150.00"),
@@ -257,7 +271,8 @@ async def test_overpay_rejected(async_db_session, l1_setup):
     # Attempt to pay 60 (remaining is 50)
     with pytest.raises(HTTPException) as exc2:
         await create_lab_payment(
-            lab_id=lab.id,
+            request=_v2_req(),
+            lab_id=lab_id,
             payment=schemas.LabPaymentCreate(
                 lab_order_id=order_id,
                 amount=Decimal("60.00"),
@@ -321,14 +336,17 @@ async def test_cross_tenant_and_cross_lab_payment_rejected(async_db_session, l1_
         tenant_id=user.tenant_id,
     )
     async_db_session.add_all([other_order, lab1_order])
-    await async_db_session.flush()
+    await async_db_session.commit()
+    lab_id, lab2_id = lab.id, lab2.id
+    other_order_id, lab1_order_id = other_order.id, lab1_order.id
 
     # 1. Cross-tenant order_id must be 404
     with pytest.raises(HTTPException) as exc_tenant:
         await create_lab_payment(
-            lab_id=lab.id,
+            request=_v2_req(),
+            lab_id=lab_id,
             payment=schemas.LabPaymentCreate(
-                lab_order_id=other_order.id,
+                lab_order_id=other_order_id,
                 amount=Decimal("100.00"),
             ),
             db=async_db_session,
@@ -339,9 +357,10 @@ async def test_cross_tenant_and_cross_lab_payment_rejected(async_db_session, l1_
     # 2. Cross-lab order_id must be 400
     with pytest.raises(HTTPException) as exc_lab:
         await create_lab_payment(
-            lab_id=lab2.id,  # paying to lab2 with order that belongs to lab1
+            request=_v2_req(),
+            lab_id=lab2_id,  # paying to lab2 with order that belongs to lab1
             payment=schemas.LabPaymentCreate(
-                lab_order_id=lab1_order.id,
+                lab_order_id=lab1_order_id,
                 amount=Decimal("100.00"),
             ),
             db=async_db_session,
@@ -359,11 +378,12 @@ async def test_cancelled_order_rejected_for_payment_and_excluded_from_balance(as
     lab = l1_setup["lab"]
     patient = l1_setup["patient"]
     user = l1_setup["user"]
+    lab_id = lab.id
 
     res = await create_lab_order(
         order=schemas.LabOrderCreate(
             patient_id=patient.id,
-            laboratory_id=lab.id,
+            laboratory_id=lab_id,
             work_type="Cancelled Work",
             cost=Decimal("350.00"),
         ),
@@ -383,7 +403,8 @@ async def test_cancelled_order_rejected_for_payment_and_excluded_from_balance(as
     # Attempt to pay against cancelled order -> 400
     with pytest.raises(HTTPException) as exc:
         await create_lab_payment(
-            lab_id=lab.id,
+            request=_v2_req(),
+            lab_id=lab_id,
             payment=schemas.LabPaymentCreate(
                 lab_order_id=order_id,
                 amount=Decimal("100.00"),
@@ -395,7 +416,7 @@ async def test_cancelled_order_rejected_for_payment_and_excluded_from_balance(as
     assert "ملغي" in exc.value.detail
 
     # Lab stats balance must exclude cancelled order
-    stats = await get_lab_stats(lab_id=lab.id, db=async_db_session, current_user=user)
+    stats = await get_lab_stats(lab_id=lab_id, db=async_db_session, current_user=user)
     assert stats["total_cost"] == 0.0
     assert stats["balance"] == 0.0
     assert stats["unpaid_orders_count"] == 0

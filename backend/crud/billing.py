@@ -357,30 +357,10 @@ async def update_treatment(
 
 # --- Payment CRUD ---
 async def _next_receipt_number(db: AsyncSession, tenant_id: int) -> int:
-    """Allocate the next per-tenant receipt number.
+    """Allocate the next per-tenant receipt number via TenantNumberCounter (PR-05)."""
+    from backend.services.number_counter_service import KIND_PAYMENT_RECEIPT, reserve_next_number
 
-    PostgreSQL locks the tenant row so concurrent payments cannot compute the
-    same maximum. SQLite serializes writers at the database level, so a plain
-    aggregate is sufficient there.
-    """
-    bind = getattr(db, "bind", None)
-    if bind is None and hasattr(db, "get_bind"):
-        try:
-            bind = db.get_bind()
-        except Exception:  # pragma: no cover - defensive for mock sessions
-            bind = None
-    dialect = getattr(getattr(bind, "dialect", None), "name", None)
-    if dialect == "postgresql":
-        await db.execute(
-            text("SELECT id FROM tenants WHERE id = :tenant_id FOR UPDATE"),
-            {"tenant_id": tenant_id},
-        )
-    current_max = await db.scalar(
-        select(func.coalesce(func.max(models.Payment.receipt_number), 0)).where(
-            models.Payment.tenant_id == tenant_id
-        )
-    )
-    return int(current_max or 0) + 1
+    return await reserve_next_number(db, tenant_id, KIND_PAYMENT_RECEIPT)
 
 
 async def create_payment(
@@ -401,6 +381,7 @@ async def create_payment(
         return None
 
     payment_dict = payment.dict()
+    payment_dict.pop("expected_clinic_file_number", None)
 
     # Auto-assign doctor_id if not provided - get from most recent treatment
     if not payment_dict.get("doctor_id") and not doctor_id:
@@ -504,28 +485,11 @@ async def get_all_payments(db: AsyncSession, tenant_id: int, skip: int = 0, limi
 
 
 async def delete_payment(db: AsyncSession, payment_id: int, tenant_id: int):
-    stmt = (
-        select(models.Payment)
-        .join(models.Patient)
-        .where(models.Payment.id == payment_id, models.Patient.tenant_id == tenant_id)
+    from backend.core.financial_containment import PaymentDeletionBlockedError
+
+    raise PaymentDeletionBlockedError(
+        "Direct payment deletion is disabled; use dated void/reversal instead."
     )
-    result = await db.execute(stmt)
-    db_obj = result.scalars().first()
-    if db_obj:
-        # SQLite connections may run without PRAGMA foreign_keys=ON; PostgreSQL
-        # enforces ON DELETE CASCADE directly on installment_payment_allocations.
-        if getattr(getattr(db.bind, "dialect", None), "name", None) == "sqlite":
-            from sqlalchemy import delete as sa_delete
-            await db.execute(
-                sa_delete(models.InstallmentPaymentAllocation).where(
-                    models.InstallmentPaymentAllocation.tenant_id == tenant_id,
-                    models.InstallmentPaymentAllocation.payment_id == payment_id,
-                )
-            )
-        await db.delete(db_obj)
-        await db.commit()
-        invalidate_dashboard_cache(tenant_id)
-    return db_obj
 
 
 # --- Expenses ---
@@ -717,6 +681,7 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
         .where(
             models.Patient.tenant_id == tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
+            models.Payment.is_voided.is_(False),
         )
     )
     if doctor_id:
@@ -891,6 +856,7 @@ async def get_dashboard_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
         .where(
             models.Patient.tenant_id == tenant_id,
             models.Patient.is_deleted == False,  # noqa: E712
+            models.Payment.is_voided.is_(False),
             models.Payment.date >= chart_start,
             models.Payment.date < chart_end,
         )

@@ -13,8 +13,24 @@ export function ProceduresProvider({ children }) {
     const proceduresQuery = useQuery({
         queryKey: [...queryKeys.procedures, tenantId ?? null],
         queryFn: async () => {
-            const res = await getProcedures();
-            return res.data || [];
+            const pageLimit = 100;
+            const maxPages = 50;
+            const all = [];
+            const seenIds = new Set();
+            let skip = 0;
+
+            for (let page = 0; page < maxPages; page += 1) {
+                const res = skip === 0 ? await getProcedures() : await getProcedures({ skip, limit: pageLimit });
+                const rows = Array.isArray(res?.data) ? res.data : [];
+                for (const row of rows) {
+                    if (row?.id !== undefined && seenIds.has(row.id)) continue;
+                    if (row?.id !== undefined) seenIds.add(row.id);
+                    all.push(row);
+                }
+                if (rows.length < pageLimit) break;
+                skip += pageLimit;
+            }
+            return all;
         },
         // Platform users have no clinic tenant; the backend rejects tenant-scoped
         // procedure reads for them, so the query stays disabled.

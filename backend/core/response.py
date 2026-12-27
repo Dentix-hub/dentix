@@ -10,12 +10,6 @@ from backend.core.logging import get_trace_id
 
 T = TypeVar("T")
 
-class StandardResponse(BaseModel, Generic[T]):
-    success: bool = True
-    data: Optional[T] = None
-    message: str = "OK"
-    trace_id: Optional[str] = None
-
 class PaginationMeta(BaseModel):
     total: int
     page: int
@@ -26,6 +20,13 @@ class CursorPaginationMeta(BaseModel):
     next_cursor: Optional[str] = None
     has_more: bool = False
     limit: int
+
+class StandardResponse(BaseModel, Generic[T]):
+    success: bool = True
+    data: Optional[T] = None
+    message: str = "OK"
+    pagination: Optional[CursorPaginationMeta | PaginationMeta] = None
+    trace_id: Optional[str] = None
 
 class PaginatedResponse(BaseModel, Generic[T]):
     success: bool = True

@@ -77,6 +77,7 @@ OPERATIONAL_STATE_TABLES: frozenset[str] = frozenset(
         "ai_reservations",
         "ai_logs",
         "audit_logs",
+        "financial_intents",
     }
 )
 
