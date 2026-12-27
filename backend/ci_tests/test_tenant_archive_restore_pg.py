@@ -706,6 +706,7 @@ async def test_native_and_legacy_workflows_survive_two_encrypted_restores():
                 usage = (await db.execute(select(models.TreatmentMaterialUsage).where(
                     models.TreatmentMaterialUsage.tenant_id == tid))).scalar_one()
                 assert usage.cost_calculated == Decimal('2.50') and usage.quantity_used == 1
+                await db.refresh(user)
                 assert user.commission_percent == Decimal('17.25') and user.hashed_password == 'unchanged'
                 payload = await export_clinic_archive_data(db, tid)
             # A real cancellation must still reopen the linked request after ID regeneration.

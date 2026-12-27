@@ -685,7 +685,17 @@ app.add_middleware(
     allow_origin_regex=get_allow_origin_regex(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Trace-ID", "Accept", "Idempotency-Key", "X-CSRF-Token", "X-Share-Phone-Last4"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Trace-ID",
+        "Accept",
+        "Idempotency-Key",
+        "X-CSRF-Token",
+        "X-Share-Phone-Last4",
+        "X-Client-Contract-Version",
+        "X-Tenant-Restore-Epoch",
+    ],
     expose_headers=[
         "Server-Timing",
         "X-Trace-ID",
