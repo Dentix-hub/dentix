@@ -384,12 +384,8 @@ def test_pr439_t013_live_http_upload_outage_refusal_no_false_durable_success(
     prev_env = os.environ.get("ENVIRONMENT")
 
     try:
-        # Case 1 starts in production mode with legacy Cloudinary env vars set;
-        # uploads without Google Drive must fail closed with 503 google_drive_storage_required.
-        monkeypatch.setenv("ENVIRONMENT", "production")
-        monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "demo-local")
-        monkeypatch.setenv("CLOUDINARY_API_KEY", "local-key")
-        monkeypatch.setenv("CLOUDINARY_API_SECRET", "local-secret")
+        # Leave ENVIRONMENT untouched until after _login_client imports backend.main
+        # so backend.routers.auth.login._COOKIE_SECURE stays False over plain http://testserver.
         monkeypatch.delenv("REQUIRE_DURABLE_UPLOADS", raising=False)
 
         async def _run_durable_refusal_and_rbac() -> None:
@@ -428,6 +424,10 @@ def test_pr439_t013_live_http_upload_outage_refusal_no_false_durable_success(
                 assert r_cross.status_code == 404, r_cross.text
 
                 # Case 1: Production without Google Drive ignores legacy Cloudinary env vars.
+                monkeypatch.setenv("ENVIRONMENT", "production")
+                monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "demo-local")
+                monkeypatch.setenv("CLOUDINARY_API_KEY", "local-key")
+                monkeypatch.setenv("CLOUDINARY_API_SECRET", "local-secret")
                 r_prod = await client_a.post(
                     "/api/v1/upload",
                     params={"patient_id": pat_a},
