@@ -159,6 +159,38 @@ describe('usePatientRecordActions - handleFileUpload', () => {
         expect(toast.error).toHaveBeenCalledWith('نوع الملف غير مدعوم');
     });
 
+    it('displays detail.message when detail is a structured object (e.g. Google Drive required 503)', async () => {
+        const structuredError = {
+            response: {
+                status: 503,
+                data: {
+                    detail: {
+                        code: 'google_drive_storage_required',
+                        message: 'يرجى ربط Google Drive للعيادة قبل رفع الملفات.',
+                    },
+                    message: 'Request error',
+                },
+            },
+        };
+        uploadAttachment.mockRejectedValueOnce(structuredError);
+        const { result } = createHook(42);
+
+        const mockFile = new File(['content'], 'xray.png', { type: 'image/png' });
+        const mockEvent = {
+            target: {
+                files: [mockFile],
+                value: 'xray.png',
+            },
+        };
+
+        await act(async () => {
+            await result.current.handleFileUpload(mockEvent);
+        });
+
+        expect(toast.error).toHaveBeenCalledWith('يرجى ربط Google Drive للعيادة قبل رفع الملفات.');
+        expect(mockEvent.target.value).toBe('');
+    });
+
     it('falls back to translated upload_fail when server provides no specific message', async () => {
         uploadAttachment.mockRejectedValueOnce(new Error('Network Error'));
         const { result } = createHook(42);

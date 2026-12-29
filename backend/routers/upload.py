@@ -8,9 +8,6 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import cloudinary
-import cloudinary.uploader
-
 from .. import crud, models, schemas
 from .auth import get_async_db
 from backend.core.permissions import Permission, require_permission
@@ -19,25 +16,7 @@ from backend.services.visibility_service import get_visibility_service
 
 logger = logging.getLogger(__name__)
 
-cloudinary.config(
-    cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
-    api_key=os.getenv("CLOUDINARY_API_KEY"),
-    api_secret=os.getenv("CLOUDINARY_API_SECRET"),
-    secure=True,
-)
-
 router = APIRouter(prefix="/upload", tags=["Uploads"])
-
-_CLOUDINARY_ENV_KEYS = (
-    "CLOUDINARY_CLOUD_NAME",
-    "CLOUDINARY_API_KEY",
-    "CLOUDINARY_API_SECRET",
-)
-
-
-def _cloudinary_is_fully_configured() -> bool:
-    """Return true only when every credential required by Cloudinary exists."""
-    return all((os.getenv(key) or "").strip() for key in _CLOUDINARY_ENV_KEYS)
 
 
 def _require_durable_uploads() -> bool:
@@ -45,7 +24,6 @@ def _require_durable_uploads() -> bool:
     return (
         os.getenv("REQUIRE_DURABLE_UPLOADS", "").strip().lower() in {"1", "true", "yes"}
         or os.getenv("ENVIRONMENT", "").strip().lower() == "production"
-        or _cloudinary_is_fully_configured()
     )
 
 
@@ -56,41 +34,12 @@ def _store_attachment_content(
     tenant_id: int,
 ) -> str:
     """Persist one validated upload, refusing silent non-durable fallback when required."""
-    cloud_configured = _cloudinary_is_fully_configured()
-    if cloud_configured:
-        try:
-            file.file.seek(0)
-            upload_result = cloudinary.uploader.upload(
-                file.file,
-                folder=f"smart_clinic_uploads/tenant_{tenant_id}",
-                resource_type="auto",
-                public_id=safe_filename.rsplit(".", 1)[0],
-            )
-            secure_url = (upload_result or {}).get("secure_url")
-            if not secure_url or not str(secure_url).strip():
-                raise RuntimeError("Cloudinary response missing secure_url")
-
-            logger.info("Uploaded patient attachment to configured cloud storage")
-            return str(secure_url)
-        except Exception as exc:
-            logger.error(
-                "Configured cloud storage upload failed (%s); refusing non-durable fallback",
-                type(exc).__name__,
-            )
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "code": "durable_storage_unavailable",
-                    "message": "Configured cloud storage is unavailable; refusing non-durable upload.",
-                },
-            ) from exc
-
     if _require_durable_uploads():
         raise HTTPException(
             status_code=503,
             detail={
-                "code": "durable_storage_unconfigured",
-                "message": "Durable cloud storage is required but not configured.",
+                "code": "google_drive_storage_required",
+                "message": "يرجى ربط Google Drive للعيادة قبل رفع الملفات؛ التخزين المحلي غير متاح في بيئة الإنتاج.",
             },
         )
 

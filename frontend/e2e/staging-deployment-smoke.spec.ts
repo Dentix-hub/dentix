@@ -144,6 +144,19 @@ test('HF staging passes production-like auth/patient/appointment/finance/file/RB
   expect(payments.ok(), await payments.text()).toBeTruthy();
   expect(apiItems(await payments.json()).some((item: any) => item.id === payment.id)).toBeTruthy();
 
+  // Verify auth, CSRF, patient visibility, and magic-byte validation run before storage.
+  const spoofedUpload = await page.request.post(`${API_URL}/upload?patient_id=${patient.id}&note=staging-smoke-invalid`, {
+    headers: { 'X-CSRF-Token': csrf! },
+    multipart: {
+      file: {
+        name: `staging-smoke-${suffix}.png`,
+        mimeType: 'image/png',
+        buffer: Buffer.from('not-a-valid-png', 'utf8'),
+      },
+    },
+  });
+  expect(spoofedUpload.status(), await spoofedUpload.text()).toBe(400);
+
   // Use an allowlisted file type with a real matching magic signature. The
   // production upload validator intentionally rejects text/plain/.txt.
   const onePixelPng = Buffer.from(
@@ -160,30 +173,58 @@ test('HF staging passes production-like auth/patient/appointment/finance/file/RB
       },
     },
   });
-  expect(upload.ok(), await upload.text()).toBeTruthy();
-  const attachment = await upload.json();
-  expect(attachment?.file_path).toBeTruthy();
 
-  if (!String(attachment.file_path).startsWith('http')) {
-    const filePath = String(attachment.file_path)
-      .split('/')
-      .map((part) => encodeURIComponent(part))
-      .join('/');
-    const authenticatedFile = await page.request.get(`${API_URL}/upload/file/${filePath}`);
-    expect(authenticatedFile.ok(), await authenticatedFile.text()).toBeTruthy();
+  if (upload.ok()) {
+    const attachment = await upload.json();
+    expect(attachment?.file_path).toBeTruthy();
+
+    const filePathRaw = String(attachment.file_path);
+    const isLocalFilePath =
+      !filePathRaw.startsWith('http') && !filePathRaw.startsWith('/api/v1/upload/drive/');
+
+    if (isLocalFilePath) {
+      const filePath = filePathRaw
+        .split('/')
+        .map((part) => encodeURIComponent(part))
+        .join('/');
+      const authenticatedFile = await page.request.get(`${API_URL}/upload/file/${filePath}`);
+      expect(authenticatedFile.ok(), await authenticatedFile.text()).toBeTruthy();
+
+      const anonymous = await playwrightRequest.newContext();
+      try {
+        const anonymousFile = await anonymous.get(`${API_URL}/upload/file/${filePath}`);
+        expect([401, 403]).toContain(anonymousFile.status());
+      } finally {
+        await anonymous.dispose();
+      }
+    } else {
+      const patientAttachments = await page.request.get(`${API_URL}/patients/${patient.id}/attachments`);
+      expect(patientAttachments.ok(), await patientAttachments.text()).toBeTruthy();
+      const attachmentItems = apiItems(await patientAttachments.json());
+      expect(attachmentItems.some((item: any) => item.id === attachment.id)).toBeTruthy();
+
+      if (filePathRaw.startsWith('/api/v1/upload/drive/')) {
+        const anonymous = await playwrightRequest.newContext();
+        try {
+          const anonymousDriveFile = await anonymous.get(`${BASE_URL}${filePathRaw}`);
+          expect([401, 403]).toContain(anonymousDriveFile.status());
+        } finally {
+          await anonymous.dispose();
+        }
+      }
+    }
+  } else {
+    expect(upload.status(), await upload.text()).toBe(503);
+    const errorBody = await upload.json();
+    expect(errorBody?.detail?.code).toBe('google_drive_storage_required');
 
     const anonymous = await playwrightRequest.newContext();
     try {
-      const anonymousFile = await anonymous.get(`${API_URL}/upload/file/${filePath}`);
+      const anonymousFile = await anonymous.get(`${API_URL}/upload/file/nonexistent-smoke.png`);
       expect([401, 403]).toContain(anonymousFile.status());
     } finally {
       await anonymous.dispose();
     }
-  } else {
-    const patientAttachments = await page.request.get(`${API_URL}/patients/${patient.id}/attachments`);
-    expect(patientAttachments.ok(), await patientAttachments.text()).toBeTruthy();
-    const attachmentItems = apiItems(await patientAttachments.json());
-    expect(attachmentItems.some((item: any) => item.id === attachment.id)).toBeTruthy();
   }
 
   const forbiddenSuperAdminRoute = await page.request.get(`${API_URL}/admin/tenants`);
