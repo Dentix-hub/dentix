@@ -279,15 +279,21 @@ async_engine = create_async_engine(
 system_async_engine = None
 system_engine = None
 if SYSTEM_ASYNC_DATABASE_URL:
+    is_system_supabase_pooler = ":6543" in SYSTEM_ASYNC_DATABASE_URL
     system_pool_args = {}
     if "sqlite" not in SYSTEM_ASYNC_DATABASE_URL:
+        default_system_pool_size = 2 if is_system_supabase_pooler else 5
+        default_system_max_overflow = 0 if is_system_supabase_pooler else 5
         system_pool_args = {
-            "pool_size": _get_int_setting("SYSTEM_DB_POOL_SIZE", 2, minimum=1),
-            "max_overflow": _get_int_setting("SYSTEM_DB_POOL_MAX_OVERFLOW", 0),
+            "pool_size": _get_int_setting(
+                "SYSTEM_DB_POOL_SIZE", default_system_pool_size, minimum=1
+            ),
+            "max_overflow": _get_int_setting(
+                "SYSTEM_DB_POOL_MAX_OVERFLOW", default_system_max_overflow, minimum=0
+            ),
             "pool_recycle": _get_int_setting("DB_POOL_RECYCLE", 1800, minimum=1),
             "pool_timeout": _get_float_setting("DB_POOL_TIMEOUT", 20.0, minimum=0.1),
         }
-    is_system_supabase_pooler = ":6543" in SYSTEM_ASYNC_DATABASE_URL
     _system_pre_ping = _get_bool_setting("DB_POOL_PRE_PING", not is_system_supabase_pooler)
     system_async_engine = create_async_engine(
         SYSTEM_ASYNC_DATABASE_URL,

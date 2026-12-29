@@ -243,6 +243,13 @@ def test_pr12_t034_t035_t036_t037_on_pg15(monkeypatch):
                             s, appt_p3.id, "Scheduled", 120001
                         )
                     assert exc_status.value.status_code == 409
+                async with session_factory() as s:
+                    saved = await s.scalar(select(models.Appointment).where(
+                        models.Appointment.tenant_id == 120001, models.Appointment.id == appt_p3.id
+                    ))
+                    assert saved.status == "Completed"
+                    assert saved.patient_id == 120203 and saved.doctor_id == 120102
+                    assert saved.date_time == slot_occupied
 
                 # ---------------------------------------------------------------
                 # T-036: Two concurrent schedules on same NextVisitRequest -> 1 booking, 1 409

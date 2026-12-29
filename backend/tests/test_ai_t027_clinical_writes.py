@@ -383,6 +383,8 @@ def _t027_env_and_seed(pg_t027_env, monkeypatch, tmp_path):
             "clinical_work_items",
             "care_sessions",
             "tooth_status",
+            "doctor_commission_postings",
+            "payment_allocations",
             "payments",
             "treatments",
             "procedures",

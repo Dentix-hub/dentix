@@ -4,6 +4,56 @@ import { Database, Upload, Download, AlertTriangle, FileSpreadsheet } from 'luci
 import * as api from '@/api';
 import { ConfirmDialog, Modal } from '@/shared/ui';
 import { queryClient } from '@/lib/queryClient';
+
+const MAX_RESTORE_START_NUMBER = 2147483647;
+
+const normalizeRestoreStartDigits = (value = '') =>
+    String(value ?? '').replace(/[٠-٩۰-۹]/g, (ch) => {
+        const code = ch.charCodeAt(0);
+        if (code >= 0x0660 && code <= 0x0669) return String(code - 0x0660);
+        if (code >= 0x06f0 && code <= 0x06f9) return String(code - 0x06f0);
+        return ch;
+    });
+
+const parseRestoreStartNumber = (rawValue) => {
+    const raw = String(rawValue ?? '').trim();
+    if (!raw) return { value: null, invalid: false };
+    const normalized = normalizeRestoreStartDigits(raw);
+    if (!/^\d+$/.test(normalized)) return { value: null, invalid: true };
+    const parsed = Number.parseInt(normalized, 10);
+    if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_RESTORE_START_NUMBER) {
+        return { value: null, invalid: true };
+    }
+    return { value: parsed, invalid: false };
+};
+
+const resolveAcceptedRestoreStarts = (previewData, requestedStarts) => {
+    if (!previewData || typeof previewData !== 'object') {
+        return null;
+    }
+    const hasExplicitFileField = Object.prototype.hasOwnProperty.call(previewData, 'explicit_file_floor');
+    const hasExplicitReceiptField = Object.prototype.hasOwnProperty.call(previewData, 'explicit_receipt_floor');
+    const serverFileStart = hasExplicitFileField ? previewData.explicit_file_floor : null;
+    const serverReceiptStart = hasExplicitReceiptField ? previewData.explicit_receipt_floor : null;
+
+    if (requestedStarts.fileStart !== null && (!hasExplicitFileField || serverFileStart !== requestedStarts.fileStart)) {
+        return null;
+    }
+    if (requestedStarts.receiptStart !== null && (!hasExplicitReceiptField || serverReceiptStart !== requestedStarts.receiptStart)) {
+        return null;
+    }
+    if (requestedStarts.fileStart === null && serverFileStart !== null) {
+        return null;
+    }
+    if (requestedStarts.receiptStart === null && serverReceiptStart !== null) {
+        return null;
+    }
+    return {
+        fileStart: serverFileStart,
+        receiptStart: serverReceiptStart,
+    };
+};
+
 const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, refreshBackupStatus }) => {
     const { t, i18n } = useTranslation();
     const dateLocale = i18n?.language?.startsWith('ar') ? 'ar-EG' : 'en-US';
@@ -11,9 +61,14 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
     const [exportingXlsx, setExportingXlsx] = useState(false);
     const [restorePreview, setRestorePreview] = useState(null);
     const [restorePassword, setRestorePassword] = useState('');
+    const [restoreFileStart, setRestoreFileStart] = useState('');
+    const [restoreReceiptStart, setRestoreReceiptStart] = useState('');
+    const [restoreRequestedStarts, setRestoreRequestedStarts] = useState(null);
     const [restoreOperation, setRestoreOperation] = useState(null);
     const [restoreSummary, setRestoreSummary] = useState(null);
     const restoreFinalized = useRef(false);
+    const restorePreviewRequestId = useRef(0);
+    const restorePreviewRequestActive = useRef(false);
     const [backupOperation, setBackupOperation] = useState(null);
     const [driveBackups, setDriveBackups] = useState([]);
     const [nextPage, setNextPage] = useState(null);
@@ -156,23 +211,89 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
             setMessage({ type: 'error', text: await extractErrorMessage(err, t('backup.download_fail')) });
         }
     };
+    const handleRestoreStartChange = (setter) => (event) => {
+        setter(event.target.value);
+        restorePreviewRequestId.current += 1;
+        if (restorePreviewRequestActive.current) {
+            restorePreviewRequestActive.current = false;
+            setRestoring(false);
+        }
+        setRestorePreview(null);
+        setRestorePassword('');
+        setRestoreRequestedStarts(null);
+    };
+    const closeRestorePreview = () => {
+        restorePreviewRequestId.current += 1;
+        if (restorePreviewRequestActive.current) {
+            restorePreviewRequestActive.current = false;
+            setRestoring(false);
+        }
+        setRestorePreview(null);
+        setRestorePassword('');
+        setRestoreRequestedStarts(null);
+    };
+    useEffect(() => () => {
+        restorePreviewRequestId.current += 1;
+    }, []);
+    const runRestorePreview = async (requestPreview) => {
+        const currentFileStart = parseRestoreStartNumber(restoreFileStart);
+        const currentReceiptStart = parseRestoreStartNumber(restoreReceiptStart);
+        if (currentFileStart.invalid || currentReceiptStart.invalid) {
+            closeRestorePreview();
+            setMessage({ type: 'error', text: t('backup.restore_start_number_invalid') });
+            return;
+        }
+        const requestedStarts = {
+            fileStart: currentFileStart.value,
+            receiptStart: currentReceiptStart.value,
+        };
+        const startParams = {};
+        if (requestedStarts.fileStart !== null) startParams.explicit_file_floor = requestedStarts.fileStart;
+        if (requestedStarts.receiptStart !== null) startParams.explicit_receipt_floor = requestedStarts.receiptStart;
+        const requestId = ++restorePreviewRequestId.current;
+        restorePreviewRequestActive.current = true;
+        try {
+            setRestoring(true);
+            setRestorePreview(null);
+            setRestorePassword('');
+            setRestoreRequestedStarts(null);
+            setRestoreOperation(null);
+            setRestoreSummary(null);
+            restoreFinalized.current = false;
+            const response = await requestPreview(startParams);
+            if (requestId !== restorePreviewRequestId.current) return;
+            const acceptedStarts = resolveAcceptedRestoreStarts(response?.data, requestedStarts);
+            if (!acceptedStarts) {
+                setRestorePreview(null);
+                setRestorePassword('');
+                setRestoreRequestedStarts(null);
+                setMessage({ type: 'error', text: t('backup.restore_start_numbers_mismatch') });
+                return;
+            }
+            setRestorePreview(response.data);
+            setRestoreRequestedStarts(acceptedStarts);
+        } catch (err) {
+            if (requestId !== restorePreviewRequestId.current) return;
+            setRestorePreview(null);
+            setRestorePassword('');
+            setRestoreRequestedStarts(null);
+            setMessage({ type: 'error', text: await extractErrorMessage(err, t('backup.restore_fail')) });
+        } finally {
+            if (requestId === restorePreviewRequestId.current) {
+                restorePreviewRequestActive.current = false;
+                setRestoring(false);
+            }
+        }
+    };
     const handleUpload = async (e) => {
         const file = e.target.files[0];
         e.target.value = '';
         if (!file) return;
-        try {
-            setRestoring(true);
-            setRestorePreview(null);
-            setRestoreOperation(null);
-            setRestoreSummary(null);
-            restoreFinalized.current = false;
-            const response = await api.previewClinicRestore(file);
-            setRestorePreview(response.data);
-        } catch (err) {
-            setMessage({ type: 'error', text: await extractErrorMessage(err, t('backup.restore_fail')) });
-        } finally {
-            setRestoring(false);
-        }
+        await runRestorePreview((startParams) =>
+            Object.keys(startParams).length > 0
+                ? api.previewClinicRestore(file, startParams)
+                : api.previewClinicRestore(file)
+        );
     };
     const handleConfirmRestore = async (event) => {
         event.preventDefault();
@@ -194,6 +315,7 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
                 total: Object.values(previewCounts).reduce((sum, count) => sum + (Number(count) || 0), 0),
             });
             setRestorePreview(null);
+            setRestoreRequestedStarts(null);
             setMessage({ type: 'info', text: t('backup.restore_queued') });
         } catch (err) {
             setMessage({ type: 'error', text: await extractErrorMessage(err, t('backup.restore_fail')) });
@@ -270,17 +392,14 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
         }
     };
     const previewRemoteBackup = async (id) => {
-        try {
-            setRestoring(true);
-            const response = await api.previewDriveBackup(id);
-            setRestorePreview(response.data);
-            setRestoreOperation(null);
-        } catch (err) {
-            setMessage({ type: 'error', text: await extractErrorMessage(err, t('backup.restore_fail')) });
-        } finally {
-            setRestoring(false);
-        }
+        await runRestorePreview((startParams) =>
+            Object.keys(startParams).length > 0
+                ? api.previewDriveBackup(id, startParams)
+                : api.previewDriveBackup(id)
+        );
     };
+    const parsedFileStart = parseRestoreStartNumber(restoreFileStart);
+    const parsedReceiptStart = parseRestoreStartNumber(restoreReceiptStart);
     const handlePurge = () => {
         setPurgeConfirmOpen(true);
     };
@@ -405,7 +524,7 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
                                     {driveBackups.map((file) => (
                                         <li key={file.id} className="mt-2 flex flex-wrap items-center gap-2 tabular-nums">
                                             <span>{file.name} — {file.date} — {file.size}</span>
-                                            <button type="button" disabled={restoring} onClick={() => previewRemoteBackup(file.id)} className="rounded-control border border-border bg-surface px-3 py-1 text-xs font-semibold text-text-primary hover:bg-surface-hover">{t('backup.preview_title')}</button>
+                                            <button type="button" disabled={restoring || backupStatus?.archive_configured === false} onClick={() => previewRemoteBackup(file.id)} className="rounded-control border border-border bg-surface px-3 py-1 text-xs font-semibold text-text-primary hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60">{t('backup.preview_title')}</button>
                                         </li>
                                     ))}
                                 </ul>
@@ -418,6 +537,63 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
                             )}
                         </div>
                     )}
+                </div>
+            </div>
+            {/* Shared Restore Start Numbers */}
+            <div className="space-y-4 border-t border-border pt-6" data-testid="restore-start-numbers-section">
+                <div className="space-y-3 rounded-card border border-border bg-surface-subtle/40 p-4">
+                    <div>
+                        <p className="text-sm font-bold text-text-primary">{t('backup.restore_start_numbers_title')}</p>
+                        <p className="mt-1 text-xs text-text-secondary">{t('backup.restore_start_numbers_hint')}</p>
+                    </div>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <div>
+                            <label htmlFor="restore-patient-file-start" className="block text-sm font-semibold text-text-primary">
+                                {t('backup.patient_file_start_label')}
+                            </label>
+                            <input
+                                id="restore-patient-file-start"
+                                data-testid="restore-patient-file-start-input"
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="off"
+                                value={restoreFileStart}
+                                onChange={handleRestoreStartChange(setRestoreFileStart)}
+                                disabled={backupStatus?.archive_configured === false}
+                                aria-invalid={parsedFileStart.invalid || undefined}
+                                placeholder={t('backup.restore_start_number_placeholder')}
+                                className="mt-1 block w-full rounded-control border border-border bg-surface p-2 text-sm tabular-nums text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60"
+                            />
+                            {parsedFileStart.invalid && (
+                                <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400" role="alert">
+                                    {t('backup.restore_start_number_invalid')}
+                                </p>
+                            )}
+                        </div>
+                        <div>
+                            <label htmlFor="restore-payment-receipt-start" className="block text-sm font-semibold text-text-primary">
+                                {t('backup.payment_receipt_start_label')}
+                            </label>
+                            <input
+                                id="restore-payment-receipt-start"
+                                data-testid="restore-payment-receipt-start-input"
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="off"
+                                value={restoreReceiptStart}
+                                onChange={handleRestoreStartChange(setRestoreReceiptStart)}
+                                disabled={backupStatus?.archive_configured === false}
+                                aria-invalid={parsedReceiptStart.invalid || undefined}
+                                placeholder={t('backup.restore_start_number_placeholder')}
+                                className="mt-1 block w-full rounded-control border border-border bg-surface p-2 text-sm tabular-nums text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60"
+                            />
+                            {parsedReceiptStart.invalid && (
+                                <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400" role="alert">
+                                    {t('backup.restore_start_number_invalid')}
+                                </p>
+                            )}
+                        </div>
+                    </div>
                 </div>
             </div>
             {/* Local Backup */}
@@ -548,7 +724,7 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
             </div>
             <Modal
                 isOpen={Boolean(restorePreview)}
-                onClose={() => { setRestorePreview(null); setRestorePassword(''); }}
+                onClose={closeRestorePreview}
                 title={t('backup.preview_title')}
                 size="lg"
             >
@@ -564,6 +740,22 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
                         <ul className="grid grid-cols-1 gap-1 rounded-control border border-border bg-surface-subtle/50 p-3 text-sm tabular-nums sm:grid-cols-2" aria-label={t('backup.preview_counts')}>
                             {Object.entries(restorePreview.counts || {}).filter(([, count]) => count > 0).map(([section, count]) => <li key={section}>{t(`backup.sections.${section}`, section)}: {count}</li>)}
                         </ul>
+                        {restoreRequestedStarts && (restoreRequestedStarts.fileStart !== null || restoreRequestedStarts.receiptStart !== null) && (
+                            <div className="space-y-1.5 rounded-control border border-amber-200 bg-amber-50/70 p-3 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200">
+                                <p className="font-bold">{t('backup.restore_requested_starts_title')}</p>
+                                {restoreRequestedStarts.fileStart !== null && (
+                                    <p data-testid="restore-requested-file-start" className="tabular-nums">
+                                        {t('backup.patient_file_start_label')}: <span className="font-bold">{restoreRequestedStarts.fileStart}</span>
+                                    </p>
+                                )}
+                                {restoreRequestedStarts.receiptStart !== null && (
+                                    <p data-testid="restore-requested-receipt-start" className="tabular-nums">
+                                        {t('backup.payment_receipt_start_label')}: <span className="font-bold">{restoreRequestedStarts.receiptStart}</span>
+                                    </p>
+                                )}
+                                <p className="text-xs text-amber-800 dark:text-amber-300">{t('backup.restore_next_may_be_higher')}</p>
+                            </div>
+                        )}
                         {restorePreview.staff_mapping?.length > 0 && <div><p className="font-bold">{t('backup.staff_mapping')}</p><ul className="text-sm">{restorePreview.staff_mapping.map((staff) => <li key={staff.existing_user_id}>{staff.name}</li>)}</ul></div>}
                         {restorePreview.legacy_unverified && <p className="font-bold text-amber-700 dark:text-amber-400">{t('backup.legacy_unverified')}</p>}
                         {restorePreview.missing_sections?.length > 0 && <p className="text-sm">{t('backup.missing_sections')}: {restorePreview.missing_sections.map((section) => t(`backup.sections.${section}`, section)).join('، ')}</p>}
@@ -581,7 +773,7 @@ const BackupSettings = ({ backupStatus, currentUser, setMessage, loadUserInfo, r
                         <p className="text-sm text-text-secondary">{t('backup.confirm_password_hint')}</p>
                         <div className="flex flex-wrap gap-2 pt-1">
                             <button type="submit" disabled={restoring || !restorePassword} className="rounded-control bg-amber-700 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-amber-800 disabled:opacity-50">{t('backup.confirm_restore')}</button>
-                            <button type="button" onClick={() => { setRestorePreview(null); setRestorePassword(''); }} className="rounded-control border border-border bg-surface px-4 py-2 text-sm font-semibold text-text-primary hover:bg-surface-hover">{t('backup.cancel_restore')}</button>
+                            <button type="button" onClick={closeRestorePreview} className="rounded-control border border-border bg-surface px-4 py-2 text-sm font-semibold text-text-primary hover:bg-surface-hover">{t('backup.cancel_restore')}</button>
                         </div>
                     </form>
                 )}

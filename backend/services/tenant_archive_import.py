@@ -9,7 +9,7 @@ from decimal import Decimal
 from graphlib import TopologicalSorter
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import Date, DateTime, Numeric, delete, select, text, update
+from sqlalchemy import Date, DateTime, Numeric, delete, func, select, text, update
 
 from backend import models
 from backend.services.tenant_archive import ArchiveError
@@ -23,6 +23,26 @@ from backend.services.tenant_archive_registry import (
 from backend.services.tenant_archive_history import deleted_treatment_contexts, historical_treatment_ids, inventory_treatment_history
 
 GATE_NAMESPACE = 1146377304
+_MAX_COUNTER_VALUE = 2_147_483_647
+
+
+def _requested_start_floor(value):
+    """Convert an operator-entered START number to the high-water floor before it.
+
+    The restore counter floor stores the last ISSUED number, so requesting the
+    first new number to be 700 requires a floor of 699. Zero/None means no
+    explicit start was supplied and keeps the existing archive/default floor.
+    """
+    if value is None or value == 0:
+        return 0
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < 1
+        or value > _MAX_COUNTER_VALUE
+    ):
+        raise ArchiveError('بداية ترقيم السجلات يجب أن تكون عددًا صحيحًا موجبًا')
+    return value - 1
 
 
 def _model_classes():
@@ -104,6 +124,18 @@ async def replace_clinic_business_data(
                     for value in learning_procedure_ids(row.get('calculation_data'))}
     live_procedure_ids = {row['id'] for row in data['procedures']} | set((external_ids or {}).get('procedures', ()))
     historical_procedure_ids = learning_ids - live_procedure_ids
+    pre_restore_file_floor = int((await db.execute(
+        select(func.coalesce(func.max(models.Patient.clinic_file_number), 0)).where(
+            models.Patient.tenant_id == tenant_id
+        )
+    )).scalar_one() or 0)
+    pre_restore_receipt_floor = int((await db.execute(
+        select(func.coalesce(func.max(models.Payment.receipt_number), 0)).where(
+            models.Payment.tenant_id == tenant_id
+        )
+    )).scalar_one() or 0)
+    explicit_file_floor = _requested_start_floor(explicit_file_floor)
+    explicit_receipt_floor = _requested_start_floor(explicit_receipt_floor)
     order = _order()
     for name in reversed(order):
         cls = classes[name]
@@ -119,6 +151,10 @@ async def replace_clinic_business_data(
             raise ArchiveError('مرجع خارجي غير مدعوم في النسخة الاحتياطية')
         mapping[name] = {value: value for value in values}
     deferred = []
+    await db.execute(
+        text("SELECT set_config('dentix.number_fence_restore_tenant', :tid, true)"),
+        {'tid': str(int(tenant_id))},
+    )
     for name in order:
         cls = classes[name]
         table = models.Base.metadata.tables[name]
@@ -184,6 +220,9 @@ async def replace_clinic_business_data(
             table_map[source['id']] = row.id
             if later:
                 deferred.append((name, row, later))
+    await db.execute(
+        text("SELECT set_config('dentix.number_fence_restore_tenant', '', true)")
+    )
     # Reserve sequence values without inserting business rows. Historical references
     # must stay absent after IDs are regenerated, even if an old ID is now used
     # by another clinic or would collide with newly restored live data.
@@ -304,8 +343,9 @@ async def replace_clinic_business_data(
         )
 
     # PR-05 / PR-19 (T-014/T-015/T-062): advance monotonic counters to
-    # max(existing, live, archived_row_max, archived_counter_floor, explicit).
-    # NULL clinic_file_number values remain unassigned and are never backfilled here.
+    # max(existing, pre/post-restore live, archived_row_max, archived_counter_floor,
+    # requested START converted to its preceding floor). NULL clinic_file_number
+    # values remain unassigned and are never backfilled here.
     from backend.services.number_counter_service import (
         KIND_PATIENT_FILE,
         KIND_PAYMENT_RECEIPT,
@@ -320,21 +360,29 @@ async def replace_clinic_business_data(
         (int(row['receipt_number']) for row in data.get('payments', []) if row.get('receipt_number') is not None),
         default=0,
     )
-    archived_file_floor = max(archived_file_max, int(floors_meta.get(KIND_PATIENT_FILE) or 0))
-    archived_receipt_floor = max(archived_receipt_max, int(floors_meta.get(KIND_PAYMENT_RECEIPT) or 0))
+    archived_file_floor = max(
+        pre_restore_file_floor,
+        archived_file_max,
+        int(floors_meta.get(KIND_PATIENT_FILE) or 0),
+    )
+    archived_receipt_floor = max(
+        pre_restore_receipt_floor,
+        archived_receipt_max,
+        int(floors_meta.get(KIND_PAYMENT_RECEIPT) or 0),
+    )
     await advance_counter_floor(
         db,
         tenant_id,
         KIND_PATIENT_FILE,
         archived_floor=archived_file_floor,
-        explicit_floor=int(explicit_file_floor or 0),
+        explicit_floor=explicit_file_floor,
     )
     await advance_counter_floor(
         db,
         tenant_id,
         KIND_PAYMENT_RECEIPT,
         archived_floor=archived_receipt_floor,
-        explicit_floor=int(explicit_receipt_floor or 0),
+        explicit_floor=explicit_receipt_floor,
     )
     await db.flush()
     return {name: len(data[name]) for name in order}, mapping

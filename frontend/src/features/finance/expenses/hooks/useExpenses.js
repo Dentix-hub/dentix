@@ -118,11 +118,13 @@ export function useExpenses(pageSize = 25) {
     };
 
     const createMutation = useMutation({
+        networkMode: 'always',
         mutationFn: (data) => createExpense(data),
         onSuccess: invalidateExpenseTruth,
     });
 
     const deleteMutation = useMutation({
+        networkMode: 'always',
         mutationFn: (id) => deleteExpense(id),
         onSuccess: invalidateExpenseTruth,
     });

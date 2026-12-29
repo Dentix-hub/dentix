@@ -86,7 +86,14 @@ class Tenant(TenantBase):
     created_at: datetime
     payment_failed_count: int = 0
     manual_override_reason: Optional[str] = None
+    restore_epoch: int = Field(default=0, ge=0)
     subscription_plan: Optional["SubscriptionPlan"] = None
+
+    @field_validator("restore_epoch", mode="before")
+    @classmethod
+    def _coerce_null_restore_epoch(cls, value: Any) -> Any:
+        # Legacy in-memory/SQLite unit fixtures may not flush the DB server default.
+        return 0 if value is None else value
 
     model_config = ConfigDict(from_attributes=True)
 

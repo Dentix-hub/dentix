@@ -9,6 +9,7 @@ Central service for laboratory and lab order operations:
 """
 
 import logging
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional, Dict, Any, Sequence
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1313,7 +1314,12 @@ class LabService:
     # --- Payments ---
 
     async def create_lab_payment(
-        self, lab_id: int, data: schemas.LabPaymentCreate
+        self,
+        lab_id: int,
+        data: schemas.LabPaymentCreate,
+        *,
+        commit: bool = True,
+        defer_post_commit_effects: bool = False,
     ) -> models.LabPayment:
         await self.ensure_commercial_writes_enabled()
         lab = await self.get_laboratory(lab_id)
@@ -1346,15 +1352,23 @@ class LabService:
                     f"المبلغ المدفوع ({payment_amount_d}) يتجاوز المبلغ المتبقي للطلب ({remaining_d})",
                 )
 
+        payment_data = data.model_dump()
+        raw_date = payment_data.get("date")
+        if isinstance(raw_date, datetime) and raw_date.tzinfo is not None:
+            payment_data["date"] = raw_date.astimezone(timezone.utc).replace(tzinfo=None)
         payment = models.LabPayment(
-            **data.model_dump(),
+            **payment_data,
             tenant_id=self.tenant_id,
         )
         payment.laboratory_id = lab_id
         self.db.add(payment)
-        await self.db.commit()
-        invalidate_dashboard_cache(self.tenant_id)
-        await self.db.refresh(payment)
+        if commit:
+            await self.db.commit()
+            (not defer_post_commit_effects) and invalidate_dashboard_cache(self.tenant_id)
+            await self.db.refresh(payment)
+        else:
+            await self.db.flush()
+            await self.db.refresh(payment)
         return payment
 
     async def get_lab_payments(self, lab_id: int) -> List[models.LabPayment]:
@@ -1477,12 +1491,20 @@ class LabService:
         await self.db.refresh(payment)
         return payment
 
-    async def complete_financial_intent(self, intent, result_ref: dict) -> None:
+    async def complete_financial_intent(
+        self,
+        intent,
+        result_ref: dict,
+        *,
+        commit: bool = True,
+        defer_post_commit_effects: bool = False,
+    ) -> None:
         from backend.services.financial_intent_service import FinancialIntentService
 
         await FinancialIntentService.complete_intent(self.db, intent, result_ref)
-        await self.db.commit()
-        invalidate_dashboard_cache(self.tenant_id)
+        if commit:
+            await self.db.commit()
+            (not defer_post_commit_effects) and invalidate_dashboard_cache(self.tenant_id)
 
 
 async def get_lab_service(db: AsyncSession, tenant_id: int) -> LabService:

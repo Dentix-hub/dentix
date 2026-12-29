@@ -1,9 +1,11 @@
-import { useCallback, useContext, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { invalidatePatientClinicalQueries } from '../utils/invalidatePatientClinicalQueries';
 import { toast } from '@/shared/ui';
 import { fdiToPalmer, getTodayStr } from '@/utils/toothUtils';
 import { formatApiError } from '@/utils/formatApiError';
+import { resolveExpectedClinicFileNumber } from '@/utils/patientIdentity';
+import { attachFinancialOpOptions } from '@/api/billing';
 import {
     updatePatient,
     deleteTreatment,
@@ -23,8 +25,10 @@ export function usePatientRecordActions({
     refetchHistory,
     refetchWorkspace,
     createPaymentMutate,
+    voidPaymentMutate = null,
     deletePaymentMutate,
     setIsEditPatientOpen,
+    editModalSessionTokenRef = null,
     setIsPaymentModalOpen,
     setIsTreatmentSheetOpen,
     setIsRxModalOpen,
@@ -34,6 +38,15 @@ export function usePatientRecordActions({
 }) {
     const queryClient = useContext(QueryClientContext);
     const [pendingConfirm, setPendingConfirm] = useState(null);
+    const currentPatientIdRef = useRef(id);
+    currentPatientIdRef.current = id;
+    const isMountedRef = useRef(true);
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+        };
+    }, []);
 
     const handleFileUpload = useCallback(async (event) => {
         const file = event.target?.files?.[0];
@@ -80,12 +93,20 @@ export function usePatientRecordActions({
     }, [id, refetchAttachments, queryClient, t]);
 
     const handleSavePatient = useCallback(async (updatedData) => {
+        const originatingId = id;
+        const capturedSessionToken = editModalSessionTokenRef ? editModalSessionTokenRef.current : null;
         try {
-            const res = await updatePatient(id, updatedData);
+            const res = await updatePatient(originatingId, updatedData);
             const updatedPatient = res?.data?.data ?? res?.data;
-            if (updatedPatient && typeof updatedPatient === 'object' && updatedPatient.id) {
-                const pidStr = String(id);
-                const pidNum = Number(id);
+            const pidStr = String(originatingId);
+            const pidNum = Number(originatingId);
+            if (
+                updatedPatient
+                && typeof updatedPatient === 'object'
+                && updatedPatient.id !== null
+                && updatedPatient.id !== undefined
+                && String(updatedPatient.id) === pidStr
+            ) {
                 if (typeof queryClient?.setQueriesData === 'function') {
                     queryClient.setQueriesData(
                         {
@@ -99,49 +120,75 @@ export function usePatientRecordActions({
                         updatedPatient,
                     );
                 } else if (typeof queryClient?.setQueryData === 'function') {
-                    queryClient.setQueryData(['patient', id], updatedPatient);
-                    if (pidStr !== id) {
+                    queryClient.setQueryData(['patient', originatingId], updatedPatient);
+                    if (pidStr !== originatingId) {
                         queryClient.setQueryData(['patient', pidStr], updatedPatient);
                     }
-                    if (!Number.isNaN(pidNum) && pidNum !== id) {
+                    if (!Number.isNaN(pidNum) && pidNum !== originatingId) {
                         queryClient.setQueryData(['patient', pidNum], updatedPatient);
                     }
                 }
             }
-            setIsEditPatientOpen(false);
-            // Keep the patient header/list in sync immediately (not only after a reload).
-            queryClient?.invalidateQueries?.({ queryKey: ['patient', id] });
+            const isSamePatient = (
+                isMountedRef.current
+                && String(currentPatientIdRef.current) === pidStr
+            );
+            const isSameSession = (
+                isSamePatient
+                && (!editModalSessionTokenRef || editModalSessionTokenRef.current === capturedSessionToken)
+            );
+            if (isSameSession) {
+                if (editModalSessionTokenRef) {
+                    editModalSessionTokenRef.current += 1;
+                }
+                setIsEditPatientOpen(false);
+            }
+            // Keep the originating patient header/list in sync immediately (not only after a reload).
+            queryClient?.invalidateQueries?.({ queryKey: ['patient', originatingId] });
             queryClient?.invalidateQueries?.({ queryKey: ['patients'] });
-            try {
-                await Promise.resolve(refetchPatient?.());
-            } catch {
-                // Save already succeeded; keep success toast if background refetch fails.
+            if (isSamePatient) {
+                try {
+                    await Promise.resolve(refetchPatient?.());
+                } catch {
+                    // Save already succeeded; keep success toast if background refetch fails.
+                }
             }
             toast.success(t('patients.update_success'));
         } catch (error) {
-            const detail = error.response?.data?.detail;
-            const message = typeof detail === 'string'
-                ? detail
-                : (Array.isArray(detail)
-                    ? detail.map((item) => item.msg || item).join(', ')
-                    : (error.message || t('common.error')));
+            const message = formatApiError(error, t('common.error'));
             toast.error(`${t('common.error')}: ${message}`);
+            throw error;
         }
-    }, [id, refetchPatient, setIsEditPatientOpen, queryClient, t]);
+    }, [id, refetchPatient, setIsEditPatientOpen, editModalSessionTokenRef, queryClient, t]);
 
     const handleNewAppointment = useCallback(() => {
         navigate(`/appointments?patient_id=${id}`);
     }, [navigate, id]);
 
-    const handleSavePayment = useCallback(async (data) => {
+    const handleSavePayment = useCallback(async (data, opOptions = undefined) => {
+        const expectedClinicFileNumber = resolveExpectedClinicFileNumber(patient);
+        if (expectedClinicFileNumber === undefined) {
+            const msg = t('finance.payments.error_patient_identity_unloaded', 'تعذّر التحقق من رقم ملف المريض — يرجى تحديث الصفحة والمحاولة مرة أخرى');
+            toast.error(msg);
+            throw new Error(msg);
+        }
         try {
-            await createPaymentMutate({ ...data, patient_id: parseInt(id, 10) });
+            const payload = {
+                ...data,
+                patient_id: parseInt(id, 10),
+                expected_clinic_file_number: expectedClinicFileNumber,
+            };
+            if (opOptions && typeof opOptions === 'object') {
+                attachFinancialOpOptions(payload, opOptions);
+            }
+            await createPaymentMutate(payload);
             setIsPaymentModalOpen(false);
             toast.success(t('finance.pay_success', 'تم الدفع بنجاح'));
         } catch (error) {
             toast.error(formatApiError(error, t('patient_details.alerts.payment_save_fail')));
+            throw error;
         }
-    }, [id, createPaymentMutate, setIsPaymentModalOpen, t]);
+    }, [id, patient, createPaymentMutate, setIsPaymentModalOpen, t]);
 
     const openManualTreatment = useCallback(() => {
         setEditingTreatmentId(null);
@@ -257,6 +304,17 @@ export function usePatientRecordActions({
         }
     }, [id, refetchHistory, refetchWorkspace, t, queryClient]);
 
+    const handleVoidPayment = useCallback(async (paymentId, reason = null) => {
+        if (!voidPaymentMutate) return;
+        try {
+            await voidPaymentMutate({ paymentId, patientId: parseInt(id, 10), reason });
+            toast.success(t('finance.payments.void_success', 'تم إلغاء سند التحصيل بنجاح'));
+        } catch (error) {
+            toast.error(formatApiError(error, t('finance.payments.void_fail', 'فشل إلغاء سند التحصيل')));
+            throw error;
+        }
+    }, [id, voidPaymentMutate, t]);
+
     const handleDeletePayment = useCallback((paymentId) => {
         setPendingConfirm({
             title: t('common.confirm', 'Confirm'),
@@ -310,6 +368,7 @@ export function usePatientRecordActions({
         handleEditTreatment,
         handleDeleteTreatment,
         handleRemoveWorkItemOrTreatment,
+        handleVoidPayment,
         handleDeletePayment,
         handlePrintInvoice,
         handlePrintRx,

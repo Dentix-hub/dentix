@@ -246,7 +246,14 @@ export default function PatientModal({ isOpen, onClose, onSuccess }) {
                                         className="flex items-center justify-between gap-3 rounded-lg bg-surface px-3 py-2 text-sm transition hover:bg-surface-hover focus:outline-none focus:ring-2 focus:ring-primary/30"
                                     >
                                         <span className="truncate font-bold text-text-primary" dir="auto">{patient.name}</span>
-                                        <span className="shrink-0 text-xs text-text-muted" dir="ltr">#{patient.file_number || patient.id}{patient.phone ? ` · ${patient.phone}` : ''}</span>
+                                        <span className="shrink-0 text-xs text-text-muted" dir="ltr">{(() => {
+                                            const rawFile = Object.prototype.hasOwnProperty.call(patient, 'clinic_file_number')
+                                                ? patient.clinic_file_number
+                                                : patient.file_number;
+                                            return rawFile !== null && rawFile !== undefined && rawFile !== ''
+                                                ? `#${rawFile}`
+                                                : t('patients.unassigned_file', 'غير مخصص');
+                                        })()}{patient.phone ? ` · ${patient.phone}` : ''}</span>
                                     </Link>
                                 ))}
                             </div>

@@ -26,6 +26,60 @@ from backend.utils.audit_logger import log_admin_action
 router = APIRouter(prefix='/settings/backup', tags=['Clinic backup'])
 logger = logging.getLogger(__name__)
 
+_MAX_COUNTER_VALUE = 2_147_483_647
+_MAX_COUNTER_DIGITS = len(str(_MAX_COUNTER_VALUE))
+_MAX_QUERY_PARAM_LENGTH = 64
+_FILE_START_ALIASES = (
+    'explicit_file_floor',
+    'patient_file_start',
+    'patient_file_number_start',
+    'clinic_file_number_start',
+    'file_number_start',
+    'file_start',
+)
+_RECEIPT_START_ALIASES = (
+    'explicit_receipt_floor',
+    'receipt_number_start',
+    'payment_receipt_number_start',
+    'payment_receipt_start',
+    'receipt_start',
+)
+
+
+def parse_restore_start_query(request: Request | None):
+    if request is None:
+        return (None, None)
+
+    def _resolve(aliases, label):
+        selected = None
+        for alias in aliases:
+            values = request.query_params.getlist(alias)
+            if len(values) > 1:
+                raise HTTPException(status_code=422, detail=f'{label} يجب أن يكون قيمة واحدة')
+            if not values:
+                continue
+            raw = values[0]
+            if not raw or len(raw) > _MAX_QUERY_PARAM_LENGTH or not raw.isascii() or not raw.isdigit():
+                raise HTTPException(status_code=422, detail=f'{label} يجب أن يكون عددًا صحيحًا موجبًا')
+            normalized = raw.lstrip('0')
+            if not normalized or len(normalized) > _MAX_COUNTER_DIGITS:
+                raise HTTPException(status_code=422, detail=f'{label} يجب أن يكون عددًا صحيحًا موجبًا')
+            value = int(normalized)
+            if value < 1 or value > _MAX_COUNTER_VALUE:
+                raise HTTPException(status_code=422, detail=f'{label} يجب أن يكون عددًا صحيحًا موجبًا')
+            if selected is not None and selected != value:
+                raise HTTPException(status_code=422, detail=f'{label} يحتوي على قيم متعارضة')
+            selected = value
+        return selected
+
+    return (
+        _resolve(_FILE_START_ALIASES, 'بداية ترقيم ملفات المرضى'),
+        _resolve(_RECEIPT_START_ALIASES, 'بداية ترقيم الإيصالات'),
+    )
+
+
+_parse_restore_start_query = parse_restore_start_query
+
 
 def _clinic_admin(user):
     if user.role != 'admin' or not user.tenant_id or not user.is_active or user.is_deleted:
@@ -92,6 +146,7 @@ async def download_clinic_archive(db: AsyncSession = Depends(get_async_db), user
 @limiter.limit('5/minute')
 async def preview_clinic_restore(request: Request, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
     tenant_id = _clinic_admin(user)
+    explicit_file_floor, explicit_receipt_floor = _parse_restore_start_query(request)
     key_id, keys, installation, limit = _archive_config()
     raw = bytearray()
     async for chunk in request.stream():
@@ -113,6 +168,7 @@ async def preview_clinic_restore(request: Request, db: AsyncSession = Depends(ge
         operation, confirmation, header, counts, mapping = await create_restore_preview(
             db, tenant_id=tenant_id, actor_id=user.id, archive=raw, installation_id=installation,
             keys=keys, supported_revisions=supported_archive_revisions(revision), external_ids=external_ids, max_bytes=limit,
+            explicit_file_floor=explicit_file_floor, explicit_receipt_floor=explicit_receipt_floor,
         )
         # Metadata from the original payload is authenticated inside the file.
         from backend.services.tenant_archive import decode_archive
@@ -131,6 +187,7 @@ async def preview_clinic_restore(request: Request, db: AsyncSession = Depends(ge
             'backup_date': header['created_at'], 'schema_revision': header['schema_revision'], 'counts': counts,
             'legacy_unverified': bool(decoded.get('legacy_unverified')), 'missing_sections': missing_sections,
             'section_statuses': section_statuses,
+            'explicit_file_floor': explicit_file_floor, 'explicit_receipt_floor': explicit_receipt_floor,
             'staff_mapping': [{'name': row.get('full_name') or row.get('username'), 'existing_user_id': mapping[row['id']]} for row in decoded['data']['staff_references']],
             'attachment_availability': availability, 'expires_at': operation.expires_at.isoformat(),
         })

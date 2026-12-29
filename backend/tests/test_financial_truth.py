@@ -13,6 +13,9 @@ Tests strictly enforce the specifications in docs/FINANCE_METRIC_CONTRACT.md:
 
 import pytest
 from datetime import datetime, date, timezone
+from decimal import Decimal
+from sqlalchemy import select
+from backend.core.financial_containment import SalaryPaymentDeletionBlockedError
 from backend.services.accounting_service import AccountingService
 from backend.services.billing_service import BillingService
 from backend.services.financial_visibility_service import FinancialVisibilityService
@@ -743,14 +746,170 @@ async def test_payroll_multi_installment_and_guards(async_db_session):
     assert emp_p2["status"] == "paid"
     assert len(emp_p2["payments"]) == 2
 
-    # 7. Delete second installment -> reverts to PARTIAL
-    del_res = await service_a.remove_salary_payment(p2_id, admin)
-    assert del_res is True
+    # 7a. Hard deletion of second installment MUST be rejected with zero mutation.
+    admin_id, admin_username = admin.id, admin.username
+    nurse_b_id = nurse_b.id
+    with pytest.raises(SalaryPaymentDeletionBlockedError) as exc_del:
+        await service_a.remove_salary_payment(p2_id, admin)
+    assert exc_del.value.code == "salary_payment_delete_disabled_use_reverse"
 
-    status_del = await service_a.get_salary_status_for_month(month)
-    emp_del = status_del["employees"][0]
-    assert emp_del["paid_amount"] == 2000.0
-    assert emp_del["remaining_amount"] == 3000.0
-    assert emp_del["status"] == "partial"
-    assert len(emp_del["payments"]) == 1
+    db.expire_all()
+    status_after_refusal = await service_a.get_salary_status_for_month(month)
+    emp_after_refusal = status_after_refusal["employees"][0]
+    assert emp_after_refusal["paid_amount"] == 5000.0
+    assert emp_after_refusal["remaining_amount"] == 0.0
+    assert emp_after_refusal["status"] == "paid"
+    assert len(emp_after_refusal["payments"]) == 2
+    rows_after_refusal = (
+        (
+            await db.execute(
+                select(models.SalaryPayment)
+                .where(models.SalaryPayment.tenant_id == tenant_a)
+                .order_by(models.SalaryPayment.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [r.id for r in rows_after_refusal] == [p1_id, p2_id]
+    assert Decimal(str(rows_after_refusal[0].amount)) == Decimal("2000.00")
+    assert Decimal(str(rows_after_refusal[1].amount)) == Decimal("3000.00")
+    assert all(r.is_reversed is False for r in rows_after_refusal)
+    del_audits = (
+        (
+            await db.execute(
+                select(models.AuditLog).where(
+                    models.AuditLog.tenant_id == tenant_a,
+                    models.AuditLog.entity_type == "salary_payment",
+                    models.AuditLog.action == "delete",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert del_audits == []
+
+    # Reload actor instances after expire_all() so async audit logging never hits expired attributes.
+    admin = await db.get(models.User, admin_id)
+    nurse_b = await db.get(models.User, nurse_b_id)
+
+    # 7b. Cross-tenant reversal is rejected with zero mutation.
+    res_cross_rev = await service_b.reverse_salary_payment(
+        p2_id, "Cross-tenant reverse", nurse_b
+    )
+    assert res_cross_rev.get("status_code") == 404
+    assert "error" in res_cross_rev
+    db.expire_all()
+    p2_unrev = await db.get(models.SalaryPayment, p2_id)
+    assert p2_unrev.is_reversed is False
+
+    admin = await db.get(models.User, admin_id)
+
+    # 7c. Auditable reversal of second installment by original ID -> reverts to PARTIAL.
+    reason = "Second installment correction"
+    rev_res = await service_a.reverse_salary_payment(p2_id, reason, admin)
+    assert rev_res.get("success") is True
+    assert rev_res["payment"]["id"] == p2_id
+    assert rev_res["payment"]["is_reversed"] is True
+    assert rev_res["payment"]["reversal_reason"] == reason
+    assert rev_res["payment"]["reversed_at"] is not None
+
+    db.expire_all()
+    stored_rows = (
+        (
+            await db.execute(
+                select(models.SalaryPayment)
+                .where(models.SalaryPayment.tenant_id == tenant_a)
+                .order_by(models.SalaryPayment.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [r.id for r in stored_rows] == [p1_id, p2_id]
+    r_p1, r_p2 = stored_rows
+    assert Decimal(str(r_p1.amount)) == Decimal("2000.00")
+    assert Decimal(str(r_p1.net_amount)) == Decimal("2000.00")
+    assert r_p1.is_reversed is False
+    assert r_p1.reversed_at is None
+    assert r_p1.reversal_reason is None
+    assert Decimal(str(r_p2.amount)) == Decimal("3000.00")
+    assert Decimal(str(r_p2.net_amount)) == Decimal("3000.00")
+    assert r_p2.is_reversed is True
+    assert r_p2.reversed_at is not None
+    assert r_p2.reversal_reason == reason
+
+    rev_audits = (
+        (
+            await db.execute(
+                select(models.AuditLog).where(
+                    models.AuditLog.tenant_id == tenant_a,
+                    models.AuditLog.entity_type == "salary_payment",
+                    models.AuditLog.action == "reverse",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rev_audits) == 1
+    assert rev_audits[0].entity_id == p2_id
+    assert rev_audits[0].target_user_id == 213
+    assert rev_audits[0].performed_by_id == admin_id
+    assert rev_audits[0].performed_by_username == admin_username
+    del_audits_after = (
+        (
+            await db.execute(
+                select(models.AuditLog).where(
+                    models.AuditLog.tenant_id == tenant_a,
+                    models.AuditLog.entity_type == "salary_payment",
+                    models.AuditLog.action == "delete",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert del_audits_after == []
+
+    status_rev = await service_a.get_salary_status_for_month(month)
+    emp_rev = status_rev["employees"][0]
+    assert emp_rev["paid_amount"] == 2000.0
+    assert emp_rev["paid_base_amount"] == 2000.0
+    assert emp_rev["remaining_amount"] == 3000.0
+    assert emp_rev["status"] == "partial"
+    assert emp_rev["is_paid"] is False
+    assert len(emp_rev["payments"]) == 2
+    assert [p["id"] for p in emp_rev["payments"] if not p["is_reversed"]] == [p1_id]
+    assert [p["id"] for p in emp_rev["payments"] if p["is_reversed"]] == [p2_id]
+    assert emp_rev["payment"]["id"] == p1_id
+
+    # Tenant B isolation unchanged.
+    status_b = await service_b.get_salary_status_for_month(month)
+    assert len(status_b["employees"]) == 1
+    assert status_b["employees"][0]["id"] == nurse_b_id
+    assert status_b["employees"][0]["paid_amount"] == 0.0
+    assert len(status_b["employees"][0]["payments"]) == 0
+
+    admin = await db.get(models.User, admin_id)
+
+    # Repeat reversal rejected (409).
+    repeat_rev = await service_a.reverse_salary_payment(p2_id, "Again", admin)
+    assert repeat_rev.get("status_code") == 409
+
+    # Overpayment guard remains enforced after reversal, and exact replacement succeeds.
+    res_over_after = await service_a.process_salary_payment(213, admin, month, 3500.0, False, 30, "Over after rev")
+    assert "error" in res_over_after
+    res_p3 = await service_a.process_salary_payment(213, admin, month, 3000.0, False, 30, "Replacement balance")
+    assert res_p3.get("success") is True
+    p3_id = res_p3["payment_id"]
+    status_p3 = await service_a.get_salary_status_for_month(month)
+    emp_p3 = status_p3["employees"][0]
+    assert emp_p3["paid_amount"] == 5000.0
+    assert emp_p3["remaining_amount"] == 0.0
+    assert emp_p3["status"] == "paid"
+    assert len(emp_p3["payments"]) == 3
+    assert [p["id"] for p in emp_p3["payments"] if not p["is_reversed"]] == [p1_id, p3_id]
+    assert [p["id"] for p in emp_p3["payments"] if p["is_reversed"]] == [p2_id]
 

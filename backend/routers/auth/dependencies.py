@@ -358,60 +358,9 @@ async def get_current_user(
                 detail="تم إيقاف حساب العيادة مؤقتاً. يرجى التواصل مع الدعم الفني.",
             )
 
-        emergency_restrictions, commercial_overrides = (
-            await EntitlementService.async_resolve_restrictions_and_overrides(
-                db, user.tenant_id
-            )
-        )
-        entitlements = EntitlementService.evaluate_tenant_entitlements(
-            user.tenant,
-            emergency_restrictions=emergency_restrictions,
-            commercial_overrides=commercial_overrides,
-        )
         path = request.url.path
         is_auth_endpoint = path.startswith("/api/v1/auth") or path.startswith("/auth")
-        clinical_prefixes = (
-            "/api/v1/patients",
-            "/patients",
-            "/api/v1/appointments",
-            "/appointments",
-            "/api/v1/treatments",
-            "/treatments",
-            "/api/v1/prescriptions",
-            "/prescriptions",
-            "/api/v1/medications",
-            "/medications",
-            "/api/v1/procedures",
-            "/procedures",
-            "/api/v1/procedure-chart-styles",
-            "/procedure-chart-styles",
-            "/api/v1/next-visit-requests",
-            "/next-visit-requests",
-            "/api/v1/workflow-templates",
-            "/workflow-templates",
-            "/api/v1/clinical",
-            "/clinical",
-        )
-        is_clinical_path = any(path.startswith(p) for p in clinical_prefixes)
-
-        financial_write_prefixes = (
-            "/api/v1/payments",
-            "/payments",
-            "/api/v1/expenses",
-            "/expenses",
-            "/api/v1/accounting",
-            "/accounting",
-            "/api/v1/financials",
-            "/financials",
-            "/api/v1/clinical-charges",
-            "/clinical-charges",
-            "/api/v1/price-lists",
-            "/price-lists",
-            "/api/v1/insurance",
-            "/insurance",
-        )
-        is_financial_write_path = any(path.startswith(p) for p in financial_write_prefixes)
-
+        is_write_method = request.method.upper() not in SAFE_IMPERSONATION_METHODS
         export_report_prefixes = (
             "/api/v1/reports",
             "/reports",
@@ -420,21 +369,6 @@ async def get_current_user(
             any(path.startswith(p) for p in export_report_prefixes)
             or path.endswith("/export.csv")
         )
-
-        inventory_prefixes = (
-            "/api/v1/inventory",
-            "/inventory",
-        )
-        is_inventory_write_path = any(path.startswith(p) for p in inventory_prefixes)
-
-        lab_prefixes = (
-            "/api/v1/laboratories",
-            "/laboratories",
-            "/api/v1/lab-orders",
-            "/lab-orders",
-        )
-        is_lab_write_path = any(path.startswith(p) for p in lab_prefixes)
-
         backup_prefixes = (
             "/api/v1/settings/backup",
             "/settings/backup",
@@ -447,8 +381,74 @@ async def get_current_user(
         )
         is_backup_path = any(path.startswith(p) for p in backup_prefixes)
 
-        if not is_auth_endpoint:
-            if request.method.upper() not in SAFE_IMPERSONATION_METHODS:
+        if not is_auth_endpoint and (is_write_method or is_export_report_path or is_backup_path):
+            emergency_restrictions, commercial_overrides = (
+                await EntitlementService.async_resolve_restrictions_and_overrides(
+                    db, user.tenant_id
+                )
+            )
+            entitlements = EntitlementService.evaluate_tenant_entitlements(
+                user.tenant,
+                emergency_restrictions=emergency_restrictions,
+                commercial_overrides=commercial_overrides,
+            )
+            clinical_prefixes = (
+                "/api/v1/patients",
+                "/patients",
+                "/api/v1/appointments",
+                "/appointments",
+                "/api/v1/treatments",
+                "/treatments",
+                "/api/v1/prescriptions",
+                "/prescriptions",
+                "/api/v1/medications",
+                "/medications",
+                "/api/v1/procedures",
+                "/procedures",
+                "/api/v1/procedure-chart-styles",
+                "/procedure-chart-styles",
+                "/api/v1/next-visit-requests",
+                "/next-visit-requests",
+                "/api/v1/workflow-templates",
+                "/workflow-templates",
+                "/api/v1/clinical",
+                "/clinical",
+            )
+            is_clinical_path = any(path.startswith(p) for p in clinical_prefixes)
+
+            financial_write_prefixes = (
+                "/api/v1/payments",
+                "/payments",
+                "/api/v1/expenses",
+                "/expenses",
+                "/api/v1/accounting",
+                "/accounting",
+                "/api/v1/financials",
+                "/financials",
+                "/api/v1/clinical-charges",
+                "/clinical-charges",
+                "/api/v1/price-lists",
+                "/price-lists",
+                "/api/v1/insurance",
+                "/insurance",
+            )
+            is_financial_write_path = any(path.startswith(p) for p in financial_write_prefixes)
+
+            inventory_prefixes = (
+                "/api/v1/inventory",
+                "/inventory",
+            )
+            is_inventory_write_path = any(path.startswith(p) for p in inventory_prefixes)
+
+            lab_prefixes = (
+                "/api/v1/laboratories",
+                "/laboratories",
+                "/api/v1/lab-orders",
+                "/lab-orders",
+            )
+            is_lab_write_path = any(path.startswith(p) for p in lab_prefixes)
+
+            if is_write_method:
                 if not entitlements.can_write_clinical and not entitlements.can_write_billable:
                     detail_msg = "انتهت صلاحية الاشتراك. يرجى التجديد للتمكن من الإضافة أو التعديل."
                     raise HTTPException(

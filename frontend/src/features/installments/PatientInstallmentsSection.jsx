@@ -89,6 +89,7 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
     };
 
     const createMutation = useMutation({
+        networkMode: 'always',
         mutationFn: createInstallmentPlan,
         onSuccess: (res) => {
             const createdPlan = res?.data ?? res;
@@ -106,6 +107,7 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
     });
 
     const collectMutation = useMutation({
+        networkMode: 'always',
         mutationFn: ({ planId, body }) => collectInstallmentPayment(planId, body),
         onSuccess: (res) => {
             const resPayload = res?.data ?? res;
@@ -125,6 +127,7 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
     });
 
     const cancelMutation = useMutation({
+        networkMode: 'always',
         mutationFn: cancelInstallmentPlan,
         onSuccess: (res, planId) => {
             const updatedPlan = res?.data ?? res;

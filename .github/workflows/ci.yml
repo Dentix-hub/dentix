@@ -258,7 +258,7 @@ jobs:
           export DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
           export TEST_DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
           export SYSTEM_DATABASE_URL="${SYSTEM_DATABASE_URL_PREFIX}${SYSTEM_DATABASE_URL_SUFFIX}"
-          python .github/scripts/run_ci_test_ledger.py --check-pg-url --require-test-database-url
+          python .github/scripts/run_ci_test_ledger.py --check-pg-url --require-test-database-url --require-pg-major 15
           python -c "import asyncio; from backend.database import verify_system_database_role; asyncio.run(verify_system_database_role())"
           pytest backend/ci_tests/test_finance_postgres_smoke.py \
             -v \
@@ -290,61 +290,6 @@ jobs:
             --tb=short \
             --confcutdir=backend/ci_tests
 
-      - name: Ensure PostgreSQL server binaries for disposable PG harness
-        shell: bash
-        run: |
-          if [ ! -x /usr/lib/postgresql/15/bin/initdb ] && [ ! -x /usr/lib/postgresql/16/bin/initdb ]; then
-            sudo apt-get update
-            sudo apt-get install -y postgresql postgresql-client
-          fi
-          ls -la /usr/lib/postgresql/*/bin/initdb
-
-      - name: PR PostgreSQL release-gate suites and Phase 0 regressions (mandatory)
-        if: needs.classify-scope.outputs.pg_required == 'true' || needs.classify-scope.outputs.force_full != 'false'
-        env:
-          APP_DATABASE_URL_PREFIX: postgresql://dentix_ci_app
-          APP_DATABASE_URL_SUFFIX: :dentix_ci_app_pass@localhost:5432/dentix_test
-          SYSTEM_DATABASE_URL_PREFIX: postgresql://dentix_ci_system
-          SYSTEM_DATABASE_URL_SUFFIX: :dentix_ci_system_pass@localhost:5432/dentix_test
-          DB_SSL_MODE: disable
-          SECRET_KEY: test-secret-key-for-ci-only-at-least-32
-          ENVIRONMENT: test
-          RATE_LIMIT_MODE: 'off'
-          ENABLE_IN_PROCESS_WORKERS: 'false'
-          PYTHONPATH: .
-          PG_SUITES_SPEC: ${{ needs.classify-scope.outputs.pg_suites || 'full' }}
-        run: |
-          export DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
-          export TEST_DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
-          export SYSTEM_DATABASE_URL="${SYSTEM_DATABASE_URL_PREFIX}${SYSTEM_DATABASE_URL_SUFFIX}"
-          python .github/scripts/run_ci_test_ledger.py \
-            --run-lane pg-pr-suites \
-            --resolve-pg-suites "${PG_SUITES_SPEC}" \
-            --require-pg-url \
-            --require-test-database-url \
-            --fail-on-zero-collected \
-            --fail-on-unexpected-skip \
-            --confcutdir backend/ci_tests \
-            --json-output /tmp/ci-ledger-pg-pr.json
-
-      - name: Tier A baseline gap capture (diagnostic — non-release assertion)
-        if: always() && (needs.classify-scope.outputs.pg_required == 'true' || needs.classify-scope.outputs.force_full != 'false')
-        continue-on-error: true
-        env:
-          DATABASE_URL: postgresql://dentix_ci_app:dentix_ci_app_pass@localhost:5432/dentix_test
-          TEST_DATABASE_URL: postgresql://dentix_ci_app:dentix_ci_app_pass@localhost:5432/dentix_test
-          SYSTEM_DATABASE_URL: postgresql://dentix_ci_system:dentix_ci_system_pass@localhost:5432/dentix_test
-          DB_SSL_MODE: disable
-          SECRET_KEY: test-secret-key-for-ci-only-at-least-32
-          ENVIRONMENT: test
-          PYTHONPATH: .
-        run: |
-          python .github/scripts/run_ci_test_ledger.py \
-            --run-lane pg-tier-a-baseline-diagnostic \
-            --confcutdir backend/ci_tests \
-            --json-output /tmp/ci-ledger-tier-a-baseline.json \
-            -- backend/ci_tests/test_pr02_tier_a_baseline_pg.py
-
       - name: CI test inventory ledger
         if: always()
         env:
@@ -356,20 +301,6 @@ jobs:
           python .github/scripts/run_ci_test_ledger.py \
             --inventory-report \
             --json-output /tmp/ci-ledger-inventory.json
-
-      - name: AI tests (mandatory)
-        env:
-          DATABASE_URL: "sqlite:///:memory:"
-          SECRET_KEY: test-secret-key-for-ci-only-at-least-32
-          ENVIRONMENT: test
-          PYTHONPATH: .
-        run: |
-          python .github/scripts/run_ci_test_ledger.py \
-            --run-lane ai \
-            --fail-on-zero-collected \
-            --fail-on-unexpected-skip \
-            --json-output /tmp/ci-ledger-ai.json \
-            -- backend/ai/tests/
 
       - name: Upload CI test execution ledgers
         if: always()
@@ -828,10 +759,233 @@ jobs:
             frontend/playwright-report/
             frontend/test-results/
 
+  pg-release-gate:
+    name: PostgreSQL Release-Gate Suites
+    needs: [classify-scope]
+    if: ${{ !cancelled() && (needs.classify-scope.result != 'success' || needs.classify-scope.outputs.force_full != 'false' || needs.classify-scope.outputs.pg_required == 'true') }}
+    # Ubuntu 24.04 supports the locked Playwright Chromium used by PR-23.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      DB_SSL_MODE: disable
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_pass
+          POSTGRES_DB: dentix_test
+        options: >-
+          --health-cmd "pg_isready -U test_user -d dentix_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pinned uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: '0.12.5'
+
+      - name: Install backend dependencies from frozen lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv sync --frozen
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Set up Node.js 20 and Playwright Chromium for PR-23
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies and Playwright Chromium (PR-23)
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install chromium
+
+      - name: Ensure PostgreSQL 15 server binaries for disposable PG15 harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -x /usr/lib/postgresql/15/bin/initdb ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-common ca-certificates curl
+            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+            sudo apt-get install -y postgresql-15 postgresql-client-15
+          fi
+          /usr/lib/postgresql/15/bin/postgres --version | grep -E " 15\."
+
+      - name: Initialize Database via production Alembic preflight
+        env:
+          DATABASE_URL: postgresql://test_user:test_pass@localhost:5432/dentix_test
+          DB_SSL_MODE: disable
+          SECRET_KEY: test-secret-key-for-ci-only-at-least-32
+          PYTHONPATH: .
+        run: python -m backend.scripts.preflight_migrations
+
+      - name: Provision restricted PostgreSQL roles
+        env:
+          DATABASE_URL: postgresql://test_user:test_pass@localhost:5432/dentix_test
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg2
+
+          with psycopg2.connect(os.environ['DATABASE_URL']) as conn:
+              conn.autocommit = True
+              with conn.cursor() as cur:
+                  cur.execute(
+                      """
+                      CREATE ROLE dentix_ci_app WITH
+                          LOGIN PASSWORD 'dentix_ci_app_pass'
+                          NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
+                      """
+                  )
+                  cur.execute(
+                      """
+                      CREATE ROLE dentix_ci_system WITH
+                          LOGIN PASSWORD 'dentix_ci_system_pass'
+                          NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION BYPASSRLS
+                      """
+                  )
+                  for role in ('dentix_ci_app', 'dentix_ci_system'):
+                      cur.execute(f"GRANT CONNECT ON DATABASE dentix_test TO {role}")
+                      cur.execute(f"GRANT USAGE ON SCHEMA public TO {role}")
+                      cur.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role}")
+                      cur.execute(f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {role}")
+                  cur.execute("REVOKE ALL ON TABLE assistant_provider_windows FROM dentix_ci_app")
+          PY
+
+      - name: PR PostgreSQL release-gate suites, Phase 0/1, and R005/R012 regressions (mandatory)
+        env:
+          APP_DATABASE_URL_PREFIX: postgresql://dentix_ci_app
+          APP_DATABASE_URL_SUFFIX: :dentix_ci_app_pass@localhost:5432/dentix_test
+          SYSTEM_DATABASE_URL_PREFIX: postgresql://dentix_ci_system
+          SYSTEM_DATABASE_URL_SUFFIX: :dentix_ci_system_pass@localhost:5432/dentix_test
+          DB_SSL_MODE: disable
+          SECRET_KEY: test-secret-key-for-ci-only-at-least-32
+          ENVIRONMENT: test
+          RATE_LIMIT_MODE: 'off'
+          ENABLE_IN_PROCESS_WORKERS: 'false'
+          PYTHONPATH: .
+          PG_SUITES_SPEC: ${{ needs.classify-scope.outputs.pg_suites || 'full' }}
+        run: |
+          export DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
+          export TEST_DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
+          export SYSTEM_DATABASE_URL="${SYSTEM_DATABASE_URL_PREFIX}${SYSTEM_DATABASE_URL_SUFFIX}"
+          python .github/scripts/run_ci_test_ledger.py \
+            --run-lane pg-pr-suites \
+            --resolve-pg-suites "${PG_SUITES_SPEC}" \
+            --require-pg-url \
+            --require-test-database-url \
+            --require-pg-major 15 \
+            --fail-on-zero-collected \
+            --fail-on-unexpected-skip \
+            --confcutdir backend/ci_tests \
+            --json-output /tmp/ci-ledger-pg-pr.json \
+            --artifacts-dir /tmp/ci-evidence-pg-pr
+
+      - name: Tier A baseline gap capture (diagnostic — non-release assertion)
+        if: always()
+        continue-on-error: true
+        env:
+          DATABASE_URL: postgresql://dentix_ci_app:dentix_ci_app_pass@localhost:5432/dentix_test
+          TEST_DATABASE_URL: postgresql://dentix_ci_app:dentix_ci_app_pass@localhost:5432/dentix_test
+          SYSTEM_DATABASE_URL: postgresql://dentix_ci_system:dentix_ci_system_pass@localhost:5432/dentix_test
+          DB_SSL_MODE: disable
+          SECRET_KEY: test-secret-key-for-ci-only-at-least-32
+          ENVIRONMENT: test
+          PYTHONPATH: .
+        run: |
+          python .github/scripts/run_ci_test_ledger.py \
+            --run-lane pg-tier-a-baseline-diagnostic \
+            --diagnostic-synthetic \
+            --require-pg-url \
+            --require-pg-major 15 \
+            --confcutdir backend/ci_tests \
+            --json-output /tmp/ci-ledger-tier-a-baseline.json \
+            --artifacts-dir /tmp/ci-evidence-tier-a \
+            -- backend/ci_tests/test_pr02_tier_a_baseline_pg.py
+
+      - name: Upload sanitized PostgreSQL evidence artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-pg-release-gate-evidence
+          path: |
+            /tmp/ci-ledger-*.json
+            /tmp/ci-evidence-*
+
+  ai-tests:
+    name: AI Tests (Mandatory)
+    needs: [classify-scope]
+    if: ${{ !cancelled() && (needs.classify-scope.result != 'success' || needs.classify-scope.outputs.force_full != 'false' || needs.classify-scope.outputs.ai == 'true' || needs.classify-scope.outputs.backend == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pinned uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: '0.12.5'
+
+      - name: Install dependencies from frozen lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv sync --frozen
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: AI tests (mandatory)
+        env:
+          DATABASE_URL: "sqlite:///:memory:"
+          SECRET_KEY: test-secret-key-for-ci-only-at-least-32
+          ENVIRONMENT: test
+          PYTHONPATH: .
+        run: |
+          python .github/scripts/run_ci_test_ledger.py \
+            --run-lane ai \
+            --fail-on-zero-collected \
+            --fail-on-unexpected-skip \
+            --json-output /tmp/ci-ledger-ai.json \
+            --artifacts-dir /tmp/ci-evidence-ai \
+            -- backend/ai/tests/
+
+      - name: Upload sanitized AI test evidence artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-ai-test-evidence
+          path: |
+            /tmp/ci-ledger-ai.json
+            /tmp/ci-evidence-ai
+
   e2e:
     name: E2E Critical Path (Playwright)
-    needs: [classify-scope, backend, frontend, dependency-reproducibility]
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && (needs.classify-scope.result != 'success' || needs.classify-scope.outputs.force_full != 'false' || ((needs.classify-scope.outputs.frontend == 'true' && needs.classify-scope.outputs.backend == 'true') || needs.classify-scope.outputs.auth == 'true' || needs.classify-scope.outputs.clinical_ui == 'true')) }}
+    needs: [classify-scope, frontend, dependency-reproducibility]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && (needs.classify-scope.result != 'success' || needs.classify-scope.outputs.force_full != 'false' || ((needs.classify-scope.outputs.frontend == 'true' && needs.classify-scope.outputs.backend == 'true') || needs.classify-scope.outputs.auth == 'true' || needs.classify-scope.outputs.clinical_ui == 'true')) }}
     # The locked Playwright version supports Chromium on Ubuntu 24.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -964,20 +1118,6 @@ jobs:
         working-directory: frontend
         run: npx playwright test e2e/critical-path.spec.ts e2e/patient-details-chart.spec.ts --config=playwright.config.ts --project=chromium --no-deps --max-failures=1 --retries=0
 
-      - name: Ensure PostgreSQL server binaries for real-app E2E harness
-        shell: bash
-        run: |
-          if [ ! -x /usr/lib/postgresql/15/bin/initdb ] && [ ! -x /usr/lib/postgresql/16/bin/initdb ]; then
-            sudo apt-get update
-            sudo apt-get install -y postgresql postgresql-client
-          fi
-
-      - name: Run real-app E2E smoke and Phase 0 regressions (mandatory)
-        run: |
-          python scripts/ops/run_real_app_e2e.py \
-            frontend/e2e/real-app-smoke.spec.ts \
-            frontend/e2e/phase0-red-regressions.spec.ts
-
       - name: Run UI visual regression
         working-directory: frontend
         run: npx playwright test e2e/ui-regression.spec.ts --config=playwright.config.ts --project=visual-desktop --project=visual-mobile --no-deps --retries=0
@@ -995,10 +1135,108 @@ jobs:
             frontend/playwright-report/
             frontend/test-results/
 
+  real-app-e2e:
+    name: Real-App E2E & Phase 0 Regressions (Playwright)
+    needs: [classify-scope]
+    if: ${{ !cancelled() && (needs.classify-scope.result != 'success' || needs.classify-scope.outputs.force_full != 'false' || needs.classify-scope.outputs.frontend == 'true' || needs.classify-scope.outputs.backend == 'true' || needs.classify-scope.outputs.auth == 'true' || needs.classify-scope.outputs.finance == 'true' || needs.classify-scope.outputs.clinical_ui == 'true' || needs.classify-scope.outputs.pg_required == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pinned uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: '0.12.5'
+
+      - name: Install backend dependencies from frozen lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv sync --frozen --no-dev
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install chromium
+
+      - name: Ensure PostgreSQL 15 server binaries for real-app E2E harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -x /usr/lib/postgresql/15/bin/initdb ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-common ca-certificates curl
+            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+            sudo apt-get install -y postgresql-15 postgresql-client-15
+          fi
+          /usr/lib/postgresql/15/bin/postgres --version | grep -E " 15\."
+
+      - name: Run real-app E2E smoke, Phase 0/1, R005/R006, and PR439 regressions (mandatory)
+        run: |
+          python .github/scripts/run_ci_test_ledger.py \
+            --run-real-app-e2e-groups \
+            --log-dir /tmp/dentix-real-app-e2e \
+            --json-output /tmp/ci-ledger-real-app-e2e.json \
+            --artifacts-dir /tmp/ci-evidence-real-app-e2e
+
+      - name: Upload sanitized real-app E2E evidence artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-real-app-e2e-evidence
+          path: |
+            /tmp/ci-ledger-real-app-e2e.json
+            /tmp/ci-evidence-real-app-e2e
+
+  ci-release-gate:
+    name: Phase 0 Mandatory Release Gate
+    needs:
+      - classify-scope
+      - backend
+      - pg-release-gate
+      - ai-tests
+      - frontend
+      - e2e
+      - real-app-e2e
+      - dependency-reproducibility
+      - rls-concurrency
+      - stale-deployment-recovery
+      - responsive
+      - production-container
+    if: ${{ !cancelled() && !(github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'staging')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify every mandatory gate succeeded or was legitimately skipped
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/run_ci_test_ledger.py --evaluate-release-gate
+
   production-container:
     name: Validate Production Container
     needs: [classify-scope, backend, frontend, e2e, dependency-reproducibility]
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && (needs.classify-scope.result != 'success' || needs.classify-scope.outputs.force_full != 'false' || needs.classify-scope.outputs.container == 'true' || needs.classify-scope.outputs.dependencies == 'true') }}
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && (needs.classify-scope.result != 'success' || needs.classify-scope.outputs.force_full != 'false' || needs.classify-scope.outputs.container == 'true' || needs.classify-scope.outputs.dependencies == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

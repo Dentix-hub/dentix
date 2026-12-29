@@ -34,6 +34,11 @@ def test_global_release_uses_separate_rls_login_without_escalating_app(monkeypat
                 cur.execute(sql.SQL("CREATE ROLE {} LOGIN NOBYPASSRLS PASSWORD %s").format(sql.Identifier(app_role)), (password,))
                 cur.execute(sql.SQL("CREATE ROLE {} LOGIN BYPASSRLS PASSWORD %s").format(sql.Identifier(system_role)), (password,))
                 cur.execute("UPDATE alembic_version SET version_num = 'c2d3e4f5a6b7'")
+                cur.execute("DROP TRIGGER IF EXISTS trg_patients_fence_legacy_file_number ON patients")
+                cur.execute("DROP TRIGGER IF EXISTS trg_payments_fence_legacy_receipt_number ON payments")
+                cur.execute("DROP FUNCTION IF EXISTS public.dentix_fence_patient_file_number_writer()")
+                cur.execute("DROP FUNCTION IF EXISTS public.dentix_fence_payment_receipt_number_writer()")
+                cur.execute("DROP FUNCTION IF EXISTS public.dentix_assert_managed_number_write(text, text, text, integer, integer, integer)")
                 cur.execute("UPDATE feature_flags SET is_global_enabled = false, rollout_percentage = 0 WHERE key = 'clinical_vnext_native_writes'")
                 cur.execute("INSERT INTO tenants (id, name, subscription_status, plan, is_active, created_at, total_revenue, backup_frequency, payment_failed_count, is_deleted) VALUES (101, 'Synthetic Alpha', 'trial', 'trial', true, NOW(), 0, 'off', 0, false), (102, 'Synthetic Beta', 'trial', 'trial', true, NOW(), 0, 'off', 0, false)")
                 cur.execute("INSERT INTO tenant_features (tenant_id, feature_key, is_enabled) VALUES (101, 'clinical_vnext_native_writes', false), (102, 'clinical_vnext_native_writes', false)")
@@ -63,7 +68,7 @@ def test_global_release_uses_separate_rls_login_without_escalating_app(monkeypat
         with psycopg2.connect(admin_url) as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT version_num FROM alembic_version")
-                assert cur.fetchone()[0] == ("20261226a007" if system_available else "c2d3e4f5a6b7")
+                assert cur.fetchone()[0] == ("20261229a001" if system_available else "c2d3e4f5a6b7")
                 cur.execute("SELECT is_global_enabled FROM feature_flags WHERE key = 'clinical_vnext_native_writes'")
                 assert cur.fetchone()[0] is system_available
                 cur.execute("SELECT is_enabled FROM tenant_features ORDER BY tenant_id")

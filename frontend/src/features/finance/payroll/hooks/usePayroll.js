@@ -4,7 +4,6 @@ import {
     getSalariesStatus,
     recordSalaryPayment,
     reverseSalaryPayment,
-    deleteSalaryPayment,
     patchStaffCompensation,
 } from '@/api/financials';
 import { financeKeys } from '../../queryKeys';
@@ -94,8 +93,22 @@ export function usePayroll() {
     };
 
     const recordPaymentMutation = useMutation({
-        mutationFn: ({ userId, amount, isPartial, daysWorked, notes, allowances, bonuses, deductions, overtime }) => {
+        networkMode: 'always',
+        mutationFn: ({ userId, amount, isPartial, daysWorked, notes, allowances, bonuses, deductions, overtime, confirmNewAfterFenced }) => {
             const hasAdjustments = allowances !== undefined || bonuses !== undefined || deductions !== undefined || overtime !== undefined;
+            const opOptions = confirmNewAfterFenced ? { confirmNewAfterFenced: true } : undefined;
+            if (opOptions) {
+                return recordSalaryPayment(
+                    userId,
+                    month,
+                    amount,
+                    isPartial,
+                    daysWorked,
+                    notes,
+                    hasAdjustments ? { allowances, bonuses, deductions, overtime } : null,
+                    opOptions,
+                );
+            }
             return recordSalaryPayment(
                 userId,
                 month,
@@ -110,16 +123,17 @@ export function usePayroll() {
     });
 
     const reversePaymentMutation = useMutation({
-        mutationFn: ({ paymentId, reason }) => reverseSalaryPayment(paymentId, reason),
-        onSuccess: invalidateFinancialTruth,
-    });
-
-    const deletePaymentMutation = useMutation({
-        mutationFn: (paymentId) => deleteSalaryPayment(paymentId),
+        networkMode: 'always',
+        mutationFn: ({ paymentId, reason, confirmNewAfterFenced }) => (
+            confirmNewAfterFenced
+                ? reverseSalaryPayment(paymentId, reason, { confirmNewAfterFenced: true })
+                : reverseSalaryPayment(paymentId, reason)
+        ),
         onSuccess: invalidateFinancialTruth,
     });
 
     const updateStaffRulesMutation = useMutation({
+        networkMode: 'always',
         mutationFn: ({ userId, salary, hireDate }) => {
             const updates = {};
             if (salary !== undefined) updates.fixed_salary = salary;
@@ -147,8 +161,6 @@ export function usePayroll() {
         isRecording: recordPaymentMutation.isPending,
         reversePayment: reversePaymentMutation.mutateAsync,
         isReversing: reversePaymentMutation.isPending,
-        deletePayment: deletePaymentMutation.mutateAsync,
-        isDeleting: deletePaymentMutation.isPending,
         updateStaffRules: updateStaffRulesMutation.mutateAsync,
         isUpdatingRules: updateStaffRulesMutation.isPending,
     };

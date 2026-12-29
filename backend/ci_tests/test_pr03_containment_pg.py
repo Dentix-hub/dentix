@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import psycopg2
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.core.financial_containment import (
@@ -24,7 +25,8 @@ def _async_url(sync_url: str) -> str:
     return sync_url.replace("postgresql://", "postgresql+asyncpg://", 1)
 
 
-def test_t007_and_t008_on_real_isolated_pg15():
+def test_t007_and_t008_on_real_isolated_pg15(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     with DisposablePostgresCluster(preferred_major=15) as cluster:
         cluster.run_migrations()
 
@@ -89,7 +91,14 @@ def test_t007_and_t008_on_real_isolated_pg15():
                     # Schema revision check passes at migrated head.
                     rev_ok = await health.check_schema_revision(db)
                     assert rev_ok.status == "up"
-                    assert rev_ok.details["current_revision"] == "20261226a007"
+                    ready = await health.readiness_probe(db)
+                    assert ready["status"] == "ready"
+                    assert ready["optional_dependencies"]["ai"]["status"] == "degraded"
+                    with pytest.raises(HTTPException) as unavailable:
+                        await health.ai_readiness_probe()
+                    assert unavailable.value.status_code == 503
+                    assert unavailable.value.detail["isolated_to"] == "ai"
+                    assert rev_ok.details["current_revision"] == "20261229a001"
             finally:
                 await engine.dispose()
 
@@ -105,6 +114,17 @@ def test_t007_and_t008_on_real_isolated_pg15():
                 cur.execute("SELECT COUNT(*) FROM installment_payment_allocations WHERE id = 93032")
                 assert cur.fetchone()[0] == 1
 
+                cur.execute(
+                    """
+                    SELECT p.patient_id, p.receipt_number, p.amount, p.is_voided,
+                           a.installment_item_id, a.amount, a.is_voided
+                    FROM payments p JOIN installment_payment_allocations a
+                      ON a.tenant_id = p.tenant_id AND a.payment_id = p.id
+                    WHERE p.tenant_id = 93001 AND p.id = 93020 AND a.id = 93032
+                    """
+                )
+                assert cur.fetchall() == [(93010, 1, Decimal("500"), False, 93031, Decimal("500"), False)]
+
         # Negative control for T-008: corrupt alembic_version -> check_schema_revision reports down.
         with psycopg2.connect(cluster.owner_url) as conn:
             with conn.cursor() as cur:
@@ -118,8 +138,35 @@ def test_t007_and_t008_on_real_isolated_pg15():
                 async with maker() as db:
                     rev_bad = await health.check_schema_revision(db)
                     assert rev_bad.status == "down"
+                    with pytest.raises(HTTPException) as blocked:
+                        await health.readiness_probe(db)
+                    assert blocked.value.status_code == 503
+                    assert blocked.value.detail["checks"]["schema_revision"]["status"] == "down"
                     assert rev_bad.details["current_revision"] == "unknown_rev_999"
             finally:
                 await engine.dispose()
 
         asyncio.run(_verify_mismatch())
+
+        # Negative control: previous head 20261228a001 must also fail closed.
+        with psycopg2.connect(cluster.owner_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE alembic_version SET version_num = '20261228a001'")
+            conn.commit()
+
+        async def _verify_prev_head():
+            engine = create_async_engine(_async_url(cluster.owner_url), connect_args={"ssl": False})
+            maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+            try:
+                async with maker() as db:
+                    rev_prev = await health.check_schema_revision(db)
+                    assert rev_prev.status == "down"
+                    with pytest.raises(HTTPException) as blocked_prev:
+                        await health.readiness_probe(db)
+                    assert blocked_prev.value.status_code == 503
+                    assert blocked_prev.value.detail["checks"]["schema_revision"]["status"] == "down"
+                    assert rev_prev.details["current_revision"] == "20261228a001"
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_verify_prev_head())

@@ -23,6 +23,47 @@ _CACHE_METRICS: dict[str, int] = {
     "misses": 0,
     "invalidations": 0,
 }
+_LOCAL_TENANT_CACHE_VERSIONS: dict[int, int] = {}
+_DASHBOARD_VERSION_KEY_PREFIX = "dashboard_cache_version"
+
+
+def _serialize_for_cache(value):
+    if hasattr(value, "model_dump"):
+        return value.model_dump()
+    if hasattr(value, "dict"):
+        return value.dict()
+    return value
+
+
+def _dashboard_version_key(tenant_id: int) -> str:
+    return f"{_DASHBOARD_VERSION_KEY_PREFIX}:{int(tenant_id)}"
+
+
+def get_dashboard_cache_version(tenant_id: int, cache_instance=None) -> int | None:
+    """Return the active cache version for a tenant, or None if unavailable (fail-closed)."""
+    target = cache if cache_instance is None else cache_instance
+    if getattr(target, "use_redis", False) and getattr(target, "redis_client", None) is not None:
+        try:
+            raw = target.redis_client.get(_dashboard_version_key(tenant_id))
+            return 0 if raw is None else int(raw)
+        except Exception as e:
+            logger.error(f"Failed to read dashboard cache version for tenant {tenant_id}: {e}")
+            return None
+    return _LOCAL_TENANT_CACHE_VERSIONS.get(int(tenant_id), 0)
+
+
+def bump_dashboard_cache_version(tenant_id: int, cache_instance=None) -> int | None:
+    """Atomically advance the cache version for one tenant before deleting old keys."""
+    tid = int(tenant_id)
+    _LOCAL_TENANT_CACHE_VERSIONS[tid] = _LOCAL_TENANT_CACHE_VERSIONS.get(tid, 0) + 1
+    target = cache if cache_instance is None else cache_instance
+    if getattr(target, "use_redis", False) and getattr(target, "redis_client", None) is not None:
+        try:
+            return int(target.redis_client.incr(_dashboard_version_key(tid)))
+        except Exception as e:
+            logger.error(f"Failed to bump dashboard cache version for tenant {tid}: {e}")
+            return None
+    return _LOCAL_TENANT_CACHE_VERSIONS[tid]
 
 
 def get_cache_metrics() -> dict[str, int]:
@@ -134,17 +175,33 @@ def _delete_prefix(prefix: str) -> None:
             del cache.local_cache[key]
 
 
+def _delete_tenant_prefix(prefix: str, tenant_id: int) -> None:
+    exact = f"{prefix}:{int(tenant_id)}"
+    scoped = f"{exact}:"
+    if cache.use_redis and cache.redis_client:
+        cache.redis_client.delete(exact)
+        for key in cache.redis_client.scan_iter(match=f"{scoped}*"):
+            cache.redis_client.delete(key)
+    else:
+        keys_to_delete = [
+            k for k in list(cache.local_cache.keys()) if k == exact or k.startswith(scoped)
+        ]
+        for key in keys_to_delete:
+            del cache.local_cache[key]
+
+
 def invalidate_dashboard_cache(tenant_id: int):
     """Invalidate both dashboard and finance caches for one tenant.
 
-    Business-date and timezone are part of the cache identity, so prefix
-    invalidation deliberately clears all local-day variants after financial
-    writes or timezone changes.
+    Business-date and timezone are part of the cache identity, so we bump the
+    tenant cache version first (preventing in-flight stale writes from landing
+    on the active key) and then clear tenant-scoped dashboard/finance entries.
     """
     try:
         _CACHE_METRICS["invalidations"] += 1
-        _delete_prefix(f"dashboard_stats:{tenant_id}")
-        _delete_prefix(f"finance_stats:{tenant_id}")
+        bump_dashboard_cache_version(tenant_id)
+        _delete_tenant_prefix("dashboard_stats", tenant_id)
+        _delete_tenant_prefix("finance_stats", tenant_id)
     except Exception as e:
         logger.error(f"Failed to invalidate dashboard/finance cache for tenant {tenant_id}: {e}")
 
@@ -154,6 +211,18 @@ def epoch_cache_key(prefix: str, tenant_id: int, restore_epoch: int, *parts: obj
     tail = ":".join(str(p) for p in parts)
     base = f"{prefix}:{int(tenant_id)}:e{int(restore_epoch)}"
     return f"{base}:{tail}" if tail else base
+
+
+async def _read_tenant_restore_epoch(db: AsyncSession, tenant_id: int) -> int | None:
+    from sqlalchemy import select
+    from backend import models
+
+    raw = (
+        await db.execute(
+            select(models.Tenant.restore_epoch).where(models.Tenant.id == tenant_id)
+        )
+    ).scalar_one_or_none()
+    return None if raw is None else int(raw)
 
 
 async def get_or_compute_tenant_cached(
@@ -166,31 +235,41 @@ async def get_or_compute_tenant_cached(
     expire: int = 60,
     key_parts: tuple[object, ...] = (),
 ):
-    """Read/populate a worker-local or shared cache keyed by DB ``tenants.restore_epoch``.
+    """Read/populate a worker-local or shared cache keyed by ``restore_epoch`` and cache version.
 
     When another worker executes a restore and increments ``restore_epoch``,
+    or when a financial mutation/invalidation bumps the tenant cache version,
     this worker automatically misses the stale entry and recomputes fresh state.
+    In-flight computations whose epoch or cache version changed before completion
+    do not write stale results back to the cache.
     """
-    from sqlalchemy import select
-    from backend import models
     import inspect
 
-    epoch = int(
-        (
-            await db.execute(
-                select(models.Tenant.restore_epoch).where(models.Tenant.id == tenant_id)
-            )
-        ).scalar_one_or_none()
-        or 0
-    )
-    key = epoch_cache_key(prefix, tenant_id, epoch, *key_parts)
+    epoch_before = await _read_tenant_restore_epoch(db, tenant_id)
+    version_before = get_dashboard_cache_version(tenant_id, cache_instance=cache_instance)
+    if epoch_before is None or version_before is None:
+        _CACHE_METRICS["misses"] += 1
+        result = compute_fn()
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+
+    key = epoch_cache_key(prefix, tenant_id, epoch_before, f"v{version_before}", *key_parts)
     cached_val = cache_instance.get(key)
     if cached_val is not None:
         _CACHE_METRICS["hits"] += 1
         return cached_val
+
     _CACHE_METRICS["misses"] += 1
     result = compute_fn()
     if inspect.isawaitable(result):
         result = await result
-    cache_instance.set(key, result, expire=expire)
+
+    version_after = get_dashboard_cache_version(tenant_id, cache_instance=cache_instance)
+    epoch_after = await _read_tenant_restore_epoch(db, tenant_id)
+    if version_after == version_before and epoch_after == epoch_before:
+        try:
+            cache_instance.set(key, _serialize_for_cache(result), expire=expire)
+        except Exception as e:
+            logger.error(f"Failed to cache {key}: {e}")
     return result

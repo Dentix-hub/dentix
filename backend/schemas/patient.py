@@ -84,6 +84,17 @@ class PatientUpdate(BaseModel):
             return None
         return v
 
+    @field_validator("version", mode="before")
+    @classmethod
+    def validate_version_strict_int(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ValueError("Patient version must be a positive integer")
+        if v < 1:
+            raise ValueError("Patient version must be a positive integer")
+        return v
+
     @field_validator("name")
     @classmethod
     def validate_non_blank_name(cls, v: Optional[str]) -> Optional[str]:

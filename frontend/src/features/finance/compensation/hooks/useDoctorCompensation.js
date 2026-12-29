@@ -59,6 +59,7 @@ export function useDoctorCompensation() {
     };
 
     const updateMutation = useMutation({
+        networkMode: 'always',
         mutationFn: ({ doctorId, data }) => updateDoctorCompensation(doctorId, data),
         onSuccess: async () => {
             await Promise.all([

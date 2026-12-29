@@ -3174,14 +3174,21 @@ class ActionExecutor:
         header_idempotency_key: Optional[str] = None,
         trace_id: Optional[str] = None,
         now: Optional[datetime] = None,
+        expected_restore_epoch: Optional[int] = None,
+        client_contract_version: Optional[str] = None,
+        enforce_http_v2_contract: bool = False,
     ) -> ActionConfirmResult:
         """Validate, lock, claim once in PostgreSQL, run reviewed writer, and commit receipt atomically."""
         _ = trace_id
+        from backend.core.client_contract import is_v2_financial_contract_enforced
         from backend.services.assistant_actions_service import (
             AssistantActionsService,
+            PAYMENT_TOOL_NAME,
             _normalize_action_run_id,
             _require_cipher,
+            _validate_recorded_ai_payment_epoch,
             compute_tool_policy_version,
+            enforce_v2_ai_financial_confirm_contract,
             validate_action_target_and_authority,
             verify_action_challenge,
         )
@@ -3192,6 +3199,24 @@ class ActionExecutor:
             )
 
         await self._assert_root_transaction_ownership()
+
+        from backend.services.financial_intent_service import (
+            FinancialIntentError,
+            FinancialIntentService,
+        )
+
+        try:
+            current_epoch = await FinancialIntentService.verify_restore_gate_and_epoch(
+                self.db,
+                tenant_id=self.tenant_id,
+                expected_restore_epoch=expected_restore_epoch,
+            )
+        except FinancialIntentError as exc:
+            await self.db.rollback()
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=exc.to_detail(),
+            ) from exc
 
         cipher = _require_cipher()
         actions_svc = AssistantActionsService(
@@ -3229,12 +3254,33 @@ class ActionExecutor:
                 payload=payload,
                 check_now=check_now,
                 cipher=cipher,
+                expected_restore_epoch=expected_restore_epoch,
             )
 
         conv, action_drafts = await actions_svc._lock_conversation_and_drafts(
             conversation_id=conv_id, action_id=action_id, for_update=True
         )
         latest = action_drafts[0]
+        target_draft_for_contract = next(
+            (d for d in action_drafts if int(d.version) == int(payload.version)),
+            latest,
+        )
+        try:
+            enforce_v2_ai_financial_confirm_contract(
+                tool_name=target_draft_for_contract.tool_name,
+                client_contract_version=client_contract_version,
+                header_idempotency_key=header_idempotency_key,
+                body_idempotency_key=payload.idempotency_key,
+                expected_restore_epoch=expected_restore_epoch,
+                enforce_http_v2_contract=enforce_http_v2_contract,
+            )
+        except HTTPException:
+            await self.db.rollback()
+            raise
+        require_recorded_epoch = bool(
+            is_v2_financial_contract_enforced()
+            and (enforce_http_v2_contract or expected_restore_epoch is not None)
+        )
         key_digest = compute_idempotency_key_digest(payload.idempotency_key)
         run_client_req_id = _normalize_action_run_id(payload.idempotency_key)
         confirm_fp = AssistantActionsService._confirm_fingerprint(
@@ -3315,6 +3361,24 @@ class ActionExecutor:
                 cipher=cipher,
                 check_expiry=False,
             )
+            if (
+                target_draft.tool_name == PAYMENT_TOOL_NAME
+                or exec_by_key.tool_name == PAYMENT_TOOL_NAME
+            ):
+                replay_refs = (
+                    existing_run.execution_receipt_refs
+                    if existing_run is not None
+                    and isinstance(existing_run.execution_receipt_refs, dict)
+                    else None
+                )
+                epoch_err = _validate_recorded_ai_payment_epoch(
+                    replay_refs,
+                    current_epoch=current_epoch,
+                    require_recorded_epoch=require_recorded_epoch,
+                )
+                if epoch_err is not None:
+                    await self.db.rollback()
+                    raise HTTPException(status_code=epoch_err[0], detail=epoch_err[1])
             await self._revalidate_receipt_access(
                 self.db,
                 exec_row=exec_by_key,
@@ -3339,6 +3403,92 @@ class ActionExecutor:
                     run_client_req_id=run_client_req_id,
                     cipher=cipher,
                 )
+            if (
+                exec_by_key.state == "succeeded"
+                and exec_by_key.target_entity_type == "payment"
+            ):
+                from backend.services.financial_intent_service import (
+                    FinancialIntentError,
+                    _PG_INT32_MAX,
+                    require_exact_money_match,
+                )
+
+                raw_target_id = str(exec_by_key.target_entity_id or "").strip()
+                parsed_pay_id = int(raw_target_id) if _STRICT_ENTITY_ID_RE.match(raw_target_id) else 0
+                if parsed_pay_id <= 0 or parsed_pay_id > _PG_INT32_MAX:
+                    await self.db.rollback()
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "financial_intent_reconciliation_required",
+                            "reason": "malformed_result_reference",
+                            "message": "Stored payment reference for this confirmed action is malformed; manual review is required before retrying.",
+                            "reconciliation_required": True,
+                            "operation": "ai_action.create_payment",
+                        },
+                    )
+                pay_stmt = select(models.Payment).where(
+                    models.Payment.id == parsed_pay_id,
+                    models.Payment.tenant_id == self.tenant_id,
+                )
+                if exec_by_key.patient_id is not None:
+                    pay_stmt = pay_stmt.where(
+                        models.Payment.patient_id == int(exec_by_key.patient_id)
+                    )
+                orig_pay = (await self.db.execute(pay_stmt)).scalars().first()
+                if orig_pay is None:
+                    await self.db.rollback()
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "financial_intent_reconciliation_required",
+                            "reason": "original_record_unavailable",
+                            "message": "Original payment record for this confirmed action cannot be reconciled; manual review is required before retrying.",
+                            "reconciliation_required": True,
+                            "operation": "ai_action.create_payment",
+                        },
+                    )
+                if (orig_pay.payment_method or "").strip().lower() != "cash":
+                    await self.db.rollback()
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "financial_intent_reconciliation_required",
+                            "reason": "original_record_unavailable",
+                            "message": "Original payment record for this confirmed action cannot be reconciled; manual review is required before retrying.",
+                            "reconciliation_required": True,
+                            "operation": "ai_action.create_payment",
+                        },
+                    )
+                if target_draft is not None:
+                    replay_params = read_assistant_draft_parameters(target_draft, cipher=cipher)
+                    if "amount" in replay_params:
+                        try:
+                            require_exact_money_match(
+                                replay_params["amount"],
+                                orig_pay.amount,
+                                operation="ai_action.create_payment",
+                            )
+                        except FinancialIntentError as exc:
+                            await self.db.rollback()
+                            raise HTTPException(
+                                status_code=exc.status_code,
+                                detail=exc.to_detail(),
+                            ) from exc
+                    raw_notes = replay_params.get("notes")
+                    expected_notes = (raw_notes.strip() or None) if isinstance(raw_notes, str) else None
+                    if orig_pay.notes != expected_notes:
+                        await self.db.rollback()
+                        raise HTTPException(
+                            status_code=409,
+                            detail={
+                                "code": "financial_intent_reconciliation_required",
+                                "reason": "original_record_unavailable",
+                                "message": "Original payment record for this confirmed action cannot be reconciled; manual review is required before retrying.",
+                                "reconciliation_required": True,
+                                "operation": "ai_action.create_payment",
+                            },
+                        )
             return self._build_result_from_execution(
                 exec_by_key,
                 draft=target_draft,
@@ -3369,6 +3519,17 @@ class ActionExecutor:
                 (d for d in action_drafts if int(d.version) == int(payload.version)),
                 latest,
             )
+            if target_row.tool_name == PAYMENT_TOOL_NAME:
+                epoch_err = _validate_recorded_ai_payment_epoch(
+                    existing_run.execution_receipt_refs
+                    if isinstance(existing_run.execution_receipt_refs, dict)
+                    else None,
+                    current_epoch=current_epoch,
+                    require_recorded_epoch=require_recorded_epoch,
+                )
+                if epoch_err is not None:
+                    await self.db.rollback()
+                    raise HTTPException(status_code=epoch_err[0], detail=epoch_err[1])
             verify_action_challenge(
                 challenge=payload.challenge,
                 draft=target_row,
@@ -3642,6 +3803,8 @@ class ActionExecutor:
             "saved": is_saved,
             "executed": is_executed,
         }
+        if validated_draft.tool_name == PAYMENT_TOOL_NAME:
+            receipt_refs["restore_epoch"] = int(current_epoch)
         scope_pid = (
             validated.patient_id
             if validated.patient_id is not None
@@ -3807,6 +3970,7 @@ class ActionExecutor:
         payload: ActionDraftConfirmRequest,
         check_now: datetime,
         cipher: Any,
+        expected_restore_epoch: Optional[int] = None,
     ) -> ActionConfirmResult:
         """Acquire tenant knowledge advisory lock BEFORE locking SQL rows to prevent lock inversion."""
         from backend.services.assistant_actions_service import (
@@ -3842,6 +4006,26 @@ class ActionExecutor:
             await _bind_postgres_rls_context(
                 self.db, tenant_id=self.tenant_id, user_id=self.user_id
             )
+            # Re-acquire Level-0 shared restore gate after the pre-lock rollback()
+            # and BEFORE any row lock on users/tenants/conversations/drafts so
+            # restore <-> external_two_phase lock order remains strictly acyclic.
+            from backend.services.financial_intent_service import (
+                FinancialIntentError,
+                FinancialIntentService,
+            )
+
+            try:
+                await FinancialIntentService.verify_restore_gate_and_epoch(
+                    self.db,
+                    tenant_id=self.tenant_id,
+                    expected_restore_epoch=expected_restore_epoch,
+                )
+            except FinancialIntentError as exc:
+                await self.db.rollback()
+                raise HTTPException(
+                    status_code=exc.status_code,
+                    detail=exc.to_detail(),
+                ) from exc
             live_actor = await _verify_live_knowledge_t028_authority_under_lock(
                 self.db,
                 tenant_id=self.tenant_id,

@@ -127,6 +127,21 @@ async def test_t008_readiness_blocks_on_missing_or_incompatible_revision(monkeyp
     assert exc_mismatch.value.status_code == 503
     assert exc_mismatch.value.detail["checks"]["schema_revision"]["status"] == "down"
 
+    def handler_prev_head(stmt):
+        sql = str(stmt)
+        if "alembic_version" in sql:
+            return _FakeResult(("20261228a001",))
+        return _FakeResult((1,))
+
+    with pytest.raises(HTTPException) as exc_prev_head:
+        await health.readiness_probe(db=_FakeDb(handler_prev_head))
+    assert exc_prev_head.value.status_code == 503
+    assert exc_prev_head.value.detail["checks"]["schema_revision"]["status"] == "down"
+    assert (
+        exc_prev_head.value.detail["checks"]["schema_revision"]["details"]["current_revision"]
+        == "20261228a001"
+    )
+
     def handler_missing(stmt):
         sql = str(stmt)
         if "alembic_version" in sql:
@@ -146,7 +161,7 @@ async def test_t008_ai_outage_is_isolated_from_core_readiness(monkeypatch):
     def handler_ok(stmt):
         sql = str(stmt)
         if "alembic_version" in sql:
-            return _FakeResult(("20261226a007",))
+            return _FakeResult(("20261229a001",))
         return _FakeResult((1,))
 
     res = await health.readiness_probe(db=_FakeDb(handler_ok))

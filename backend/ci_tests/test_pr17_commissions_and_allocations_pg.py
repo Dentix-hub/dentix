@@ -247,6 +247,7 @@ def test_pr17_all_models_eslam_rules_and_oracle_pg15() -> None:
                     )
                     t_penny = await _make_costed_treatment(
                         db, tenant_id=tenant_id, doctor_id=97017,
+                        tx_date=datetime(2026, 3, 1, 8, 0),  # Before the first explicit allocation.
                         gross="10.00", discount="0.00", lab_cost="0.00", material_cost="0.00",
                     )
                     await db.commit()

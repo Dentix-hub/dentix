@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
-const PriceListSelector = ({ value, onChange }) => {
+const PriceListSelector = ({ value, onChange, disabled = false }) => {
     const { t } = useTranslation();
     const [lists, setLists] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -39,11 +39,12 @@ const PriceListSelector = ({ value, onChange }) => {
     return (
         <select
             value={valueStr}
+            disabled={disabled}
             onChange={e => {
                 const v = e.target.value;
                 onChange(v ? parseInt(v, 10) : null);
             }}
-            className="w-full p-3 bg-white rounded-xl outline-none border border-gray-200 focus:border-blue-500"
+            className="w-full p-3 bg-white rounded-xl outline-none border border-gray-200 focus:border-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
         >
             <option value="">{t('patient_details.edit_modal.default_option')}</option>
             {Array.isArray(lists) && lists.map(l => (

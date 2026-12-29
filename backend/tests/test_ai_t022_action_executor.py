@@ -407,6 +407,8 @@ def _t022_env(monkeypatch, tmp_path, pg_t022_env):
                 "RESTART IDENTITY CASCADE"
             )
         )
+        conn.execute(text("DELETE FROM doctor_commission_postings"))
+        conn.execute(text("DELETE FROM payment_allocations"))
         conn.execute(text("DELETE FROM payments"))
         conn.execute(text("DELETE FROM treatments"))
         conn.execute(text("DELETE FROM appointments"))

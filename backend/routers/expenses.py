@@ -11,12 +11,21 @@ from backend.core.client_contract import (
     enforce_v2_financial_write_contract,
     parse_restore_epoch_header,
 )
-from backend.core.permissions import Permission, require_permission
+from backend.core.permissions import Permission, require_all_permissions, require_permission
 from backend.core.response import success_response
 from backend.core.tenant_context import require_tenant_id
 from backend.database import get_async_db
+from backend.routers.dashboard import _visibility_scope
 from backend.services.expense_service import ExpenseService
-from backend.services.financial_intent_service import FinancialIntentError, FinancialIntentService
+from backend.services.tenant_time_service import get_tenant_time_context
+from backend.services.financial_intent_service import (
+    FinancialIntentError,
+    FinancialIntentService,
+    raise_reconciliation_missing,
+    require_exact_money_match,
+    require_optional_money_match,
+    require_positive_int_ref,
+)
 from backend.services.cache_service import invalidate_dashboard_cache
 
 router = APIRouter(prefix="/expenses", tags=["Expenses"])
@@ -137,19 +146,61 @@ async def create_expense(
             )
         except FinancialIntentError as exc:
             await db.rollback()
-            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+            raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
         if resolution.replayed:
-            exp_id = (resolution.result_ref or {}).get("expense_id")
-            orig = (
-                await db.execute(
-                    select(models.Expense).where(
-                        models.Expense.id == exp_id,
-                        models.Expense.tenant_id == tenant_id,
-                    )
+            try:
+                exp_id = require_positive_int_ref(
+                    resolution.result_ref,
+                    "expense_id",
+                    operation="expense.create",
                 )
-            ).scalars().first()
-            return success_response(_manual_expense_payload(orig) if orig else resolution.result_ref)
+                orig = (
+                    await db.execute(
+                        select(models.Expense).where(
+                            models.Expense.id == exp_id,
+                            models.Expense.tenant_id == tenant_id,
+                        )
+                    )
+                ).scalars().first()
+                if orig is None:
+                    raise_reconciliation_missing("expense.create")
+                require_exact_money_match(
+                    expense.cost,
+                    orig.cost,
+                    operation="expense.create",
+                )
+                if (
+                    orig.item_name != expense.item_name
+                    or orig.category != expense.category
+                    or orig.date != expense.date
+                ):
+                    raise_reconciliation_missing("expense.create")
+                if orig.notes != expense.notes:
+                    raise_reconciliation_missing("expense.create")
+                require_optional_money_match(
+                    resolution.result_ref,
+                    "cost",
+                    orig.cost,
+                    operation="expense.create",
+                )
+            except FinancialIntentError as exc:
+                await db.rollback()
+                raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
+            return success_response(_manual_expense_payload(orig))
         intent = resolution.intent
+    elif expected_restore_epoch is not None:
+        try:
+            await FinancialIntentService.verify_restore_gate_and_epoch(
+                db,
+                tenant_id=tenant_id,
+                expected_restore_epoch=expected_restore_epoch,
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=exc.to_detail(),
+            ) from exc
 
     service = ExpenseService(db, tenant_id)
     try:
@@ -214,8 +265,22 @@ async def delete_expense(
 @router.get("/stats")
 async def get_stats(
     db: AsyncSession = Depends(get_async_db),
-    current_user: schemas.User = Depends(require_permission(Permission.EXPENSE_READ)),
+    current_user: schemas.User = Depends(
+        require_all_permissions(
+            Permission.EXPENSE_READ,
+            Permission.FINANCE_OVERVIEW_READ,
+        )
+    ),
 ):
     tenant_id = require_tenant_id(current_user)
-    data = await crud.get_financial_stats(db, tenant_id)
+    context = await get_tenant_time_context(db, tenant_id)
+    doctor_patient_scope_id, _, is_doctor = _visibility_scope(current_user)
+    data = await crud.get_financial_stats(
+        db,
+        tenant_id,
+        timezone_name=context.timezone_name,
+        business_date=context.business_date,
+        doctor_patient_scope_id=doctor_patient_scope_id,
+        is_doctor=is_doctor,
+    )
     return success_response(data)

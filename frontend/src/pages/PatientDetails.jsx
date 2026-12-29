@@ -24,6 +24,7 @@ import {
     useCreateClinicalAttachmentLink,
     useDeleteClinicalAttachmentLink,
     useCreatePayment,
+    useVoidPayment,
     useDeletePayment,
     useTenantFeatures,
     usePatientClinicalPlans,
@@ -56,6 +57,7 @@ import {
     updateToothStatus,
 } from '../api';
 
+import { useFinancePermissions } from '@/features/finance/useFinancePermissions';
 import { TabSkeleton, PatientInfoSkeleton } from '@/features/patients/components/PatientDetailsSkeletons';
 import { usePatientTouchScrollGuard } from '@/features/patients/hooks/usePatientTouchScrollGuard';
 import { usePatientChartSelection } from '@/features/patients/hooks/usePatientChartSelection';
@@ -258,6 +260,21 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     const [isToothSelectModalOpen, setIsToothSelectModalOpen] = useState(false);
 
     const [isEditPatientOpen, setIsEditPatientOpen] = useState(false);
+    const editModalSessionTokenRef = useRef(0);
+    const openEditPatientModal = useCallback(() => {
+        editModalSessionTokenRef.current += 1;
+        setIsEditPatientOpen(true);
+    }, []);
+    const closeEditPatientModal = useCallback(() => {
+        editModalSessionTokenRef.current += 1;
+        setIsEditPatientOpen(false);
+    }, []);
+    useEffect(() => {
+        editModalSessionTokenRef.current += 1;
+        return () => {
+            editModalSessionTokenRef.current += 1;
+        };
+    }, [id]);
     const [isRxModalOpen, setIsRxModalOpen] = useState(false);
     const [isTreatmentSheetOpen, setIsTreatmentSheetOpen] = useState(false);
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -696,7 +713,9 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         await refetchAttachmentLinks?.();
     }, [id, deleteAttachmentLinkMutation, refetchAttachmentLinks]);
 
+    const { canVoidPayment } = useFinancePermissions();
     const { mutateAsync: createPaymentMutate } = useCreatePayment();
+    const { mutateAsync: voidPaymentMutate } = useVoidPayment();
     const { mutateAsync: deletePaymentMutate } = useDeletePayment();
 
     const refetchAllTeeth = useCallback(() => {
@@ -727,7 +746,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         handleEditTreatment,
         handleDeleteTreatment,
         handleRemoveWorkItemOrTreatment,
-        handleDeletePayment,
+        handleVoidPayment,
         handlePrintInvoice,
         handlePrintRx,
         pendingConfirm,
@@ -743,8 +762,10 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
         refetchHistory,
         refetchWorkspace,
         createPaymentMutate,
+        voidPaymentMutate,
         deletePaymentMutate,
         setIsEditPatientOpen,
+        editModalSessionTokenRef,
         setIsPaymentModalOpen,
         setIsTreatmentSheetOpen,
         setIsRxModalOpen,
@@ -896,7 +917,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
 
     useHotkeys('e', (event) => {
         event.preventDefault();
-        setIsEditPatientOpen(true);
+        openEditPatientModal();
     });
 
     useHotkeys('/', (event) => {
@@ -942,7 +963,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
 
             <PatientInfoCard
                 patient={patient}
-                onEdit={canEditPatients ? () => setIsEditPatientOpen(true) : undefined}
+                onEdit={canEditPatients ? openEditPatientModal : undefined}
                 onPrescription={canEditClinical ? () => setIsRxModalOpen(true) : undefined}
                 onNewAppointment={canEditAppointments ? handleNewAppointment : undefined}
             />
@@ -1088,10 +1109,11 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                         {activeTab === 'billing' && canViewFinance && (
                             <PatientBilling
                                 patientId={id}
+                                patient={patient}
                                 history={history}
                                 payments={payments}
                                 onAddPayment={canEditFinance ? () => setIsPaymentModalOpen(true) : undefined}
-                                onDeletePayment={canEditFinance ? handleDeletePayment : undefined}
+                                onVoidPayment={canVoidPayment && canEditFinance ? handleVoidPayment : undefined}
                                 onPrintInvoice={handlePrintInvoice}
                                 tenantFeatures={tenantFeatures}
                             />
@@ -1107,7 +1129,9 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                 patient={patient}
                 isEditPatientOpen={isEditPatientOpen}
                 setIsEditPatientOpen={setIsEditPatientOpen}
+                onCloseEditPatient={closeEditPatientModal}
                 handleSavePatient={handleSavePatient}
+                refetchPatient={refetchPatient}
                 isTreatmentSheetOpen={isTreatmentSheetOpen}
                 setIsTreatmentSheetOpen={setIsTreatmentSheetOpen}
                 setEditingTreatmentId={setEditingTreatmentId}

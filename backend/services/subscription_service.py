@@ -868,11 +868,83 @@ class SubscriptionService:
             if previous:
                 if previous.request_hash != operation_hash:
                     raise HTTPException(409, "Idempotency key was already used for a different payment")
-                receipt_id = json.loads(previous.response_json)["payment_id"]
+                try:
+                    parsed_response = json.loads(previous.response_json or "")
+                except (TypeError, ValueError) as exc:
+                    raise HTTPException(
+                        409,
+                        {
+                            "code": "financial_intent_reconciliation_required",
+                            "reason": "malformed_result_reference",
+                            "message": "Stored subscription payment receipt reference is malformed; manual reconciliation is required.",
+                            "reconciliation_required": True,
+                            "operation": "subscription.payment.create",
+                        },
+                    ) from exc
+                from backend.services.financial_intent_service import (
+                    FinancialIntentError,
+                    _PG_INT32_MAX,
+                    require_exact_money_match,
+                    require_optional_datetime_match,
+                )
+
+                receipt_id = parsed_response.get("payment_id") if isinstance(parsed_response, dict) else None
+                if type(receipt_id) is not int or receipt_id <= 0 or receipt_id > _PG_INT32_MAX:
+                    raise HTTPException(
+                        409,
+                        {
+                            "code": "financial_intent_reconciliation_required",
+                            "reason": "malformed_result_reference",
+                            "message": "Stored subscription payment receipt reference is malformed; manual reconciliation is required.",
+                            "reconciliation_required": True,
+                            "operation": "subscription.payment.create",
+                        },
+                    )
                 receipt = (await db.execute(select(models.SubscriptionPayment).where(
                     models.SubscriptionPayment.id == receipt_id,
                     models.SubscriptionPayment.tenant_id == tenant.id,
-                ))).scalar_one()
+                ))).scalar_one_or_none()
+                if receipt is None:
+                    raise HTTPException(
+                        409,
+                        {
+                            "code": "financial_intent_reconciliation_required",
+                            "reason": "original_record_unavailable",
+                            "message": "Original subscription payment receipt cannot be reconciled; manual reconciliation is required.",
+                            "reconciliation_required": True,
+                            "operation": "subscription.payment.create",
+                        },
+                    )
+                try:
+                    require_exact_money_match(
+                        payment_data.amount,
+                        receipt.amount,
+                        operation="subscription.payment.create",
+                    )
+                    require_optional_datetime_match(
+                        payment_data.payment_date,
+                        receipt.payment_date,
+                        operation="subscription.payment.create",
+                    )
+                except FinancialIntentError as exc:
+                    raise HTTPException(409, exc.to_detail()) from exc
+                if (
+                    receipt.plan_id != payment_data.plan_id
+                    or receipt.payment_method != payment_data.payment_method
+                    or receipt.notes != payment_data.notes
+                    or receipt.provider != payment_data.provider
+                    or receipt.provider_payment_id != payment_data.provider_payment_id
+                ):
+                    raise HTTPException(
+                        409,
+                        {
+                            "code": "financial_intent_reconciliation_required",
+                            "reason": "original_record_unavailable",
+                            "message": "Original subscription payment receipt does not match the request; manual reconciliation is required.",
+                            "reconciliation_required": True,
+                            "operation": "subscription.payment.create",
+                        },
+                    )
                 return receipt, operation_hash, ledger_key
 
         if payment_data.provider_payment_id:
@@ -969,9 +1041,12 @@ class SubscriptionService:
         for field in (*SubscriptionService._payment_period_snapshot(proposal), "plan", "billing_day_anchor"):
             setattr(tenant, field, getattr(proposal, field))
         tenant.policy_revision = int(getattr(plan, "policy_revision", 1) or 1)
+        effective_payment_date = payment_data.payment_date or SubscriptionService._utc_now_naive()
+        if effective_payment_date.tzinfo is not None:
+            effective_payment_date = effective_payment_date.astimezone(timezone.utc).replace(tzinfo=None)
         payment = models.SubscriptionPayment(
             **payment_data.model_dump(exclude={"payment_date", "idempotency_key", "preview_marker", "preview_at"}),
-            payment_date=payment_data.payment_date or SubscriptionService._utc_now_naive(),
+            payment_date=effective_payment_date,
             created_by=created_by,
         )
         db.add(payment)

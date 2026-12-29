@@ -10,24 +10,47 @@ export const getAppointmentsSummary = (params) =>
         ? api.get('/api/v1/appointments/summary', { params })
         : api.get('/api/v1/appointments/summary');
 
+const DEFAULT_MAX_PAGES = 10000;
+
+function incompleteRangeError({ page, partialItems, reason, detail, cause }) {
+    const err = new Error('APPOINTMENTS_RANGE_INCOMPLETE');
+    err.code = 'APPOINTMENTS_RANGE_INCOMPLETE';
+    err.failedPage = page;
+    err.partialItems = partialItems;
+    err.reason = reason;
+    if (detail) err.detail = detail;
+    if (cause) {
+        err.cause = cause;
+        // Preserve HTTP/network error semantics for callers that distinguish
+        // authorization failures from transient refresh failures.
+        if (cause?.response) err.response = cause.response;
+        const causeStatus = cause?.response?.status ?? cause?.status;
+        if (typeof causeStatus === 'number') err.status = causeStatus;
+    }
+    return err;
+}
+
 /**
  * Exhaustively load all appointments in a visible [startDate, endDate] range
  * using composite keyset cursors. Throws a structured error with partialItems
- * if a subsequent page fails so the UI can show an incomplete-range banner.
+ * if pagination fails or cannot prove completion so the UI can show an
+ * incomplete-range banner instead of silently truncating results.
  */
 export async function fetchAppointmentsRangeAll({
     startDate,
     endDate,
     includeOverlapping = true,
     limit = 100,
-    maxPages = 50,
+    maxPages = DEFAULT_MAX_PAGES,
 } = {}) {
     const collected = [];
     const seenIds = new Set();
+    const seenCursors = new Set();
+    const pageBudget = Number.isFinite(maxPages) ? Math.max(0, Math.floor(maxPages)) : Infinity;
     let cursor = null;
     let page = 0;
 
-    while (page < maxPages) {
+    while (page < pageBudget) {
         page += 1;
         const params = { limit };
         if (startDate) params.start_date = startDate;
@@ -39,26 +62,63 @@ export async function fetchAppointmentsRangeAll({
         try {
             res = await getAppointments(params);
         } catch (cause) {
-            const err = new Error('APPOINTMENTS_RANGE_INCOMPLETE');
-            err.code = 'APPOINTMENTS_RANGE_INCOMPLETE';
-            err.failedPage = page;
-            err.partialItems = collected;
-            err.cause = cause;
-            throw err;
+            throw incompleteRangeError({
+                page,
+                partialItems: collected,
+                reason: 'http_error',
+                cause,
+            });
         }
 
         const pageItems = Array.isArray(res?.data) ? res.data : [];
+        let addedOnPage = 0;
         for (const item of pageItems) {
             if (item?.id !== undefined && seenIds.has(item.id)) continue;
             if (item?.id !== undefined) seenIds.add(item.id);
             collected.push(item);
+            addedOnPage += 1;
         }
 
         const meta = res?.data?._pagination || res?.pagination || null;
-        if (!meta?.has_more || !meta?.next_cursor) {
+        if (!meta?.has_more) {
             break;
         }
-        cursor = meta.next_cursor;
+
+        const nextCursor = meta.next_cursor;
+        if (typeof nextCursor !== 'string' || nextCursor.trim() === '') {
+            throw incompleteRangeError({
+                page,
+                partialItems: collected,
+                reason: 'invalid_cursor',
+                detail: 'has_more was true without a non-empty string next_cursor',
+            });
+        }
+        if (nextCursor === cursor || seenCursors.has(nextCursor)) {
+            throw incompleteRangeError({
+                page,
+                partialItems: collected,
+                reason: 'repeated_cursor',
+                detail: 'Pagination cursor repeated before completion',
+            });
+        }
+        if (pageItems.length === 0 || addedOnPage === 0) {
+            throw incompleteRangeError({
+                page,
+                partialItems: collected,
+                reason: 'stalled_page',
+                detail: 'Page reported has_more without contributing any new items',
+            });
+        }
+        if (page >= pageBudget) {
+            throw incompleteRangeError({
+                page,
+                partialItems: collected,
+                reason: 'max_pages_exceeded',
+                detail: `Reached maxPages=${maxPages} before pagination completed`,
+            });
+        }
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
     }
 
     return collected;

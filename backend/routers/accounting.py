@@ -7,22 +7,36 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import schemas
+from backend.utils.audit_logger import MandatoryAuditLogError
 from backend.core.client_contract import (
     enforce_v2_financial_write_contract,
     parse_restore_epoch_header,
 )
-from backend.core.money import NonNegativeMoney, Percentage
+from backend.core.money import NonNegativeMoney, Percentage, quantize_money
 from backend.core.permissions import Permission, require_permission
 from backend.core.response import StandardResponse, error_response, success_response
+from backend.core.tenant_context import require_tenant_id
 from backend.schemas.finance import CompensationSettingsPatch
 from backend.services.accounting_service import AccountingService
 from backend.services.cache_service import invalidate_dashboard_cache
 from backend.services.finance_report_service import FinanceReportService, build_csv_document
-from backend.services.financial_intent_service import FinancialIntentError, FinancialIntentService
+from backend.services.financial_intent_service import (
+    FinancialIntentError,
+    FinancialIntentService,
+    parse_strict_ref_money,
+    raise_reconciliation_missing,
+    require_exact_money_match,
+    require_optional_bool_match,
+    require_optional_money_match,
+    require_optional_positive_int_match,
+    require_optional_str_match,
+    require_positive_int_ref,
+)
 from backend.services.finance_summary_service import (
     CompensationSettingsService,
     FinanceSummaryService,
 )
+from backend.services.patient_identity_service import parse_clinic_file_number_filter
 
 from .auth import get_async_db, get_current_user
 
@@ -213,6 +227,13 @@ async def update_hire_date(
 async def get_patients_report(
     search: Optional[str] = Query(None, description="Search by patient name or phone"),
     patient_id: Optional[int] = Query(None, description="Filter by specific patient ID"),
+    file_number: Annotated[
+        Optional[str],
+        Query(
+            max_length=32,
+            description="Filter by tenant clinic file number (supports ASCII/Arabic/Persian digits)",
+        ),
+    ] = None,
     outstanding_only: bool = Query(
         False,
         description="Filter only patients with a positive balance in the selected period",
@@ -230,6 +251,11 @@ async def get_patients_report(
         return error_response(message="Both start_date and end_date are required when filtering by date")
 
     try:
+        parsed_file_number = parse_clinic_file_number_filter(file_number)
+    except ValueError:
+        return error_response(message="Invalid file_number", status_code=400)
+
+    try:
         start, end = (
             service.parse_date_range(start_date, end_date)
             if start_date and end_date
@@ -240,6 +266,7 @@ async def get_patients_report(
 
     report_data = await service.get_patients_report(
         patient_id=patient_id,
+        file_number=parsed_file_number,
         search=search,
         outstanding_only=outstanding_only,
         start=start,
@@ -250,6 +277,7 @@ async def get_patients_report(
     truth = FinanceSummaryService(db, current_user.tenant_id)
     current_debt = await truth.get_current_patient_debt(
         patient_id=patient_id,
+        file_number=parsed_file_number,
         search=search,
     )
     summary = report_data.setdefault("summary", {})
@@ -326,17 +354,18 @@ async def record_salary_payment(
     if amount + allowances + bonuses + overtime - deductions < 0:
         raise HTTPException(status_code=422, detail="صافي الراتب لا يمكن أن يكون سالباً")
 
+    tenant_id = require_tenant_id(current_user)
     idempotency_key = enforce_v2_financial_write_contract(
         request,
         operation="salary.create",
     )
     expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
-    if idempotency_key and current_user.tenant_id:
+    if idempotency_key:
         try:
             resolution = await FinancialIntentService.reserve_or_replay(
                 db,
-                tenant_id=current_user.tenant_id,
+                tenant_id=tenant_id,
                 actor_id=current_user.id,
                 operation="salary.create",
                 target_id=f"{user_id}:{month}",
@@ -357,39 +386,176 @@ async def record_salary_payment(
             )
         except FinancialIntentError as exc:
             await db.rollback()
-            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+            raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
         if resolution.replayed:
+            from sqlalchemy import select
+            from backend import models
+
+            try:
+                pay_id = require_positive_int_ref(
+                    resolution.result_ref,
+                    "payment_id",
+                    operation="salary.create",
+                )
+                require_optional_positive_int_match(
+                    resolution.result_ref,
+                    "user_id",
+                    user_id,
+                    operation="salary.create",
+                )
+                require_optional_str_match(
+                    resolution.result_ref,
+                    "month",
+                    month,
+                    operation="salary.create",
+                )
+                orig = (
+                    await db.execute(
+                        select(models.SalaryPayment).where(
+                            models.SalaryPayment.id == pay_id,
+                            models.SalaryPayment.tenant_id == tenant_id,
+                            models.SalaryPayment.user_id == user_id,
+                            models.SalaryPayment.month == month,
+                        )
+                    )
+                ).scalars().first()
+                if orig is None:
+                    raise_reconciliation_missing("salary.create")
+                expected_amount = parse_strict_ref_money(
+                    amount,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+                expected_allowances = parse_strict_ref_money(
+                    allowances,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+                expected_bonuses = parse_strict_ref_money(
+                    bonuses,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+                expected_deductions = parse_strict_ref_money(
+                    deductions,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+                expected_overtime = parse_strict_ref_money(
+                    overtime,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+                require_exact_money_match(
+                    expected_amount,
+                    orig.amount,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+                require_exact_money_match(
+                    expected_allowances,
+                    orig.allowances,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+                require_exact_money_match(
+                    expected_bonuses,
+                    orig.bonuses,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+                require_exact_money_match(
+                    expected_deductions,
+                    orig.deductions,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+                require_exact_money_match(
+                    expected_overtime,
+                    orig.overtime,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+                expected_net = quantize_money(
+                    expected_amount
+                    + expected_allowances
+                    + expected_bonuses
+                    + expected_overtime
+                    - expected_deductions
+                )
+                require_exact_money_match(
+                    expected_net,
+                    orig.net_amount,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+                if days_worked is not None and orig.days_worked != days_worked:
+                    raise_reconciliation_missing("salary.create")
+                if orig.notes != notes:
+                    raise_reconciliation_missing("salary.create")
+                require_optional_money_match(
+                    resolution.result_ref,
+                    "amount",
+                    orig.amount,
+                    operation="salary.create",
+                    allow_zero=True,
+                )
+            except FinancialIntentError as exc:
+                await db.rollback()
+                raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
             return success_response(
-                data=resolution.result_ref,
+                data={"payment_id": orig.id},
                 message="تم تسجيل الدفع بنجاح",
             )
         intent = resolution.intent
+    elif expected_restore_epoch is not None:
+        try:
+            await FinancialIntentService.verify_restore_gate_and_epoch(
+                db,
+                tenant_id=tenant_id,
+                expected_restore_epoch=expected_restore_epoch,
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=exc.to_detail(),
+            ) from exc
 
-    service = AccountingService(db, current_user.tenant_id)
-    result = await service.process_salary_payment(
-        user_id,
-        current_user,
-        month,
-        amount,
-        is_partial,
-        days_worked,
-        notes,
-        allowances=allowances,
-        bonuses=bonuses,
-        deductions=deductions,
-        overtime=overtime,
-    )
-    if "error" in result:
-        await db.rollback()
-        return error_response(message=result["error"], status_code=400)
-    if intent is not None:
-        await FinancialIntentService.complete_intent(
-            db,
-            intent,
-            {"payment_id": result["payment_id"], "user_id": user_id, "month": month},
+    service = AccountingService(db, tenant_id)
+    try:
+        result = await service.process_salary_payment(
+            user_id,
+            current_user,
+            month,
+            amount,
+            is_partial,
+            days_worked,
+            notes,
+            allowances=allowances,
+            bonuses=bonuses,
+            deductions=deductions,
+            overtime=overtime,
+            commit=False,
+            defer_post_commit_effects=True,
         )
+        if "error" in result:
+            await db.rollback()
+            return error_response(message=result["error"], status_code=400)
+        if intent is not None:
+            await FinancialIntentService.complete_intent(
+                db,
+                intent,
+                {"payment_id": result["payment_id"], "user_id": user_id, "month": month},
+            )
         await db.commit()
-        invalidate_dashboard_cache(current_user.tenant_id)
+    except MandatoryAuditLogError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=500, detail={"code": exc.code}) from None
+    except Exception:
+        await db.rollback()
+        raise
+    invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(
         data={"payment_id": result["payment_id"]},
         message="تم تسجيل الدفع بنجاح",
@@ -410,6 +576,7 @@ async def reverse_salary_payment(
     current_user: schemas.User = Depends(require_permission(Permission.PAYROLL_MANAGE)),
 ):
     """Reverse a salary payment without deleting its history."""
+    tenant_id = require_tenant_id(current_user)
     resolved_reason = body.reason if body and body.reason is not None else reason
     idempotency_key = enforce_v2_financial_write_contract(
         request,
@@ -417,11 +584,11 @@ async def reverse_salary_payment(
     )
     expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
-    if idempotency_key and current_user.tenant_id:
+    if idempotency_key:
         try:
             resolution = await FinancialIntentService.reserve_or_replay(
                 db,
-                tenant_id=current_user.tenant_id,
+                tenant_id=tenant_id,
                 actor_id=current_user.id,
                 operation="salary.reverse",
                 target_id=str(payment_id),
@@ -431,31 +598,85 @@ async def reverse_salary_payment(
             )
         except FinancialIntentError as exc:
             await db.rollback()
-            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+            raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
         if resolution.replayed:
-            return success_response(resolution.result_ref)
-        intent = resolution.intent
+            from sqlalchemy import select
+            from backend import models
 
-    service = AccountingService(db, current_user.tenant_id)
-    result = await service.reverse_salary_payment(
-        payment_id=payment_id,
-        reason=resolved_reason,
-        current_user=current_user,
-    )
-    if result.get("error"):
-        await db.rollback()
-        raise HTTPException(
-            status_code=result.get("status_code", 400),
-            detail=result["error"],
+            try:
+                ref_pay_id = require_positive_int_ref(
+                    resolution.result_ref,
+                    "payment_id",
+                    operation="salary.reverse",
+                )
+                if ref_pay_id != payment_id:
+                    raise_reconciliation_missing("salary.reverse")
+                orig = (
+                    await db.execute(
+                        select(models.SalaryPayment).where(
+                            models.SalaryPayment.id == payment_id,
+                            models.SalaryPayment.tenant_id == tenant_id,
+                            models.SalaryPayment.is_reversed.is_(True),
+                        )
+                    )
+                ).scalars().first()
+                if orig is None:
+                    raise_reconciliation_missing("salary.reverse")
+                if orig.reversal_reason != resolved_reason:
+                    raise_reconciliation_missing("salary.reverse")
+                require_optional_bool_match(
+                    resolution.result_ref,
+                    "is_reversed",
+                    True,
+                    operation="salary.reverse",
+                )
+            except FinancialIntentError as exc:
+                await db.rollback()
+                raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
+            return success_response(AccountingService.serialize_reversed_salary_payment(orig))
+        intent = resolution.intent
+    elif expected_restore_epoch is not None:
+        try:
+            await FinancialIntentService.verify_restore_gate_and_epoch(
+                db,
+                tenant_id=tenant_id,
+                expected_restore_epoch=expected_restore_epoch,
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=exc.to_detail(),
+            ) from exc
+
+    service = AccountingService(db, tenant_id)
+    try:
+        result = await service.reverse_salary_payment(
+            payment_id=payment_id,
+            reason=resolved_reason,
+            current_user=current_user,
+            commit=False,
+            defer_post_commit_effects=True,
         )
-    if intent is not None:
-        await FinancialIntentService.complete_intent(
-            db,
-            intent,
-            {"payment_id": payment_id, "is_reversed": True},
-        )
+        if result.get("error"):
+            raise HTTPException(
+                status_code=result.get("status_code", 400),
+                detail=result["error"],
+            )
+        if intent is not None:
+            await FinancialIntentService.complete_intent(
+                db,
+                intent,
+                {"payment_id": payment_id, "is_reversed": True},
+            )
         await db.commit()
-        invalidate_dashboard_cache(current_user.tenant_id)
+    except MandatoryAuditLogError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=500, detail={"code": exc.code}) from None
+    except Exception:
+        await db.rollback()
+        raise
+    invalidate_dashboard_cache(current_user.tenant_id)
     return success_response(result)
 
 
@@ -465,12 +686,19 @@ async def delete_salary_payment(
     db: AsyncSession = Depends(get_async_db),
     current_user: schemas.User = Depends(require_permission(Permission.PAYROLL_MANAGE)),
 ):
-    """Delete/Cancel a salary payment record."""
-    service = AccountingService(db, current_user.tenant_id)
-    success = await service.remove_salary_payment(payment_id, current_user)
-    if not success:
-        return error_response(message="لم يتم العثور على سجل الدفع", status_code=404)
-    return success_response(data=None, message="تم حذف سجل الدفع")
+    """Refuse direct physical deletion of salary payments; direct clients to POST reverse."""
+    from backend.core.financial_containment import SalaryPaymentDeletionBlockedError
+
+    require_tenant_id(current_user)
+    err = SalaryPaymentDeletionBlockedError()
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "code": err.code,
+            "message": err.message,
+            "action": "POST /api/v1/accounting/salaries/{payment_id}/reverse",
+        },
+    )
 
 
 @router.get("/activity", response_model=StandardResponse[dict])

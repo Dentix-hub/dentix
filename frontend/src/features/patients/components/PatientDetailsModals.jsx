@@ -13,7 +13,9 @@ const PatientDetailsModals = ({
     patient,
     isEditPatientOpen,
     setIsEditPatientOpen,
+    onCloseEditPatient,
     handleSavePatient,
+    refetchPatient,
     isTreatmentSheetOpen,
     setIsTreatmentSheetOpen,
     setEditingTreatmentId,
@@ -68,8 +70,9 @@ const PatientDetailsModals = ({
     <>
         <EditPatientModal
             isOpen={isEditPatientOpen}
-            onClose={() => setIsEditPatientOpen(false)}
+            onClose={onCloseEditPatient || (() => setIsEditPatientOpen(false))}
             onSave={handleSavePatient}
+            onReloadLatest={refetchPatient}
             initialData={patient}
         />
 
@@ -135,6 +138,7 @@ const PatientDetailsModals = ({
             isOpen={isPaymentModalOpen}
             onClose={() => setIsPaymentModalOpen(false)}
             onAdd={handleSavePayment}
+            patientId={id}
             remainingBalance={patient?.all_time_outstanding ?? patient?.outstanding_balance ?? null}
         />
 

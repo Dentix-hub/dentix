@@ -1746,9 +1746,20 @@ async def test_t025_patient_file_manual_parity_and_fault_injection_rollback(
                         text("SELECT set_config('rls.tenant_id', '1', true), set_config('rls.user_id', '101', true)")
                     )
                     svc = PatientService(m_sess, 1)
+                    cur_ver = (
+                        await m_sess.execute(
+                            select(models.Patient.version).where(
+                                models.Patient.id == 1001,
+                                models.Patient.tenant_id == 1,
+                            )
+                        )
+                    ).scalar_one()
                     await svc.update_patient(
                         1001,
-                        app_schemas.PatientUpdate(notes="Baseline chart note.\nManual clinician edit"),
+                        app_schemas.PatientUpdate(
+                            notes="Baseline chart note.\nManual clinician edit",
+                            version=cur_ver,
+                        ),
                         db=m_sess,
                         tenant_id=1,
                         updater_role="doctor",
@@ -2350,7 +2361,8 @@ async def test_t025_finish_session_draft_snapshot_and_procedure_patch_and_both_o
             cid = conv_res.json()["data"]["id"]
 
             # 1. Ordering B on patient_file: manual PUT commits first, then AI confirm runs
-            snap_pf = (await client.get("/api/v1/patients/1001")).json()["data"]["notes"]
+            snap_pat_b = (await client.get("/api/v1/patients/1001")).json()["data"]
+            snap_pf = snap_pat_b["notes"]
             d_pf_b = (
                 await client.patch(
                     f"/api/v1/ai/actions/{(await client.post(f'/api/v1/ai/conversations/{cid}/send', json={'text': 'Patient file note Ordering B.', 'client_request_id': 't025-ord-b'})).json()['data']['action_drafts'][0]['action_id']}",
@@ -2359,7 +2371,7 @@ async def test_t025_finish_session_draft_snapshot_and_procedure_patch_and_both_o
             ).json()["data"]
             put_b = await client.put(
                 "/api/v1/patients/1001",
-                json={"notes": f"{snap_pf}\nManual PUT before AI confirm."},
+                json={"notes": f"{snap_pf}\nManual PUT before AI confirm.", "version": snap_pat_b["version"]},
             )
             assert put_b.status_code == 200
             conf_b = await client.post(
@@ -2588,13 +2600,19 @@ async def test_t025_duplicate_and_substring_note_multiplicity_and_manual_null_wh
         doc1 = await _load_user(factory, 101, 1)
         async with _http_client_for_user(factory, doc1) as client:
             # 1. With 0 protected AI note events, manual whitespace and notes=None keep exact API semantics
+            v_ws = (await client.get("/api/v1/patients/1001")).json()["data"]["version"]
             r_ws = await client.put(
-                "/api/v1/patients/1001", json={"notes": "  manual   spacing  "}
+                "/api/v1/patients/1001",
+                json={"notes": "  manual   spacing  ", "version": v_ws},
             )
             assert r_ws.status_code == 200, r_ws.text
-            assert (await client.get("/api/v1/patients/1001")).json()["data"]["notes"] == "  manual   spacing  "
+            pat_after_ws = (await client.get("/api/v1/patients/1001")).json()["data"]
+            assert pat_after_ws["notes"] == "  manual   spacing  "
 
-            r_null = await client.put("/api/v1/patients/1001", json={"notes": None})
+            r_null = await client.put(
+                "/api/v1/patients/1001",
+                json={"notes": None, "version": pat_after_ws["version"]},
+            )
             assert r_null.status_code == 200, r_null.text
             assert (await client.get("/api/v1/patients/1001")).json()["data"]["notes"] is None
 
@@ -2659,9 +2677,10 @@ async def test_t025_duplicate_and_substring_note_multiplicity_and_manual_null_wh
             assert pf_rep.status_code == 200 and pf_rep.json()["data"]["replayed"] is True
 
             # Stale PUT containing a superset phrase omits exact entries; all 3 AI entries survive
+            v_stale = (await client.get("/api/v1/patients/1001")).json()["data"]["version"]
             put_stale = await client.put(
                 "/api/v1/patients/1001",
-                json={"notes": "Manual only Recheck pain."},
+                json={"notes": "Manual only Recheck pain.", "version": v_stale},
             )
             assert put_stale.status_code == 200, put_stale.text
             pf_after = (await client.get("/api/v1/patients/1001")).json()["data"]["notes"]
@@ -2852,7 +2871,11 @@ async def test_t025_multiline_overlap_order_ambiguity_and_body_directive_guards(
             assert r_amb_t.json()["data"].get("tooth_key") is None
 
             # 5. Live PG14 patient_file HTTP multiline prefix overlap + stale PUT + replay
-            await client.put("/api/v1/patients/1001", json={"notes": "Initial manual line."})
+            v_init_pf = (await client.get("/api/v1/patients/1001")).json()["data"]["version"]
+            await client.put(
+                "/api/v1/patients/1001",
+                json={"notes": "Initial manual line.", "version": v_init_pf},
+            )
             confs = []
             for idx, msg_txt in enumerate((first, second), start=1):
                 s_pf = await client.post(
@@ -2882,14 +2905,15 @@ async def test_t025_multiline_overlap_order_ambiguity_and_body_directive_guards(
             )
             assert rep_pf.status_code == 200 and rep_pf.json()["data"]["replayed"] is True
 
-            live_pf_notes = (await client.get("/api/v1/patients/1001")).json()["data"]["notes"]
+            live_pf_data = (await client.get("/api/v1/patients/1001")).json()["data"]
+            live_pf_notes = live_pf_data["notes"]
             # Stale PUT keeps the second (two-line) timestamped block while omitting the standalone first block
             block_idx = live_pf_notes.rfind("📝 ملاحظة: Sensitivity on recheck.\nMild tenderness.")
             line_start = live_pf_notes.rfind("[", 0, block_idx)
             two_line_entry = live_pf_notes[line_start:].strip()
             put_res = await client.put(
                 "/api/v1/patients/1001",
-                json={"notes": f"Manual follow-up.\n{two_line_entry}"},
+                json={"notes": f"Manual follow-up.\n{two_line_entry}", "version": live_pf_data["version"]},
             )
             assert put_res.status_code == 200, put_res.text
             final_pf_notes = (await client.get("/api/v1/patients/1001")).json()["data"]["notes"]
@@ -2941,7 +2965,11 @@ async def test_t025_long_chart_iterative_merge_and_conflict_bounds(pg_t025_env, 
 
         async with _http_client_for_user(factory, doc1) as client:
             # 1. Long patient chart HTTP PUT with 1600 manual lines + confirmed protected note
-            await client.put("/api/v1/patients/1001", json={"notes": long_chart})
+            v_long_init = (await client.get("/api/v1/patients/1001")).json()["data"]["version"]
+            await client.put(
+                "/api/v1/patients/1001",
+                json={"notes": long_chart, "version": v_long_init},
+            )
             cid = (
                 await client.post(
                     "/api/v1/ai/conversations",
@@ -2967,7 +2995,11 @@ async def test_t025_long_chart_iterative_merge_and_conflict_bounds(pg_t025_env, 
             )
             assert c_pf.status_code == 200 and c_pf.json()["data"]["saved"] is True
 
-            put_long = await client.put("/api/v1/patients/1001", json={"notes": "Manual summary only."})
+            v_long_put = (await client.get("/api/v1/patients/1001")).json()["data"]["version"]
+            put_long = await client.put(
+                "/api/v1/patients/1001",
+                json={"notes": "Manual summary only.", "version": v_long_put},
+            )
             assert put_long.status_code == 200, put_long.text
             pf_notes = (await client.get("/api/v1/patients/1001")).json()["data"]["notes"]
             assert "Manual summary only." in pf_notes
@@ -3014,10 +3046,11 @@ async def test_t025_long_chart_iterative_merge_and_conflict_bounds(pg_t025_env, 
                     "backend.services.patient_service.merge_protected_note_entries",
                     _raise_conflict,
                 )
-                before_notes = (await client.get("/api/v1/patients/1001")).json()["data"]["notes"]
+                before_data = (await client.get("/api/v1/patients/1001")).json()["data"]
+                before_notes = before_data["notes"]
                 conflict_put = await client.put(
                     "/api/v1/patients/1001",
-                    json={"notes": "Should not overwrite on 409."},
+                    json={"notes": "Should not overwrite on 409.", "version": before_data["version"]},
                 )
                 assert conflict_put.status_code == 409
                 after_notes = (await client.get("/api/v1/patients/1001")).json()["data"]["notes"]

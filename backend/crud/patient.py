@@ -136,14 +136,32 @@ async def create_patient(db: AsyncSession, patient: schemas.PatientCreate, tenan
     return db_patient
 
 
-async def update_patient(db: AsyncSession, patient_id: int, patient: schemas.PatientCreate, tenant_id: int):
-    db_patient = await get_patient(db, patient_id, tenant_id)
-    if db_patient:
-        for key, value in patient.dict().items():
-            setattr(db_patient, key, value)
-        await db.commit()
-        await db.refresh(db_patient)
-    return db_patient
+async def update_patient(
+    db: AsyncSession,
+    patient_id: int,
+    patient: schemas.PatientUpdate | schemas.PatientCreate,
+    tenant_id: int,
+    *,
+    expected_version: int | None = None,
+    updater_role: str = "doctor",
+):
+    """Legacy CRUD wrapper delegating to PatientService.update_patient with mandatory version checks."""
+    _validate_tenant(tenant_id)
+    from backend.services.patient_service import patient_service
+
+    raw_data = patient.model_dump(exclude_unset=True)
+    raw_data.pop("gender", None)
+    resolved_version = expected_version if expected_version is not None else raw_data.pop("version", None)
+    if resolved_version is not None:
+        raw_data["version"] = resolved_version
+    update_payload = schemas.PatientUpdate.model_validate(raw_data)
+    return await patient_service.update_patient(
+        patient_id=patient_id,
+        updates=update_payload,
+        db=db,
+        tenant_id=tenant_id,
+        updater_role=updater_role,
+    )
 
 
 async def delete_patient(db: AsyncSession, patient_id: int, tenant_id: int):

@@ -48,7 +48,7 @@ from backend.services.tenant_restore_preview import (
 )
 from scripts.ops.synthetic_pg_harness import DisposablePostgresCluster
 
-HEAD_REV = "20261226a007"
+HEAD_REV = "20261229a001"
 KEY = b"r" * 32
 KEYS = {"current": KEY}
 INSTALLATION = "synth-pr19-install"

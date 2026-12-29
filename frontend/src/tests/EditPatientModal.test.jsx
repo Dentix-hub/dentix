@@ -48,14 +48,52 @@ describe('EditPatientModal', () => {
         );
     };
 
-    it('sanitizes empty default_price_list_id and age to null on submit', async () => {
+    it('sanitizes cleared default_price_list_id and age to null on dirty submit', async () => {
         const onSave = vi.fn();
         const initialData = {
             id: 329,
+            version: 1,
             name: 'John Doe',
-            age: null,
+            age: 35,
             phone: '01012345678',
             address: 'Cairo',
+            default_price_list_id: 10,
+            assigned_doctor_id: null,
+        };
+
+        renderModal({
+            isOpen: true,
+            onClose: vi.fn(),
+            onSave,
+            initialData,
+        });
+
+        fireEvent.change(screen.getByDisplayValue('35'), { target: { value: '' } });
+        fireEvent.change(screen.getByTestId('price-list-selector'), { target: { value: '' } });
+        const saveButton = screen.getByRole('button', { name: 'patient_details.edit_modal.save_changes' });
+        fireEvent.click(saveButton);
+
+        await waitFor(() => {
+            expect(onSave).toHaveBeenCalledTimes(1);
+        });
+
+        const payload = onSave.mock.calls[0][0];
+        expect(payload).toEqual({
+            age: null,
+            default_price_list_id: null,
+            version: 1,
+        });
+    });
+
+    it('parses numeric values correctly when entered', async () => {
+        const onSave = vi.fn();
+        const initialData = {
+            id: 329,
+            version: 2,
+            name: 'Jane Doe',
+            age: null,
+            phone: '01099999999',
+            address: 'Alexandria',
             default_price_list_id: null,
             assigned_doctor_id: null,
         };
@@ -67,6 +105,9 @@ describe('EditPatientModal', () => {
             initialData,
         });
 
+        const ageInput = screen.getByRole('spinbutton');
+        fireEvent.change(ageInput, { target: { value: '25' } });
+        fireEvent.change(screen.getByTestId('price-list-selector'), { target: { value: '10' } });
         const saveButton = screen.getByRole('button', { name: 'patient_details.edit_modal.save_changes' });
         fireEvent.click(saveButton);
 
@@ -75,43 +116,11 @@ describe('EditPatientModal', () => {
         });
 
         const payload = onSave.mock.calls[0][0];
-        expect(payload.name).toBe('John Doe');
-        expect(payload.age).toBeNull();
-        expect(payload.default_price_list_id).toBeNull();
-        expect(payload.assigned_doctor_id).toBeNull();
-    });
-
-    it('parses numeric values correctly when entered', async () => {
-        const onSave = vi.fn();
-        const initialData = {
-            id: 329,
-            name: 'Jane Doe',
+        expect(payload).toEqual({
             age: 25,
-            phone: '01099999999',
-            address: 'Alexandria',
             default_price_list_id: 10,
-            assigned_doctor_id: 2,
-        };
-
-        renderModal({
-            isOpen: true,
-            onClose: vi.fn(),
-            onSave,
-            initialData,
+            version: 2,
         });
-
-        const saveButton = screen.getByRole('button', { name: 'patient_details.edit_modal.save_changes' });
-        fireEvent.click(saveButton);
-
-        await waitFor(() => {
-            expect(onSave).toHaveBeenCalledTimes(1);
-        });
-
-        const payload = onSave.mock.calls[0][0];
-        expect(payload.name).toBe('Jane Doe');
-        expect(payload.age).toBe(25);
-        expect(payload.default_price_list_id).toBe(10);
-        expect(payload.assigned_doctor_id).toBe(2);
     });
 
     it('shows an inline validation error and does not submit when the name is blank', () => {
@@ -137,9 +146,10 @@ describe('EditPatientModal', () => {
             isOpen: true,
             onClose: vi.fn(),
             onSave,
-            initialData: { id: 329, name: 'John Doe', age: null },
+            initialData: { id: 329, version: 1, name: 'John Doe', phone: '01011112222', age: null },
         });
 
+        fireEvent.change(screen.getByDisplayValue('01011112222'), { target: { value: '01099998888' } });
         fireEvent.click(screen.getByRole('button', { name: 'patient_details.edit_modal.save_changes' }));
 
         await waitFor(() => {

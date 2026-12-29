@@ -129,7 +129,7 @@ class PatientSearchService:
                 models.Patient.name_search_normalized.ilike(pattern, escape="\\"),
                 (
                     models.Patient.name_search_normalized.is_(None)
-                    & models.Patient.name.ilike(f"%{q.strip()}%")
+                    & models.Patient.name.ilike(escaped_like_pattern(q.strip()), escape="\\")
                 ),
             )
         )

@@ -220,7 +220,18 @@ export default function Appointments() {
     }, [user, newAppt.doctor_id]);
 
     const queryClient = useQueryClient();
-    const { data: appointments = [], isLoading: apptsLoading, isError: apptsError, refetch: refetchAppointments } = useAppointments();
+    const {
+        data: appointmentsData,
+        isLoading: apptsLoading,
+        isError: apptsError,
+        error: apptsQueryError,
+        refetch: refetchAppointments
+    } = useAppointments();
+    const appointments = useMemo(() => {
+        if (Array.isArray(appointmentsData)) return appointmentsData;
+        if (Array.isArray(apptsQueryError?.partialItems)) return apptsQueryError.partialItems;
+        return [];
+    }, [appointmentsData, apptsQueryError]);
     const [clinicToday, setClinicToday] = useState(() => getDateInTimeZone(tenantTimezone));
     const [deepLinkError, setDeepLinkError] = useState('');
 
@@ -231,6 +242,8 @@ export default function Appointments() {
             const delay = msUntilNextClinicMidnight(tenantTimezone);
             timerId = window.setTimeout(() => {
                 setClinicToday(getDateInTimeZone(tenantTimezone));
+                queryClient.invalidateQueries({ queryKey: queryKeys.appointments });
+                queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
                 scheduleNextMidnight();
             }, delay);
         };
@@ -238,7 +251,7 @@ export default function Appointments() {
         return () => {
             if (timerId) window.clearTimeout(timerId);
         };
-    }, [tenantTimezone]);
+    }, [tenantTimezone, queryClient]);
     const { data: patients = [], isLoading: patientsLoading, refetch: refetchPatients } = usePatients();
     const { data: nextVisitRequests = [], isLoading: nvrLoading } = useNextVisitRequests({ status: 'all' });
     const canViewLabs = useMemo(() => createPermissionState(user).canViewModule('labs'), [user]);
@@ -671,6 +684,8 @@ export default function Appointments() {
                     <WeeklyCalendar
                         appointments={appointments}
                         alertsByAppointmentId={alertsByAppointmentId}
+                        clinicToday={clinicToday}
+                        clinicTimeZone={tenantTimezone}
                         onEventClick={handleOpenEdit}
                         onEventDrop={handleEventDrop}
                         onSelectSlot={handleSelectSlot}
@@ -1153,79 +1168,6 @@ function AppointmentList({
                 </div>
             ) : (
                 <>
-                    <div className="grid gap-3 md:hidden">
-                        {filteredAppointments.map(appt => {
-                            const patient = patients.find(p => p.id === appt.patient_id);
-                            const displayName = appt.patient_name || patient?.name || t('common.unknown', 'Unknown');
-                            return (
-                                <article key={appt.id} className="min-w-0 rounded-card border border-border bg-surface p-3.5 shadow-low">
-                                    <div className="flex min-w-0 items-start gap-3">
-                                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-primary-200/70 bg-primary-50 text-sm font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200">
-                                            {displayName?.charAt(0) || '?'}
-                                        </div>
-                                        <div className="min-w-0 flex-1">
-                                            <h3 className="truncate text-sm font-semibold text-text-primary" dir="auto">{displayName}</h3>
-                                            <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary tabular-nums">
-                                                <Clock size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
-                                                <span dir="ltr" className="min-w-0 truncate">{formatAppointmentDateTime(appt.date_time)}</span>
-                                            </p>
-                                            <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary">
-                                                <User size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
-                                                <span className="min-w-0 truncate">{appt.doctor_name || '-'}</span>
-                                            </p>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => onPostpone(appt)}
-                                                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-900/20"
-                                                title={t('appointments.actions.postpone')}
-                                                aria-label={t('appointments.actions.postpone')}
-                                            >
-                                                <CalendarClock size={16} aria-hidden="true" />
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => onEdit(appt)}
-                                                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-primary-50 hover:text-primary-700 dark:hover:bg-primary-950/40 dark:hover:text-primary-300"
-                                                title={t('appointments.actions.edit')}
-                                                aria-label={t('appointments.actions.edit')}
-                                            >
-                                                <Edit2 size={16} aria-hidden="true" />
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => onDelete(appt.id)}
-                                                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/30"
-                                                title={t('common.delete', 'Delete')}
-                                                aria-label={t('common.delete', 'Delete')}
-                                            >
-                                                <Trash2 size={16} aria-hidden="true" />
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    {appt.notes && (
-                                        <p className="mt-2.5 flex min-w-0 items-start gap-1.5 text-xs text-text-secondary">
-                                            <StickyNote size={13} className="mt-0.5 shrink-0 text-text-muted" aria-hidden="true" />
-                                            <span className="min-w-0 break-words line-clamp-2">{appt.notes}</span>
-                                        </p>
-                                    )}
-
-                                    <LateLabWorkBadge
-                                        alerts={alertsByAppointmentId?.get(appt.id)}
-                                        compact
-                                        className="mt-2.5"
-                                    />
-
-                                    <div className="mt-3 border-t border-border pt-3">
-                                        <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} disabled={pendingStatusIds?.has(appt.id)} />
-                                    </div>
-                                </article>
-                            );
-                        })}
-                    </div>
-
                     <div className="hidden overflow-hidden rounded-card border border-border bg-surface shadow-low md:block">
                         <div className="overflow-x-auto">
                             <table className="w-full min-w-[700px] text-start">
@@ -1306,6 +1248,79 @@ function AppointmentList({
                                 </tbody>
                             </table>
                         </div>
+                    </div>
+
+                    <div className="grid gap-3 md:hidden">
+                        {filteredAppointments.map(appt => {
+                            const patient = patients.find(p => p.id === appt.patient_id);
+                            const displayName = appt.patient_name || patient?.name || t('common.unknown', 'Unknown');
+                            return (
+                                <article key={appt.id} className="min-w-0 rounded-card border border-border bg-surface p-3.5 shadow-low">
+                                    <div className="flex min-w-0 items-start gap-3">
+                                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-primary-200/70 bg-primary-50 text-sm font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200">
+                                            {displayName?.charAt(0) || '?'}
+                                        </div>
+                                        <div className="min-w-0 flex-1">
+                                            <h3 className="truncate text-sm font-semibold text-text-primary" dir="auto">{displayName}</h3>
+                                            <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary tabular-nums">
+                                                <Clock size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
+                                                <span dir="ltr" className="min-w-0 truncate">{formatAppointmentDateTime(appt.date_time)}</span>
+                                            </p>
+                                            <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-text-secondary">
+                                                <User size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
+                                                <span className="min-w-0 truncate">{appt.doctor_name || '-'}</span>
+                                            </p>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => onPostpone(appt)}
+                                                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-900/20"
+                                                title={t('appointments.actions.postpone')}
+                                                aria-label={t('appointments.actions.postpone')}
+                                            >
+                                                <CalendarClock size={16} aria-hidden="true" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => onEdit(appt)}
+                                                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-primary-50 hover:text-primary-700 dark:hover:bg-primary-950/40 dark:hover:text-primary-300"
+                                                title={t('appointments.actions.edit')}
+                                                aria-label={t('appointments.actions.edit')}
+                                            >
+                                                <Edit2 size={16} aria-hidden="true" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => onDelete(appt.id)}
+                                                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-text-muted transition-colors hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/30"
+                                                title={t('common.delete', 'Delete')}
+                                                aria-label={t('common.delete', 'Delete')}
+                                            >
+                                                <Trash2 size={16} aria-hidden="true" />
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {appt.notes && (
+                                        <p className="mt-2.5 flex min-w-0 items-start gap-1.5 text-xs text-text-secondary">
+                                            <StickyNote size={13} className="mt-0.5 shrink-0 text-text-muted" aria-hidden="true" />
+                                            <span className="min-w-0 break-words line-clamp-2">{appt.notes}</span>
+                                        </p>
+                                    )}
+
+                                    <LateLabWorkBadge
+                                        alerts={alertsByAppointmentId?.get(appt.id)}
+                                        compact
+                                        className="mt-2.5"
+                                    />
+
+                                    <div className="mt-3 border-t border-border pt-3">
+                                        <StatusSelect appt={appt} t={t} onStatusChange={onStatusChange} disabled={pendingStatusIds?.has(appt.id)} />
+                                    </div>
+                                </article>
+                            );
+                        })}
                     </div>
                 </>
             )}
@@ -1397,6 +1412,8 @@ const AppointmentCard = ({
         zIndex: isOverlay ? 1000 : undefined,
     };
 
+    const displayName = appt.patient_name || patient?.name || t('common.unknown', 'Unknown');
+
     return (
         <article
             ref={setNodeRef}
@@ -1416,11 +1433,11 @@ const AppointmentCard = ({
                     </button>
                 )}
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-primary/10 text-sm font-semibold text-primary">
-                    {patient?.name?.charAt(0) || '?'}
+                    {displayName?.charAt(0) || '?'}
                 </div>
                 <div className="min-w-0 flex-1">
                     <h4 className="truncate text-sm font-semibold text-text-primary" dir="auto">
-                        {patient?.name || t('common.unknown', 'Unknown')}
+                        {displayName}
                     </h4>
                     <p className="text-xs text-text-muted tabular-nums">#{appt.id}</p>
                 </div>

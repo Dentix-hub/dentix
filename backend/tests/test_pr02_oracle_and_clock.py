@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import json
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import pytest
@@ -172,6 +172,23 @@ def test_oracle_eslam_three_approved_commission_rules():
         ],
     )
     assert tiny["total"] == Decimal("0.01")
+    expected_cumulative = (
+        sum((Decimal("0.01") for _ in range(3)), Decimal("0.00")) * Decimal("0.30")
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    assert expected_cumulative == Decimal("0.01")
+    assert tiny["total"] == expected_cumulative
+    independent_per_line = sum(
+        (
+            (Decimal("0.01") * Decimal("0.30")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            for _ in range(3)
+        ),
+        Decimal("0.00"),
+    )
+    assert independent_per_line == Decimal("0.00")
+    assert independent_per_line != expected_cumulative
+    assert independent_per_line != tiny["total"]
 
     # Rule 3: Post-departure without policy holds for review; with policy preserves earned right.
     held_case = oracle.compute_model_entitlement(

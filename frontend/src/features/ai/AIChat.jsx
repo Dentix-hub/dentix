@@ -55,12 +55,22 @@ import {
     retireStaleOwnerActionQueries,
 } from './invalidateSavedActionQueries';
 import {
+    AI_PAYMENT_CONFIRM_OPERATION,
+    attachAiFinancialOpOptions,
+    buildAiPaymentOperationId,
     isCommercialDenial,
     isProviderCapacityError,
     isRolloutControlError,
+    parseAiPaymentOperationId,
     safeVisibleDetail,
     visibleAssistantErrorMessage,
 } from './safeAssistantErrors';
+import {
+    getUnresolvedOperation,
+    listUnresolvedOperations,
+    markOperationResolved,
+} from '@/pwa/operationRecoveryStore';
+import { useFencedOperations } from '@/pwa/useFencedOperations';
 
 const NUMERIC_PARAM_FIELDS = new Set(['age', 'cost', 'paid_amount', 'duration', 'doctor_id', 'price_list_id', 'work_item_id']);
 const SERVER_OWNED_DRAFT_PARAM_FIELDS = new Set([
@@ -566,6 +576,9 @@ export default function AIChat() {
     const actionInFlightRef = useRef(false);
     const activeDraftRef = useRef(null);
     const attemptKeyRef = useRef({ key: null, signature: null });
+    // Strictly in-memory challenge retention for manual same-tab retry of a
+    // lost-response create_payment confirmation. Never written to browser storage.
+    const uncertainChallengeRef = useRef(null);
     const historyReadyRef = useRef(false);
     // A new conversation may only be created after an authorized empty list or
     // an explicit "new conversation" choice — never while a detail read or a
@@ -601,6 +614,7 @@ export default function AIChat() {
         conversationIdRef.current = null;
         creationAllowedRef.current = false;
         attemptKeyRef.current = { key: null, signature: null };
+        uncertainChallengeRef.current = null;
         const store = useAssistantPanelStore.getState();
         store.markScopeRevoked(scopeKey);
         setInput('');
@@ -636,6 +650,7 @@ export default function AIChat() {
     useEffect(() => () => {
         sendAbortRef.current?.abort();
         sendAbortRef.current = null;
+        uncertainChallengeRef.current = null;
     }, []);
 
     // A different authenticated owner (logout, account/clinic switch) must not
@@ -701,6 +716,7 @@ export default function AIChat() {
         conversationIdRef.current = null;
         creationAllowedRef.current = false;
         attemptKeyRef.current = { key: null, signature: null };
+        uncertainChallengeRef.current = null;
         messagesEpochRef.current = epoch;
         setInput('');
         setIsLoading(false);
@@ -719,6 +735,73 @@ export default function AIChat() {
 
         const guard = captureGuard();
         let cancelled = false;
+
+        const recoverUnresolvedPaymentDraft = async (activeConvId = null) => {
+            let unresolvedList = [];
+            try {
+                unresolvedList = listUnresolvedOperations().filter(
+                    (entry) => entry.operation === AI_PAYMENT_CONFIRM_OPERATION,
+                );
+            } catch {
+                return;
+            }
+            const knownEpoch = useTenantStore.getState?.()?.restoreEpoch;
+            const matching = unresolvedList.find((entry) => {
+                if (typeof knownEpoch === 'number' && Number.isInteger(knownEpoch) && entry.restoreEpoch !== knownEpoch) {
+                    return false;
+                }
+                if (context.kind === 'patient') {
+                    return String(entry.targetId) === String(context.patientId);
+                }
+                return true;
+            });
+            if (!matching) return;
+            const parsed = parseAiPaymentOperationId(matching.operationId);
+            if (!parsed?.actionId) return;
+            try {
+                const draftRes = await getActionDraft(parsed.actionId);
+                if (cancelled || !isCurrentRef.current(guard)) return;
+                const preview = unwrapApiData(draftRes);
+                if (!preview || preview.action_id !== parsed.actionId || preview.tool_name !== 'create_payment') {
+                    return;
+                }
+                if (context.kind === 'patient' && Number(preview.patient_id) !== Number(context.patientId)) {
+                    return;
+                }
+                if (context.kind === 'general' && activeConvId && preview.conversation_id && preview.conversation_id !== activeConvId) {
+                    return;
+                }
+                const norm = normalizeDraftItem(preview);
+                if (!norm) return;
+                if (
+                    preview.state === 'succeeded'
+                    && preview.saved === true
+                    && preview.executed === true
+                    && preview.execution_status === 'succeeded'
+                ) {
+                    if (
+                        (!parsed.draftId || preview.draft_id === parsed.draftId)
+                        && Number(preview.version) === Number(parsed.version)
+                    ) {
+                        markOperationResolved(matching.entryKey, {
+                            scope: { tenantId: matching.tenantId, userId: matching.userId },
+                            idempotencyKey: matching.idempotencyKey,
+                            restoreEpoch: matching.restoreEpoch,
+                        });
+                    }
+                    setDraftList([norm]);
+                    setActiveDraft(norm);
+                    return;
+                }
+                if (['ready', 'uncertain', 'executing'].includes(preview.state)) {
+                    // Surface recovered draft strictly read-only — NEVER auto-resubmit.
+                    setDraftList([norm]);
+                    setActiveDraft(norm);
+                }
+            } catch {
+                // Recovery probe is best-effort; never block history load or fabricate state.
+            }
+        };
 
         const restoreHistory = async () => {
             try {
@@ -751,6 +834,7 @@ export default function AIChat() {
                         const restored = messagesFromDetail(detail);
                         setMessages(restored.length > 0 ? restored : greetingMessage(tRef.current, { speechSupported }));
                         setReady(true);
+                        await recoverUnresolvedPaymentDraft(detail.id);
                         return;
                     }
                     revokeScope();
@@ -764,6 +848,7 @@ export default function AIChat() {
                 setSelectedConversationId(null);
                 setMessages(greetingMessage(tRef.current, { speechSupported }));
                 setReady(true);
+                await recoverUnresolvedPaymentDraft(null);
             } catch (err) {
                 if (cancelled || !isCurrentRef.current(guard)) return;
                 logger.error('AI conversation history error', getSafeActionErrorMeta('history', err));
@@ -878,6 +963,7 @@ export default function AIChat() {
             if (incomingDraft) {
                 draftGenRef.current += 1;
                 attemptKeyRef.current = { key: null, signature: null };
+                uncertainChallengeRef.current = null;
                 setIsEditingDraft(false);
                 setDraftList(mergedDrafts);
                 setActionGroups(incomingGroups);
@@ -888,6 +974,7 @@ export default function AIChat() {
             ) {
                 draftGenRef.current += 1;
                 attemptKeyRef.current = { key: null, signature: null };
+                uncertainChallengeRef.current = null;
                 setIsEditingDraft(false);
                 setDraftList([]);
                 setActionGroups([]);
@@ -910,6 +997,7 @@ export default function AIChat() {
                 // A different numeric patient in a server turn invalidates the preview.
                 draftGenRef.current += 1;
                 attemptKeyRef.current = { key: null, signature: null };
+                uncertainChallengeRef.current = null;
                 setIsEditingDraft(false);
                 setDraftList([]);
                 setActionGroups([]);
@@ -996,6 +1084,7 @@ export default function AIChat() {
         const detail = err?.response?.data?.detail;
         const serverData = err?.response?.data?.data;
         const detailStr = typeof detail === 'string' ? detail : '';
+        const detailCode = detail && typeof detail === 'object' ? detail.code : null;
         const lower = detailStr.toLowerCase();
         const safeDetail = safeVisibleDetail(detailStr);
 
@@ -1003,10 +1092,60 @@ export default function AIChat() {
             useTenantStore.getState().fetchTenant();
         }
 
+        const isPreflightBlock = Boolean(
+            err?.isRestoreEpochUnavailable
+            || err?.isFencedOperationError
+            || err?.isRecoveryStorageError
+            || err?.isOperationRecoveryConflictError,
+        );
+        if (isPreflightBlock) {
+            uncertainChallengeRef.current = null;
+            if (err?.isFencedOperationError) {
+                applyActionPatch(targetDraft.action_id, {
+                    confirmation_eligible: false,
+                    confirmation_challenge: null,
+                });
+            }
+            setMessages(prev => [...prev, {
+                role: 'assistant',
+                content: visibleAssistantErrorMessage(err, t),
+                type: 'warning',
+            }]);
+            return;
+        }
+
+        const isRestoreOrUpgradeReject = Boolean(
+            err?.restoreEpochMismatch
+            || err?.reconciliationRequired
+            || err?.payloadConflict
+            || status === 426
+            || detailCode === 'restore_epoch_mismatch'
+            || detailCode === 'financial_intent_reconciliation_required'
+            || detailCode === 'client_upgrade_required',
+        );
+        if (isRestoreOrUpgradeReject) {
+            uncertainChallengeRef.current = null;
+            applyActionPatch(targetDraft.action_id, {
+                confirmation_eligible: false,
+                confirmation_challenge: null,
+                saved: false,
+                executed: false,
+            });
+            setMessages(prev => [...prev, {
+                role: 'assistant',
+                content: visibleAssistantErrorMessage(err, t),
+                type: 'warning',
+            }]);
+            return;
+        }
+
         // A server-supplied state is a legitimate receipt (including the 409
         // already_executing / already_finished cancel outcomes). Keep it truthful
         // and never discard it because the transport also reported an error.
         if (serverData && typeof serverData === 'object' && serverData.state) {
+            if (serverData.state !== 'uncertain') {
+                uncertainChallengeRef.current = null;
+            }
             const receipt = {
                 state: serverData.state,
                 confirmation_eligible: false,
@@ -1044,6 +1183,7 @@ export default function AIChat() {
         // selection instead of leaving revoked details on screen. The safe
         // server error detail is still shown as a receipt of what happened.
         if (isActionAccessRevoked(err)) {
+            uncertainChallengeRef.current = null;
             revokeScope();
             // Keep only a non-sensitive status receipt so the disabled confirm
             // control stays truthful; no parameters, patient or challenge.
@@ -1072,6 +1212,7 @@ export default function AIChat() {
         }
 
         if (status === 404 || status === 409) {
+            uncertainChallengeRef.current = null;
             let nextState = targetDraft.state;
             if (lower.includes('expired')) nextState = 'expired';
             else if (lower.includes('cancelled')) nextState = 'cancelled';
@@ -1106,6 +1247,33 @@ export default function AIChat() {
             if (isActionStale(gen, actionSeq, guard)) return;
             const preview = unwrapApiData(res);
             if (preview && preview.action_id === current.action_id) {
+                if (
+                    preview.tool_name === 'create_payment'
+                    && preview.state === 'succeeded'
+                    && preview.saved === true
+                    && preview.executed === true
+                    && preview.execution_status === 'succeeded'
+                ) {
+                    uncertainChallengeRef.current = null;
+                    const opId = buildAiPaymentOperationId({
+                        actionId: preview.action_id,
+                        draftId: preview.draft_id,
+                        version: preview.version,
+                        payloadDigest: preview.payload_digest,
+                    });
+                    const pending = getUnresolvedOperation(opId);
+                    const knownEpoch = useTenantStore.getState?.()?.restoreEpoch;
+                    if (
+                        pending
+                        && (typeof knownEpoch !== 'number' || pending.restoreEpoch === knownEpoch)
+                    ) {
+                        markOperationResolved(pending.entryKey, {
+                            scope: { tenantId: pending.tenantId, userId: pending.userId },
+                            idempotencyKey: pending.idempotencyKey,
+                            restoreEpoch: pending.restoreEpoch,
+                        });
+                    }
+                }
                 // A refetch may only reissue authority for the action it read.
                 applyActionPatch(current.action_id, {
                     ...preview,
@@ -1127,6 +1295,7 @@ export default function AIChat() {
         if (!current || isActionLoading || actionInFlightRef.current || isLoading || isChatPendingRef.current) return;
         // Editing opens a new review; the previous confirmation is no longer valid.
         attemptKeyRef.current = { key: null, signature: null };
+        uncertainChallengeRef.current = null;
         setEditedParams(getEditableDraftFields(current.parameters, current.missing_fields));
         setIsEditingDraft(true);
     }, [isActionLoading, isLoading]);
@@ -1158,6 +1327,7 @@ export default function AIChat() {
                 // Until it does, the prior confirmation stays purged.
                 const challenge = updated.confirmation_challenge || null;
                 attemptKeyRef.current = { key: null, signature: null };
+                uncertainChallengeRef.current = null;
                 applyActionPatch(current.action_id, {
                     ...updated,
                     confirmation_challenge: challenge,
@@ -1177,34 +1347,56 @@ export default function AIChat() {
         }
     }, [applyActionPatch, editedParams, handleActionError, isActionLoading, isActionStale, isLoading, releaseAction]);
 
-    const handleConfirmDraft = useCallback(async () => {
-        const current = activeDraftRef.current;
-        const currentNow = Date.now();
-        setNowMs(currentNow);
-        if (!current || isActionLoading || actionInFlightRef.current || isLoading || isChatPendingRef.current) return;
-        if (deriveActionOutcome(current, currentNow) !== 'ready'
-            || !current.confirmation_eligible
-            || !current.confirmation_challenge
-            || !isStepConfirmable(current)) {
-            return;
-        }
+    const dispatchConfirmDraft = useCallback(async (current, activeChallenge) => {
         actionInFlightRef.current = true;
         const gen = draftGenRef.current;
         const actionSeq = ++actionSeqRef.current;
         const guard = captureGuard();
-        const sig = `${current.action_id}:${current.version}:${current.confirmation_challenge}`;
-        const idemKey = attemptKeyRef.current.signature === sig && attemptKeyRef.current.key
-            ? attemptKeyRef.current.key
-            : generateIdempotencyKey();
+        const isFinancial = current.tool_name === 'create_payment';
+        const opId = isFinancial
+            ? buildAiPaymentOperationId({
+                actionId: current.action_id,
+                draftId: current.draft_id,
+                version: current.version,
+                payloadDigest: current.payload_digest,
+            })
+            : null;
+        const sig = `${current.action_id}:${current.version}:${activeChallenge}`;
+        const existingUnresolved = opId ? getUnresolvedOperation(opId) : null;
+        const idemKey = existingUnresolved?.idempotencyKey
+            || (attemptKeyRef.current.signature === sig && attemptKeyRef.current.key
+                ? attemptKeyRef.current.key
+                : generateIdempotencyKey());
         attemptKeyRef.current = { key: idemKey, signature: sig };
+        if (isFinancial) {
+            uncertainChallengeRef.current = {
+                actionId: current.action_id,
+                draftId: current.draft_id,
+                version: current.version,
+                challenge: activeChallenge,
+                operationId: opId,
+            };
+        }
+
+        const confirmPayload = {
+            version: current.version,
+            challenge: activeChallenge,
+            idempotency_key: idemKey,
+        };
+        if (isFinancial) {
+            attachAiFinancialOpOptions(confirmPayload, {
+                toolName: 'create_payment',
+                financial: true,
+                draftId: current.draft_id,
+                payloadDigest: current.payload_digest,
+                patientId: current.patient_id,
+                operationId: opId,
+            });
+        }
 
         setIsActionLoading(true);
         try {
-            const res = await confirmActionDraft(current.action_id, {
-                version: current.version,
-                challenge: current.confirmation_challenge,
-                idempotency_key: idemKey,
-            });
+            const res = await confirmActionDraft(current.action_id, confirmPayload);
             if (isActionStale(gen, actionSeq, guard)) return;
             const result = unwrapApiData(res);
             const claimsSaved = result?.saved === true || result?.executed === true
@@ -1212,6 +1404,9 @@ export default function AIChat() {
             const isActuallySaved = isAuthoritativeSavedReceipt(result, current);
             const receiptUnverified = claimsSaved && !isActuallySaved;
             const state = receiptUnverified ? 'uncertain' : (result?.state || current.state);
+            if (isActuallySaved || state !== 'uncertain') {
+                uncertainChallengeRef.current = null;
+            }
             applyActionPatch(current.action_id, {
                 state,
                 saved: isActuallySaved,
@@ -1263,7 +1458,53 @@ export default function AIChat() {
         } finally {
             releaseAction(actionSeq, guard);
         }
-    }, [applyActionPatch, context.kind, context.patientId, handleActionError, isActionLoading, isActionStale, isLoading, ownerKey, queryClient, releaseAction, t]);
+    }, [applyActionPatch, context.kind, context.patientId, handleActionError, isActionStale, ownerKey, queryClient, releaseAction, t]);
+
+    const handleConfirmDraft = useCallback(async () => {
+        const current = activeDraftRef.current;
+        const currentNow = Date.now();
+        setNowMs(currentNow);
+        if (!current || isActionLoading || actionInFlightRef.current || isLoading || isChatPendingRef.current) return;
+        if (deriveActionOutcome(current, currentNow) !== 'ready'
+            || !current.confirmation_eligible
+            || !current.confirmation_challenge
+            || !isStepConfirmable(current)) {
+            return;
+        }
+        await dispatchConfirmDraft(current, current.confirmation_challenge);
+    }, [dispatchConfirmDraft, isActionLoading, isLoading]);
+
+    const handleRetryUncertainPaymentConfirm = useCallback(async () => {
+        const current = activeDraftRef.current;
+        if (!current || current.tool_name !== 'create_payment') return;
+        if (isActionLoading || actionInFlightRef.current || isLoading || isChatPendingRef.current) return;
+        const opId = buildAiPaymentOperationId({
+            actionId: current.action_id,
+            draftId: current.draft_id,
+            version: current.version,
+            payloadDigest: current.payload_digest,
+        });
+        const retained = uncertainChallengeRef.current;
+        if (
+            !retained
+            || retained.operationId !== opId
+            || retained.actionId !== current.action_id
+            || retained.draftId !== current.draft_id
+            || Number(retained.version) !== Number(current.version)
+            || !retained.challenge
+        ) {
+            return;
+        }
+        const unresolved = getUnresolvedOperation(opId);
+        const knownEpoch = useTenantStore.getState?.()?.restoreEpoch;
+        if (
+            !unresolved
+            || (typeof knownEpoch === 'number' && Number.isInteger(knownEpoch) && unresolved.restoreEpoch !== knownEpoch)
+        ) {
+            return;
+        }
+        await dispatchConfirmDraft(current, retained.challenge);
+    }, [dispatchConfirmDraft, isActionLoading, isLoading]);
 
     const handleCancelDraft = useCallback(async () => {
         const current = activeDraftRef.current;
@@ -1285,6 +1526,7 @@ export default function AIChat() {
             const wasNotCancelled = Boolean(result?.already_executing || result?.already_finished
                 || nextState === 'executing' || nextState === 'succeeded');
             attemptKeyRef.current = { key: null, signature: null };
+            uncertainChallengeRef.current = null;
             setIsEditingDraft(false);
             applyActionPatch(current.action_id, {
                 state: nextState,
@@ -1500,9 +1742,50 @@ export default function AIChat() {
     // The single truthful outcome for the card: server receipt first, local
     // clock only turns a still-ready draft into `expired`.
     const effectiveDraftState = deriveActionOutcome(activeDraft, nowMs);
+    const activePaymentOperationId = activeDraft?.tool_name === 'create_payment'
+        ? buildAiPaymentOperationId({
+            actionId: activeDraft.action_id,
+            draftId: activeDraft.draft_id,
+            version: activeDraft.version,
+            payloadDigest: activeDraft.payload_digest,
+        })
+        : null;
+    const allFencedAiPaymentOps = useFencedOperations({ operation: AI_PAYMENT_CONFIRM_OPERATION });
+    const fencedOpsForActiveDraft = activePaymentOperationId
+        ? allFencedAiPaymentOps.filter((entry) => entry.operationId === activePaymentOperationId)
+        : [];
+    const activeUnresolvedForPayment = activePaymentOperationId
+        ? getUnresolvedOperation(activePaymentOperationId)
+        : null;
+    const knownTenantRestoreEpoch = useTenantStore.getState?.()?.restoreEpoch;
+    const activeUnresolvedMatchesEpoch = Boolean(
+        activeUnresolvedForPayment
+        && (
+            typeof knownTenantRestoreEpoch !== 'number'
+            || !Number.isInteger(knownTenantRestoreEpoch)
+            || activeUnresolvedForPayment.restoreEpoch === knownTenantRestoreEpoch
+        ),
+    );
+    const retainedUncertain = uncertainChallengeRef.current;
+    const canRetryUncertainPayment = Boolean(
+        activeDraft?.tool_name === 'create_payment'
+        && effectiveDraftState === 'uncertain'
+        && fencedOpsForActiveDraft.length === 0
+        && activeUnresolvedMatchesEpoch
+        && retainedUncertain
+        && retainedUncertain.operationId === activePaymentOperationId
+        && retainedUncertain.actionId === activeDraft.action_id
+        && retainedUncertain.draftId === activeDraft.draft_id
+        && Number(retainedUncertain.version) === Number(activeDraft.version)
+        && Boolean(retainedUncertain.challenge)
+        && !isDraftBusy
+        && !isAiSurfaceBlocked
+        && !isAiWritersPaused,
+    );
     const canConfirmDraft = Boolean(
         activeDraft
         && effectiveDraftState === 'ready'
+        && fencedOpsForActiveDraft.length === 0
         && activeDraft.confirmation_eligible
         && activeDraft.confirmation_challenge
         && isStepConfirmable(activeDraft)
@@ -1909,6 +2192,7 @@ export default function AIChat() {
                                                 );
                                                 if (!target) return;
                                                 attemptKeyRef.current = { key: null, signature: null };
+                                                uncertainChallengeRef.current = null;
                                                 setIsEditingDraft(false);
                                                 setActiveDraft(target);
                                             }}
@@ -1981,6 +2265,7 @@ export default function AIChat() {
                                                 disabled={isDraftBusy}
                                                 onClick={() => {
                                                     attemptKeyRef.current = { key: null, signature: null };
+                                                    uncertainChallengeRef.current = null;
                                                     setIsEditingDraft(false);
                                                     setActiveDraft(dItem);
                                                 }}
@@ -2202,7 +2487,15 @@ export default function AIChat() {
                                     >
                                         <span className="font-medium">{t('ai_chat.action_draft.duplicate_candidates', { defaultValue: 'ملفات مشابهة / Candidate matches' })}:</span>{' '}
                                         <span>
-                                            {activeDraft.duplicate_candidates.map((cand) => `${cand.name} (#${cand.file_number ?? cand.id})`).join(' · ')}
+                                            {activeDraft.duplicate_candidates.map((cand) => {
+                                                const rawFile = Object.prototype.hasOwnProperty.call(cand, 'clinic_file_number')
+                                                    ? cand.clinic_file_number
+                                                    : cand.file_number;
+                                                const fileLabel = rawFile !== null && rawFile !== undefined && rawFile !== ''
+                                                    ? `#${rawFile}`
+                                                    : t('patients.unassigned_file', 'Unassigned');
+                                                return `${cand.name} (${fileLabel})`;
+                                            }).join(' · ')}
                                         </span>
                                     </div>
                                 )}
@@ -2254,6 +2547,17 @@ export default function AIChat() {
                                         </div>
                                     </div>
                                 )}
+                                {fencedOpsForActiveDraft.length > 0 && (
+                                    <div
+                                        role="alert"
+                                        data-testid="ai-fenced-operation-notice"
+                                        className="rounded-control border border-amber-300 bg-amber-50 px-2.5 py-2 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-100 font-medium"
+                                    >
+                                        {t('ai_chat.errors.operation_fenced', {
+                                            defaultValue: 'A previous payment confirmation for this draft is fenced after a clinic restore. It was not retried automatically.',
+                                        })}
+                                    </div>
+                                )}
                                 <div data-testid="action-draft-controls" className="flex flex-wrap gap-2 pt-1">
                                     <button
                                         type="button"
@@ -2293,6 +2597,19 @@ export default function AIChat() {
                                         <CheckCircle2 size={12} aria-hidden="true" />
                                         <span>{t('ai_chat.action_draft.confirm', { defaultValue: 'Confirm' })}</span>
                                     </button>
+                                    {canRetryUncertainPayment && (
+                                        <button
+                                            type="button"
+                                            data-testid="action-draft-retry-confirm"
+                                            disabled={isDraftBusy}
+                                            onClick={handleRetryUncertainPaymentConfirm}
+                                            aria-label={t('ai_chat.action_draft.retry_confirm', { defaultValue: 'إعادة محاولة التأكيد / Retry confirmation' })}
+                                            className="inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-control border border-amber-400 bg-amber-100 text-amber-950 hover:bg-amber-200 dark:border-amber-700 dark:bg-amber-900/50 dark:text-amber-100 disabled:opacity-50"
+                                        >
+                                            <RefreshCw size={12} aria-hidden="true" />
+                                            <span>{t('ai_chat.action_draft.retry_confirm', { defaultValue: 'Retry confirmation' })}</span>
+                                        </button>
+                                    )}
                                     <button
                                         type="button"
                                         data-testid="action-draft-cancel"

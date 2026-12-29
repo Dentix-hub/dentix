@@ -4,7 +4,7 @@ import os
 import re
 import traceback
 from fastapi import Request
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from backend import auth
 from backend.database import get_async_pool_status, system_session_scope
 from backend.models.system import SystemError, ErrorLevel, ErrorSource
@@ -226,7 +226,75 @@ async def persist_handled_response_error(request: Request, status_code: int) -> 
     )
 
 
-class ErrorLoggingMiddleware(BaseHTTPMiddleware):
+class ErrorLoggingMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        status_code = 200
+        persisted = False
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal status_code, persisted
+            if message["type"] == "http.response.start":
+                status_code = int(message["status"])
+            elif (
+                message["type"] == "http.response.body"
+                and status_code >= 400
+                and not persisted
+                and not message.get("more_body", False)
+            ):
+                persisted = True
+                await persist_handled_response_error(Request(scope), status_code)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception as exc:
+            request = Request(scope)
+            error_msg = sanitize_text(str(exc), max_length=4000) or "Unknown error"
+            stack_trace = sanitize_stack_trace(traceback.format_exc(), max_length=12000) or ""
+            user_id, tenant_id = _get_request_identity(request)
+
+            # stdout remains available even when the database pool is exhausted.
+            logger.error(
+                "Unhandled request error: %s %s: %s; pool=%s",
+                request.method,
+                request.url.path,
+                error_msg,
+                get_async_pool_status(),
+                extra={"user_id": user_id, "tenant_id": tenant_id},
+            )
+
+            await _persist_with_timeout(
+                request=request,
+                error_msg=error_msg,
+                stack_trace=stack_trace,
+                user_id=user_id,
+                tenant_id=tenant_id,
+            )
+
+            try:
+                await dispatch_operational_alert(
+                    event="unhandled_request_error",
+                    severity="error",
+                    trace_id=get_trace_id(),
+                )
+            except Exception as alert_exc:
+                logger.critical(
+                    "Operational alert dispatch failed: %s",
+                    sanitize_text(str(alert_exc), max_length=500),
+                )
+
+            raise
+
+        if status_code >= 400 and not persisted:
+            await persist_handled_response_error(Request(scope), status_code)
+
     async def dispatch(self, request: Request, call_next):
         try:
             response = await call_next(request)

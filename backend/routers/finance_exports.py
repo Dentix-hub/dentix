@@ -7,18 +7,21 @@ filters on the server.
 
 from __future__ import annotations
 
-from typing import Optional
+from decimal import Decimal
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import crud, schemas
+from backend.core.money import as_decimal, quantize_money
 from backend.core.permissions import Permission, require_permission
 from backend.core.tenant_context import require_tenant_id
 from backend.database import get_async_db
 from backend.services.accounting_service import AccountingService
 from backend.services.finance_report_service import FinanceReportService, build_csv_document
 from backend.services.finance_summary_service import FinanceSummaryService
+from backend.services.patient_identity_service import parse_clinic_file_number_filter
 from backend.services.tenant_time_service import get_tenant_timezone
 
 router = APIRouter(prefix="/reports", tags=["Finance Reports"])
@@ -33,6 +36,12 @@ def _csv_response(content: str, filename: str) -> Response:
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+def _money_decimal(value: object) -> Decimal:
+    """Round money with approved Decimal ROUND_HALF_UP and avoid negative zero."""
+    quantized = quantize_money(as_decimal(value))
+    return Decimal("0.00") if quantized == 0 else quantized
 
 
 def _period_metadata(locale: str, *, start: str, end: str, timezone: str) -> dict:
@@ -121,7 +130,7 @@ async def export_summary_csv(
 async def export_patient_accounts_csv(
     search: Optional[str] = Query(None, max_length=200),
     patient_id: Optional[int] = Query(None, ge=1),
-    file_number: Optional[int] = Query(None, ge=1),
+    file_number: Annotated[Optional[str], Query(max_length=32)] = None,
     outstanding_only: bool = Query(False),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
@@ -132,13 +141,12 @@ async def export_patient_accounts_csv(
     if bool(start_date) != bool(end_date):
         raise HTTPException(status_code=400, detail="Both start_date and end_date are required together")
 
-    tenant_id = require_tenant_id(current_user)
-    resolved_patient_id = patient_id
-    if file_number is not None and resolved_patient_id is None:
-        from backend.services.patient_identity_service import resolve_patient_by_file_number
+    try:
+        parsed_file_number = parse_clinic_file_number_filter(file_number)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        matched = await resolve_patient_by_file_number(db, tenant_id, file_number)
-        resolved_patient_id = matched.id if matched is not None else -1
+    tenant_id = require_tenant_id(current_user)
     service = AccountingService(db, tenant_id)
     start = end = None
     if start_date and end_date:
@@ -152,9 +160,10 @@ async def export_patient_accounts_csv(
     batch_size = 200
     total = None
     summary = {}
-    while resolved_patient_id != -1 and (total is None or skip < total):
+    while total is None or skip < total:
         page = await service.get_patients_report(
-            patient_id=resolved_patient_id,
+            patient_id=patient_id,
+            file_number=parsed_file_number,
             search=search,
             outstanding_only=outstanding_only,
             start=start,
@@ -166,18 +175,39 @@ async def export_patient_accounts_csv(
         if not summary:
             summary = page.get("summary", {}) or {}
         page_rows = page.get("patients", []) or []
-        rows.extend(page_rows)
+        for item in page_rows:
+            clinic_file = item.get("clinic_file_number")
+            all_time_outstanding = _money_decimal(item.get("all_time_outstanding"))
+            credit_balance = _money_decimal(item.get("credit_balance"))
+            net_position = _money_decimal(all_time_outstanding - credit_balance)
+            rows.append(
+                {
+                    **item,
+                    "clinic_file_number": "" if clinic_file is None else clinic_file,
+                    "total_invoiced": _money_decimal(item.get("total_invoiced")),
+                    "total_paid": _money_decimal(item.get("total_paid")),
+                    "outstanding_balance": _money_decimal(item.get("outstanding_balance")),
+                    "all_time_outstanding": all_time_outstanding,
+                    "credit_balance": credit_balance,
+                    "net_position": net_position,
+                }
+            )
         if not page_rows:
             break
         skip += len(page_rows)
 
     timezone = await get_tenant_timezone(db, tenant_id)
+    total_receivables = _money_decimal(summary.get("total_outstanding"))
+    total_credit_liabilities = _money_decimal(summary.get("total_credit_balance"))
+    net_position_total = _money_decimal(total_receivables - total_credit_liabilities)
     metadata = {
         ("المنطقة الزمنية" if locale == "ar" else "Timezone"): timezone,
         ("إجمالي النتائج" if locale == "ar" else "Total rows"): total or 0,
         ("فلتر البحث" if locale == "ar" else "Search filter"): search or "",
         ("مدينون فقط" if locale == "ar" else "Outstanding only"): outstanding_only,
-        ("إجمالي المديونية الحالية" if locale == "ar" else "Current total receivables"): summary.get("total_outstanding", ""),
+        ("إجمالي المديونية الحالية" if locale == "ar" else "Current total receivables"): total_receivables,
+        ("التزامات الأرصدة الدائنة للمرضى" if locale == "ar" else "Current patient credit liabilities"): total_credit_liabilities,
+        ("صافي موقف المرضى الحالي" if locale == "ar" else "Current net patient position"): net_position_total,
     }
     if start_date and end_date:
         metadata.update(
@@ -191,22 +221,26 @@ async def export_patient_accounts_csv(
 
     columns = {
         "en": [
-            ("file_number", "File number"),
+            ("clinic_file_number", "File number"),
             ("patient_name", "Patient"),
             ("patient_phone", "Phone"),
             ("total_invoiced", "Invoiced in period"),
             ("total_paid", "Paid in period"),
             ("outstanding_balance", "Period balance"),
             ("all_time_outstanding", "Current outstanding"),
+            ("credit_balance", "Current credit balance"),
+            ("net_position", "Current net position"),
         ],
         "ar": [
-            ("file_number", "رقم الملف"),
+            ("clinic_file_number", "رقم الملف"),
             ("patient_name", "المريض"),
             ("patient_phone", "الهاتف"),
             ("total_invoiced", "المحتسب في الفترة"),
             ("total_paid", "المدفوع في الفترة"),
             ("outstanding_balance", "رصيد الفترة"),
             ("all_time_outstanding", "المديونية الحالية"),
+            ("credit_balance", "الرصيد الدائن الحالي"),
+            ("net_position", "صافي الموقف الحالي"),
         ],
     }[locale]
     return _csv_response(

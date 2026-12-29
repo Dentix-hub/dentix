@@ -6,6 +6,8 @@ import logger from '@/utils/logger';
 import { useTranslation } from 'react-i18next';
 import { FlaskConical } from 'lucide-react';
 import { Button, ConfirmDialog, Modal, toast } from '@/shared/ui';
+import FencedOperationNotice from '@/shared/ui/FencedOperationNotice';
+import { useFencedOperations } from '@/pwa/useFencedOperations';
 import { formatApiError } from '@/utils/formatApiError';
 import LabOverviewTab from './lab-details/LabOverviewTab';
 import LabOrdersSubTab from './lab-details/LabOrdersSubTab';
@@ -39,11 +41,37 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
     const [showPaymentForm, setShowPaymentForm] = useState(false);
     const [paymentData, setPaymentData] = useState({ amount: '', notes: '', method: 'Cash', lab_order_id: null });
     const [selectedOrderForPayment, setSelectedOrderForPayment] = useState(null);
+    const [manualFencedConfirmed, setManualFencedConfirmed] = useState(false);
 
     // Settle Remaining Sheet (One-Tap Settle)
     const [settleSheetOrder, setSettleSheetOrder] = useState(null);
     const [settleSheetData, setSettleSheetData] = useState({ method: 'Cash', notes: '' });
     const [isSubmittingSettle, setIsSubmittingSettle] = useState(false);
+    const [settleFencedConfirmed, setSettleFencedConfirmed] = useState(false);
+
+    const labId = lab?.id;
+    const manualPaymentTargetId = labId
+        ? (paymentData.lab_order_id ? `${labId}:${paymentData.lab_order_id}` : String(labId))
+        : '__none__';
+    const settlePaymentTargetId = labId && settleSheetOrder
+        ? `${labId}:${settleSheetOrder.id}`
+        : '__none__';
+    const manualFencedOps = useFencedOperations({
+        operation: 'lab_payment.create',
+        targetId: manualPaymentTargetId,
+    });
+    const settleFencedOps = useFencedOperations({
+        operation: 'lab_payment.create',
+        targetId: settlePaymentTargetId,
+    });
+
+    useEffect(() => {
+        setManualFencedConfirmed(false);
+    }, [manualPaymentTargetId, showPaymentForm]);
+
+    useEffect(() => {
+        setSettleFencedConfirmed(false);
+    }, [settlePaymentTargetId]);
 
     // Allocate Existing Payment Modal
     const [allocateModalPayment, setAllocateModalPayment] = useState(null);
@@ -51,7 +79,8 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
     const [isSubmittingAllocate, setIsSubmittingAllocate] = useState(false);
     const [deallocateTarget, setDeallocateTarget] = useState(null);
 
-    const labId = lab?.id;
+    const labIdForEffects = lab?.id;
+    void labIdForEffects;
 
     const invalidateLabCaches = useCallback(() => {
         if (!queryClient) return;
@@ -157,6 +186,9 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
                 }
             }
         }
+        if (manualFencedOps.length > 0 && !manualFencedConfirmed) {
+            return;
+        }
         try {
             const payload = {
                 amount: amt,
@@ -166,16 +198,20 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
             if (paymentData.lab_order_id) {
                 payload.lab_order_id = Number(paymentData.lab_order_id);
             }
-            await createLabPayment(lab.id, payload);
+            if (manualFencedOps.length > 0 && manualFencedConfirmed) {
+                await createLabPayment(lab.id, payload, { confirmNewAfterFenced: true });
+            } else {
+                await createLabPayment(lab.id, payload);
+            }
             setPaymentData({ amount: '', notes: '', method: 'Cash', lab_order_id: null });
             setSelectedOrderForPayment(null);
             setShowPaymentForm(false);
+            setManualFencedConfirmed(false);
             invalidateLabCaches();
             await loadData();
             onUpdate?.();
         } catch (error) {
-            const detail = error.response?.data?.detail;
-            toast.error(typeof detail === 'string' ? detail : t('labs.details.payments.messages.add_fail'));
+            toast.error(formatApiError(error, t('labs.details.payments.messages.add_fail')));
         }
     };
 
@@ -201,21 +237,29 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
         if (!settleSheetOrder) return;
         const remaining = getOrderRemaining(settleSheetOrder);
         if (remaining <= 0) return;
+        if (settleFencedOps.length > 0 && !settleFencedConfirmed) {
+            return;
+        }
         setIsSubmittingSettle(true);
         try {
-            await createLabPayment(lab.id, {
+            const settlePayload = {
                 amount: remaining,
                 method: settleSheetData.method,
                 notes: settleSheetData.notes || undefined,
                 lab_order_id: settleSheetOrder.id,
-            });
+            };
+            if (settleFencedOps.length > 0 && settleFencedConfirmed) {
+                await createLabPayment(lab.id, settlePayload, { confirmNewAfterFenced: true });
+            } else {
+                await createLabPayment(lab.id, settlePayload);
+            }
             setSettleSheetOrder(null);
+            setSettleFencedConfirmed(false);
             invalidateLabCaches();
             await loadData();
             onUpdate?.();
         } catch (error) {
-            const detail = error.response?.data?.detail;
-            toast.error(typeof detail === 'string' ? detail : t('labs.details.payments.messages.add_fail'));
+            toast.error(formatApiError(error, t('labs.details.payments.messages.add_fail')));
         } finally {
             setIsSubmittingSettle(false);
         }
@@ -460,6 +504,9 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
                                         getOrderRemaining={getOrderRemaining}
                                         handleOpenAllocateModal={handleOpenAllocateModal}
                                         handleDeallocate={handleDeallocate}
+                                        fencedOperations={manualFencedOps}
+                                        fencedConfirmed={manualFencedConfirmed}
+                                        onFencedConfirmChange={setManualFencedConfirmed}
                                         t={t}
                                     />
                                 )}
@@ -524,12 +571,20 @@ const LabDetailsModal = ({ lab, isOpen, onClose, onUpdate }) => {
                                 />
                             </div>
 
+                            <FencedOperationNotice
+                                fencedOperations={settleFencedOps}
+                                confirmed={settleFencedConfirmed}
+                                onConfirmChange={setSettleFencedConfirmed}
+                                disabled={isSubmittingSettle}
+                            />
+
                             <div className="flex gap-2 pt-2">
                                 <Button
                                     type="submit"
                                     variant="primary"
                                     size="sm"
                                     isLoading={isSubmittingSettle}
+                                    disabled={settleFencedOps.length > 0 && !settleFencedConfirmed}
                                     className="flex-1 py-2.5"
                                 >
                                     {isSubmittingSettle ? '...' : t('labs.details.orders.settle_sheet.confirm', 'تأكيد السداد')}

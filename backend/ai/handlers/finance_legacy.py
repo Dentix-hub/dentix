@@ -1,5 +1,5 @@
 from typing import Dict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, text
 from ... import models
 from .base import BaseHandler
@@ -133,10 +133,13 @@ class FinanceHandler(BaseHandler):
                 patient_id=patient.id,
                 doctor_id=doctor_id,
                 amount=amount,
-                date=datetime.now(),
+                date=datetime.now(timezone.utc).replace(tzinfo=None),
                 notes="دفعة عبر المساعد الذكي",
                 tenant_id=self.tenant_id,
             )
+            from backend.services.payment_period import require_open_payment_period
+
+            await require_open_payment_period(self.db, self.tenant_id, payment.date)
             self.db.add(payment)
             await self.db.commit()
             await self.db.refresh(payment)

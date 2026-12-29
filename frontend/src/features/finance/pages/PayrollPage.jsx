@@ -10,7 +10,6 @@ import {
     AlertCircle,
     RotateCcw,
     Settings,
-    Trash2,
 } from 'lucide-react';
 import { usePayroll } from '../payroll/hooks/usePayroll';
 import { useFinancePermissions } from '../useFinancePermissions';
@@ -22,7 +21,9 @@ import DataTable from '../components/DataTable';
 import Money from '../components/Money';
 import SalaryPaymentDrawer from '../payroll/components/SalaryPaymentDrawer';
 import StaffSettingsDrawer from '../payroll/components/StaffSettingsDrawer';
-import { Button, ConfirmDialog, Input, Modal, toast } from '@/shared/ui';
+import { Button, Input, Modal, toast } from '@/shared/ui';
+import FencedOperationNotice from '@/shared/ui/FencedOperationNotice';
+import { useFencedOperations } from '@/pwa/useFencedOperations';
 import { formatApiError } from '@/utils/formatApiError';
 
 /**
@@ -50,16 +51,20 @@ export default function PayrollPage() {
         isRecording,
         reversePayment,
         isReversing,
-        deletePayment,
         updateStaffRules,
         isUpdatingRules,
     } = usePayroll();
 
     const [selectedEmployeeForPayment, setSelectedEmployeeForPayment] = useState(null);
     const [selectedEmployeeForRules, setSelectedEmployeeForRules] = useState(null);
-    const [pendingDeletePaymentId, setPendingDeletePaymentId] = useState(null);
     const [pendingReversePayment, setPendingReversePayment] = useState(null);
     const [reversalReason, setReversalReason] = useState('');
+    const [reverseFencedConfirmed, setReverseFencedConfirmed] = useState(false);
+
+    const reverseFencedOps = useFencedOperations({
+        operation: 'salary.reverse',
+        targetId: pendingReversePayment?.id ?? '__none__',
+    });
     const [sortBy, setSortBy] = useState(null);
     const [sortDirection, setSortDirection] = useState('desc');
 
@@ -114,13 +119,20 @@ export default function PayrollPage() {
         };
     };
 
-    // Individual salary disbursements: every recorded payment is cancellable,
-    // not just the latest one attached to the employee row.
-    const renderPaymentHistory = (row) => {
+    const isRowFullyPaid = (row) => {
+        if (row.status) return row.status === 'paid';
+        if (row.is_paid !== undefined) return Boolean(row.is_paid);
+        return Boolean(row.payment && !row.payment.is_partial && !row.payment.is_reversed);
+    };
+
+    // Individual salary disbursements: every unreversed payment can be reversed
+    // with audit history preserved; physical deletion is disabled.
+    const renderPaymentHistory = (row, { mobile = false } = {}) => {
         const payments = Array.isArray(row.payments) ? row.payments : [];
         if (payments.length === 0) return null;
+        const testIdPrefix = mobile ? 'mobile-' : '';
         return (
-            <ul data-testid={`payroll-payment-history-${row.id}`} className="mt-1.5 space-y-1">
+            <ul data-testid={`${testIdPrefix}payroll-payment-history-${row.id}`} className="mt-1.5 space-y-1">
                 {payments.map((payment) => {
                     const displayAmount = payment.net_amount !== undefined && payment.net_amount !== null
                         ? payment.net_amount
@@ -153,7 +165,7 @@ export default function PayrollPage() {
                             )}
                             {isReversed && (
                                 <span
-                                    data-testid={`payroll-reversed-badge-${payment.id}`}
+                                    data-testid={`${testIdPrefix}payroll-reversed-badge-${payment.id}`}
                                     className="no-underline inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300"
                                 >
                                     {t('finance.payroll.reversed_badge', 'معكوس')}
@@ -161,30 +173,20 @@ export default function PayrollPage() {
                                 </span>
                             )}
                             {canWriteFinance && payment.id != null && !isReversed && (
-                                <>
-                                    <button
-                                        type="button"
-                                        data-testid={`reverse-salary-payment-${payment.id}`}
-                                        onClick={() => {
-                                            setPendingReversePayment(payment);
-                                            setReversalReason('');
-                                        }}
-                                        className="inline-flex h-7 w-7 items-center justify-center rounded-control text-amber-700 transition-colors hover:bg-amber-100 dark:text-amber-400 dark:hover:bg-amber-950/40"
-                                        title={t('finance.payroll.reverse_payment', 'عكس الصرف')}
-                                        aria-label={`${t('finance.payroll.reverse_payment', 'عكس الصرف')} ${displayAmount}`}
-                                    >
-                                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setPendingDeletePaymentId(payment.id)}
-                                        className="inline-flex h-7 w-7 items-center justify-center rounded-control text-destructive transition-colors hover:bg-destructive/10"
-                                        title={t('finance.payroll.cancel_this_payment', 'إلغاء هذه الدفعة')}
-                                        aria-label={`${t('finance.payroll.cancel_this_payment', 'إلغاء هذه الدفعة')} ${payment.amount}`}
-                                    >
-                                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                    </button>
-                                </>
+                                <button
+                                    type="button"
+                                    data-testid={`${testIdPrefix}reverse-salary-payment-${payment.id}`}
+                                    onClick={() => {
+                                        setPendingReversePayment(payment);
+                                        setReversalReason('');
+                                        setReverseFencedConfirmed(false);
+                                    }}
+                                    className="inline-flex h-7 w-7 items-center justify-center rounded-control text-amber-700 transition-colors hover:bg-amber-100 dark:text-amber-400 dark:hover:bg-amber-950/40"
+                                    title={t('finance.payroll.reverse_payment', 'عكس الصرف')}
+                                    aria-label={`${t('finance.payroll.reverse_payment', 'عكس الصرف')} ${displayAmount}`}
+                                >
+                                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
                             )}
                         </li>
                     );
@@ -355,7 +357,7 @@ export default function PayrollPage() {
             width: '130px',
             cell: (row) => (
                 <div className="flex items-center justify-end gap-2">
-                    {canWriteFinance && (!row.payment || row.payment.is_partial) && (
+                    {canWriteFinance && !isRowFullyPaid(row) && (
                         <button
                             type="button"
                             onClick={() => setSelectedEmployeeForPayment(row)}
@@ -364,17 +366,6 @@ export default function PayrollPage() {
                             aria-label={t('finance.payroll.pay_salary', 'صرف الراتب')}
                         >
                             <DollarSign className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                    )}
-                    {canWriteFinance && row.payment && (
-                        <button
-                            type="button"
-                            onClick={() => setPendingDeletePaymentId(row.payment.id)}
-                            className="inline-flex h-10 w-10 items-center justify-center rounded-control text-destructive hover:bg-destructive/10 transition-colors"
-                            title={t('finance.payroll.cancel_payment', 'إلغاء الصرف')}
-                            aria-label={t('finance.payroll.cancel_payment', 'إلغاء الصرف')}
-                        >
-                            <Trash2 className="w-4 h-4" aria-hidden="true" />
                         </button>
                     )}
                     {canConfigFinance && (
@@ -456,6 +447,8 @@ export default function PayrollPage() {
                     </div>
                 </div>
 
+                {renderPaymentHistory(row, { mobile: true })}
+
                 <div className="pt-2 border-t border-border/40 flex items-center justify-between">
                     {canConfigFinance ? (
                         <button
@@ -469,7 +462,7 @@ export default function PayrollPage() {
                     ) : <span />}
 
                     <div className="flex items-center gap-2">
-                        {canWriteFinance && (!row.payment || row.payment.is_partial) && (
+                        {canWriteFinance && !isRowFullyPaid(row) && (
                             <button
                                 type="button"
                                 onClick={() => setSelectedEmployeeForPayment(row)}
@@ -477,17 +470,6 @@ export default function PayrollPage() {
                             >
                                 <DollarSign className="w-3.5 h-3.5" aria-hidden="true" />
                                 <span>{t('finance.payroll.pay_action', 'صرف')}</span>
-                            </button>
-                        )}
-                        {canWriteFinance && row.payment && (
-                            <button
-                                type="button"
-                                onClick={() => setPendingDeletePaymentId(row.payment.id)}
-                                className="inline-flex h-10 w-10 items-center justify-center text-destructive hover:bg-destructive/10 rounded-control text-xs"
-                                title={t('finance.payroll.cancel_payment', 'إلغاء')}
-                                aria-label={t('finance.payroll.cancel_payment', 'إلغاء')}
-                            >
-                                <Trash2 className="w-4 h-4" aria-hidden="true" />
                             </button>
                         )}
                     </div>
@@ -596,30 +578,23 @@ export default function PayrollPage() {
                 isSaving={isUpdatingRules}
             />
 
-            <ConfirmDialog
-                isOpen={pendingDeletePaymentId !== null}
-                onClose={() => setPendingDeletePaymentId(null)}
-                onConfirm={async () => {
-                    if (!pendingDeletePaymentId) return;
-                    await deletePayment(pendingDeletePaymentId);
-                }}
-                title={t('finance.payroll.cancel_payment', 'إلغاء الصرف')}
-                message={t('finance.payroll.confirm_delete_payment', 'هل أنت متأكد من حذف وإلغاء تسجيل هذا الصرف؟')}
-                confirmText={t('common.delete', 'حذف')}
-                cancelText={t('common.cancel', 'إلغاء')}
-                variant="danger"
-            />
-
             <Modal
                 isOpen={Boolean(pendingReversePayment)}
                 onClose={() => {
                     setPendingReversePayment(null);
                     setReversalReason('');
+                    setReverseFencedConfirmed(false);
                 }}
                 title={t('finance.payroll.reverse_modal_title', 'عكس صرف الراتب')}
                 maxWidth="max-w-md"
             >
                 <div className="space-y-4">
+                    <FencedOperationNotice
+                        fencedOperations={reverseFencedOps}
+                        confirmed={reverseFencedConfirmed}
+                        onConfirmChange={setReverseFencedConfirmed}
+                        disabled={isReversing}
+                    />
                     <p className="text-sm text-text-secondary">
                         {t(
                             'finance.payroll.reverse_modal_desc',
@@ -640,6 +615,7 @@ export default function PayrollPage() {
                             onClick={() => {
                                 setPendingReversePayment(null);
                                 setReversalReason('');
+                                setReverseFencedConfirmed(false);
                             }}
                         >
                             {t('common.cancel', 'إلغاء')}
@@ -647,16 +623,21 @@ export default function PayrollPage() {
                         <Button
                             type="button"
                             variant="danger"
-                            disabled={isReversing}
+                            disabled={isReversing || (reverseFencedOps.length > 0 && !reverseFencedConfirmed)}
                             onClick={async () => {
                                 if (!pendingReversePayment) return;
+                                if (reverseFencedOps.length > 0 && !reverseFencedConfirmed) return;
                                 try {
                                     await reversePayment({
                                         paymentId: pendingReversePayment.id,
                                         reason: reversalReason.trim() || undefined,
+                                        ...(reverseFencedOps.length > 0 && reverseFencedConfirmed
+                                            ? { confirmNewAfterFenced: true }
+                                            : {}),
                                     });
                                     setPendingReversePayment(null);
                                     setReversalReason('');
+                                    setReverseFencedConfirmed(false);
                                 } catch (err) {
                                     toast.error(formatApiError(err, t('common.error_occurred', 'حدث خطأ أثناء عكس الصرف')));
                                 }

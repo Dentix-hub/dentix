@@ -544,6 +544,32 @@ describe('T021 AIChat draft-bound preview and button contracts', () => {
         await waitFor(() => expect(screen.getByRole('button', { name: /Confirm pending action/ })).not.toBeDisabled());
     });
 
+    it('renders unassigned duplicate candidates without falling back to internal id', async () => {
+        await openAndIssueDraft({
+            action_id: 'act-r001-unassigned-dup',
+            draft_id: 'draft-r001-unassigned-dup',
+            tool_name: 'create_patient',
+            version: 1,
+            state: 'collecting',
+            patient_id: null,
+            patient_name: 'نادية عادل',
+            parameters: { patient_name: 'نادية عادل', phone: '+201099990001' },
+            missing_fields_count: 1,
+            missing_fields: ['age'],
+            warnings: ['duplicate_candidate_review'],
+            duplicate_candidates: [
+                { id: 987, clinic_file_number: null, file_number: null, name: 'نادية عادل', match_type: 'similar_name' },
+            ],
+            confirmation_eligible: false,
+            confirmation_challenge: null,
+        });
+
+        const dupBanner = screen.getByTestId('action-draft-duplicate-candidates');
+        expect(dupBanner).toHaveTextContent('نادية عادل');
+        expect(dupBanner.textContent).not.toContain('#987');
+        expect(dupBanner.textContent).toMatch(/Unassigned|غير مخصص/i);
+    });
+
     it('excludes local patient registration turns and summaries from replayed AIChat context while keeping local UI history', async () => {
         const regName = 'Adel Hana Synthetic';
         const regInput = `Register new patient ${regName}, phone 01574447706, DOB 1993-12-17`;

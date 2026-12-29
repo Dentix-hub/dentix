@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     Plus,
     CreditCard,
     Eye,
-    Trash2,
+    Ban,
     X,
 } from 'lucide-react';
 import { usePayments } from '../payments/hooks/usePayments';
@@ -24,7 +24,8 @@ import { getPaymentMethodLabel } from '../utils/paymentMethods';
 export default function PaymentsPage() {
     const { t, i18n } = useTranslation();
     const isArabic = (i18n.resolvedLanguage || i18n.language || 'ar').startsWith('ar');
-    const { canWriteFinance } = useFinancePermissions();
+    const { canWriteFinance, canVoidPayment } = useFinancePermissions();
+    const canVoid = canVoidPayment !== undefined ? canVoidPayment : canWriteFinance;
 
     const {
         items,
@@ -48,28 +49,41 @@ export default function PaymentsPage() {
         clearIdentifierFilters,
         createPayment,
         isCreating,
-        deletePayment,
-        isDeleting,
+        voidPayment,
+        isVoiding,
     } = usePayments(20);
 
     const [selectedPayment, setSelectedPayment] = useState(null);
     const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
-
-    useEffect(() => {
-        if (!paymentId) return;
-        const match = items.find((item) => Number(item.id) === Number(paymentId));
-        if (match) setSelectedPayment(match);
-    }, [items, paymentId]);
+    const dismissedPaymentIdRef = useRef(null);
 
     const openPayment = (payment) => {
+        dismissedPaymentIdRef.current = null;
         setSelectedPayment(payment);
         setPaymentSelection(payment.id);
     };
 
     const closePayment = () => {
+        dismissedPaymentIdRef.current = paymentId ?? selectedPayment?.id ?? null;
         setSelectedPayment(null);
         if (paymentId) clearPaymentSelection();
     };
+
+    useEffect(() => {
+        if (paymentId) {
+            if (Number(dismissedPaymentIdRef.current) === Number(paymentId)) {
+                return;
+            }
+            const match = items.find((item) => Number(item.id) === Number(paymentId));
+            if (match) setSelectedPayment(match);
+            return;
+        }
+        dismissedPaymentIdRef.current = null;
+        setSelectedPayment((prev) => {
+            if (!prev) return prev;
+            return items.find((item) => Number(item.id) === Number(prev.id)) || prev;
+        });
+    }, [items, paymentId]);
 
     const columns = [
         {
@@ -104,7 +118,14 @@ export default function PaymentsPage() {
                         {row.patient_name || row.patient?.name || `${t('patients.patient', 'مريض')} #${row.patient_id}`}
                     </button>
                     <span className="font-mono tabular-nums text-[11px] text-text-secondary">
-                        {t('patients.file_number', 'الملف')}: {row.patient_file_number || row.patient_id}
+                        {t('patients.file_number', 'الملف')}: {(() => {
+                            const rawFile = Object.prototype.hasOwnProperty.call(row, 'patient_clinic_file_number')
+                                ? row.patient_clinic_file_number
+                                : row.patient_file_number;
+                            return rawFile !== null && rawFile !== undefined && rawFile !== ''
+                                ? rawFile
+                                : t('patients.unassigned_file', 'غير مخصص');
+                        })()}
                     </span>
                 </div>
             ),
@@ -116,12 +137,24 @@ export default function PaymentsPage() {
             sortable: false,
             cell: (row) => (
                 <div className="flex flex-col items-end gap-1">
-                    <Money amount={row.amount} tone="positive" size="sm" />
-                    {row.payment_method && (
-                        <span className="rounded-control border border-border bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-text-secondary">
-                            {getPaymentMethodLabel(row.payment_method, t)}
-                        </span>
-                    )}
+                    <span className={row.is_voided ? 'line-through opacity-60' : ''}>
+                        <Money amount={row.amount} tone={row.is_voided ? 'neutral' : 'positive'} size="sm" />
+                    </span>
+                    <div className="flex items-center gap-1">
+                        {row.is_voided && (
+                            <span
+                                data-testid={`payment-voided-badge-${row.id}`}
+                                className="rounded-control border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[11px] font-bold text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300"
+                            >
+                                {t('finance.payments.voided_badge', 'ملغي')}
+                            </span>
+                        )}
+                        {row.payment_method && (
+                            <span className="rounded-control border border-border bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-text-secondary">
+                                {getPaymentMethodLabel(row.payment_method, t)}
+                            </span>
+                        )}
+                    </div>
                 </div>
             ),
         },
@@ -173,15 +206,15 @@ export default function PaymentsPage() {
                     >
                         <Eye className="h-4 w-4" aria-hidden="true" />
                     </button>
-                    {canWriteFinance && (
+                    {canVoid && !row.is_voided && (
                         <button
                             type="button"
                             onClick={() => openPayment(row)}
                             className="rounded-control p-1.5 text-text-secondary transition-colors hover:bg-rose-500/10 hover:text-rose-600"
-                            title={t('common.delete', 'حذف')}
-                            aria-label={t('common.delete', 'حذف')}
+                            title={t('finance.payments.void_payment', 'إلغاء سند التحصيل')}
+                            aria-label={t('finance.payments.void_payment', 'إلغاء سند التحصيل')}
                         >
-                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            <Ban className="h-4 w-4" aria-hidden="true" />
                         </button>
                     )}
                 </div>
@@ -200,12 +233,19 @@ export default function PaymentsPage() {
                     #{row.receipt_number ?? row.id}
                 </span>
                 <div className="flex items-center gap-2">
+                    {row.is_voided && (
+                        <span className="rounded-control border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[11px] font-bold text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
+                            {t('finance.payments.voided_badge', 'ملغي')}
+                        </span>
+                    )}
                     {row.payment_method && (
                         <span className="rounded-control border border-border bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-text-secondary">
                             {getPaymentMethodLabel(row.payment_method, t)}
                         </span>
                     )}
-                    <Money amount={row.amount} tone="positive" size="sm" />
+                    <span className={row.is_voided ? 'line-through opacity-60' : ''}>
+                        <Money amount={row.amount} tone={row.is_voided ? 'neutral' : 'positive'} size="sm" />
+                    </span>
                 </div>
             </div>
 
@@ -214,7 +254,14 @@ export default function PaymentsPage() {
                     {row.patient_name || row.patient?.name || `${t('patients.patient', 'مريض')} #${row.patient_id}`}
                 </p>
                 <div className="flex items-center gap-3 font-mono tabular-nums text-xs text-text-secondary">
-                    <span>{t('patients.file_number', 'الملف')}: {row.patient_file_number || row.patient_id}</span>
+                    <span>{t('patients.file_number', 'الملف')}: {(() => {
+                        const rawFile = Object.prototype.hasOwnProperty.call(row, 'patient_clinic_file_number')
+                            ? row.patient_clinic_file_number
+                            : row.patient_file_number;
+                        return rawFile !== null && rawFile !== undefined && rawFile !== ''
+                            ? rawFile
+                            : t('patients.unassigned_file', 'غير مخصص');
+                    })()}</span>
                     <span>•</span>
                     <span>{row.date ? String(row.date).split('T')[0] : '—'}</span>
                 </div>
@@ -223,7 +270,10 @@ export default function PaymentsPage() {
         </div>
     );
 
-    const totalVisibleAmount = items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+    const totalVisibleAmount = items.reduce(
+        (sum, item) => sum + (item.is_voided ? 0 : (Number(item.amount) || 0)),
+        0,
+    );
     const estimatedTotal = hasNextPage
         ? currentPage * pageSize + 1
         : (currentPage - 1) * pageSize + items.length;
@@ -330,13 +380,13 @@ export default function PaymentsPage() {
                 payment={selectedPayment}
                 isOpen={Boolean(selectedPayment)}
                 onClose={closePayment}
-                onDelete={deletePayment}
-                isDeleting={isDeleting}
+                onVoid={voidPayment}
+                isVoiding={isVoiding}
             />
 
             <RecordPaymentModal
                 isOpen={isRecordModalOpen}
-                initialPatientId={patientId || fileNumber || ''}
+                initialPatientId={patientId || ''}
                 onClose={() => setIsRecordModalOpen(false)}
                 onSubmit={createPayment}
                 isSubmitting={isCreating}

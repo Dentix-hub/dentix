@@ -1,4 +1,14 @@
 {
+    "allocateCredit": {
+        "title": "Apply credit",
+        "explain": "Use credit from receipt #{{receipt}} today. No new payment will be recorded.",
+        "empty": "No available credit or eligible treatment for this receipt.",
+        "treatment": "Treatment",
+        "choose": "Select a treatment",
+        "amount": "Amount (up to {{limit}})",
+        "confirm": "Confirm allocation",
+        "saved": "Credit applied"
+    },
     "common": {
         "save": "Save",
         "cancel": "Cancel",
@@ -448,7 +458,18 @@
         "retry_appointments": "Retry Appointments",
         "retrying": "Retrying...",
         "access_denied_stats": "You do not have permission to view clinic statistics.",
-        "access_denied_appointments": "You do not have permission to view appointments."
+        "access_denied_appointments": "You do not have permission to view appointments.",
+        "patient_position": {
+            "title": "Patient Account Position",
+            "subtitle": "All-time active patient balances — receivables and patient credits are tracked separately",
+            "view_accounts": "Patient Accounts",
+            "gross_receivables": "Gross Receivables",
+            "gross_receivables_meta": "Owed by patients with debit balances",
+            "patient_credit_liabilities": "Patient Credit Liabilities",
+            "patient_credit_liabilities_meta": "Advance payments & credits owed to patients",
+            "net_position": "Net Patient Position",
+            "net_position_meta": "Gross receivables minus patient credit liabilities"
+        }
     },
     "patients": {
         "title": "Patient Records",
@@ -862,6 +883,7 @@
                     "exceeds_cap": "Amount exceeds the allowed limit for this patient account",
                     "destination_required": "Please select the destination patient",
                     "same_patient": "Cannot transfer credit to the same patient",
+                    "identity_unloaded": "Unable to verify the patient clinic file number — please reload or re-select the patient",
                     "save_failed": "Failed to save account adjustment",
                     "void_failed": "Failed to void account adjustment"
                 }
@@ -1370,7 +1392,18 @@
             "doctor_hint": "Assigning a doctor allows them to view this patient.",
             "default_option": "-- Default --",
             "insurance_tag": "(Insurance)",
-            "save_changes": "Save Changes"
+            "save_changes": "Save Changes",
+            "conflict_title": "Record updated elsewhere",
+            "conflict_message": "This patient record was updated to version {{version}} by another user. Your unsaved changes were kept and were not saved. Reload to review the latest record before saving again.",
+            "conflict_message_generic": "This patient record was updated by another user. Your unsaved changes were kept and were not saved. Reload to review the latest record before saving again.",
+            "version_required_error": "A current record version is required before saving. Reload the latest record to review changes.",
+            "reload_latest": "Reload and review latest record",
+            "reloading_latest": "Reloading latest record...",
+            "reload_invalid_error": "Could not verify the reloaded patient record. Your draft and original version were kept unchanged.",
+            "unsaved_draft_title": "Your previous unsaved edits",
+            "unsaved_draft_hint": "The latest record has been loaded without overwriting your changes. Review carefully and re-enter only what you still want to update.",
+            "dismiss_draft_review": "Dismiss",
+            "empty_value": "(empty)"
         },
         "alerts": {
             "tooth_update_fail": "Failed to update tooth status",
@@ -2231,7 +2264,9 @@
             "provider_denied": "The AI provider denied this request.",
             "restore_gate_closed": "Assistant session restore is temporarily unavailable. Please start a new chat.",
             "request_denied": "This request was denied.",
-            "service_unavailable": "AI service is temporarily unavailable. Please try again shortly."
+            "service_unavailable": "AI service is temporarily unavailable. Please try again shortly.",
+            "operation_fenced": "A previous payment confirmation for this draft is fenced after a clinic restore. It was not retried automatically.",
+            "client_upgrade_required": "Payment confirmation requires an updated client with restore epoch and idempotency headers."
         },
         "quota_status": "Daily remaining: {{remaining}} of {{total}}",
         "quota_exhausted": "Daily quota fully consumed. Resets automatically at midnight ({{timezone}})",
@@ -2282,6 +2317,7 @@
             "save_edit": "Save edit",
             "cancel_edit": "Close edit",
             "confirm": "Confirm action",
+            "retry_confirm": "Retry confirmation",
             "cancel": "Cancel action",
             "no_parameters": "No fields to display",
             "fields": {
@@ -2932,6 +2968,15 @@
         "confirm_otp": "Two-factor code",
         "confirm_restore": "Confirm restore",
         "cancel_restore": "Cancel",
+        "restore_start_numbers_title": "Post-restore numbering start (optional)",
+        "restore_start_numbers_hint": "Applies to both Google Drive and local file restores. Leave blank to keep the default numbering behavior. When entered, it requests the first new number if available after restore.",
+        "patient_file_start_label": "Patient file start number",
+        "payment_receipt_start_label": "Payment receipt start number",
+        "restore_start_number_placeholder": "Default (leave blank)",
+        "restore_start_number_invalid": "Enter a positive whole number between 1 and 2147483647, or leave blank.",
+        "restore_start_numbers_mismatch": "The server did not confirm the requested start numbers. Restore confirmation was not opened. Please try again.",
+        "restore_requested_starts_title": "Requested restore start numbers",
+        "restore_next_may_be_higher": "The actual next number may be higher if the requested number is already reserved or historically issued; reserved and historical numbers are always preserved.",
         "restore_queued": "Restore confirmed and queued",
         "restore_completed": "Restore completed",
         "restore_failed_safe": "Restore failed and clinic data was not changed",
@@ -3981,6 +4026,29 @@
             "no_trend_data": "No financial transactions recorded in this period",
             "headline_metrics": "Key Financial Metrics"
         },
+        "accrual": {
+            "section_title": "Accrual vs Cash Summary",
+            "section_subtitle": "Accrual costs (incurred lab orders and verified material consumption) are shown independently from cash payments and stock purchases.",
+            "status_verified": "Verified",
+            "status_incomplete": "Incomplete / Estimated",
+            "warning_title": "Accrual result is incomplete and not fully verified",
+            "warning_unknown_costs": "{{count}} historical material consumption movement(s) lack verified unit cost snapshots or have unknown legacy ratios and were not guessed.",
+            "warning_gaps": "Open reconciliation gaps: {{count}}.",
+            "net_accrual_result": "Net Accrual Result",
+            "net_accrual_hint": "Net production − accrued doctor & staff dues − operating expenses − incurred lab costs − material COGS",
+            "net_production": "Net Production",
+            "incurred_lab_costs": "Incurred Lab Costs",
+            "material_cogs": "Material COGS",
+            "operating_expenses": "Operating Expenses",
+            "doctor_dues_accrued": "Accrued Doctor Dues",
+            "staff_dues_accrued": "Accrued Staff Dues",
+            "excluded_stock_purchases": "Linked inventory purchases excluded from accrual (prevents double counting with COGS)",
+            "cash_view_title": "Independent Cash Movement (Cash Basis)",
+            "cash_collections": "Net External Collections",
+            "cash_lab_payments": "Cash Lab Payments",
+            "cash_expenses": "Total Cash Expenses",
+            "cash_net_movement": "Net Cash Movement"
+        },
         "patient_accounts": {
             "title": "Patient Accounts & Receivables",
             "description": "Monitor patient balances, production, and debt collection"
@@ -4008,7 +4076,19 @@
             "confirm_delete_title": "Confirm Deleting Payment Receipt?",
             "confirm_delete_desc": "This amount will be restored to the patient's cumulative balance immediately.",
             "delete_payment": "Delete Receipt",
+            "void_payment": "Void Receipt",
+            "confirm_void_title": "Confirm Voiding Payment Receipt?",
+            "confirm_void_desc": "The receipt number will be preserved for audit and the amount will be restored to the patient balance and linked installments immediately.",
+            "confirm_void_btn": "Confirm Void",
+            "voiding": "Voiding...",
+            "void_success": "Payment voided successfully",
+            "void_fail": "Failed to void payment",
+            "voided_badge": "Voided",
+            "void_reason_label": "Void Reason (Optional)",
+            "void_reason_placeholder": "Enter void reason...",
+            "voided_at_label": "Voided at",
             "error_select_patient": "Please select a patient",
+            "error_patient_identity_unloaded": "Unable to verify the patient clinic file number — please re-select the patient",
             "error_invalid_amount": "Please enter a valid amount greater than zero",
             "record_title": "Record Patient Payment",
             "record_subtitle": "New cash receipt posted to patient accounts",
@@ -4036,6 +4116,18 @@
                 "cheque": "Cheque",
                 "other": "Other"
             }
+        },
+        "reconciliation": {
+            "banner_title": "Previous financial operations are fenced for review after a clinic restore ({{count}}).",
+            "banner_desc": "These operations were neither deleted nor auto-retried. Please review clinic records before marking them reviewed.",
+            "unknown_epoch": "unknown",
+            "pending_epoch": "refreshing",
+            "payload_conflict_tag": "Payload conflict",
+            "reconciliation_required_tag": "Reconciliation required",
+            "mark_reviewed": "Mark reviewed",
+            "modal_warning_title": "Previous operation fenced for review after a clinic restore",
+            "modal_warning_desc": "The earlier attempt was preserved without auto-retrying and will not be deleted if you continue.",
+            "modal_confirm_label": "I reviewed the records and confirm submitting a new independent financial operation"
         },
         "expenses": {
             "title": "Expenses & Operations",

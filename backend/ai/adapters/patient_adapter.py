@@ -177,10 +177,18 @@ class PatientToolAdapter:
             explicit_file = params.get("file_number")
             if explicit_file is not None:
                 file_num = extract_file_number(str(explicit_file))
-                stmt = vis_query.where(models.Patient.clinic_file_number == file_num).limit(20)
+                stmt = (
+                    vis_query.where(models.Patient.clinic_file_number == file_num).limit(20)
+                    if file_num is not None
+                    else vis_query.where(models.Patient.id == -1).limit(20)
+                )
             elif classify_patient_search_query(raw_query) == "file_number":
                 file_num = extract_file_number(raw_query)
-                stmt = vis_query.where(models.Patient.clinic_file_number == file_num).limit(20)
+                stmt = (
+                    vis_query.where(models.Patient.clinic_file_number == file_num).limit(20)
+                    if file_num is not None
+                    else vis_query.where(models.Patient.id == -1).limit(20)
+                )
             else:
                 normalized_query = normalize_patient_name_for_search(raw_query)
                 pattern = escaped_like_pattern(normalized_query)
@@ -397,11 +405,17 @@ class PatientToolAdapter:
                 patient_data, creator_role=creator_role
             )
 
+            file_label = (
+                f"رقم الملف: {new_patient.clinic_file_number}"
+                if new_patient.clinic_file_number is not None
+                else "رقم الملف: غير مخصص"
+            )
             return {
                 "success": True,
-                "message": f"✅ تم إنشاء ملف المريض بنجاح. رقم الملف: {new_patient.id}",
+                "message": f"✅ تم إنشاء ملف المريض بنجاح. {file_label}",
                 "patient": {
                     "id": new_patient.id,
+                    "clinic_file_number": new_patient.clinic_file_number,
                     "name": new_patient.name,
                     "phone": str(new_patient.phone),
                     "age": new_patient.age,

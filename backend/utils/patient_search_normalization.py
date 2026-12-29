@@ -38,6 +38,8 @@ _ALEF_TRANSLATION = str.maketrans(
     }
 )
 
+_PG_INT32_MAX = 2_147_483_647
+
 SearchQueryType = Literal["empty", "file_number", "phone", "name"]
 
 
@@ -141,8 +143,10 @@ def classify_patient_search_query(value: str | None) -> SearchQueryType:
         return "empty"
 
     normalized = normalize_digits(str(value)).strip()
-    if normalized.startswith("#") and normalized[1:].strip().isdigit():
-        return "file_number"
+    if normalized.startswith("#"):
+        file_part = normalized[1:].strip()
+        if file_part.isascii() and file_part.isdigit():
+            return "file_number"
 
     digits = re.sub(r"\D", "", normalized)
     has_letters = any(ch.isalpha() for ch in normalized)
@@ -160,7 +164,12 @@ def extract_file_number(value: str) -> Optional[int]:
     normalized = normalize_digits(value).strip()
     if normalized.startswith("#"):
         normalized = normalized[1:].strip()
-    return int(normalized) if normalized.isdigit() else None
+    if not (normalized and normalized.isascii() and normalized.isdigit()):
+        return None
+    parsed = int(normalized)
+    if parsed <= 0 or parsed > _PG_INT32_MAX:
+        return None
+    return parsed
 
 
 def escaped_like_pattern(normalized_query: str) -> str:

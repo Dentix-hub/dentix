@@ -2,31 +2,80 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { getPatientsReport, getFinanceSummary } from '@/api/financials';
 import { createPayment } from '@/api/billing';
+import { normalizeSearchDigits } from '@/api/patients';
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '../../queryKeys';
 import { getPresetDates } from '../../utils/datePresets';
 
-const parseFileNumber = (value) => {
-    if (!value) return null;
-    const normalized = String(value).trim().replace(/^#/, '');
-    if (!/^\d{1,9}$/.test(normalized)) return null;
+const PG_INT32_MAX = 2147483647;
+
+export const parseExplicitFileNumberParam = (value) => {
+    if (value === null || value === undefined) return null;
+    const normalized = normalizeSearchDigits(String(value)).trim().replace(/^#/, '').trim();
+    if (!normalized || !/^\d+$/.test(normalized)) return null;
     const parsed = Number.parseInt(normalized, 10);
-    return parsed > 0 ? parsed : null;
+    if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > PG_INT32_MAX) return null;
+    return String(parsed);
+};
+
+const parsePositivePatientId = (value) => {
+    if (value === null || value === undefined) return null;
+    const trimmed = String(value).trim();
+    if (!trimmed || !/^\d+$/.test(trimmed)) return null;
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > PG_INT32_MAX) return null;
+    return parsed;
+};
+
+export const classifyAccountsSearchInput = (value) => {
+    const raw = String(value ?? '').trim();
+    if (!raw) return { kind: 'empty', value: '' };
+
+    const normalized = normalizeSearchDigits(raw).trim();
+    if (normalized.startsWith('#')) {
+        const parsedHash = parseExplicitFileNumberParam(normalized);
+        if (parsedHash) return { kind: 'file_number', value: parsedHash };
+        return { kind: 'search', value: raw };
+    }
+
+    const hasLetters = /[a-zA-Z\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(normalized);
+    const digits = normalized.replace(/\D/g, '');
+    if (!hasLetters && digits) {
+        if (
+            normalized.startsWith('+')
+            || normalized.startsWith('00')
+            || normalized.startsWith('01')
+            || (digits.length >= 10 && digits.length <= 15)
+        ) {
+            return { kind: 'search', value: raw };
+        }
+        if (digits.length <= 9 && /^\d+$/.test(normalized)) {
+            const parsedFile = parseExplicitFileNumberParam(normalized);
+            if (parsedFile) return { kind: 'file_number', value: parsedFile };
+        }
+    }
+
+    return { kind: 'search', value: raw };
 };
 
 /**
  * Hook for managing Patient Accounts & Receivables data.
- * Patient.file_number is the stable Patient.id, so short numeric/# searches are
- * normalized to the explicit patient_id server filter while phone/name searches
- * retain the legacy text-search contract.
+ * Keeps internal patient_id strictly separate from tenant-scoped
+ * clinic_file_number (file_number query param, supporting ASCII/Arabic/Persian
+ * digits). Invalid explicit file_number values are forwarded verbatim so the
+ * server rejects them instead of silently broadening results.
  */
 export function usePatientAccounts(pageSize = 20) {
     const queryClient = useQueryClient();
     const [searchParams, setSearchParams] = useSearchParams();
 
     const textSearch = searchParams.get('q') || '';
-    const fileNumber = parseFileNumber(searchParams.get('file_number'));
-    const search = fileNumber ? String(fileNumber) : textSearch;
+    const hasRawFileNumber = searchParams.has('file_number');
+    const rawFileNumber = searchParams.get('file_number');
+    const fileNumber = hasRawFileNumber ? parseExplicitFileNumberParam(rawFileNumber) : null;
+    const hasInvalidFileNumber = hasRawFileNumber && fileNumber === null;
+    const patientId = parsePositivePatientId(searchParams.get('patient_id'));
+    const search = fileNumber ?? (hasRawFileNumber ? (rawFileNumber ?? '') : textSearch);
     const from = searchParams.get('from') || '';
     const to = searchParams.get('to') || '';
     const outstandingOnly = searchParams.get('filter') === 'debtors';
@@ -42,6 +91,9 @@ export function usePatientAccounts(pageSize = 20) {
         queryKey: financeKeys.receivables({
             search: textSearch,
             fileNumber,
+            hasInvalidFileNumber,
+            rawFileNumber: hasInvalidFileNumber ? (rawFileNumber ?? '') : null,
+            patientId,
             from,
             to,
             outstandingOnly,
@@ -54,7 +106,8 @@ export function usePatientAccounts(pageSize = 20) {
                 limit: pageSize,
                 outstanding_only: outstandingOnly,
             };
-            if (fileNumber) params.patient_id = fileNumber;
+            if (patientId) params.patient_id = patientId;
+            if (hasRawFileNumber) params.file_number = fileNumber ?? (rawFileNumber ?? '');
             else if (textSearch.trim()) params.search = textSearch.trim();
             if (from) params.start_date = from;
             if (to) params.end_date = to;
@@ -81,22 +134,25 @@ export function usePatientAccounts(pageSize = 20) {
     });
 
     const statsData = statsQuery.data;
-    const allTimeOutstanding = Number(
-        accountsSummaryOutstanding
-        ?? statsData?.income?.all_time_outstanding
-        ?? statsData?.income?.outstanding
-        ?? 0
-    );
+    const allTimeOutstanding = accountsQuery.isSuccess
+        ? Number(
+            accountsSummaryOutstanding
+            ?? statsData?.income?.all_time_outstanding
+            ?? statsData?.income?.outstanding
+            ?? 0
+        )
+        : 0;
 
     const updateSearch = (newSearch) => {
         const params = new URLSearchParams(searchParams);
-        const normalizedFileNumber = parseFileNumber(newSearch);
-        if (normalizedFileNumber) {
-            params.set('file_number', String(normalizedFileNumber));
+        params.delete('patient_id');
+        const classified = classifyAccountsSearchInput(newSearch);
+        if (classified.kind === 'file_number') {
+            params.set('file_number', classified.value);
             params.delete('q');
         } else {
             params.delete('file_number');
-            if (newSearch) params.set('q', newSearch);
+            if (classified.kind === 'search') params.set('q', classified.value);
             else params.delete('q');
         }
         params.delete('page');
@@ -119,6 +175,7 @@ export function usePatientAccounts(pageSize = 20) {
     };
 
     const createMutation = useMutation({
+        networkMode: 'always',
         mutationFn: (data) => createPayment(data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: financeKeys.receivablesRoot() });
@@ -138,12 +195,14 @@ export function usePatientAccounts(pageSize = 20) {
         allTimeOutstanding,
         search,
         fileNumber,
+        patientId,
+        hasInvalidFileNumber,
         from,
         to,
         outstandingOnly,
         currentPage,
         pageSize,
-        isLoading: accountsQuery.isLoading || (accountsSummaryOutstanding == null && statsQuery.isLoading),
+        isLoading: accountsQuery.isLoading || (accountsQuery.isSuccess && accountsSummaryOutstanding == null && statsQuery.isLoading),
         isError: accountsQuery.isError,
         refetch: () => {
             accountsQuery.refetch();

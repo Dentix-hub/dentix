@@ -21,6 +21,22 @@ class PaymentDeletionBlockedError(ValueError):
         self.message = message
 
 
+class SalaryPaymentDeletionBlockedError(ValueError):
+    """Raised whenever direct hard deletion of a salary payment is attempted."""
+
+    code = "salary_payment_delete_disabled_use_reverse"
+
+    def __init__(
+        self,
+        message: str = (
+            "Direct salary payment deletion is disabled; "
+            "use POST /api/v1/accounting/salaries/{payment_id}/reverse instead."
+        ),
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+
+
 class LinkedPatientDeletionBlockedError(ValueError):
     """Raised when permanent deletion is attempted on a patient with financial history."""
 

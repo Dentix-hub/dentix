@@ -144,4 +144,46 @@ describe('PR-07 T-020 PatientSelect verified async selection', () => {
             },
         });
     });
+
+    it('prefers explicit clinic_file_number: null over legacy file_number PK fallback', async () => {
+        const nullFilePatient = {
+            id: 303,
+            clinic_file_number: null,
+            file_number: 303,
+            name: 'Null File Patient',
+            phone_masked: '••••0303',
+        };
+        const onChange = vi.fn();
+        renderWithQuery(
+            <PatientSelect
+                mode="finance"
+                patients={[nullFilePatient]}
+                value=""
+                onChange={onChange}
+                label="Patient"
+            />,
+        );
+
+        const input = screen.getByRole('combobox');
+        fireEvent.focus(input);
+        fireEvent.change(input, { target: { value: '' } });
+        fireEvent.keyDown(input, { key: 'ArrowDown' });
+
+        const optionEl = await screen.findByRole('option', { name: /Null File Patient/i });
+        expect(optionEl.textContent).toContain('Unassigned');
+        expect(optionEl.textContent).not.toContain('#303');
+
+        fireEvent.pointerDown(optionEl);
+        fireEvent.mouseDown(optionEl);
+        fireEvent.click(optionEl);
+        await waitFor(() => {
+            expect(onChange).toHaveBeenCalledWith({
+                target: {
+                    value: 303,
+                    patient: nullFilePatient,
+                    expected_clinic_file_number: 'unassigned',
+                },
+            });
+        });
+    });
 });

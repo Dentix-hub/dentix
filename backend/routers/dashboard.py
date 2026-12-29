@@ -4,6 +4,7 @@ Handles dashboard statistics using the tenant's configured business day.
 """
 
 from datetime import date
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
@@ -11,7 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import models, schemas, crud
 from .auth import get_async_db
-from backend.services.cache_service import cached, invalidate_dashboard_cache
+from backend.services.cache_service import (
+    get_or_compute_tenant_cached,
+    invalidate_dashboard_cache,
+)
 from backend.services.tenant_time_service import get_tenant_time_context
 from backend.core.limiter import limiter
 from backend.core.permissions import (
@@ -25,10 +29,20 @@ from backend.core.response import success_response, StandardResponse
 
 router = APIRouter(prefix="/stats", tags=["Dashboard"])
 
+_DASHBOARD_POSITION_FIELDS = (
+    "outstanding",
+    "gross_receivables",
+    "patient_credit_liabilities",
+    "net_position",
+)
+
 _DASHBOARD_FINANCE_FIELDS = (
     "total_revenue",
     "total_received",
     "outstanding",
+    "gross_receivables",
+    "patient_credit_liabilities",
+    "net_position",
     "monthly_revenue",
     "total_expenses",
     "net_profit",
@@ -67,7 +81,12 @@ async def get_dashboard_stats(
     """Get dashboard statistics for the current tenant business day."""
     context = await get_tenant_time_context(db, current_user.tenant_id)
     patient_scope_id, appointment_doctor_id, is_doctor = _visibility_scope(current_user)
-    response = await _get_cached_dashboard_stats(
+    # In-process entries cannot be invalidated by financial writes in another worker.
+    # Cache dashboard balances only when all workers share the same cache.
+    from backend.core.cache import cache
+
+    read_stats = _get_cached_dashboard_stats if cache.use_redis else _read_dashboard_stats
+    response = await read_stats(
         current_user.tenant_id,
         patient_scope_id,
         appointment_doctor_id,
@@ -93,14 +112,15 @@ async def get_dashboard_stats(
     ):
         masked_data = dict(response["data"])
         for field in _DASHBOARD_FINANCE_FIELDS:
-            masked_data[field] = 0.0
+            masked_data[field] = (
+                Decimal("0.00") if field in _DASHBOARD_POSITION_FIELDS else 0.0
+            )
         masked_data["revenue_chart"] = []
         return {**response, "data": masked_data}
     return response
 
 
-@cached(key_prefix="dashboard_stats", expire=120)
-async def _get_cached_dashboard_stats(
+async def _read_dashboard_stats(
     tenant_id: int,
     doctor_patient_scope_id: int | None,
     appointment_doctor_id: int | None,
@@ -120,6 +140,42 @@ async def _get_cached_dashboard_stats(
         is_doctor=is_doctor,
     )
     return success_response(data=data)
+
+
+async def _get_cached_dashboard_stats(
+    tenant_id: int,
+    doctor_patient_scope_id: int | None,
+    appointment_doctor_id: int | None,
+    is_doctor: bool,
+    timezone_name: str,
+    business_date: str,
+    db: AsyncSession,
+):
+    from backend.core.cache import cache
+
+    return await get_or_compute_tenant_cached(
+        db,
+        cache_instance=cache,
+        prefix="dashboard_stats",
+        tenant_id=tenant_id,
+        expire=120,
+        key_parts=(
+            doctor_patient_scope_id,
+            appointment_doctor_id,
+            is_doctor,
+            timezone_name,
+            business_date,
+        ),
+        compute_fn=lambda: _read_dashboard_stats(
+            tenant_id,
+            doctor_patient_scope_id,
+            appointment_doctor_id,
+            is_doctor,
+            timezone_name,
+            business_date,
+            db,
+        ),
+    )
 
 
 @router.put("/timezone", response_model=StandardResponse[schemas.Tenant])
@@ -157,7 +213,12 @@ async def get_finance_stats(
     """Get financial statistics for the current tenant business day."""
     context = await get_tenant_time_context(db, current_user.tenant_id)
     patient_scope_id, _, is_doctor = _visibility_scope(current_user)
-    return await _get_cached_finance_stats(
+    # In-process entries cannot be invalidated by financial writes or restores in another worker.
+    # Cache finance totals only when all workers share the same cache.
+    from backend.core.cache import cache
+
+    read_stats = _get_cached_finance_stats if cache.use_redis else _read_finance_stats
+    return await read_stats(
         current_user.tenant_id,
         patient_scope_id,
         is_doctor,
@@ -167,8 +228,7 @@ async def get_finance_stats(
     )
 
 
-@cached(key_prefix="finance_stats", expire=60)
-async def _get_cached_finance_stats(
+async def _read_finance_stats(
     tenant_id: int,
     doctor_patient_scope_id: int | None,
     is_doctor: bool,
@@ -176,7 +236,7 @@ async def _get_cached_finance_stats(
     business_date: str,
     db: AsyncSession,
 ):
-    """Cache finance data with tenant business date in the cache identity."""
+    """Read finance data scoped by tenant business day and doctor visibility."""
     data = await crud.get_financial_stats(
         db,
         tenant_id,
@@ -186,3 +246,37 @@ async def _get_cached_finance_stats(
         is_doctor=is_doctor,
     )
     return success_response(data=data)
+
+
+async def _get_cached_finance_stats(
+    tenant_id: int,
+    doctor_patient_scope_id: int | None,
+    is_doctor: bool,
+    timezone_name: str,
+    business_date: str,
+    db: AsyncSession,
+):
+    """Cache finance data by tenant, restore epoch, cache version, visibility, and local day."""
+    from backend.core.cache import cache
+
+    return await get_or_compute_tenant_cached(
+        db,
+        cache_instance=cache,
+        prefix="finance_stats",
+        tenant_id=tenant_id,
+        expire=60,
+        key_parts=(
+            doctor_patient_scope_id,
+            is_doctor,
+            timezone_name,
+            business_date,
+        ),
+        compute_fn=lambda: _read_finance_stats(
+            tenant_id,
+            doctor_patient_scope_id,
+            is_doctor,
+            timezone_name,
+            business_date,
+            db,
+        ),
+    )

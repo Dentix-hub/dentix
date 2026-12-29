@@ -127,6 +127,7 @@ export function useUpdatePatient() {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: ({ id, data }) => updatePatient(id, data),
+        retry: false,
         onSuccess: async (_, { id }) => {
             await Promise.all([
                 queryClient.invalidateQueries({ queryKey: queryKeys.patients }),

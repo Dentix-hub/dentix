@@ -53,7 +53,7 @@ from scripts.ops.synthetic_pg_harness import (
     _venv_python,
 )
 
-HEAD_REV = "20261226a007"
+HEAD_REV = "20261229a001"
 ROLLBACK_TARGET_REV = "20261222b002"
 DR_KEY = b"d" * 32
 DR_KEYS = {"current": DR_KEY}

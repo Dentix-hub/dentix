@@ -94,7 +94,14 @@ const PatientInfoCard = ({ patient, onEdit, onPrescription, onNewAppointment }) 
                     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs font-medium text-text-secondary sm:gap-x-4 sm:text-sm">
                         <span dir="ltr" className="inline-flex min-h-6 items-center gap-1.5 tabular-nums">
                             <Hash size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-                            <span className="break-all">{patient.file_number || patient.id}</span>
+                            <span className="break-all">{(() => {
+                                const rawFile = Object.prototype.hasOwnProperty.call(patient, 'clinic_file_number')
+                                    ? patient.clinic_file_number
+                                    : patient.file_number;
+                                return rawFile !== null && rawFile !== undefined && rawFile !== ''
+                                    ? rawFile
+                                    : t('patients.unassigned_file', 'غير مخصص');
+                            })()}</span>
                         </span>
                         <span className="hidden text-border-strong md:block" aria-hidden="true">•</span>
                         <span className="inline-flex min-h-6 items-center gap-1.5 tabular-nums">

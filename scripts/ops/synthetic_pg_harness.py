@@ -50,8 +50,23 @@ _CANDIDATE_PG_BIN_DIRS = (
 _REQUIRED_BINARIES = ("initdb", "pg_ctl", "psql", "pg_dump", "pg_restore")
 
 
-def locate_pg_bin_dir(preferred_major: int = 15) -> Path:
-    """Locate PostgreSQL 15 or 16 server binaries, preferring ``preferred_major``."""
+def locate_pg_bin_dir(
+    preferred_major: int = 15,
+    *,
+    require_major: int | None = None,
+) -> Path:
+    """Locate PostgreSQL 15 or 16 server binaries, preferring ``preferred_major``.
+
+    When ``require_major`` is set, refuse fallback to any other major version.
+    """
+    if require_major is not None:
+        candidate = Path(f"/usr/lib/postgresql/{require_major}/bin")
+        if all((candidate / name).is_file() for name in _REQUIRED_BINARIES):
+            return candidate
+        raise RuntimeError(
+            f"Required PostgreSQL {require_major} server binaries were not found under "
+            f"{candidate}; refusing fallback to another major version."
+        )
     ordered = sorted(
         _CANDIDATE_PG_BIN_DIRS,
         key=lambda p: (0 if p.parent.name == str(preferred_major) else 1, p.parent.name),
@@ -125,11 +140,18 @@ class DisposablePostgresCluster:
         self,
         *,
         preferred_major: int = 15,
+        require_major: int | None = None,
         port: int | None = None,
         pinned_sha: str | None = None,
         run_id: str | None = None,
     ) -> None:
-        self.pg_bin_dir = locate_pg_bin_dir(preferred_major=preferred_major)
+        self.pg_bin_dir = locate_pg_bin_dir(
+            preferred_major=preferred_major,
+            require_major=require_major,
+        )
+        self.require_major = require_major
+        self.server_version: str = ""
+        self.server_version_num: int = 0
         if port == DEFAULT_PG_PORT:
             raise ValueError(f"Refusing default PostgreSQL port {DEFAULT_PG_PORT}.")
         self.port = port if port is not None else _pick_free_port()
@@ -155,6 +177,10 @@ class DisposablePostgresCluster:
     @property
     def system_url(self) -> str:
         return f"postgresql://{SYSTEM_USER}:{SYSTEM_PASS}@127.0.0.1:{self.port}/{self.db_name}"
+
+    @property
+    def pg_major(self) -> int:
+        return self.server_version_num // 10000
 
     def _maintenance_url(self) -> str:
         return f"postgresql://{OWNER_USER}:{OWNER_PASS}@127.0.0.1:{self.port}/postgres"
@@ -229,6 +255,16 @@ class DisposablePostgresCluster:
                 admin_conn.close()
 
             with psycopg2.connect(self.owner_url) as db_conn:
+                with db_conn.cursor() as cur:
+                    cur.execute("SHOW server_version")
+                    self.server_version = str(cur.fetchone()[0])
+                    cur.execute("SHOW server_version_num")
+                    self.server_version_num = int(cur.fetchone()[0])
+                if self.require_major is not None and self.pg_major != self.require_major:
+                    raise RuntimeError(
+                        f"PostgreSQL major mismatch: required {self.require_major}, "
+                        f"running {self.server_version} (server_version_num={self.server_version_num})."
+                    )
                 install_disposable_sentinel(
                     db_conn, pinned_sha=self.pinned_sha, run_id=self.run_id
                 )

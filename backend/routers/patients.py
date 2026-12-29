@@ -217,14 +217,41 @@ async def update_patient(
 ):
     await _ensure_patient_visible(db, current_user, patient_id)
     try:
-        from backend.services.patient_service import PatientVersionConflictError
+        from backend.services.patient_service import (
+            PatientVersionConflictError,
+            PatientVersionInvalidError,
+            PatientVersionRequiredError,
+        )
 
         updated_patient = await patient_service.update_patient(
-            db=db, patient_id=patient_id, updates=patient,
-            tenant_id=current_user.tenant_id, updater_role=current_user.role,
+            db=db,
+            patient_id=patient_id,
+            updates=patient,
+            tenant_id=current_user.tenant_id,
+            updater_role=current_user.role,
+            actor_user=current_user,
         )
         return success_response(data=updated_patient, message="Patient updated successfully")
+    except PatientVersionRequiredError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=428,
+            detail={
+                "code": exc.code,
+                "message": str(exc),
+            },
+        ) from exc
+    except PatientVersionInvalidError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": exc.code,
+                "message": str(exc),
+            },
+        ) from exc
     except PatientVersionConflictError as exc:
+        await db.rollback()
         raise HTTPException(
             status_code=409,
             detail={
@@ -234,8 +261,13 @@ async def update_patient(
             },
         ) from exc
     except PermissionError as exc:
+        await db.rollback()
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except HTTPException:
+        await db.rollback()
+        raise
     except ValueError as exc:
+        await db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 

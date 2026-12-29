@@ -237,11 +237,37 @@ class BillingService:
             "payment": payment,
             "tenant_id": self.tenant_id,
             "doctor_id": resolved_doctor_id,
-            "commit": commit,
+            "commit": False if isinstance(self.db, AsyncSession) else commit,
         }
-        if defer_post_commit_effects:
+        if isinstance(self.db, AsyncSession) or defer_post_commit_effects:
             crud_kwargs["defer_post_commit_effects"] = True
-        return await billing_crud.create_payment(**crud_kwargs)
+
+        if not isinstance(self.db, AsyncSession):
+            return await billing_crud.create_payment(**crud_kwargs)
+
+        from backend.services.cache_service import invalidate_dashboard_cache
+        from backend.services.commission_service import CommissionService
+
+        try:
+            created_payment = await billing_crud.create_payment(**crud_kwargs)
+            if isinstance(created_payment, models.Payment):
+                await CommissionService(self.db, self.tenant_id).allocate_payment(
+                    created_payment.id,
+                    commit=False,
+                )
+            if commit:
+                await self.db.commit()
+                if isinstance(created_payment, models.Payment):
+                    await self.db.refresh(created_payment, attribute_names=["patient"])
+                    _ = created_payment.patient.name if created_payment.patient else None
+                if not defer_post_commit_effects:
+                    invalidate_dashboard_cache(self.tenant_id)
+                    billing_crud.schedule_dashboard_precompute(self.tenant_id)
+            return created_payment
+        except Exception:
+            if commit:
+                await self.db.rollback()
+            raise
 
     async def void_payment(
         self,
@@ -304,6 +330,21 @@ class BillingService:
         payment.voided_at = now_naive
         payment.voided_by_user_id = getattr(actor_user, "id", None)
         payment.void_reason = reason
+
+        # Reverse active treatment commission allocations & reconcile patient-level excess
+        # inside the same transaction while Patient -> Payment locks are held.
+        # Flush first because AsyncSessionLocal uses autoflush=False and SQL net-cash sums
+        # must observe payment.is_voided = TRUE.
+        if isinstance(self.db, AsyncSession):
+            from backend.services.commission_service import CommissionService
+
+            await self.db.flush()
+            comm_svc = CommissionService(self.db, self.tenant_id)
+            await comm_svc.reverse_allocations_for_voided_payment(
+                payment,
+                event_date=await comm_svc._clinic_today(),
+                commit=False,
+            )
 
         # Reverse active installment allocations once (keep original records for audit trail).
         alloc_stmt = (

@@ -389,7 +389,14 @@ def _seed_durable_records(t036_env):
     with engine.begin() as cx:
         # Idempotent across tests: `clean_assistant` does not truncate the
         # domain tables, so clear the synthetic rows before reseeding them.
-        for table in ("ai_reservations", "ai_quota_windows", "payments", "treatments"):
+        for table in (
+            "ai_reservations",
+            "ai_quota_windows",
+            "doctor_commission_postings",
+            "payment_allocations",
+            "payments",
+            "treatments",
+        ):
             cx.execute(text(f"DELETE FROM {table} WHERE tenant_id=1"))
         cx.execute(text("SET LOCAL rls.tenant_id='1'"))
         cx.execute(

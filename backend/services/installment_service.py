@@ -457,6 +457,9 @@ async def create_installment_plan(
     db: AsyncSession,
     current_user: models.User,
     payload: InstallmentPlanCreate,
+    *,
+    commit: bool = True,
+    defer_post_commit_effects: bool = False,
 ) -> dict[str, Any]:
     tenant_id = await _ensure_enabled(db, current_user.tenant_id)
     await ensure_patient_visible(db, current_user, payload.patient_id)
@@ -516,7 +519,10 @@ async def create_installment_plan(
         entity_id=plan.id,
         details=f"Installment plan #{plan.id} for patient {payload.patient_id} total={plan.total_amount}",
     )
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     loaded = await _load_plan(db, tenant_id, plan.id)
     return _serialize_plan(loaded, clinic_today)
 
@@ -583,6 +589,9 @@ async def collect_installment_payment(
     current_user: models.User,
     plan_id: int,
     payload: InstallmentCollectRequest,
+    *,
+    commit: bool = True,
+    defer_post_commit_effects: bool = False,
 ) -> dict[str, Any]:
     """Create a normal Payment and allocate it inside the SAME transaction."""
     tenant_id = await _ensure_enabled(db, current_user.tenant_id)
@@ -626,10 +635,14 @@ async def collect_installment_payment(
         entity_id=payment.id,
         details=f"Installment payment of {payment.amount} for patient {plan.patient_id} (plan #{plan.id})",
     )
-    await db.commit()
+    if commit:
+        await db.commit()
+        if not defer_post_commit_effects:
+            from backend.services.cache_service import invalidate_dashboard_cache
 
-    from backend.services.cache_service import invalidate_dashboard_cache
-    invalidate_dashboard_cache(tenant_id)
+            invalidate_dashboard_cache(tenant_id)
+    else:
+        await db.flush()
 
     clinic_today = await _clinic_today(db, tenant_id)
     loaded = await _load_plan(db, tenant_id, plan.id)
@@ -644,6 +657,9 @@ async def allocate_existing_payment(
     current_user: models.User,
     plan_id: int,
     payload: InstallmentAllocateExistingRequest,
+    *,
+    commit: bool = True,
+    defer_post_commit_effects: bool = False,
 ) -> dict[str, Any]:
     from backend.services.billing_service import lock_patients_in_order
 
@@ -659,7 +675,10 @@ async def allocate_existing_payment(
         allocations=payload.allocations,
         actor_user_id=current_user.id,
     )
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     clinic_today = await _clinic_today(db, tenant_id)
     loaded = await _load_plan(db, tenant_id, plan.id)
     return _serialize_plan(loaded, clinic_today)
@@ -688,6 +707,257 @@ async def cancel_installment_plan(
     clinic_today = await _clinic_today(db, tenant_id)
     loaded = await _load_plan(db, tenant_id, plan.id)
     return _serialize_plan(loaded, clinic_today)
+
+
+async def _load_plan_optional(
+    db: AsyncSession, tenant_id: int, plan_id: int
+) -> models.InstallmentPlan | None:
+    stmt = (
+        select(models.InstallmentPlan)
+        .options(
+            selectinload(models.InstallmentPlan.items).selectinload(
+                models.InstallmentItem.allocations
+            )
+        )
+        .where(
+            models.InstallmentPlan.id == plan_id,
+            models.InstallmentPlan.tenant_id == tenant_id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    return (await db.execute(stmt)).scalars().first()
+
+
+def _verify_payment_allocations_exist(
+    plan: models.InstallmentPlan,
+    *,
+    tenant_id: int,
+    payment_id: int,
+    requested_allocations: list[AllocationSpec],
+    operation: str,
+) -> None:
+    from backend.services.financial_intent_service import raise_reconciliation_missing
+
+    if not requested_allocations:
+        raise_reconciliation_missing(operation)
+    requested_by_item: dict[int, Decimal] = defaultdict(lambda: Decimal("0.00"))
+    for spec in requested_allocations:
+        requested_by_item[int(spec.installment_item_id)] += quantize_money(as_decimal(spec.amount))
+    items_by_id = {int(item.id): item for item in (plan.items or [])}
+    for req_item_id, expected_amt in requested_by_item.items():
+        item = items_by_id.get(int(req_item_id))
+        if item is None:
+            raise_reconciliation_missing(operation)
+        matched_total = sum(
+            (
+                quantize_money(as_decimal(alloc.amount))
+                for alloc in (item.allocations or [])
+                if int(alloc.payment_id) == int(payment_id)
+                and int(alloc.tenant_id) == int(tenant_id)
+            ),
+            Decimal("0.00"),
+        )
+        matched_exists = any(
+            int(alloc.payment_id) == int(payment_id)
+            and int(alloc.tenant_id) == int(tenant_id)
+            for alloc in (item.allocations or [])
+        )
+        if not matched_exists or quantize_money(matched_total) != quantize_money(expected_amt):
+            raise_reconciliation_missing(operation)
+
+
+async def replay_created_installment_plan(
+    db: AsyncSession,
+    current_user: models.User,
+    *,
+    payload: InstallmentPlanCreate,
+    result_ref: dict[str, Any],
+) -> dict[str, Any]:
+    from backend.services.financial_intent_service import (
+        raise_reconciliation_missing,
+        require_exact_money_match,
+        require_optional_money_match,
+        require_optional_positive_int_match,
+        require_positive_int_ref,
+    )
+
+    tenant_id = await _ensure_enabled(db, current_user.tenant_id)
+    await ensure_patient_visible(db, current_user, payload.patient_id)
+    plan_id = require_positive_int_ref(
+        result_ref,
+        "plan_id",
+        operation="installment.plan.create",
+    )
+    require_optional_positive_int_match(
+        result_ref,
+        "patient_id",
+        payload.patient_id,
+        operation="installment.plan.create",
+    )
+    plan = await _load_plan_optional(db, tenant_id, plan_id)
+    if plan is None or int(plan.patient_id) != int(payload.patient_id):
+        raise_reconciliation_missing("installment.plan.create")
+    require_exact_money_match(
+        payload.total_amount,
+        plan.total_amount,
+        operation="installment.plan.create",
+    )
+    require_exact_money_match(
+        payload.down_payment,
+        plan.down_payment,
+        operation="installment.plan.create",
+        allow_zero=True,
+    )
+    expected_title = payload.title.strip()
+    expected_notes = payload.notes.strip() if payload.notes else None
+    if (
+        plan.title != expected_title
+        or plan.treatment_plan_id != payload.treatment_plan_id
+        or plan.notes != expected_notes
+        or plan.created_by_user_id != current_user.id
+    ):
+        raise_reconciliation_missing("installment.plan.create")
+    require_optional_money_match(
+        result_ref,
+        "total_amount",
+        plan.total_amount,
+        operation="installment.plan.create",
+    )
+    clinic_today = await _clinic_today(db, tenant_id)
+    return _serialize_plan(plan, clinic_today)
+
+
+async def replay_collected_installment_payment(
+    db: AsyncSession,
+    current_user: models.User,
+    *,
+    plan_id: int,
+    payload: InstallmentCollectRequest,
+    result_ref: dict[str, Any],
+) -> dict[str, Any]:
+    from backend.services.financial_intent_service import (
+        raise_reconciliation_missing,
+        require_exact_money_match,
+        require_optional_datetime_match,
+        require_optional_money_match,
+        require_positive_int_ref,
+    )
+
+    tenant_id = await _ensure_enabled(db, current_user.tenant_id)
+    pay_id = require_positive_int_ref(
+        result_ref,
+        "payment_id",
+        operation="installment.collect",
+    )
+    ref_plan_id = require_positive_int_ref(
+        result_ref,
+        "plan_id",
+        operation="installment.collect",
+    )
+    if int(ref_plan_id) != int(plan_id):
+        raise_reconciliation_missing("installment.collect")
+    plan = await _load_plan_optional(db, tenant_id, plan_id)
+    if plan is None:
+        raise_reconciliation_missing("installment.collect")
+    await ensure_patient_visible(db, current_user, plan.patient_id)
+    payment = (
+        await db.execute(
+            select(models.Payment).where(
+                models.Payment.id == pay_id,
+                models.Payment.tenant_id == tenant_id,
+                models.Payment.patient_id == plan.patient_id,
+            )
+        )
+    ).scalars().first()
+    if payment is None:
+        raise_reconciliation_missing("installment.collect")
+    require_exact_money_match(
+        payload.amount,
+        payment.amount,
+        operation="installment.collect",
+    )
+    require_optional_datetime_match(
+        payload.payment_date,
+        payment.date,
+        operation="installment.collect",
+    )
+    expected_method = (payload.payment_method or "cash").strip().lower()
+    if (payment.payment_method or "").strip().lower() != expected_method:
+        raise_reconciliation_missing("installment.collect")
+    if payload.doctor_id is not None and payment.doctor_id != payload.doctor_id:
+        raise_reconciliation_missing("installment.collect")
+    if (payment.notes or "") != (payload.notes or ""):
+        raise_reconciliation_missing("installment.collect")
+    require_optional_money_match(
+        result_ref,
+        "amount",
+        payment.amount,
+        operation="installment.collect",
+    )
+    _verify_payment_allocations_exist(
+        plan,
+        tenant_id=tenant_id,
+        payment_id=pay_id,
+        requested_allocations=payload.allocations,
+        operation="installment.collect",
+    )
+    clinic_today = await _clinic_today(db, tenant_id)
+    return {
+        "payment_id": payment.id,
+        "plan": _serialize_plan(plan, clinic_today),
+    }
+
+
+async def replay_allocated_installment_payment(
+    db: AsyncSession,
+    current_user: models.User,
+    *,
+    plan_id: int,
+    payload: InstallmentAllocateExistingRequest,
+    result_ref: dict[str, Any],
+) -> dict[str, Any]:
+    from backend.services.financial_intent_service import (
+        raise_reconciliation_missing,
+        require_positive_int_ref,
+    )
+
+    tenant_id = await _ensure_enabled(db, current_user.tenant_id)
+    ref_plan_id = require_positive_int_ref(
+        result_ref,
+        "plan_id",
+        operation="installment.allocate",
+    )
+    ref_pay_id = require_positive_int_ref(
+        result_ref,
+        "payment_id",
+        operation="installment.allocate",
+    )
+    if int(ref_plan_id) != int(plan_id) or int(ref_pay_id) != int(payload.payment_id):
+        raise_reconciliation_missing("installment.allocate")
+    plan = await _load_plan_optional(db, tenant_id, plan_id)
+    if plan is None:
+        raise_reconciliation_missing("installment.allocate")
+    await ensure_patient_visible(db, current_user, plan.patient_id)
+    payment = (
+        await db.execute(
+            select(models.Payment).where(
+                models.Payment.id == payload.payment_id,
+                models.Payment.tenant_id == tenant_id,
+                models.Payment.patient_id == plan.patient_id,
+            )
+        )
+    ).scalars().first()
+    if payment is None:
+        raise_reconciliation_missing("installment.allocate")
+    _verify_payment_allocations_exist(
+        plan,
+        tenant_id=tenant_id,
+        payment_id=payload.payment_id,
+        requested_allocations=payload.allocations,
+        operation="installment.allocate",
+    )
+    clinic_today = await _clinic_today(db, tenant_id)
+    return _serialize_plan(plan, clinic_today)
 
 
 async def list_due_installments(

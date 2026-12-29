@@ -131,11 +131,15 @@ export function useFinanceOverview() {
     const allTimeOutstanding = Number(
         income.all_time_outstanding ?? income.outstanding ?? 0,
     );
-    const totalCreditBalance = Number(
-        statsData?.receivables?.total_credit_balance
+    const rawCreditBalance =
+        income.patient_credit_liabilities
+        ?? income.total_credit_balance
+        ?? statsData?.receivables?.total_credit_balance
         ?? statsData?.total_credit_balance
-        ?? 0,
-    );
+        ?? 0;
+    const totalCreditBalance = Number.isFinite(Number(rawCreditBalance))
+        ? Number(rawCreditBalance)
+        : 0;
     const periodBalance = Number(income.period_balance ?? 0);
     const doctorDuesTotal = Number(deductions.doctor_dues?.total ?? 0);
     const staffDuesTotal = Number(deductions.staff_dues?.total ?? 0);
@@ -158,6 +162,8 @@ export function useFinanceOverview() {
         doctorDuesTotal,
         staffDuesTotal,
         labDebtTotal,
+        accrualView: statsData?.accrual_view || null,
+        cashView: statsData?.cash_view || null,
         timeline: trendQuery.data?.timeline || [],
         recentActivity,
         isLoading: statsQuery.isLoading,

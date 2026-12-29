@@ -13,7 +13,12 @@ import {
 vi.mock('axios', () => {
     const mockAxios = {
         create: vi.fn(() => mockAxios),
-        get: vi.fn(() => Promise.resolve({ data: {} })),
+        get: vi.fn((url) => {
+            if (url === '/api/auth/session') {
+                return Promise.resolve({ data: { id: 1, tenant_id: 1, restore_epoch: 0 } });
+            }
+            return Promise.resolve({ data: {} });
+        }),
         post: vi.fn(() => Promise.resolve({ data: {} })),
         put: vi.fn(() => Promise.resolve({ data: {} })),
         delete: vi.fn(() => Promise.resolve({ data: {} })),

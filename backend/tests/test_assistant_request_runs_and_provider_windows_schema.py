@@ -406,7 +406,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
         with engine_empty.connect() as conn:
             assert (
                 conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                == "20261226a007"
+                == "20261229a001"
             )
     finally:
         engine_empty.dispose()
@@ -432,7 +432,7 @@ def test_postgres_empty_and_existing_migration_and_drift_parity(
         with engine_existing.connect() as conn:
             assert (
                 conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                == "20261226a007"
+                == "20261229a001"
             )
             row = conn.execute(
                 text(

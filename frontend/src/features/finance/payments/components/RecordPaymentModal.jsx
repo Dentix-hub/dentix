@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -10,6 +10,10 @@ import {
 import { getPatients } from '@/api/patients';
 import DentixDialog from '@/shared/ui/DentixDialog';
 import PatientSelect from '@/shared/ui/PatientSelect';
+import FencedOperationNotice from '@/shared/ui/FencedOperationNotice';
+import { useFencedOperations } from '@/pwa/useFencedOperations';
+import { attachFinancialOpOptions } from '@/api/billing';
+import { resolveExpectedClinicFileNumber } from '@/utils/patientIdentity';
 import { formatApiError } from '@/utils/formatApiError';
 import { PAYMENT_METHODS } from '../../utils/paymentMethods';
 
@@ -36,6 +40,12 @@ export default function RecordPaymentModal({
     const [notes, setNotes] = useState('');
     const [error, setError] = useState(null);
     const [overpaymentConfirmed, setOverpaymentConfirmed] = useState(false);
+    const [fencedConfirmed, setFencedConfirmed] = useState(false);
+
+    const fencedOps = useFencedOperations({
+        operation: 'payment.create',
+        targetId: patientId || '__none__',
+    });
 
     const numericAmount = Number(amount);
     const balance = remainingBalance === null || remainingBalance === undefined || remainingBalance === ''
@@ -59,18 +69,26 @@ export default function RecordPaymentModal({
         staleTime: 5 * 60 * 1000,
     });
 
+    const initialPatientRef = useRef(initialPatient);
+    initialPatientRef.current = initialPatient;
+
     useEffect(() => {
         if (isOpen) {
             setPatientId(initialPatientId ? String(initialPatientId) : '');
-            setSelectedPatient(initialPatient || null);
+            setSelectedPatient(initialPatientRef.current || null);
             setIsPickerResolving(false);
             setAmount('');
             setPaymentMethod('cash');
             setNotes('');
             setError(null);
             setOverpaymentConfirmed(false);
+            setFencedConfirmed(false);
         }
-    }, [initialPatient, initialPatientId, isOpen]);
+    }, [initialPatientId, isOpen]);
+
+    useEffect(() => {
+        setFencedConfirmed(false);
+    }, [patientId]);
 
     useEffect(() => {
         setOverpaymentConfirmed(false);
@@ -93,24 +111,36 @@ export default function RecordPaymentModal({
             return;
         }
 
-        const matchedPatient = selectedPatient
-            || patients.find((p) => Number(p.id) === Number(patientId))
-            || null;
-        const rawFile = matchedPatient?.clinic_file_number ?? matchedPatient?.file_number;
-        const expectedClinicFileNumber = matchedPatient
-            ? (rawFile !== null && rawFile !== undefined && rawFile !== '' ? rawFile : 'unassigned')
-            : undefined;
+        const hasSelectedCanonical = (
+            selectedPatient
+            && typeof selectedPatient === 'object'
+            && Object.prototype.hasOwnProperty.call(selectedPatient, 'clinic_file_number')
+        );
+        const matchedPatient = hasSelectedCanonical
+            ? selectedPatient
+            : (patients.find((p) => Number(p.id) === Number(patientId)) || selectedPatient || null);
+        const expectedClinicFileNumber = resolveExpectedClinicFileNumber(matchedPatient);
+        if (expectedClinicFileNumber === undefined) {
+            setError(t('finance.payments.error_patient_identity_unloaded', 'تعذّر التحقق من رقم ملف المريض — يرجى إعادة اختيار المريض'));
+            return;
+        }
+        if (fencedOps.length > 0 && !fencedConfirmed) {
+            return;
+        }
+
+        const payload = {
+            patient_id: parseInt(patientId, 10),
+            expected_clinic_file_number: expectedClinicFileNumber,
+            amount: numAmount,
+            notes: notes.trim() || undefined,
+            ...(paymentMethod && paymentMethod !== 'cash' ? { payment_method: paymentMethod } : {}),
+        };
+        if (fencedOps.length > 0 && fencedConfirmed) {
+            attachFinancialOpOptions(payload, { confirmNewAfterFenced: true });
+        }
 
         try {
-            await onSubmit({
-                patient_id: parseInt(patientId, 10),
-                ...(expectedClinicFileNumber !== undefined
-                    ? { expected_clinic_file_number: expectedClinicFileNumber }
-                    : {}),
-                amount: numAmount,
-                notes: notes.trim() || undefined,
-                ...(paymentMethod && paymentMethod !== 'cash' ? { payment_method: paymentMethod } : {}),
-            });
+            await onSubmit(payload);
             onClose();
         } catch (err) {
             setError(formatApiError(err, err.message || t('common.error_occurred', 'حدث خطأ أثناء حفظ الدفعة')));
@@ -140,6 +170,12 @@ export default function RecordPaymentModal({
                 )}
 
                 <form onSubmit={handleSubmit} className="space-y-4">
+                    <FencedOperationNotice
+                        fencedOperations={fencedOps}
+                        confirmed={fencedConfirmed}
+                        onConfirmChange={setFencedConfirmed}
+                        disabled={isSubmitting}
+                    />
                     <div className="space-y-1.5">
                         <PatientSelect
                             mode="finance"
@@ -276,7 +312,7 @@ export default function RecordPaymentModal({
                         </button>
                         <button
                             type="submit"
-                            disabled={isSubmitting || isSubmitBlocked || !patientId || isPickerResolving}
+                            disabled={isSubmitting || isSubmitBlocked || !patientId || isPickerResolving || (fencedOps.length > 0 && !fencedConfirmed)}
                             className="inline-flex items-center gap-1.5 rounded-control bg-primary px-5 py-2 text-xs font-bold text-white transition-colors hover:bg-primary/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                         >
                             <Check className="h-4 w-4" aria-hidden="true" />

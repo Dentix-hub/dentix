@@ -357,6 +357,8 @@ def _t026_env_and_seed(pg_t026_env, monkeypatch, tmp_path):
             "ai_logs",
             "domain_events",
             "audit_logs",
+            "doctor_commission_postings",
+            "payment_allocations",
             "payments",
             "treatments",
             "patients",
@@ -503,6 +505,32 @@ async def _load_user(
             {"tid": str(tenant_id), "uid": str(user_id)},
         )
         return (await s.execute(select(models.User).where(models.User.id == user_id))).scalars().one()
+
+
+async def _load_tenant_restore_epoch(
+    factory: async_sessionmaker[AsyncSession], tenant_id: int
+) -> int:
+    async with factory() as s:
+        await s.execute(
+            text("SELECT set_config('rls.tenant_id', :tid, true)"),
+            {"tid": str(tenant_id)},
+        )
+        epoch = await s.scalar(
+            select(models.Tenant.restore_epoch).where(models.Tenant.id == tenant_id)
+        )
+        if epoch is None:
+            raise RuntimeError(f"Missing authoritative restore_epoch for tenant {tenant_id}")
+        return int(epoch)
+
+
+def _v2_financial_confirm_headers(
+    *, idempotency_key: str, restore_epoch: int
+) -> dict[str, str]:
+    return {
+        "X-Client-Contract-Version": "2",
+        "Idempotency-Key": idempotency_key,
+        "X-Tenant-Restore-Epoch": str(restore_epoch),
+    }
 
 
 @asynccontextmanager
@@ -721,8 +749,13 @@ async def test_t026_independent_canonical_balance_parity_and_decimal_precision(
             assert (nl_res.json()["data"].get("data") or {}).get("saved") is not True
 
             # Confirm explicitly
+            t1_epoch = await _load_tenant_restore_epoch(factory, rec.tenant_id)
             conf_res = await rec_client.post(
                 f"/api/v1/ai/actions/{aid}/confirm",
+                headers=_v2_financial_confirm_headers(
+                    idempotency_key="t026-conf-200",
+                    restore_epoch=t1_epoch,
+                ),
                 json={
                     "version": 1,
                     "challenge": draft["confirmation_challenge"],
@@ -959,8 +992,13 @@ async def test_t026_provider_guesses_ambiguous_money_and_patch_reversion(
                 assert env["error"] == exp_err, (cid_req, env)
 
             # Confirm v2 Arabic fractional 250.75 payment and check exact PG storage
+            t1_epoch = await _load_tenant_restore_epoch(factory, rec.tenant_id)
             c_res = await client.post(
                 f"/api/v1/ai/actions/{g_draft['action_id']}/confirm",
+                headers=_v2_financial_confirm_headers(
+                    idempotency_key="t026-arabic-25075",
+                    restore_epoch=t1_epoch,
+                ),
                 json={
                     "version": 2,
                     "challenge": v2["confirmation_challenge"],
@@ -973,6 +1011,10 @@ async def test_t026_provider_guesses_ambiguous_money_and_patch_reversion(
             # Stale v1 challenge cannot confirm anymore
             stale = await client.post(
                 f"/api/v1/ai/actions/{g_draft['action_id']}/confirm",
+                headers=_v2_financial_confirm_headers(
+                    idempotency_key="t026-stale-try",
+                    restore_epoch=t1_epoch,
+                ),
                 json={
                     "version": 1,
                     "challenge": "stale-challenge-token-123456",
@@ -1064,6 +1106,9 @@ async def test_t026_rbac_cross_tenant_and_live_revocation(
             )
             assert xt_patch.status_code in (403, 404, 409)
 
+            t1_epoch = await _load_tenant_restore_epoch(factory, rec.tenant_id)
+            t2_epoch = await _load_tenant_restore_epoch(factory, rec_c2.tenant_id)
+
             # Live revocation 1: billing commercial capability disabled on plan -> confirm returns 403
             admin_eng = create_engine(pg_t026_env["admin_url"], future=True)
             with admin_eng.begin() as conn:
@@ -1073,6 +1118,10 @@ async def test_t026_rbac_cross_tenant_and_live_revocation(
                 )
             rev_cap = await rec_client.post(
                 f"/api/v1/ai/actions/{aid}/confirm",
+                headers=_v2_financial_confirm_headers(
+                    idempotency_key="t026-rev-cap",
+                    restore_epoch=t1_epoch,
+                ),
                 json={"version": 1, "challenge": chal, "idempotency_key": "t026-rev-cap"},
             )
             assert rev_cap.status_code == 403
@@ -1087,6 +1136,10 @@ async def test_t026_rbac_cross_tenant_and_live_revocation(
                 conn.execute(text("UPDATE users SET role = 'doctor' WHERE id = 103 AND tenant_id = 1"))
             rev_role = await rec_client.post(
                 f"/api/v1/ai/actions/{aid}/confirm",
+                headers=_v2_financial_confirm_headers(
+                    idempotency_key="t026-rev-role",
+                    restore_epoch=t1_epoch,
+                ),
                 json={"version": 1, "challenge": chal, "idempotency_key": "t026-rev-role"},
             )
             assert rev_role.status_code == 403
@@ -1096,6 +1149,10 @@ async def test_t026_rbac_cross_tenant_and_live_revocation(
         async with _http_client_for_user(factory, rec_c2) as c2_client:
             xt_conf = await c2_client.post(
                 f"/api/v1/ai/actions/{aid}/confirm",
+                headers=_v2_financial_confirm_headers(
+                    idempotency_key="t026-xt-confirm",
+                    restore_epoch=t2_epoch,
+                ),
                 json={"version": 1, "challenge": chal, "idempotency_key": "t026-xt-confirm"},
             )
             assert xt_conf.status_code in (403, 404)
@@ -1154,10 +1211,16 @@ async def test_t026_fault_before_commit_replay_and_concurrent_confirmations(
                 raise RuntimeError("synthetic_fault_before_commit")
 
             monkeypatch.setattr(EventService, "emit_event", staticmethod(_boom))
+            fault_epoch = await _load_tenant_restore_epoch(factory, rec.tenant_id)
+            fault_key = str(uuid.uuid4())
             with pytest.raises(RuntimeError, match="synthetic_fault_before_commit"):
                 await client.post(
                     f"/api/v1/ai/actions/{aid}/confirm",
-                    json={"version": 1, "challenge": chal, "idempotency_key": "t026-idem-fault"},
+                    headers=_v2_financial_confirm_headers(
+                        idempotency_key=fault_key,
+                        restore_epoch=fault_epoch,
+                    ),
+                    json={"version": 1, "challenge": chal, "idempotency_key": fault_key},
                 )
             monkeypatch.setattr(EventService, "emit_event", orig_emit)
 
@@ -1185,14 +1248,23 @@ async def test_t026_fault_before_commit_replay_and_concurrent_confirmations(
             aid2 = draft2["action_id"]
             chal2 = draft2["confirmation_challenge"]
             calls_before = mock_create.await_count
+            conc_epoch = await _load_tenant_restore_epoch(factory, rec.tenant_id)
 
             r1, r2 = await asyncio.gather(
                 client.post(
                     f"/api/v1/ai/actions/{aid2}/confirm",
+                    headers=_v2_financial_confirm_headers(
+                        idempotency_key="t026-conc-k1",
+                        restore_epoch=conc_epoch,
+                    ),
                     json={"version": 1, "challenge": chal2, "idempotency_key": "t026-conc-k1"},
                 ),
                 client.post(
                     f"/api/v1/ai/actions/{aid2}/confirm",
+                    headers=_v2_financial_confirm_headers(
+                        idempotency_key="t026-conc-k2",
+                        restore_epoch=conc_epoch,
+                    ),
                     json={"version": 1, "challenge": chal2, "idempotency_key": "t026-conc-k2"},
                 ),
             )
@@ -1213,6 +1285,10 @@ async def test_t026_fault_before_commit_replay_and_concurrent_confirmations(
             )
             replay = await client.post(
                 f"/api/v1/ai/actions/{aid2}/confirm",
+                headers=_v2_financial_confirm_headers(
+                    idempotency_key=winner_key,
+                    restore_epoch=conc_epoch,
+                ),
                 json={"version": 1, "challenge": chal2, "idempotency_key": winner_key},
             )
             assert replay.status_code == 200, replay.text

@@ -3,7 +3,7 @@ Users Router
 Handles user management within a tenant.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from typing import Annotated, List
@@ -113,8 +113,12 @@ async def update_fcm_token(
 
 
 @router.get("/me", response_model=StandardResponse[schemas.User])
-async def get_user_me(current_user: models.User = Depends(get_current_user)):
+async def get_user_me(
+    response: Response,
+    current_user: models.User = Depends(get_current_user),
+):
     """Get current user details."""
+    response.headers["Cache-Control"] = "no-store"
     return success_response(data=schemas.User.model_validate(current_user))
 
 

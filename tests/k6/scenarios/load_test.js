@@ -15,7 +15,7 @@ export const options = {
         { duration: '5m', target: 40 },
         { duration: '30s', target: 0 },
     ],
-    thresholds: config.thresholds,
+    thresholds: { ...config.thresholds, checks: ['rate==1'] },
 };
 
 function unwrapData(res) {
@@ -36,6 +36,12 @@ export default function () {
     if (!token) return;
 
     const params = getAuthHeaders(token);
+    const session = http.get(`${config.BASE_URL}/api/auth/session`, params);
+    checkNo5xx(session, 'restore epoch discovery');
+    const epoch = (unwrapData(session) || {}).restore_epoch;
+    if (!check(session, {
+        'authoritative restore epoch': (r) => r.status === 200 && Number.isSafeInteger(epoch) && epoch >= 0,
+    })) return;
 
     group('Dashboard Flow', () => {
         const resDash = http.get(`${config.BASE_URL}/api/v1/stats/dashboard`, params);
@@ -46,13 +52,13 @@ export default function () {
 
     let createdPatient = null;
     group('Patient Management', () => {
-        const resPatients = http.get(`${config.BASE_URL}/api/v1/patients/?skip=0&limit=10`, params);
+        const resPatients = http.get(`${config.BASE_URL}/api/v1/patients?skip=0&limit=10`, params);
         checkNo5xx(resPatients, 'list patients');
         check(resPatients, { 'get patients 200': (r) => r.status === 200 });
 
         const uniqueSuffix = `${__VU}-${__ITER}-${Date.now()}`;
         const resCreate = http.post(
-            `${config.BASE_URL}/api/v1/patients/`,
+            `${config.BASE_URL}/api/v1/patients`,
             JSON.stringify({
                 name: `K6 Synthetic ${uniqueSuffix}`,
                 phone: `+2010${String(Date.now()).slice(-8)}`,
@@ -62,6 +68,7 @@ export default function () {
         checkNo5xx(resCreate, 'create patient');
         if (check(resCreate, { 'create patient 200': (r) => r.status === 200 || r.status === 201 })) {
             createdPatient = unwrapData(resCreate);
+            check(createdPatient, { 'created patient identity': (p) => Boolean(p && p.id) });
         }
         sleep(1);
     });
@@ -79,7 +86,7 @@ export default function () {
             const payRes = http.post(
                 `${config.BASE_URL}/api/v1/payments`,
                 payPayload,
-                getV2FinancialHeaders(token, idemKey),
+                getV2FinancialHeaders(token, idemKey, epoch),
             );
             checkNo5xx(payRes, 'create payment');
             const paidOk = check(payRes, {
@@ -92,7 +99,12 @@ export default function () {
                 );
                 checkNo5xx(listPay, 'list payments');
                 const rows = unwrapData(listPay);
+                const receipt = unwrapData(payRes);
                 check(listPay, {
+                    'one exact persisted receipt for new patient': (r) => r.status === 200 &&
+                        Array.isArray(rows) && rows.length === 1 && receipt && receipt.id &&
+                        rows[0].id === receipt.id && rows[0].patient_id === createdPatient.id &&
+                        Number(rows[0].amount) === 100,
                     'persisted payment count >= 1': () => Array.isArray(rows) && rows.length >= 1,
                 });
             }

@@ -28,7 +28,8 @@ from backend.services.tenant_restore_coordinator import run_confirmed_restore
 from backend.services.tenant_restore_preview import confirm_restore_preview, create_restore_preview
 from scripts.ops.synthetic_pg_harness import DisposablePostgresCluster
 
-HEAD_REV = "20261226a007"
+HEAD_REV = "20261229a001"
+PREV_HEAD_REV = "20261228a001"
 KEY = b"k" * 32
 KEYS = {"current": KEY}
 INSTALLATION = "synth-pr04-install"
@@ -189,6 +190,36 @@ def test_pr04_t009_t010_t011_t012_archive_roundtrips_and_rollback():
                         max_bytes=10_000_000,
                     )
 
+                    # Compatibility check: previous head 20261228a001 archive stays importable on 20261229a001.
+                    assert PREV_HEAD_REV in supported_archive_revisions(HEAD_REV)
+                    assert not adapt_archive_version(payload, PREV_HEAD_REV).get("missing_sections")
+                    prev_head_archive = encode_archive(
+                        payload, tenant_id=94001, installation_id=INSTALLATION,
+                        schema_revision=PREV_HEAD_REV, key_id="current", key=KEY,
+                    )
+                    op_prev, conf_prev, header_prev, counts_prev, _ = await create_restore_preview(
+                        db, tenant_id=94001, actor_id=94101, archive=prev_head_archive,
+                        installation_id=INSTALLATION, keys=KEYS,
+                        supported_revisions=supported_archive_revisions(HEAD_REV),
+                        max_bytes=10_000_000,
+                    )
+                    assert header_prev["schema_revision"] == PREV_HEAD_REV
+                    assert counts_prev["patient_account_adjustments"] == 4
+                    assert counts_prev["installment_plans"] == 1
+                    assert counts_prev["installment_items"] == 2
+                    assert counts_prev["installment_payment_allocations"] == 1
+                    assert counts_prev["medical_alert_confirmations"] == 1
+                    await confirm_restore_preview(
+                        db, tenant_id=94001, actor_id=94101, operation_id=op_prev.id,
+                        confirmation=conf_prev, archive_digest=hashlib.sha256(prev_head_archive).hexdigest(),
+                    )
+                    await run_confirmed_restore(
+                        db, tenant_id=94001, operation_id=op_prev.id,
+                        installation_id=INSTALLATION, keys=KEYS,
+                        supported_revisions=supported_archive_revisions(HEAD_REV),
+                        max_bytes=10_000_000,
+                    )
+
                     # T-011: Omitted legacy section vs explicit empty list [].
                     omitted_payload = {"data": {k: v for k, v in payload["data"].items() if k != "patient_account_adjustments"}}
                     adapted_omitted = adapt_archive_version(omitted_payload, "a9b0c1d2e3f4")
@@ -280,6 +311,12 @@ def test_pr04_t009_t010_t011_t012_archive_roundtrips_and_rollback():
                 )
                 adj_rows = cur.fetchall()
                 assert len(adj_rows) == 4
+                assert [row[:3] for row in adj_rows] == [
+                    ("general_discount", Decimal("100.00"), False),
+                    ("refund", Decimal("200.00"), True),
+                    ("transfer_in", Decimal("350.00"), False),
+                    ("transfer_out", Decimal("350.00"), False),
+                ]
                 transfers = [r for r in adj_rows if r[0] in ("transfer_out", "transfer_in")]
                 assert len(transfers) == 2
                 assert transfers[0][3] == transfers[1][3] == transfer_gid
@@ -294,6 +331,27 @@ def test_pr04_t009_t010_t011_t012_archive_roundtrips_and_rollback():
                 cur.execute("SELECT COALESCE(SUM(amount), 0) FROM installment_payment_allocations WHERE tenant_id = 94001")
                 paid_amt = cur.fetchone()[0]
                 assert total_amt - paid_amt == Decimal("800.00")
+
+                # Follow remapped keys instead of assuming original IDs survived.
+                cur.execute(
+                    """
+                    SELECT p.name, i.sequence_no, i.amount, a.amount, r.receipt_number,
+                           r.amount, c.alert_key, c.procedure_ref
+                    FROM installment_plans pl
+                    JOIN patients p ON p.tenant_id = pl.tenant_id AND p.id = pl.patient_id
+                    JOIN installment_items i ON i.tenant_id = pl.tenant_id AND i.plan_id = pl.id
+                    JOIN medical_alert_confirmations c ON c.tenant_id = p.tenant_id AND c.patient_id = p.id
+                    LEFT JOIN installment_payment_allocations a
+                      ON a.tenant_id = i.tenant_id AND a.installment_item_id = i.id
+                    LEFT JOIN payments r
+                      ON r.tenant_id = a.tenant_id AND r.id = a.payment_id AND r.patient_id = p.id
+                    WHERE pl.tenant_id = 94001 ORDER BY i.sequence_no
+                    """
+                )
+                assert cur.fetchall() == [
+                    ("Pat A1", 1, Decimal("600"), Decimal("400"), 1, Decimal("400"), "drug_allergy", "ext-1"),
+                    ("Pat A1", 2, Decimal("600"), None, None, None, "drug_allergy", "ext-1"),
+                ]
 
                 # Medical alert confirmation preserved and remapped.
                 cur.execute(

@@ -41,6 +41,7 @@ export function useFinancePermissions() {
         const canWriteFinance = isAdmin || isManager || isAccountant || isReceptionist || hasPermission('financial:write') || hasPermission('financial_write') || hasPermission('FINANCIAL_WRITE');
         const canConfigFinance = isAdmin || isManager || hasPermission('system:config') || hasPermission('system_config') || hasPermission('SYSTEM_CONFIG');
         const canAdjustPatientAccount = isAdmin || isManager || hasPermission('finance:patient_account:adjust');
+        const canVoidPayment = isAdmin || isManager || isAccountant || hasPermission('finance:payment:void');
 
         // Route & Feature visibility
         const canViewOverview = isAdmin || isManager || isAccountant;
@@ -79,6 +80,7 @@ export function useFinancePermissions() {
             canWriteFinance,
             canConfigFinance,
             canAdjustPatientAccount,
+            canVoidPayment,
             canViewOverview,
             canViewExpenses,
             canViewReports,

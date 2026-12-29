@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch, AsyncMock
 from backend.core.permissions import Permission, has_permission
 from backend.ai.policy.execution_policy import policy_engine
@@ -107,9 +108,20 @@ class TestGovernanceRegression(unittest.IsolatedAsyncioTestCase):
         from backend.services.ai_service import AIService
         from backend.models.ai_audit import AILog as AIAuditLog
 
-        # Setup
-        mock_db = MagicMock()
-        mock_db.commit = AsyncMock()
+        import os
+        from cryptography.fernet import Fernet
+
+        # Scope the ephemeral encryption key to this one audit test.
+        key_env = patch.dict(os.environ, {"ENCRYPTION_KEY": Fernet.generate_key().decode("ascii")})
+        key_env.start()
+        self.addCleanup(key_env.stop)
+
+        # Setup: non-Mock async persistence double so AIService persists AILog diagnostics.
+        mock_db = SimpleNamespace(
+            add=MagicMock(),
+            commit=AsyncMock(),
+            rollback=AsyncMock(),
+        )
         mock_user = MagicMock()
         mock_user.id = 1
         mock_user.tenant_id = 1

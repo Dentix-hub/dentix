@@ -7,6 +7,7 @@ import AssistantLauncherButton from './AssistantLauncherButton';
 import { useAssistantPanelStore } from './assistantPanel.store';
 import { useAuthStore } from '@/store/auth.store';
 import { useTenantStore } from '@/store/tenant.store';
+import { resetRestoreEpochDiscovery } from '@/pwa/restoreEpoch';
 import { createAssistantTransportFake, envelope } from './assistantTransportFake';
 
 // T031 — production-path review-card checks. The real apiClient, envelope
@@ -128,8 +129,10 @@ let server;
 let transport;
 
 function installRoutes() {
+    transport.route('GET', (url) => url === '/api/auth/session', () =>
+        envelope({ id: fixture.user.id, tenant_id: fixture.user.tenant_id, restore_epoch: 0 }));
     transport.route('GET', (url) => url === '/api/v1/users/me', () =>
-        envelope({ id: fixture.user.id, tenant: { id: fixture.user.tenant_id, name: 'Synthetic Clinic', plan: 'premium' } }));
+        envelope({ id: fixture.user.id, tenant: { id: fixture.user.tenant_id, name: 'Synthetic Clinic', plan: 'premium', restore_epoch: 0 } }));
     transport.route('GET', (url) => url === '/api/v1/settings/entitlements', () => envelope(fixture.snapshot));
     transport.route('GET', (url) => url === '/api/v1/patients', () => envelope([
         { id: 1001, full_name: 'Patient A Synthetic' },
@@ -294,6 +297,8 @@ function storedContains(fragment) {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
+    resetRestoreEpochDiscovery();
     fixture.user = { id: 1, username: 'dr_one', role: 'doctor', tenant_id: 201, full_name: 'Dr One' };
     fixture.snapshot = { ...fixture.snapshot, tenant_id: 201, capacities: { ...fixture.snapshot.capacities, ai: { ...fixture.snapshot.capacities.ai, remaining_quota: 9 } } };
     fixture.snapshotRef = fixture.snapshot;

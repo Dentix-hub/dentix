@@ -1,3 +1,56 @@
+export const AI_PAYMENT_CONFIRM_OPERATION = 'ai_action.create_payment';
+export const AI_FINANCIAL_OP_OPTIONS = Symbol.for('dentix.aiFinancialOpOptions');
+
+export function attachAiFinancialOpOptions(payload, options) {
+    if (!payload || typeof payload !== 'object' || !options || typeof options !== 'object') {
+        return payload;
+    }
+    Object.defineProperty(payload, AI_FINANCIAL_OP_OPTIONS, {
+        value: options,
+        enumerable: false,
+        configurable: true,
+        writable: true,
+    });
+    return payload;
+}
+
+export function buildAiPaymentOperationId({
+    actionId,
+    draftId = null,
+    version = 1,
+    payloadDigest = null,
+} = {}) {
+    const cleanAction = encodeURIComponent(String(actionId || '').trim());
+    const cleanDraft = draftId ? encodeURIComponent(String(draftId).trim()) : 'draft';
+    const cleanVersion = Number.isInteger(Number(version)) && Number(version) >= 1 ? Number(version) : 1;
+    const rawDigest = typeof payloadDigest === 'string' ? payloadDigest.replace(/[^A-Za-z0-9]/g, '').slice(0, 16) : '';
+    const cleanDigest = rawDigest || 'nodigest';
+    return `${AI_PAYMENT_CONFIRM_OPERATION}:${cleanAction}:${cleanDraft}:v${cleanVersion}:${cleanDigest}`;
+}
+
+export function parseAiPaymentOperationId(operationId) {
+    if (typeof operationId !== 'string' || !operationId.startsWith(`${AI_PAYMENT_CONFIRM_OPERATION}:`)) {
+        return null;
+    }
+    const rest = operationId.slice(AI_PAYMENT_CONFIRM_OPERATION.length + 1);
+    const parts = rest.split(':');
+    if (parts.length < 4) return null;
+    const [rawAction, rawDraft, rawVer, rawDigest] = parts;
+    if (!rawAction || !rawVer || !rawVer.startsWith('v')) return null;
+    const version = Number(rawVer.slice(1));
+    if (!Number.isInteger(version) || version < 1) return null;
+    try {
+        return {
+            actionId: decodeURIComponent(rawAction),
+            draftId: rawDraft && rawDraft !== 'draft' ? decodeURIComponent(rawDraft) : null,
+            version,
+            payloadDigestPrefix: rawDigest && rawDigest !== 'nodigest' ? rawDigest : null,
+        };
+    } catch {
+        return null;
+    }
+}
+
 // Older assistant endpoints send only a detail string. Display only fixed,
 // known messages from that contract. Treat other details as private.
 const PUBLIC_DETAILS = new Set([
@@ -27,7 +80,8 @@ function headerErrorCode(error) {
 function errorCode(error) {
     const payload = errorPayload(error);
     return payload?.data?.safe_error_code ?? payload?.data?.outcome_code
-        ?? payload?.safe_error_code ?? payload?.outcome_code ?? payload?.error ?? payload?.error_code
+        ?? payload?.detail?.code ?? payload?.safe_error_code ?? payload?.outcome_code
+        ?? payload?.error ?? payload?.error_code ?? error?.code
         ?? headerErrorCode(error);
 }
 
@@ -96,6 +150,38 @@ const ASSISTANT_ERROR_MAP = {
         'ai_chat.errors.restore_gate_closed',
         'استعادة جلسة المساعد متوقفة مؤقتاً. ابدأ محادثة جديدة. / Assistant session restore is temporarily unavailable. Please start a new chat.',
     ],
+    restore_epoch_mismatch: [
+        'ai_chat.errors.restore_epoch_mismatch',
+        'تمت استعادة بيانات العيادة بعد إعداد هذه المسودة. تم إيقاف التأكيد دون إعادة إرسال تلقائي. يرجى المراجعة قبل إنشاء دفعة جديدة. / Clinic data was restored after this draft was prepared. Confirmation was stopped without auto-retry.',
+    ],
+    restore_epoch_unavailable: [
+        'ai_chat.errors.restore_epoch_unavailable',
+        'تعذر التحقق من نسخة استعادة العيادة من الخادم. تم إيقاف العملية دون إرسال. / Unable to verify the clinic restore epoch from the server. Operation aborted before sending.',
+    ],
+    restore_epoch_unknown: [
+        'ai_chat.errors.restore_epoch_unknown',
+        'تعذر التحقق من نسخة استعادة السجل السابق لهذه الدفعة. يرجى المراجعة اليدوية قبل إعادة المحاولة. / The stored confirmation record has no verified restore epoch. Please reconcile manually before retrying.',
+    ],
+    operation_fenced_reconciliation_required: [
+        'ai_chat.errors.operation_fenced',
+        'توجد محاولة دفع سابقة موقوفة للمراجعة بعد استعادة بيانات العيادة. / A previous payment attempt is fenced for manual review after a clinic restore.',
+    ],
+    recovery_storage_unavailable: [
+        'ai_chat.errors.recovery_storage_unavailable',
+        'تعذر الوصول إلى مساحة الاسترداد الآمنة في المتصفح. تم إيقاف العملية قبل الإرسال. / Browser recovery storage is unavailable. Operation aborted before sending.',
+    ],
+    operation_recovery_conflict: [
+        'ai_chat.errors.operation_recovery_conflict',
+        'تعارضت عملية الدفع مع سجل استرداد موجود. يرجى المراجعة اليدوية. / Payment confirmation conflicts with an existing recovery record.',
+    ],
+    client_upgrade_required: [
+        'ai_chat.errors.client_upgrade_required',
+        'يتطلب تأكيد الدفعة تحديث التطبيق وإرسال رقم نسخة الاستعادة ومفتاح المنع المكرر. / Payment confirmation requires an updated client with restore epoch and idempotency headers.',
+    ],
+    financial_intent_reconciliation_required: [
+        'ai_chat.errors.reconciliation_required',
+        'يتطلب سجل هذه الدفعة مراجعة يدوية قبل إعادة المحاولة. / This payment record requires manual reconciliation before retrying.',
+    ],
 };
 
 export function isProviderCapacityError(error) {
@@ -144,6 +230,11 @@ export function visibleAssistantErrorMessage(error, t, fallbackKey = 'ai_chat.ch
     }
     if (['failed', 'uncertain', 'expired', 'cancelled', 'superseded', 'executing', 'execution_deferred'].includes(status)) {
         return t(`ai_chat.action_draft.states.${status}`);
+    }
+    if (error?.response?.status === 426) {
+        return t('ai_chat.errors.client_upgrade_required', {
+            defaultValue: 'Payment confirmation requires an updated client with restore epoch and idempotency headers.',
+        });
     }
     if (error?.response?.status === 503) {
         return t('ai_chat.errors.service_unavailable', {

@@ -19,8 +19,9 @@ Flow:
 5. Clean up tenant context in finally block
 """
 
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
+from starlette.datastructures import Headers
+from starlette.requests import cookie_parser
+from starlette.types import ASGIApp, Receive, Scope, Send
 from backend.core.tenancy import (
     set_current_tenant_id,
     reset_current_tenant_id,
@@ -61,8 +62,15 @@ def _tenant_id_from_signed_token(token: str) -> int | None:
     return tenant_id
 
 
-class TenantMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
+class TenantMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
         # Always start with clean tenant context
         reset_current_tenant_id()
         set_super_admin_bypass(False)
@@ -70,10 +78,11 @@ class TenantMiddleware(BaseHTTPMiddleware):
         try:
             # Public plan-share routes authenticate strictly by the path token;
             # ignore session credentials so get_async_db always uses a NOBYPASSRLS RLS session.
-            if not request.url.path.startswith("/api/v1/public/plan-share/"):
+            if not scope.get("path", "").startswith("/api/v1/public/plan-share/"):
                 # Prefer the Authorization header, then fall back to the signed
                 # httpOnly cookie used by the web client.
-                auth_header = request.headers.get("Authorization")
+                headers = Headers(scope=scope)
+                auth_header = headers.get("authorization")
                 tenant_id = None
                 super_admin_bypass = False
                 if auth_header and auth_header.startswith("Bearer "):
@@ -81,11 +90,15 @@ class TenantMiddleware(BaseHTTPMiddleware):
                         auth_header.split(" ")[1]
                     )
                 if tenant_id is None and not super_admin_bypass:
-                    cookie_token = request.cookies.get(_ACCESS_TOKEN_COOKIE)
-                    if cookie_token:
-                        tenant_id, super_admin_bypass = _request_scope_from_signed_token(
-                            cookie_token
+                    cookie_header = headers.get("cookie")
+                    if cookie_header:
+                        cookie_token = cookie_parser(cookie_header).get(
+                            _ACCESS_TOKEN_COOKIE
                         )
+                        if cookie_token:
+                            tenant_id, super_admin_bypass = (
+                                _request_scope_from_signed_token(cookie_token)
+                            )
 
                 if tenant_id is not None:
                     set_current_tenant_id(tenant_id)
@@ -95,8 +108,7 @@ class TenantMiddleware(BaseHTTPMiddleware):
                     # revalidates the signed identity and its stored database role.
                     set_super_admin_bypass(True)
 
-            response = await call_next(request)
-            return response
+            await self.app(scope, receive, send)
         finally:
             # CRITICAL: Always clear tenant context after request
             # to prevent context bleeding across async tasks

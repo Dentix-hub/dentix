@@ -1,6 +1,11 @@
 import pytest
 from unittest.mock import MagicMock, AsyncMock, patch
-from backend.services.patient_service import PatientService
+from backend.services.patient_service import (
+    PatientService,
+    PatientVersionConflictError,
+    PatientVersionInvalidError,
+    PatientVersionRequiredError,
+)
 from backend.schemas.patient import PatientCreate, PatientUpdate
 from backend.models.patient import Patient
 
@@ -110,10 +115,10 @@ async def test_get_patient_not_found(patient_service, mock_db_session):
 
 
 async def test_update_patient_success(patient_service, mock_db_session, mock_policy_engine):
-    """Test successful patient update."""
+    """Test successful patient update with valid version and atomic increment."""
     # Setup
-    update_data = PatientUpdate(name="Bob Updated")
-    existing_patient = Patient(id=1, name="Bob", tenant_id=1)
+    update_data = PatientUpdate(name="Bob Updated", version=1)
+    existing_patient = Patient(id=1, name="Bob", tenant_id=1, version=1)
 
     mock_result = MagicMock()
     mock_result.scalars.return_value.first.return_value = existing_patient
@@ -128,7 +133,80 @@ async def test_update_patient_success(patient_service, mock_db_session, mock_pol
 
     # Assert
     assert existing_patient.name == "Bob Updated"
+    assert existing_patient.version == 2
     mock_db_session.commit.assert_called_once()
+
+
+async def test_update_patient_missing_version_rejected(patient_service, mock_db_session, mock_policy_engine):
+    """Omitted or null version must raise PatientVersionRequiredError without mutating."""
+    mock_policy_engine.get_policy.return_value = MagicMock(allowed_fields=["name", "medical_history"])
+
+    for payload in (PatientUpdate(name="Bob"), PatientUpdate(name="Bob", version=None)):
+        with pytest.raises(PatientVersionRequiredError):
+            await patient_service.update_patient(
+                patient_id=1, updates=payload, updater_role="doctor"
+            )
+    mock_db_session.commit.assert_not_called()
+
+
+def test_patient_update_rejects_invalid_version_values():
+    """Bool, float, string, zero, and negative versions must fail validation."""
+    for bad_ver in (True, False, 0, -1, 1.5, "1", "abc", ""):
+        with pytest.raises(ValueError):
+            PatientUpdate.model_validate({"phone": "01012345678", "version": bad_ver})
+
+
+async def test_update_patient_stale_version_conflict(patient_service, mock_db_session, mock_policy_engine):
+    """Stale version raises PatientVersionConflictError with current_version and zero mutation."""
+    existing_patient = Patient(id=1, name="Bob", medical_history="Penicillin allergy", tenant_id=1, version=3)
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.first.return_value = existing_patient
+    mock_db_session.execute.return_value = mock_result
+    mock_policy_engine.get_policy.return_value = MagicMock(allowed_fields=["medical_history"])
+
+    with pytest.raises(PatientVersionConflictError) as exc:
+        await patient_service.update_patient(
+            patient_id=1,
+            updates=PatientUpdate(medical_history="", version=2),
+            updater_role="doctor",
+        )
+    assert exc.value.current_version == 3
+    assert existing_patient.medical_history == "Penicillin allergy"
+    assert existing_patient.version == 3
+    mock_db_session.commit.assert_not_called()
+
+
+async def test_update_patient_receptionist_mixed_payload_forbidden_even_without_version(
+    patient_service, mock_db_session, mock_policy_engine
+):
+    """Receptionist mixed payload with clinical fields fails with PermissionError before version checks."""
+    mock_policy_engine.get_policy.return_value = MagicMock(
+        allowed_fields=["phone", "medical_history", "notes"]
+    )
+    with pytest.raises(PermissionError):
+        await patient_service.update_patient(
+            patient_id=1,
+            updates=PatientUpdate(phone="01099999999", medical_history=""),
+            updater_role="receptionist",
+        )
+    mock_db_session.commit.assert_not_called()
+
+
+async def test_update_patient_service_rejects_invalid_version_directly(
+    patient_service, mock_db_session, mock_policy_engine
+):
+    """Direct callers bypassing Pydantic validation still hit PatientVersionInvalidError."""
+    mock_policy_engine.get_policy.return_value = MagicMock(allowed_fields=["phone"])
+    bad_update = PatientUpdate.model_construct(
+        _fields_set={"phone", "version"}, phone="01099999999", version=True
+    )
+    with pytest.raises(PatientVersionInvalidError):
+        await patient_service.update_patient(
+            patient_id=1,
+            updates=bad_update,
+            updater_role="doctor",
+        )
+    mock_db_session.commit.assert_not_called()
 
 
 def test_patient_update_empty_strings_coerced_to_none():

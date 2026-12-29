@@ -33,7 +33,17 @@ from backend.services.patient_access_service import (
     visible_patient_ids_query,
 )
 from backend.services.cache_service import invalidate_dashboard_cache
-from backend.services.financial_intent_service import FinancialIntentError, FinancialIntentService
+from backend.core.tenant_context import require_tenant_id
+from backend.services.financial_intent_service import (
+    FinancialIntentError,
+    FinancialIntentService,
+    raise_reconciliation_missing,
+    require_exact_money_match,
+    require_optional_datetime_match,
+    require_optional_money_match,
+    require_optional_positive_int_match,
+    require_positive_int_ref,
+)
 
 router = APIRouter()
 TREATMENT_LINK_PREFIX = "Link:LabOrder:"
@@ -839,52 +849,128 @@ async def create_lab_payment(
     db: AsyncSession = Depends(get_async_db),
     current_user: models.User = Depends(require_permission(Permission.FINANCIAL_WRITE)),
 ):
+    tenant_id = require_tenant_id(current_user)
     idempotency_key = enforce_v2_financial_write_contract(
         request,
         operation="lab_payment.create",
     )
     expected_restore_epoch = parse_restore_epoch_header(request)
     intent = None
-    if idempotency_key and current_user.tenant_id:
+    explicit_date = payment.date if "date" in payment.model_fields_set else None
+    intent_payload = payment.model_dump(mode="python")
+    if explicit_date is None:
+        intent_payload["date"] = None
+    if idempotency_key:
         try:
             resolution = await FinancialIntentService.reserve_or_replay(
                 db,
-                tenant_id=current_user.tenant_id,
+                tenant_id=tenant_id,
                 actor_id=current_user.id,
                 operation="lab_payment.create",
                 target_id=str(lab_id),
                 idempotency_key=idempotency_key,
-                payload=payment.model_dump(mode="python"),
+                payload=intent_payload,
                 expected_restore_epoch=expected_restore_epoch,
             )
         except FinancialIntentError as exc:
             await db.rollback()
-            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+            raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
         if resolution.replayed:
-            lp_id = (resolution.result_ref or {}).get("lab_payment_id")
-            orig = (
-                await db.execute(
-                    select(models.LabPayment).where(
-                        models.LabPayment.id == lp_id,
-                        models.LabPayment.tenant_id == current_user.tenant_id,
-                    )
+            try:
+                lp_id = require_positive_int_ref(
+                    resolution.result_ref,
+                    "lab_payment_id",
+                    operation="lab_payment.create",
                 )
-            ).scalars().first()
-            return success_response(orig if orig else resolution.result_ref)
+                require_optional_positive_int_match(
+                    resolution.result_ref,
+                    "laboratory_id",
+                    lab_id,
+                    operation="lab_payment.create",
+                )
+                orig = (
+                    await db.execute(
+                        select(models.LabPayment).where(
+                            models.LabPayment.id == lp_id,
+                            models.LabPayment.tenant_id == tenant_id,
+                            models.LabPayment.laboratory_id == lab_id,
+                        )
+                    )
+                ).scalars().first()
+                if orig is None:
+                    raise_reconciliation_missing("lab_payment.create")
+                require_exact_money_match(
+                    payment.amount,
+                    orig.amount,
+                    operation="lab_payment.create",
+                )
+                require_optional_datetime_match(
+                    explicit_date,
+                    orig.date,
+                    operation="lab_payment.create",
+                )
+                if (orig.method or "").strip().lower() != (payment.method or "").strip().lower():
+                    raise_reconciliation_missing("lab_payment.create")
+                if orig.notes != payment.notes:
+                    raise_reconciliation_missing("lab_payment.create")
+                require_optional_money_match(
+                    resolution.result_ref,
+                    "amount",
+                    orig.amount,
+                    operation="lab_payment.create",
+                )
+            except FinancialIntentError as exc:
+                await db.rollback()
+                raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
+            return success_response(orig)
         intent = resolution.intent
+    elif expected_restore_epoch is not None:
+        try:
+            await FinancialIntentService.verify_restore_gate_and_epoch(
+                db,
+                tenant_id=tenant_id,
+                expected_restore_epoch=expected_restore_epoch,
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=exc.to_detail(),
+            ) from exc
 
+    lab_service = LabService(db, tenant_id)
     try:
-        db_payment = await LabService(db, current_user.tenant_id).create_lab_payment(lab_id, payment)
+        if intent is not None:
+            db_payment = await lab_service.create_lab_payment(
+                lab_id,
+                payment,
+                commit=False,
+                defer_post_commit_effects=True,
+            )
+            await lab_service.complete_financial_intent(
+                intent,
+                {
+                    "lab_payment_id": db_payment.id,
+                    "laboratory_id": lab_id,
+                    "amount": str(db_payment.amount),
+                },
+                commit=True,
+                defer_post_commit_effects=True,
+            )
+        else:
+            db_payment = await lab_service.create_lab_payment(
+                lab_id,
+                payment,
+                commit=True,
+                defer_post_commit_effects=True,
+            )
     except LabServiceError as exc:
         await db.rollback()
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    if intent is not None:
-        await LabService(db, current_user.tenant_id).complete_financial_intent(
-            intent,
-            {"lab_payment_id": db_payment.id, "laboratory_id": lab_id, "amount": str(db_payment.amount)},
-        )
-    else:
-        invalidate_dashboard_cache(current_user.tenant_id)
+    except Exception:
+        await db.rollback()
+        raise
+    invalidate_dashboard_cache(tenant_id)
     return success_response(db_payment)
 
 

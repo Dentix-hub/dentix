@@ -1,3 +1,4 @@
+import asyncio
 import os
 from typing import List
 from fastapi import (
@@ -41,6 +42,38 @@ from datetime import datetime, timedelta, timezone
 logger = logging.getLogger("smart_clinic")
 
 router = APIRouter()
+
+
+def _extract_loaded_tenant_restore_epoch(user: models.User) -> int | None:
+    """Extract a validated non-negative restore_epoch from an already-loaded tenant."""
+    if getattr(user, "tenant_id", None) is None:
+        return None
+    tenant_obj = getattr(user, "tenant", None)
+    raw_epoch = getattr(tenant_obj, "restore_epoch", None) if tenant_obj is not None else None
+    if isinstance(raw_epoch, int) and not isinstance(raw_epoch, bool) and raw_epoch >= 0:
+        return int(raw_epoch)
+    return None
+
+
+async def resolve_authoritative_restore_epoch(
+    db: AsyncSession,
+    current_user: models.User,
+) -> int | None:
+    """Return authoritative tenant restore_epoch without guessing 0 when unknown."""
+    tenant_id = getattr(current_user, "tenant_id", None)
+    if tenant_id is None:
+        return None
+
+    stmt = (
+        select(models.Tenant.restore_epoch)
+        .where(models.Tenant.id == tenant_id)
+        .execution_options(populate_existing=True)
+    )
+    epoch = (await db.execute(stmt)).scalar_one_or_none()
+    if isinstance(epoch, int) and not isinstance(epoch, bool) and epoch >= 0:
+        return int(epoch)
+
+    return _extract_loaded_tenant_restore_epoch(current_user)
 
 # Cookie security settings
 _COOKIE_SECURE = os.getenv("ENVIRONMENT", "development").lower() == "production"
@@ -201,12 +234,23 @@ async def login_for_access_token(
                     await scoped_db.commit()
 
         # 3. Verify Credentials
+        # Release any pooled DB connection held from pre-auth checks before
+        # running CPU-bound bcrypt off the event loop so logins never pin pool
+        # slots idle across password verification.
+        hashed_password = user.hashed_password if user else None
+        if hasattr(db, "expunge_all"):
+            db.expunge_all()
+        if hasattr(db, "rollback"):
+            await db.rollback()
+
         # Use explicit check to distinguish generic errors from bad password
         is_valid = False
         try:
             if user:
-                is_valid = auth.verify_password(
-                    form_data.password, user.hashed_password
+                is_valid = await asyncio.to_thread(
+                    auth.verify_password,
+                    form_data.password,
+                    hashed_password,
                 )
         except Exception as hash_err:
             logger.error(f"Password Hashing Error: {hash_err}")
@@ -305,10 +349,11 @@ async def login_for_access_token(
         # revokes this device; security-wide actions still use revoke_all_user_sessions.
         session_id = str(uuid.uuid4())
 
-        async with post_auth_write_scope(db, user) as (scoped_db, scoped_user):
-            scoped_user.failed_login_attempts = 0
-            scoped_user.account_locked_until = None
-            await scoped_db.commit()
+        if user.failed_login_attempts != 0 or user.account_locked_until is not None:
+            async with post_auth_write_scope(db, user) as (scoped_db, scoped_user):
+                scoped_user.failed_login_attempts = 0
+                scoped_user.account_locked_until = None
+                await scoped_db.commit()
 
         access_token = auth.create_access_token(
             data={
@@ -359,6 +404,7 @@ async def login_for_access_token(
                     "email": user.email,
                     "role": user.role,
                     "tenant_id": str(user.tenant_id) if user.tenant_id else None,
+                    "restore_epoch": _extract_loaded_tenant_restore_epoch(user),
                 },
                 "session_id": session_id,
             }
@@ -476,6 +522,7 @@ async def refresh_token(
                     "email": user.email,
                     "role": user.role,
                     "tenant_id": str(user.tenant_id) if user.tenant_id else None,
+                    "restore_epoch": _extract_loaded_tenant_restore_epoch(user),
                 },
                 "session_id": sid,
             }
@@ -497,17 +544,24 @@ async def refresh_token(
 
 
 @router.get("/session")
-async def get_auth_session(current_user: models.User = Depends(get_current_user)):
+async def get_auth_session(
+    response: Response,
+    current_user: models.User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
     """Get the current authenticated user's session details."""
     from backend.core.response import success_response
     from backend.core.permissions import resolve_user_module_access, resolve_user_permissions
 
+    response.headers["Cache-Control"] = "no-store"
+    restore_epoch = await resolve_authoritative_restore_epoch(db, current_user)
     return success_response(
         data={
             "id": current_user.id,
             "name": current_user.full_name or current_user.username,
             "role": current_user.role,
             "tenant_id": current_user.tenant_id,
+            "restore_epoch": restore_epoch,
             "effective_permissions": sorted(
                 permission.value for permission in resolve_user_permissions(current_user)
             ),
@@ -692,6 +746,7 @@ async def login_2fa(
                     "email": user.email,
                     "role": user.role,
                     "tenant_id": str(user.tenant_id) if user.tenant_id else None,
+                    "restore_epoch": _extract_loaded_tenant_restore_epoch(user),
                 },
                 "session_id": session_id,
             }

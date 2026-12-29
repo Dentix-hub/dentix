@@ -206,6 +206,23 @@ def test_pr15_t045_t046_t047_on_pg15(monkeypatch):
                     val_after = await svc.get_stock_valuation(150001, material_id=150302, db=s)
                     assert val_after["total_value"] == Decimal("1300.00")
 
+                    # Edit the same treatment to 110 units, then undo the edit.
+                    await svc.consume_stock(
+                        material_id=150302, quantity=110, tenant_id=150001,
+                        user_id=150101, reference_id="TREATMENT:501", db=s, commit=True,
+                    )
+                    edited = await svc.get_stock_valuation(150001, material_id=150302, db=s)
+                    assert edited["total_value"] == Decimal("720.00")
+                    await svc.reverse_stock_by_reference("TREATMENT:501", user_id=150101, db=s)
+                    await s.commit()
+                    for batch in (b1_item.batch_id, b2_item.batch_id):
+                        restored = await s.scalar(
+                            select(func.sum(models.StockItem.quantity)).where(
+                                models.StockItem.tenant_id == 150001, models.StockItem.batch_id == batch
+                            )
+                        )
+                        assert Decimal(str(restored)) == Decimal("100.0000")
+
                     # Waste & count correction reject negative stock
                     await svc.record_waste(b1_item.id, Decimal("1"), "damaged", 150001, 150101, db=s)
                     await svc.record_count_correction(b1_item.id, Decimal("1"), "recount", 150001, 150101, db=s)

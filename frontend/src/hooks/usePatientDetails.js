@@ -10,6 +10,7 @@ import {
     getPatientPayments,
     getAttachments,
     createPayment,
+    voidPayment,
     deletePayment,
     getPatientLabOrders,
     getPatientClinicalPlans,
@@ -163,6 +164,7 @@ export function useCreatePayment() {
     const queryClient = useQueryClient();
 
     return useMutation({
+        networkMode: 'always',
         mutationFn: createPayment,
         onMutate: async (newPayment) => {
             const patientId = newPayment.patient_id;
@@ -222,12 +224,79 @@ export function useCreatePayment() {
 }
 
 /**
+ * Hook for auditably voiding a payment while preserving its receipt row.
+ */
+export function useVoidPayment() {
+    const queryClient = useQueryClient();
+
+    return useMutation({
+        networkMode: 'always',
+        mutationFn: ({ paymentId, reason = null, options = {} }) =>
+            voidPayment(paymentId, reason, options),
+        onMutate: async ({ paymentId, patientId, reason = null }) => {
+            const keys = getNormalizedPatientKeys(patientId);
+            const previousByKey = [];
+
+            for (const keyId of keys) {
+                await queryClient.cancelQueries({ queryKey: ['patient', keyId, 'payments'] });
+                const prev = queryClient.getQueryData(['patient', keyId, 'payments']);
+                if (Array.isArray(prev)) {
+                    previousByKey.push([keyId, prev]);
+                    queryClient.setQueryData(['patient', keyId, 'payments'], (old) =>
+                        Array.isArray(old)
+                            ? old.map((p) => (
+                                Number(p.id) === Number(paymentId)
+                                    ? {
+                                        ...p,
+                                        is_voided: true,
+                                        void_reason: reason ?? p.void_reason,
+                                    }
+                                    : p
+                            ))
+                            : old,
+                    );
+                }
+            }
+
+            return { previousByKey, patientId };
+        },
+        onError: (err, variables, context) => {
+            if (context?.previousByKey) {
+                for (const [keyId, prev] of context.previousByKey) {
+                    queryClient.setQueryData(['patient', keyId, 'payments'], prev);
+                }
+            }
+        },
+        onSettled: async (data, err, variables, context) => {
+            const normalizedKeys = getNormalizedPatientKeys(context?.patientId ?? variables?.patientId);
+            const installmentIds = new Set();
+            for (const keyId of normalizedKeys) {
+                queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'payments'] });
+                queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'adjustments'] });
+                queryClient.invalidateQueries({ queryKey: ['patient', keyId] });
+                installmentIds.add(String(keyId));
+            }
+            const installmentRefetches = Array.from(installmentIds).map((strId) =>
+                queryClient.invalidateQueries({ queryKey: ['patient-installments', strId] }),
+            );
+            queryClient.invalidateQueries({ queryKey: ['installments-due'] });
+            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
+            queryClient.invalidateQueries({ queryKey: queryKeys.todayPayments });
+            queryClient.invalidateQueries({ queryKey: queryKeys.todayDebtors });
+            queryClient.invalidateQueries({ queryKey: financeKeys.all });
+            await Promise.all(installmentRefetches);
+        },
+    });
+}
+
+/**
  * Hook for deleting a payment with optimistic update
  */
 export function useDeletePayment() {
     const queryClient = useQueryClient();
 
     return useMutation({
+        networkMode: 'always',
         mutationFn: ({ paymentId }) => deletePayment(paymentId),
         onMutate: async ({ paymentId, patientId }) => {
             const keys = getNormalizedPatientKeys(patientId);
@@ -783,6 +852,7 @@ export function usePatientAccountAdjustments(
 export function useCreatePatientGeneralDiscount() {
     const queryClient = useQueryClient();
     return useMutation({
+        networkMode: 'always',
         mutationFn: (data) => createPatientGeneralDiscount(data),
         onSettled: (_data, _err, variables) => {
             invalidatePatientAccountQueries(queryClient, [variables?.patient_id]);
@@ -793,6 +863,7 @@ export function useCreatePatientGeneralDiscount() {
 export function useCreatePatientRefund() {
     const queryClient = useQueryClient();
     return useMutation({
+        networkMode: 'always',
         mutationFn: (data) => createPatientRefund(data),
         onSettled: (_data, _err, variables) => {
             invalidatePatientAccountQueries(queryClient, [variables?.patient_id]);
@@ -803,6 +874,7 @@ export function useCreatePatientRefund() {
 export function useCreatePatientCreditTransfer() {
     const queryClient = useQueryClient();
     return useMutation({
+        networkMode: 'always',
         mutationFn: (data) => createPatientCreditTransfer(data),
         onSettled: (_data, _err, variables) => {
             invalidatePatientAccountQueries(queryClient, [
@@ -816,6 +888,7 @@ export function useCreatePatientCreditTransfer() {
 export function useVoidPatientAccountAdjustment() {
     const queryClient = useQueryClient();
     return useMutation({
+        networkMode: 'always',
         mutationFn: ({ adjustmentId, reason }) =>
             voidPatientAccountAdjustment(adjustmentId, reason),
         onSettled: (res, _err, variables) => {
