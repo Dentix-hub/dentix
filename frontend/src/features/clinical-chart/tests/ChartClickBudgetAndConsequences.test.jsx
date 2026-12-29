@@ -114,6 +114,7 @@ vi.mock('@/hooks/usePatientDetails', () => ({
     useDeleteClinicalAttachmentLink: () => ({ mutateAsync: vi.fn(), isPending: false }),
     usePatientCareSessions: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
     useCreatePayment: () => ({ mutateAsync: vi.fn() }),
+    useVoidPayment: () => ({ mutateAsync: vi.fn() }),
     useDeletePayment: () => ({ mutateAsync: vi.fn() }),
     useTenantFeatures: () => ({ data: mockTenantFeatures, isLoading: false }),
     usePatientClinicalPlans: () => ({ data: mockClinicalPlansData, isLoading: false }),
