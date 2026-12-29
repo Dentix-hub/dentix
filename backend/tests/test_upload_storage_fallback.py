@@ -1,6 +1,9 @@
 from io import BytesIO
 from types import SimpleNamespace
 
+import pytest
+from fastapi import HTTPException
+
 from backend.routers import upload as upload_router
 
 
@@ -8,19 +11,9 @@ def _upload_file():
     return SimpleNamespace(file=BytesIO(b"attachment-bytes"))
 
 
-def _clear_cloudinary_env(monkeypatch):
-    for key in upload_router._CLOUDINARY_ENV_KEYS:
-        monkeypatch.delenv(key, raising=False)
-
-
-def test_partial_cloudinary_configuration_uses_local_storage(monkeypatch):
-    _clear_cloudinary_env(monkeypatch)
-    monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "configured-name-only")
-
-    def unexpected_cloud_upload(*args, **kwargs):
-        raise AssertionError("Cloudinary must not be called with partial credentials")
-
-    monkeypatch.setattr(upload_router.cloudinary.uploader, "upload", unexpected_cloud_upload)
+def test_non_production_without_durable_flag_uses_local_storage(monkeypatch):
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("REQUIRE_DURABLE_UPLOADS", raising=False)
     monkeypatch.setattr(
         upload_router,
         "save_file_locally",
@@ -34,17 +27,12 @@ def test_partial_cloudinary_configuration_uses_local_storage(monkeypatch):
     assert stored == "tenant_7/local.png"
 
 
-def test_cloudinary_response_without_secure_url_refuses_non_durable_fallback(monkeypatch):
-    import pytest
-    from fastapi import HTTPException
-
-    for key in upload_router._CLOUDINARY_ENV_KEYS:
-        monkeypatch.setenv(key, f"value-for-{key.lower()}")
-
-    monkeypatch.setattr(upload_router.cloudinary.uploader, "upload", lambda *a, **k: {})
+def test_production_refuses_non_durable_local_fallback_without_google_drive(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("REQUIRE_DURABLE_UPLOADS", raising=False)
 
     def unexpected_local_save(**kwargs):
-        raise AssertionError("Configured cloud storage failure must never silently fall back locally")
+        raise AssertionError("Production must never fall back to non-durable local storage")
 
     monkeypatch.setattr(upload_router, "save_file_locally", unexpected_local_save)
 
@@ -54,26 +42,44 @@ def test_cloudinary_response_without_secure_url_refuses_non_durable_fallback(mon
         )
 
     assert exc_info.value.status_code == 503
-    assert exc_info.value.detail["code"] == "durable_storage_unavailable"
+    assert exc_info.value.detail["code"] == "google_drive_storage_required"
 
 
-def test_complete_cloudinary_configuration_uses_secure_url(monkeypatch):
-    for key in upload_router._CLOUDINARY_ENV_KEYS:
-        monkeypatch.setenv(key, f"value-for-{key.lower()}")
-
-    monkeypatch.setattr(
-        upload_router.cloudinary.uploader,
-        "upload",
-        lambda *a, **k: {"secure_url": "https://cdn.example.test/attachment.png"},
-    )
+def test_require_durable_uploads_flag_refuses_local_fallback(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "staging")
+    monkeypatch.setenv("REQUIRE_DURABLE_UPLOADS", "1")
 
     def unexpected_local_save(**kwargs):
-        raise AssertionError("Local storage must not run after a valid cloud upload")
+        raise AssertionError("Durable-upload enforcement must refuse local fallback")
 
     monkeypatch.setattr(upload_router, "save_file_locally", unexpected_local_save)
 
-    stored = upload_router._store_attachment_content(
-        file=_upload_file(), safe_filename="safe.png", tenant_id=9
+    with pytest.raises(HTTPException) as exc_info:
+        upload_router._store_attachment_content(
+            file=_upload_file(), safe_filename="safe.png", tenant_id=9
+        )
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.detail["code"] == "google_drive_storage_required"
+
+
+def test_legacy_cloudinary_env_is_ignored_for_uploads(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.delenv("REQUIRE_DURABLE_UPLOADS", raising=False)
+    monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "legacy-demo")
+    monkeypatch.setenv("CLOUDINARY_API_KEY", "legacy-key")
+    monkeypatch.setenv("CLOUDINARY_API_SECRET", "legacy-secret")
+
+    assert not hasattr(upload_router, "cloudinary")
+
+    monkeypatch.setattr(
+        upload_router,
+        "save_file_locally",
+        lambda **kwargs: "tenant_10/local.png",
     )
 
-    assert stored == "https://cdn.example.test/attachment.png"
+    stored = upload_router._store_attachment_content(
+        file=_upload_file(), safe_filename="safe.png", tenant_id=10
+    )
+
+    assert stored == "tenant_10/local.png"

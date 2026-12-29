@@ -367,21 +367,24 @@ def test_pr04_t009_t010_t011_t012_archive_roundtrips_and_rollback():
 def test_pr04_t013_durable_upload_refusal_and_missing_object_diagnostics(monkeypatch):
     fake_file = SimpleNamespace(file=io.BytesIO(b"fake-bytes"))
 
-    # Case 1: Configured cloud fails -> must raise 503, never silent local fallback.
+    def _unexpected_local_save(**kwargs):
+        raise AssertionError("Durable storage enforcement must never silently fall back locally")
+
+    monkeypatch.setattr(upload_router, "save_file_locally", _unexpected_local_save)
+
+    # Case 1: Production without Google Drive -> must raise 503, ignoring legacy Cloudinary env vars.
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("REQUIRE_DURABLE_UPLOADS", raising=False)
     monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "demo")
     monkeypatch.setenv("CLOUDINARY_API_KEY", "key")
     monkeypatch.setenv("CLOUDINARY_API_SECRET", "secret")
-
-    def _fail_upload(*args, **kwargs):
-        raise RuntimeError("cloud unavailable")
-
-    monkeypatch.setattr(upload_router.cloudinary.uploader, "upload", _fail_upload)
     with pytest.raises(HTTPException) as exc:
         upload_router._store_attachment_content(file=fake_file, safe_filename="a.png", tenant_id=1)
     assert exc.value.status_code == 503
-    assert exc.value.detail["code"] == "durable_storage_unavailable"
+    assert exc.value.detail["code"] == "google_drive_storage_required"
 
-    # Case 2: Unconfigured cloud with REQUIRE_DURABLE_UPLOADS=1 -> must raise 503.
+    # Case 2: Non-production with REQUIRE_DURABLE_UPLOADS=1 -> must raise 503.
+    monkeypatch.setenv("ENVIRONMENT", "staging")
     monkeypatch.delenv("CLOUDINARY_CLOUD_NAME", raising=False)
     monkeypatch.delenv("CLOUDINARY_API_KEY", raising=False)
     monkeypatch.delenv("CLOUDINARY_API_SECRET", raising=False)
@@ -389,7 +392,7 @@ def test_pr04_t013_durable_upload_refusal_and_missing_object_diagnostics(monkeyp
     with pytest.raises(HTTPException) as exc2:
         upload_router._store_attachment_content(file=fake_file, safe_filename="a.png", tenant_id=1)
     assert exc2.value.status_code == 503
-    assert exc2.value.detail["code"] == "durable_storage_unconfigured"
+    assert exc2.value.detail["code"] == "google_drive_storage_required"
 
     # Case 3: Missing restored attachment object diagnosed clearly.
     class _FakeDb:
