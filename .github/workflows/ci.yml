@@ -888,6 +888,10 @@ jobs:
           export DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
           export TEST_DATABASE_URL="${APP_DATABASE_URL_PREFIX}${APP_DATABASE_URL_SUFFIX}"
           export SYSTEM_DATABASE_URL="${SYSTEM_DATABASE_URL_PREFIX}${SYSTEM_DATABASE_URL_SUFFIX}"
+          # Bind the disposable upload key before the app initializes its encryption manager.
+          ENCRYPTION_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode("ascii"))')"
+          echo "::add-mask::$ENCRYPTION_KEY"
+          export ENCRYPTION_KEY
           python .github/scripts/run_ci_test_ledger.py \
             --run-lane pg-pr-suites \
             --resolve-pg-suites "${PG_SUITES_SPEC}" \

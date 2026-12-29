@@ -599,7 +599,7 @@ test('T-020 (identity E2E): 240 patients, 1-9, Arabic/Persian digits, delayed ou
   // 3. Old record selectable + close retains selection + editing clears stale target.
   await dialog.getByRole('option', { name: /Old Record File 3\b/ }).first().click();
   await expect(combo).toHaveValue('Old Record File 3');
-  await expect(submitBtn).toBeEnabled();
+  await expect(submitBtn, 'T-020 payment enabled after selecting file 3').toBeEnabled();
 
   // Wait for selection to finish closing the previous options before reopening.
   await expect(dialog.getByRole("listbox", { includeHidden: true })).toHaveCount(0);
@@ -612,7 +612,7 @@ test('T-020 (identity E2E): 240 patients, 1-9, Arabic/Persian digits, delayed ou
   await expect(dialog.getByRole('listbox')).toBeHidden({ timeout: 10000 });
   await expect(dialog).toBeVisible();
   await expect(combo).toHaveValue('Old Record File 3');
-  await expect(submitBtn).toBeEnabled();
+  await expect(submitBtn, 'T-020 payment enabled after closing the picker for file 3').toBeEnabled();
 
   // Editing clears stale target immediately; closing without selecting keeps it cleared.
   await combo.click();
@@ -642,9 +642,15 @@ test('T-020 (identity E2E): 240 patients, 1-9, Arabic/Persian digits, delayed ou
   await expect(opt200).toBeVisible({ timeout: 10000 });
   await expect(opt200).toContainText('#200');
   await opt200.click();
+  // Wait for the picker to commit its selection and release focus before editing the amount.
+  await expect(combo, 'T-020 selected Persian search result').toHaveValue('Old Record File 200');
+  await expect(dialog.getByRole('listbox', { includeHidden: true }), 'T-020 file 200 picker closed').toHaveCount(0);
+  await expect(dialog.locator('[data-resolving]'), 'T-020 file 200 lookup settled').toHaveAttribute('data-resolving', 'false');
 
   await dialog.locator('#finance-payment-amount').fill('50');
-  await expect(finalSubmitBtn).toBeEnabled();
+  await expect(dialog.locator('#finance-payment-amount')).toHaveValue('50');
+  await expect(combo, 'T-020 file 200 retained after entering amount').toHaveValue('Old Record File 200');
+  await expect(finalSubmitBtn, 'T-020 payment enabled for file 200').toBeEnabled();
 
   const payPostPromise = page.waitForResponse(
     (res) => res.url().includes('/api/v1/payments') && res.request().method() === 'POST',
