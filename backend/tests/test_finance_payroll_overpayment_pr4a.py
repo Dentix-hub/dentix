@@ -15,6 +15,7 @@ from backend.core.financial_containment import SalaryPaymentDeletionBlockedError
 from backend.services.accounting_service import AccountingService
 from backend.services.billing_service import BillingService
 from backend.services.finance_summary_service import FinanceSummaryService
+from backend.utils.tenant_time import DEFAULT_TENANT_TIMEZONE, tenant_local_date
 
 
 def _user(user_id, tenant_id, username, role, **kwargs):
@@ -208,7 +209,7 @@ async def test_future_hire_is_not_due_and_exposes_month_end_projection(
     async_db_session,
 ):
     tenant_id = 404
-    today = date.today()
+    today = tenant_local_date(DEFAULT_TENANT_TIMEZONE)
     hire_date = today + timedelta(days=1)
     month = hire_date.strftime("%Y-%m")
     employee = _user(
